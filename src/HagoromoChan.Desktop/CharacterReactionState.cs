@@ -162,7 +162,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     private const int HoldLimitMs = 1000;
     private const int GazeIntroMs = 180;
     private const int WindowGazeHoldMs = 1600;
-    private const int WaitingCycleMs = 4600;
+    private const int WaitingCycleMs = 6000;
+    private const int WaitingRestMs = 1400;
+    private const int WaitingEnterMs = 200, WaitingHoldMs = 550, WaitingReturnMs = 250;
+    private const int WaitingMotionMs = WaitingEnterMs + WaitingHoldMs + WaitingReturnMs;
+    private const int CustomWaitingMotionMs = 700;
     internal const int UnreadCycleMs = 7000;
     private const double UnreadGlanceStart = (UnreadCycleMs - 1000d) / UnreadCycleMs;
     private const int ClosingWaitMs = 800;
@@ -188,11 +192,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     }
 
     private static ReactionTimeline Clip(int ms) => new(false, new ReactionTimeline.Part(ms, false, 0, 1));
-    private const int DrawnMotionTimeScale = 2;
-    private static ReactionTimeline DrawnMotion(int entry, int apex, int recovery) =>
-        new(false, new(entry * DrawnMotionTimeScale, false, 0, 0, 0),
-            new(apex * DrawnMotionTimeScale, false, 0, 0, 1),
-            new(recovery * DrawnMotionTimeScale, false, 0, 0, 2));
+    // Discrete easing: pass quickly through the in-between drawings and let the
+    // held pose read. This changes the exposure, not the artwork or its anchor.
+    private static ReactionTimeline DrawnGesture(int enterMs, int holdMs, int returnMs) =>
+        new(false, new(enterMs, false, 0, 0, 0),
+            new(holdMs, false, 0, 0, 1), new(returnMs, false, 0, 0, 2));
 
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
     private static readonly IReadOnlyDictionary<ReactionPose, MotionDefinition> Motions =
@@ -203,9 +207,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
                 new(4650, true, 0, 4650d / 4800), new(150, false, 4650d / 4800, 1)),
                 new(true, new(800, true, 0, 0), new(200, false, 0, 1))),
             new(ReactionPose.Thinking, "thinking", new(true,
-                new(1400, true, 0, 4d / 48), new(700, false, 4d / 48, 44d / 48),
-                new(2500, true, 44d / 48, 1)),
-                new(true, new(1400, true, 0, 0), new(700, false, 0, 1), new(2500, true, 0, 0)),
+                new(WaitingRestMs, true, 0, 4d / 48),
+                new(WaitingEnterMs, false, 4d / 48, 20d / 48),
+                new(WaitingHoldMs, false, 24d / 48, 24d / 48),
+                new(WaitingReturnMs, false, 28d / 48, 44d / 48),
+                new(WaitingCycleMs - WaitingRestMs - WaitingMotionMs, true, 44d / 48, 1)),
+                // Legacy packs only declare a sequence, not a held pose. Keep its
+                // authored proportions within the existing active window.
+                new(true, new(WaitingRestMs, true, 0, 0), new(CustomWaitingMotionMs, false, 0, 1),
+                    new(WaitingCycleMs - WaitingRestMs - CustomWaitingMotionMs, true, 0, 0)),
                 Aim: Aim.Wait),
             new(ReactionPose.Unread, "unread", new(true,
                 new(6000, true, 0, 6000d / UnreadCycleMs), new(1000, false, 6000d / UnreadCycleMs, 1)),
@@ -219,13 +229,12 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
             new(ReactionPose.Failed, "failed", Clip(800)),
             new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true),
             new(ReactionPose.Shutdown, "farewell", Clip(700)),
-            new(ReactionPose.StartupBow, LocalMotionCells.Startup, DrawnMotion(520, 300, 600),
+            new(ReactionPose.StartupBow, LocalMotionCells.Startup, DrawnGesture(enterMs: 200, holdMs: 600, returnMs: 220),
                 ShutdownPlaybackLimitMs: 710),
-            new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnMotion(180, 180, 220),
+            new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 260, returnMs: 140),
                 Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580),
-            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnMotion(130, 130, 180), Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440),
-            // The authored 65ms apex could be lost to a 100ms render gap.
-            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnMotion(140, 120, 190), Visible: false, ShutdownPlaybackLimitMs: 450)
+            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 210, returnMs: 120), Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440),
+            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 200, returnMs: 120), Visible: false, ShutdownPlaybackLimitMs: 450)
         }.ToDictionary(motion => motion.Pose);
 
     private Playing Start(MotionDefinition motion, long now, bool faceLeft = false) =>
@@ -487,11 +496,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         return (x * t, y * t + fromY * (1 - t));
     }
 
-    private static (double, double) WaitingDirection(long elapsed)
+    private (double, double) WaitingDirection(long elapsed)
     {
         var phase = elapsed % WaitingCycleMs;
-        var aside = phase is >= 1400 and < 2100
-            ? .28 * Math.Sin(Math.PI * (phase - 1400) / 700) : 0;
+        var motion = customArtwork ? CustomWaitingMotionMs : WaitingMotionMs;
+        var sinceRest = phase - WaitingRestMs;
+        var aside = sinceRest >= 0 && sinceRest < motion
+            ? .28 * Math.Sin(Math.PI * sinceRest / motion) : 0;
         return (elapsed / WaitingCycleMs % 2 == 0 ? aside : -aside, -1);
     }
 
