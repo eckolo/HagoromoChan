@@ -2,10 +2,10 @@
   "version": 1,
   "status": "review-candidates",
   "windows_tested": false,
-  "reference_commit": "86fceaf8f7742112f7c0457c85ce02b400be06ad",
+  "reference_commit": "b62cbc48fb79cefbe82e04f2ed948df099a92d02",
   "units": "source px; frame-local anchor measured at the lower edge of the soles",
   "pixel_format": "RGBA8 PNG, straight alpha",
-  "reference_neutral_for_preview": "src/HagoromoChan.Desktop/Assets/Mascot.png; normalized to 349 px visible height, foot anchor (144,360).",
+  "reference_neutral_for_preview": "artwork-review/conversation-open/reference-neutral.png (0,0,288,368), exact neutral cell of MascotReactions.png",
   "cell_size": [
     288,
     368
@@ -70,7 +70,7 @@
       "sprite": "startup-bow/sprite.png",
       "proof": "startup-bow/compare-260.png",
       "playback": "startup-bow/playback-260.png",
-      "source_sha": "ca49357b1873356dbb49dc7e9c7325c67f4cb4de",
+      "source_sha": "7c787505c3c4a09264d9ada5f7cf2787eede573b",
       "sequence": [
         "existing_idle",
         0,
@@ -79,48 +79,53 @@
         "existing_idle"
       ],
       "frame_ms": [
-        260,
-        150,
-        300
+        200,
+        600,
+        220
       ],
-      "duration_ms": 710,
+      "duration_ms": 1020,
       "metrics": [
         {
           "alpha128_bounds_xywh": [
-            20,
+            22,
             15,
-            233,
+            237,
             345
           ],
           "last_sole_pixel_y": 359
         },
         {
           "alpha128_bounds_xywh": [
-            19,
+            22,
             47,
-            240,
+            242,
             313
           ],
           "last_sole_pixel_y": 359
         },
         {
           "alpha128_bounds_xywh": [
-            23,
+            24,
             17,
-            231,
+            235,
             343
           ],
           "last_sole_pixel_y": 359
         }
+      ],
+      "preview_frame_ms": [
+        520,
+        300,
+        600
       ]
     },
     {
       "id": "menu-peek-left",
-      "name_ja": "メニューをのぞく・画面左",
+      "name_ja": "会話窓を開く・画面左へのぞく",
       "sprite": "menu-peek-left/sprite.png",
       "proof": "menu-peek-left/compare-260.png",
       "playback": "menu-peek-left/playback-260.png",
-      "source_sha": "bcf71fb6e7c40732e513f53c29cacde06ca6cde1",
+      "source_sha": "146b07d89cb164b504c0403ee510570ac96f6f61",
       "sequence": [
         "existing_idle",
         0,
@@ -129,11 +134,11 @@
         "existing_idle"
       ],
       "frame_ms": [
-        130,
-        130,
-        180
+        115,
+        210,
+        120
       ],
-      "duration_ms": 440,
+      "duration_ms": 445,
       "metrics": [
         {
           "alpha128_bounds_xywh": [
@@ -148,7 +153,7 @@
           "alpha128_bounds_xywh": [
             7,
             16,
-            244,
+            235,
             344
           ],
           "last_sole_pixel_y": 359
@@ -162,15 +167,35 @@
           ],
           "last_sole_pixel_y": 359
         }
-      ]
+      ],
+      "reference_neutral_for_preview": {
+        "path": "conversation-open/reference-neutral.png",
+        "git_blob_sha": "802220f89a40e9ce58d775e6e8281545393de11e",
+        "crop_xywh": [
+          0,
+          0,
+          288,
+          368
+        ]
+      },
+      "waist_review": {
+        "reference_commit": "b62cbc48fb79cefbe82e04f2ed948df099a92d02",
+        "anchor_xy": [
+          146,
+          258
+        ],
+        "native": "menu-peek-left/compare-native.png",
+        "overlay": "menu-peek-left/waist-native.png",
+        "inspection": "waist-registration.md"
+      }
     },
     {
       "id": "menu-peek-right",
-      "name_ja": "メニューをのぞく・画面右",
+      "name_ja": "会話窓を開く・画面右へのぞく",
       "sprite": "menu-peek-right/sprite.png",
       "proof": "menu-peek-right/compare-260.png",
       "playback": "menu-peek-right/playback-260.png",
-      "source_sha": "52e0b7b918ba8a9829f93d710304b21c5fc5f222",
+      "source_sha": "79a63ed9c4dae37000e99408099f7572ad890fb1",
       "sequence": [
         "existing_idle",
         0,
@@ -179,11 +204,11 @@
         "existing_idle"
       ],
       "frame_ms": [
-        130,
-        130,
-        180
+        115,
+        210,
+        120
       ],
-      "duration_ms": 440,
+      "duration_ms": 445,
       "metrics": [
         {
           "alpha128_bounds_xywh": [
@@ -205,18 +230,38 @@
         },
         {
           "alpha128_bounds_xywh": [
-            36,
+            37,
             11,
-            218,
+            217,
             349
           ],
           "last_sole_pixel_y": 359
         }
-      ]
+      ],
+      "reference_neutral_for_preview": {
+        "path": "conversation-open/reference-neutral.png",
+        "git_blob_sha": "802220f89a40e9ce58d775e6e8281545393de11e",
+        "crop_xywh": [
+          0,
+          0,
+          288,
+          368
+        ]
+      },
+      "waist_review": {
+        "reference_commit": "b62cbc48fb79cefbe82e04f2ed948df099a92d02",
+        "anchor_xy": [
+          146,
+          258
+        ],
+        "native": "menu-peek-right/compare-native.png",
+        "overlay": "menu-peek-right/waist-native.png",
+        "inspection": "waist-registration.md"
+      }
     },
     {
       "id": "conversation-open",
-      "name_ja": "会話窓を開く・首かしげ",
+      "name_ja": "右クリック・画面左へ首かしげ",
       "sprite": "conversation-open/sprite.png",
       "proof": "conversation-open/compare-260.png",
       "playback": "conversation-open/playback-260.png",
@@ -229,11 +274,11 @@
         "existing_idle"
       ],
       "frame_ms": [
-        180,
-        180,
-        220
+        120,
+        260,
+        140
       ],
-      "duration_ms": 580,
+      "duration_ms": 520,
       "metrics": [
         {
           "alpha128_bounds_xywh": [
@@ -294,15 +339,20 @@
         ],
         "difference": "conversation-open/body-difference.png",
         "inspection": "conversation-open/README.md"
-      }
+      },
+      "preview_frame_ms": [
+        180,
+        180,
+        220
+      ]
     },
     {
-      "id": "conversation-close",
-      "name_ja": "会話窓を閉じる・小さな会釈",
-      "sprite": "conversation-close/sprite.png",
-      "proof": "conversation-close/compare-260.png",
-      "playback": "conversation-close/playback-260.png",
-      "source_sha": "827993ad9f66498a84897d8c3bb8b09495288298",
+      "id": "head-tilt-right",
+      "name_ja": "右クリック・画面右へ首かしげ",
+      "sprite": "conversation-open/sprite-right.png",
+      "proof": "conversation-open/compare-left-right-260.png",
+      "playback": "conversation-open/playback-left-right-260.png",
+      "source_sha": "6bfe0c85ce033923951c51b20fb8c79d5c1593f6",
       "sequence": [
         "existing_idle",
         0,
@@ -311,11 +361,81 @@
         "existing_idle"
       ],
       "frame_ms": [
-        140,
-        65,
-        190
+        120,
+        260,
+        140
       ],
-      "duration_ms": 395,
+      "duration_ms": 520,
+      "preview_frame_ms": [
+        180,
+        180,
+        220
+      ],
+      "preview": {
+        "png_slot_px_at_96dpi": [
+          176,
+          260
+        ],
+        "still_columns": [
+          "left_apex",
+          "neutral",
+          "right_apex"
+        ],
+        "playback_columns": [
+          "left",
+          "right"
+        ]
+      },
+      "metrics": [
+        {
+          "alpha128_bounds_xywh": [
+            23,
+            11,
+            234,
+            349
+          ],
+          "last_sole_pixel_y": 359
+        },
+        {
+          "alpha128_bounds_xywh": [
+            26,
+            11,
+            233,
+            349
+          ],
+          "last_sole_pixel_y": 359
+        },
+        {
+          "alpha128_bounds_xywh": [
+            21,
+            11,
+            236,
+            349
+          ],
+          "last_sole_pixel_y": 359
+        }
+      ]
+    },
+    {
+      "id": "conversation-close",
+      "name_ja": "会話窓を閉じる会釈",
+      "sprite": "conversation-close/sprite.png",
+      "proof": "conversation-close/compare-260.png",
+      "playback": "conversation-close/playback-260.png",
+      "source_sha": "e06253524c52489d304af7b5bddfd7a2680bbc7a",
+      "sequence": [
+        "existing_idle",
+        0,
+        1,
+        2,
+        "existing_idle"
+      ],
+      "frame_ms": [
+        115,
+        200,
+        120
+      ],
+      "duration_ms": 435,
       "metrics": [
         {
           "alpha128_bounds_xywh": [
@@ -344,7 +464,39 @@
           ],
           "last_sole_pixel_y": 359
         }
-      ]
+      ],
+      "reference_neutral_for_preview": {
+        "path": "conversation-open/reference-neutral.png",
+        "git_blob_sha": "802220f89a40e9ce58d775e6e8281545393de11e",
+        "crop_xywh": [
+          0,
+          0,
+          288,
+          368
+        ]
+      },
+      "waist_review": {
+        "reference_commit": "b62cbc48fb79cefbe82e04f2ed948df099a92d02",
+        "anchor_xy": [
+          146,
+          258
+        ],
+        "native": "conversation-close/compare-native.png",
+        "overlay": "conversation-close/waist-native.png",
+        "inspection": "waist-registration.md"
+      }
     }
-  ]
+  ],
+  "waist_anchor_review": {
+    "anchor_xy": [
+      146,
+      258
+    ],
+    "foot_anchor_xy": [
+      144,
+      360
+    ],
+    "report": "waist-registration.md",
+    "frame_ms": "Production frame durations at reference_commit. For retained earlier previews, use preview_frame_ms."
+  }
 }
