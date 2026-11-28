@@ -512,7 +512,9 @@ internal static class Program
         {
             var artwork = Activator.CreateInstance(type, original, cleanDirectory.FullName, true)!;
             var frame = type.GetMethod("Frame")!;
-            var idle = type.GetProperty("RestingImage")!.GetValue(artwork)!;
+            var idle = (DrawingImage)type.GetProperty("RestingImage")!.GetValue(artwork)!;
+            var restingBody = (ImageDrawing)((DrawingGroup)idle.Drawing).Children[1];
+            var standingWaist = ReadWaistPixels((BitmapSource)restingBody.ImageSource);
             foreach (var key in keys)
             for (var cell = 0; cell < 3; cell++)
             {
@@ -521,6 +523,8 @@ internal static class Program
                 var child = (ImageDrawing)((DrawingGroup)image.Drawing).Children[1];
                 var crop = (CroppedBitmap)child.ImageSource;
                 Require(crop.SourceRect == new Int32Rect(288 * cell, 0, 288, 368), $"wrong source cell {key}/{cell}");
+                Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
+                    $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
                 var scale = child.Rect.Width / 288;
                 Require(Math.Abs(child.Rect.X + 144 * scale - original.PixelWidth / 2.0) < .001 &&
                     Math.Abs(child.Rect.Y + 360 * scale - (original.PixelHeight - 8 * scale)) < .001,
@@ -537,23 +541,37 @@ internal static class Program
                 var neutral = (DrawingImage)type.GetProperty("RestingImage")!.GetValue(artwork)!;
                 var expected = RenderLowerMascotPixels(neutral, original, height, dpiScale);
                 Require(expected.Any(value => value != 0), "the resting lower-body comparison is not blank");
+                foreach (var key in keys)
                 for (var cell = 0; cell < 3; cell++)
                 {
-                    var bow = (DrawingImage)frame.Invoke(artwork, ["startup-bow", 0d, 0d, 0d, cell])!;
+                    var gesture = (DrawingImage)frame.Invoke(artwork, [key, 0d, 0d, 0d, cell])!;
                     var neutralBody = (ImageDrawing)((DrawingGroup)neutral.Drawing).Children[1];
-                    var bowBody = (ImageDrawing)((DrawingGroup)bow.Drawing).Children[1];
+                    var gestureBody = (ImageDrawing)((DrawingGroup)gesture.Drawing).Children[1];
                     var a = neutralBody.Rect;
-                    var b = bowBody.Rect;
+                    var b = gestureBody.Rect;
                     Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - b.Y) < .001 &&
                         Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - b.Height) < .001,
-                        $"rest/bow drawing placement differs at {height}/{dpiScale}, cell {cell}");
-                    Require(expected.AsSpan().SequenceEqual(RenderLowerMascotPixels(bow, original, height, dpiScale)),
-                        $"rest/bow rendered foot pixels differ at {height}/{dpiScale}, cell {cell}");
+                        $"rest/gesture drawing placement differs at {height}/{dpiScale}, {key}/{cell}");
+                    Require(expected.AsSpan().SequenceEqual(RenderLowerMascotPixels(gesture, original, height, dpiScale)),
+                        $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
                 }
             }
         }
         finally { cleanDirectory.Delete(true); }
         Console.WriteLine("PASS local-action exact WPF resource, crop and anchor for every drawn cell");
+    }
+
+    private static byte[] ReadWaistPixels(BitmapSource source)
+    {
+        // In the 288 x 368 authored cells, y=222 is one pixel above the belt.
+        const int beltTop = 222;
+        var bitmap = source.Format == PixelFormats.Bgra32
+            ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        var stride = bitmap.PixelWidth * 4;
+        var height = bitmap.PixelHeight - beltTop;
+        var pixels = new byte[stride * height];
+        bitmap.CopyPixels(new Int32Rect(0, beltTop, bitmap.PixelWidth, height), pixels, stride, 0);
+        return pixels;
     }
 
     private static byte[] RenderLowerMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale)

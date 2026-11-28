@@ -231,10 +231,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
             new(ReactionPose.Shutdown, "farewell", Clip(700)),
             new(ReactionPose.StartupBow, LocalMotionCells.Startup, DrawnGesture(enterMs: 200, holdMs: 600, returnMs: 220),
                 ShutdownPlaybackLimitMs: 710),
-            new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 260, returnMs: 140),
+            new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 480, returnMs: 140),
                 Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580),
-            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 210, returnMs: 120), Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440),
-            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 200, returnMs: 120), Visible: false, ShutdownPlaybackLimitMs: 450)
+            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120), Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440),
+            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120), Visible: false, ShutdownPlaybackLimitMs: 450)
         }.ToDictionary(motion => motion.Pose);
 
     private Playing Start(MotionDefinition motion, long now, bool faceLeft = false) =>

@@ -263,7 +263,7 @@ internal static class CharacterReactionTests
         {
             var placedMenu = new CharacterReactionState();
             placedMenu.ObserveMenu(true, offset, 0);
-            Check(placedMenu.Sample(0) is { DurationMs: 520 } frame && frame.Artwork == key,
+            Check(placedMenu.Sample(0) is { DurationMs: 740 } frame && frame.Artwork == key,
                 "menu tilt uses the side opposite its actual placement and keeps the tilt tempo");
         }
 
@@ -273,7 +273,7 @@ internal static class CharacterReactionTests
         var peek = menu.Sample(250);
         Check(peek is { Pose: ReactionPose.MenuPeek, Artwork: LocalMotionCells.TiltRight, ArtworkCell: 1 },
             "one short reaction visibly leans away from the open menu");
-        Check(menu.Sample(530).Pose == ReactionPose.Still && menu.Sample(3100).Pose == ReactionPose.Still,
+        Check(menu.Sample(750).Pose == ReactionPose.Still && menu.Sample(3100).Pose == ReactionPose.Still,
             "a long-open menu does not replay or run normal background actions");
         menu.ObserveMenu(false, 0, 3101);
         Check(menu.Sample(3101).Pose == ReactionPose.Idle, "no stale menu or expired arrival");
@@ -282,7 +282,7 @@ internal static class CharacterReactionTests
         reopen.ObserveMenu(false, 0, 150);
         reopen.ObserveMenu(true, 1, 160);
         Check(reopen.Sample(200).Artwork == LocalMotionCells.TiltRight, "a new target cannot flip a protected visual");
-        Check(reopen.Sample(520).Pose == ReactionPose.MenuPeek && reopen.Sample(700).Artwork == LocalMotionCells.TiltLeft,
+        Check(reopen.Sample(740).Pose == ReactionPose.MenuPeek && reopen.Sample(920).Artwork == LocalMotionCells.TiltLeft,
             "the next peek uses the next menu side only after the first ends");
         var quickMenu = new CharacterReactionState();
         quickMenu.Fail(0);
@@ -296,7 +296,7 @@ internal static class CharacterReactionTests
         {
             var opened = new CharacterReactionState();
             opened.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: offset);
-            Check(opened.Sample(300) is { Pose: ReactionPose.ConversationOpen, DurationMs: 445, ArtworkCell: 1 } frame
+            Check(opened.Sample(300) is { Pose: ReactionPose.ConversationOpen, DurationMs: 635, ArtworkCell: 1 } frame
                   && frame.Artwork == key, "the visible conversation gets a peek in its direction");
         }
         var queuedOpen = new CharacterReactionState();
@@ -328,13 +328,13 @@ internal static class CharacterReactionTests
         var held = window.Sample(240);
         window.Suspend(false, 260);
         window.ConversationChanged(true, false, 260, mascotClick: true);
-        Check(held.Pose == ReactionPose.ConversationOpen && window.Sample(494).Pose == ReactionPose.ConversationOpen,
+        Check(held.Pose == ReactionPose.ConversationOpen && window.Sample(684).Pose == ReactionPose.ConversationOpen,
             "closing does not cut off the previous protected expression");
-        Check(window.Sample(495).Pose == ReactionPose.ConversationClose, "close follows the completed open");
-        Check(window.Sample(650) is { Pose: ReactionPose.ConversationClose, Artwork: LocalMotionCells.Close, ArtworkCell: 1 },
+        Check(window.Sample(685).Pose == ReactionPose.ConversationClose, "close follows the completed open");
+        Check(window.Sample(900) is { Pose: ReactionPose.ConversationClose, Artwork: LocalMotionCells.Close, ArtworkCell: 1 },
             "close uses a small nod instead of a shutdown farewell");
-        window.BeginShutdown(940, true);
-        Check(window.Sample(940).Pose == ReactionPose.Shutdown, "normal shutdown retains its existing dedicated farewell");
+        window.BeginShutdown(1350, true);
+        Check(window.Sample(1350).Pose == ReactionPose.Shutdown, "normal shutdown retains its existing dedicated farewell");
 
         var definitions = new (string Key, Action<CharacterReactionState> Start)[]
         {
@@ -358,7 +358,7 @@ internal static class CharacterReactionTests
                 exposures[frame.ArtworkCell]++;
             }
             Check(exposures[0] is >= 100 and <= 220 && exposures[2] is >= 100 and <= 220 &&
-                  exposures[1] > Math.Max(exposures[0], exposures[2]),
+                  exposures[1] >= 400 && exposures[1] > Math.Max(exposures[0], exposures[2]),
                 $"moving drawings remain brief but visible, with a distinct held pose: {key}");
         }
         foreach (var (key, start) in definitions)
