@@ -87,7 +87,7 @@ internal sealed class ReactionInbox
 // the monotonic timeout or the scheduler's designated rest boundaries.
 internal sealed class ReactionTimeline
 {
-    internal readonly record struct Part(int Ms, bool CanYield, double From, double To, int Cell = -1);
+    internal readonly record struct Part(int Ms, bool CanYield, double From, double To, int Cell = -1, bool ShowResting = false);
     private readonly bool repeat;
     private readonly Part[] parts;
     public int Duration { get; }
@@ -124,6 +124,8 @@ internal sealed class ReactionTimeline
     }
 
     public long PhaseTime(long elapsed) => repeat ? elapsed % Duration : Math.Min(elapsed, Duration);
+
+    public bool ShowsResting(long elapsed) => Locate(elapsed).Part.ShowResting;
 
     public int Cell(long elapsed) => !repeat && elapsed >= Duration ? -1 : Locate(elapsed).Part.Cell;
 
@@ -194,9 +196,12 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     private static ReactionTimeline Clip(int ms) => new(false, new ReactionTimeline.Part(ms, false, 0, 1));
     // Discrete easing: pass quickly through the in-between drawings and let the
     // held pose read. This changes the exposure, not the artwork or its anchor.
-    private static ReactionTimeline DrawnGesture(int enterMs, int holdMs, int returnMs) =>
-        new(false, new(enterMs, false, 0, 0, 0),
-            new(holdMs, false, 0, 0, 1), new(returnMs, false, 0, 0, 2));
+    private static ReactionTimeline DrawnGesture(int enterMs, int holdMs, int returnMs, int restMs = 0)
+    {
+        ReactionTimeline.Part[] drawings = [new(enterMs, false, 0, 0, 0), new(holdMs, false, 0, 0, 1),
+            new(returnMs, false, 0, 0, 2)];
+        return new(false, restMs == 0 ? drawings : [.. drawings, new(restMs, true, 0, 0, ShowResting: true)]);
+    }
 
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
     private static readonly IReadOnlyDictionary<ReactionPose, MotionDefinition> Motions =
@@ -233,8 +238,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
                 ShutdownPlaybackLimitMs: 710),
             new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 480, returnMs: 140),
                 Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580),
-            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120), Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440),
-            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120), Visible: false, ShutdownPlaybackLimitMs: 450)
+            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500), Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440),
+            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500), Visible: false, ShutdownPlaybackLimitMs: 450)
         }.ToDictionary(motion => motion.Pose);
 
     private Playing Start(MotionDefinition motion, long now, bool faceLeft = false) =>
@@ -470,6 +475,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         var span = play.Timeline;
         var elapsed = play.Elapsed(now);
         var phase = span.PhaseTime(elapsed);
+        if (span.ShowsResting(elapsed))
+            return new(ReactionPose.Still, phase, span.Duration);
         var definition = play.Definition;
         var aim = definition.Aim;
         var gaze = aim switch

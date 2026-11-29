@@ -296,7 +296,7 @@ internal static class CharacterReactionTests
         {
             var opened = new CharacterReactionState();
             opened.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: offset);
-            Check(opened.Sample(300) is { Pose: ReactionPose.ConversationOpen, DurationMs: 635, ArtworkCell: 1 } frame
+            Check(opened.Sample(300) is { Pose: ReactionPose.ConversationOpen, DurationMs: 1135, ArtworkCell: 1 } frame
                   && frame.Artwork == key, "the visible conversation gets a peek in its direction");
         }
         var queuedOpen = new CharacterReactionState();
@@ -336,22 +336,24 @@ internal static class CharacterReactionTests
         window.BeginShutdown(1350, true);
         Check(window.Sample(1350).Pose == ReactionPose.Shutdown, "normal shutdown retains its existing dedicated farewell");
 
-        var definitions = new (string Key, Action<CharacterReactionState> Start)[]
+        CheckConversationRest();
+
+        var definitions = new (string Key, int DrawnMs, int RestMs, Action<CharacterReactionState> Start)[]
         {
-            (LocalMotionCells.Startup, x => x.ObserveStartup(true, true, 0)),
-            (LocalMotionCells.TiltRight, x => x.ObserveMenu(true, -1, 0)),
-            (LocalMotionCells.TiltLeft, x => x.ObserveMenu(true, 1, 0)),
-            (LocalMotionCells.PeekLeft, x => x.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: -20)),
-            (LocalMotionCells.PeekRight, x => x.ConversationChanged(false, true, 0, mascotClick: true)),
-            (LocalMotionCells.Close, x => x.ConversationChanged(true, false, 0, mascotClick: true))
+            (LocalMotionCells.Startup, 1020, 0, x => x.ObserveStartup(true, true, 0)),
+            (LocalMotionCells.TiltRight, 740, 0, x => x.ObserveMenu(true, -1, 0)),
+            (LocalMotionCells.TiltLeft, 740, 0, x => x.ObserveMenu(true, 1, 0)),
+            (LocalMotionCells.PeekLeft, 635, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: -20)),
+            (LocalMotionCells.PeekRight, 635, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true)),
+            (LocalMotionCells.Close, 635, 500, x => x.ConversationChanged(true, false, 0, mascotClick: true))
         };
-        foreach (var (key, start) in definitions)
+        foreach (var (key, drawnMs, restMs, start) in definitions)
         {
             var motion = new CharacterReactionState();
             start(motion);
-            var duration = motion.Sample(0).DurationMs;
+            Check(motion.Sample(0).DurationMs == drawnMs + restMs, $"complete motion duration: {key}");
             var exposures = new int[3];
-            for (var ms = 0; ms < duration; ms++)
+            for (var ms = 0; ms < drawnMs; ms++)
             {
                 var frame = motion.Sample(ms);
                 Check(frame.Artwork == key && frame.ArtworkCell is >= 0 and < 3, "gesture has three authored cells");
@@ -361,7 +363,7 @@ internal static class CharacterReactionTests
                   exposures[1] >= 400 && exposures[1] > Math.Max(exposures[0], exposures[2]),
                 $"moving drawings remain brief but visible, with a distinct held pose: {key}");
         }
-        foreach (var (key, start) in definitions)
+        foreach (var (key, _, _, start) in definitions)
         foreach (var skippedTick in Enumerable.Range(-1, 23))
         {
             var motion = new CharacterReactionState();
@@ -376,6 +378,94 @@ internal static class CharacterReactionTests
             }
             Check(frames.SequenceEqual(new[] { 0, 1, 2 }), $"all drawn phases remain visible in order: {key}");
         }
+    }
+
+    private static void CheckConversationRest()
+    {
+        var bounds = new ScreenRect(0, 0, 176, 260);
+        foreach (var opened in new[] { true, false })
+        {
+            var state = new CharacterReactionState();
+            var cursor = new CursorGaze();
+            state.ObserveVisibility(!opened);
+            state.Suspend(true, 0);
+            state.Suspend(false, 10);
+            state.ConversationChanged(!opened, opened, 10, mascotClick: true);
+
+            ReactionFrame At(int elapsed)
+            {
+                var now = 10L + elapsed;
+                // The pointer remains over the character below eye level after release.
+                state.ObserveCursor(cursor.Sample(bounds, 1, 88, 200, now));
+                return state.Sample(now);
+            }
+
+            var key = opened ? LocalMotionCells.PeekRight : LocalMotionCells.Close;
+            Check(At(0).Artwork == key && At(300).ArtworkCell == 1 && At(634).ArtworkCell == 2,
+                $"the click starts the {key} motion while the pointer qualifies for downward gaze");
+            foreach (var elapsed in new[] { 635, 650, 700, 850, 1000, 1100, 1134 })
+                Check(At(elapsed) is { Artwork: "frozen", ArtworkCell: -1, GazeX: 0, GazeY: 0 },
+                    $"neutral between the last {key} drawing and cursor tracking at {elapsed} ms");
+            Check(At(1135) is { Pose: ReactionPose.Look, GazeY: 0 } &&
+                  At(1315) is { Pose: ReactionPose.Look, DirectGaze: true, GazeY: 1 },
+                $"the still-present downward cursor resumes through the normal gaze intro after {key}");
+        }
+
+        var followUp = new CharacterReactionState();
+        followUp.ConversationChanged(false, true, 0, mascotClick: true);
+        followUp.Receive([Row(1, "incoming")], 600);
+        Check(followUp.Sample(634).ArtworkCell == 2 && followUp.Sample(635).Pose == ReactionPose.Jump,
+            "already queued arrivals start at the return drawing's boundary");
+
+        var reply = new CharacterReactionState();
+        reply.SendAccepted("request", 0);
+        reply.ConversationChanged(true, false, 100, mascotClick: true);
+        Check(reply.Sample(800).Artwork == LocalMotionCells.Close && reply.WaitingForReply,
+            "a close queued behind send acceptance starts when review finishes");
+        Check(reply.Sample(1435).Artwork == "frozen", "the rest starts when this queued nod finishes drawing");
+        reply.Receive([Row(1, "received", "request")], 1500);
+        Check(!reply.WaitingForReply && reply.Sample(1500).Pose == ReactionPose.Jump,
+            "reply bookkeeping and its incoming animation take priority during a neutral rest");
+
+        var repeatedClick = new CharacterReactionState();
+        repeatedClick.ConversationChanged(false, true, 0, mascotClick: true);
+        Check(repeatedClick.Sample(700).Artwork == "frozen", "neutral before a second click");
+        repeatedClick.Suspend(true, 710);
+        repeatedClick.Suspend(false, 720);
+        repeatedClick.ConversationChanged(true, false, 720, mascotClick: true);
+        Check(repeatedClick.Sample(720) is { Pose: ReactionPose.ConversationClose, ArtworkCell: 0 },
+            "a second click can close the conversation and start its nod during the neutral rest");
+
+        var interrupted = new CharacterReactionState();
+        interrupted.ConversationChanged(false, true, 0, mascotClick: true);
+        interrupted.Sample(700);
+        interrupted.Suspend(true, 710);
+        interrupted.Suspend(true, 720, dragging: true);
+        Check(interrupted.Sample(725).Pose == ReactionPose.Still, "drag takes over during neutral rest");
+        interrupted.Suspend(false, 730);
+        Check(interrupted.Sample(730).Pose == ReactionPose.Idle, "drag release has no stale neutral rest or greeting");
+
+        var disabled = new CharacterReactionState();
+        disabled.ConversationChanged(false, true, 0, mascotClick: true);
+        disabled.Sample(700);
+        disabled.SetEnabled(false, 710);
+        disabled.SetEnabled(true, 720);
+        Check(disabled.Sample(720).Pose == ReactionPose.Idle, "enabling motion does not replay a canceled neutral rest");
+
+        var left = new CharacterReactionState();
+        left.ConversationChanged(true, false, 0, mascotClick: true);
+        left.ObserveCursor((0, 1));
+        left.Sample(700);
+        left.ObserveCursor(null);
+        Check(left.Sample(1135).Pose == ReactionPose.Idle, "a departed cursor cannot force a downward look after rest");
+
+        var exiting = new CharacterReactionState();
+        exiting.ConversationChanged(true, false, 0, mascotClick: true);
+        Check(exiting.Sample(635).Artwork == "frozen", "neutral before an exit request");
+        exiting.BeginShutdown(690, animate: true);
+        Check(exiting.Sample(690).Pose == ReactionPose.Shutdown, "normal exit immediately owns the neutral boundary");
+        exiting.Sample(1390);
+        Check(exiting.ShutdownReady, "the farewell finishes on its original deadline");
     }
 
     public static void Unread()

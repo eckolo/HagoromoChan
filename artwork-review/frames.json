@@ -125,7 +125,7 @@
       "sprite": "menu-peek-left/sprite.png",
       "proof": "menu-peek-left/compare-260.png",
       "playback": "menu-peek-left/playback-260.png",
-      "source_sha": "146b07d89cb164b504c0403ee510570ac96f6f61",
+      "source_sha": "1f8f5533e5375b5e8cf39ccece59f4f6fc3838ff",
       "sequence": [
         "existing_idle",
         0,
@@ -135,10 +135,10 @@
       ],
       "frame_ms": [
         115,
-        210,
+        400,
         120
       ],
-      "duration_ms": 445,
+      "duration_ms": 635,
       "metrics": [
         {
           "alpha128_bounds_xywh": [
@@ -147,25 +147,31 @@
             225,
             349
           ],
-          "last_sole_pixel_y": 359
+          "last_sole_pixel_y": 359,
+          "changed_rgba_pixels_y222_and_below": 0,
+          "iris_center_offset_x_px": -2.58
         },
         {
           "alpha128_bounds_xywh": [
-            7,
+            18,
             16,
-            235,
+            234,
             344
           ],
-          "last_sole_pixel_y": 359
+          "last_sole_pixel_y": 359,
+          "changed_rgba_pixels_y222_and_below": 0,
+          "iris_center_offset_x_px": -26.8
         },
         {
           "alpha128_bounds_xywh": [
-            28,
+            32,
             11,
             224,
             349
           ],
-          "last_sole_pixel_y": 359
+          "last_sole_pixel_y": 359,
+          "changed_rgba_pixels_y222_and_below": 0,
+          "iris_center_offset_x_px": -7.63
         }
       ],
       "reference_neutral_for_preview": {
@@ -187,7 +193,25 @@
         "native": "menu-peek-left/compare-native.png",
         "overlay": "menu-peek-left/waist-native.png",
         "inspection": "waist-registration.md"
-      }
+      },
+      "post_motion_neutral_ms": 500,
+      "geometry_reference_commit": "80710566c77150ece9de0caa789ad37aa31ec082",
+      "apex_iris_displacement_x_px": {
+        "previous": -40.8,
+        "current": -26.8
+      },
+      "preview_cycle_ms": [
+        500,
+        115,
+        400,
+        120
+      ],
+      "preview_cycle_order": [
+        "existing_idle",
+        0,
+        1,
+        2
+      ]
     },
     {
       "id": "menu-peek-right",
@@ -195,7 +219,7 @@
       "sprite": "menu-peek-right/sprite.png",
       "proof": "menu-peek-right/compare-260.png",
       "playback": "menu-peek-right/playback-260.png",
-      "source_sha": "79a63ed9c4dae37000e99408099f7572ad890fb1",
+      "source_sha": "a11656d27f67a81df8ea647673dea064689aafa2",
       "sequence": [
         "existing_idle",
         0,
@@ -205,37 +229,43 @@
       ],
       "frame_ms": [
         115,
-        210,
+        400,
         120
       ],
-      "duration_ms": 445,
+      "duration_ms": 635,
       "metrics": [
         {
           "alpha128_bounds_xywh": [
-            30,
+            27,
             11,
             218,
             349
           ],
-          "last_sole_pixel_y": 359
+          "last_sole_pixel_y": 359,
+          "changed_rgba_pixels_y222_and_below": 0,
+          "iris_center_offset_x_px": 7.26
         },
         {
           "alpha128_bounds_xywh": [
-            37,
+            36,
             12,
-            231,
+            217,
             348
           ],
-          "last_sole_pixel_y": 359
+          "last_sole_pixel_y": 359,
+          "changed_rgba_pixels_y222_and_below": 0,
+          "iris_center_offset_x_px": 27.09
         },
         {
           "alpha128_bounds_xywh": [
-            37,
+            32,
             11,
-            217,
+            214,
             349
           ],
-          "last_sole_pixel_y": 359
+          "last_sole_pixel_y": 359,
+          "changed_rgba_pixels_y222_and_below": 0,
+          "iris_center_offset_x_px": 16.88
         }
       ],
       "reference_neutral_for_preview": {
@@ -257,7 +287,25 @@
         "native": "menu-peek-right/compare-native.png",
         "overlay": "menu-peek-right/waist-native.png",
         "inspection": "waist-registration.md"
-      }
+      },
+      "post_motion_neutral_ms": 500,
+      "geometry_reference_commit": "80710566c77150ece9de0caa789ad37aa31ec082",
+      "apex_iris_displacement_x_px": {
+        "previous": 42.09,
+        "current": 27.09
+      },
+      "preview_cycle_ms": [
+        500,
+        115,
+        400,
+        120
+      ],
+      "preview_cycle_order": [
+        "existing_idle",
+        0,
+        1,
+        2
+      ]
     },
     {
       "id": "conversation-open",
@@ -432,10 +480,10 @@
       ],
       "frame_ms": [
         115,
-        200,
+        400,
         120
       ],
-      "duration_ms": 435,
+      "duration_ms": 635,
       "metrics": [
         {
           "alpha128_bounds_xywh": [
@@ -484,7 +532,20 @@
         "native": "conversation-close/compare-native.png",
         "overlay": "conversation-close/waist-native.png",
         "inspection": "waist-registration.md"
-      }
+      },
+      "post_motion_neutral_ms": 500,
+      "preview_cycle_ms": [
+        500,
+        115,
+        400,
+        120
+      ],
+      "preview_cycle_order": [
+        "existing_idle",
+        0,
+        1,
+        2
+      ]
     }
   ],
   "waist_anchor_review": {
@@ -497,6 +558,6 @@
       360
     ],
     "report": "waist-registration.md",
-    "frame_ms": "Production frame durations at reference_commit. For retained earlier previews, use preview_frame_ms."
+    "frame_ms": "Times for startup and the right-click head tilts refer to reference_commit. Conversation open and close use 115/400/120 ms from 80710566, followed by post_motion_neutral_ms when uninterrupted."
   }
 }

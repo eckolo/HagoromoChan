@@ -514,7 +514,9 @@ internal static class Program
             var frame = type.GetMethod("Frame")!;
             var idle = (DrawingImage)type.GetProperty("RestingImage")!.GetValue(artwork)!;
             var restingBody = (ImageDrawing)((DrawingGroup)idle.Drawing).Children[1];
-            var standingWaist = ReadWaistPixels((BitmapSource)restingBody.ImageSource);
+            var standing = (BitmapSource)restingBody.ImageSource;
+            var standingWaist = ReadWaistPixels(standing);
+            var standingEyeX = IrisCenterX(standing);
             foreach (var key in keys)
             for (var cell = 0; cell < 3; cell++)
             {
@@ -525,6 +527,13 @@ internal static class Program
                 Require(crop.SourceRect == new Int32Rect(288 * cell, 0, 288, 368), $"wrong source cell {key}/{cell}");
                 Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
                     $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
+                if (cell == 1 && key is ("peek-left" or "peek-right"))
+                {
+                    var shift = IrisCenterX(crop) - standingEyeX;
+                    var towardsWindow = key == "peek-left" ? -shift : shift;
+                    Require(towardsWindow is > 18 and < 34,
+                        $"{key} apex eye displacement from standing: {shift:F2} px");
+                }
                 var scale = child.Rect.Width / 288;
                 Require(Math.Abs(child.Rect.X + 144 * scale - original.PixelWidth / 2.0) < .001 &&
                     Math.Abs(child.Rect.Y + 360 * scale - (original.PixelHeight - 8 * scale)) < .001,
@@ -536,10 +545,14 @@ internal static class Program
             foreach (var height in new[] { 120d, 180d, 260d })
             foreach (var dpiScale in new[] { 1d, 1.25, 1.5, 2d })
             {
+                // CheckPlacement uses the integer-pixel window width as well as height.
+                var widthPixels = Math.Floor(height * dpiScale * original.PixelWidth / original.PixelHeight);
                 type.GetMethod("SetDisplayScale")!.Invoke(artwork,
-                    [Math.Min(1, height * dpiScale / original.PixelHeight)]);
+                    [Math.Min(widthPixels / original.PixelWidth, height * dpiScale / original.PixelHeight)]);
                 var neutral = (DrawingImage)type.GetProperty("RestingImage")!.GetValue(artwork)!;
-                var expected = RenderLowerMascotPixels(neutral, original, height, dpiScale);
+                if (height == 260 && dpiScale == 1)
+                    CheckConversationRestFrames(artwork, neutral, original);
+                var expected = RenderMascotPixels(neutral, original, height, dpiScale, lowerBodyOnly: true);
                 Require(expected.Any(value => value != 0), "the resting lower-body comparison is not blank");
                 foreach (var key in keys)
                 for (var cell = 0; cell < 3; cell++)
@@ -552,13 +565,83 @@ internal static class Program
                     Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - b.Y) < .001 &&
                         Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - b.Height) < .001,
                         $"rest/gesture drawing placement differs at {height}/{dpiScale}, {key}/{cell}");
-                    Require(expected.AsSpan().SequenceEqual(RenderLowerMascotPixels(gesture, original, height, dpiScale)),
+                    Require(expected.AsSpan().SequenceEqual(RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true)),
                         $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
                 }
             }
         }
         finally { cleanDirectory.Delete(true); }
         Console.WriteLine("PASS local-action exact WPF resource, crop and anchor for every drawn cell");
+    }
+
+    private static void CheckConversationRestFrames(object artwork, DrawingImage resting, BitmapSource original)
+    {
+        var assembly = typeof(App).Assembly;
+        var stateType = assembly.GetType("HagoromoChan.Desktop.CharacterReactionState", true)!;
+        var sample = stateType.GetMethod("Sample")!;
+        var observeCursor = stateType.GetMethod("ObserveCursor")!;
+        var changed = stateType.GetMethod("ConversationChanged")!;
+        var draw = artwork.GetType().GetMethod("Frame")!;
+        var frameType = sample.ReturnType;
+        var artworkKey = frameType.GetProperty("Artwork")!;
+        var progress = frameType.GetProperty("ArtworkProgress")!;
+        var gazeX = frameType.GetProperty("GazeX")!;
+        var gazeY = frameType.GetProperty("GazeY")!;
+        var cell = frameType.GetProperty("ArtworkCell")!;
+
+        var frontPixels = RenderMascotPixels(resting, original, 260, 1);
+        var down = (DrawingImage)draw.Invoke(artwork, ["look", 1d, 0d, 1d, -1])!;
+        var downPixels = RenderMascotPixels(down, original, 260, 1);
+        Require(!frontPixels.AsSpan().SequenceEqual(downPixels), "the standing and down-gaze references must differ");
+        foreach (var opening in new[] { true, false })
+        {
+            var state = Activator.CreateInstance(stateType, [false])!;
+            changed.Invoke(state, [!opening, opening, 0L, true, true, 0d]);
+            byte[] PixelsAt(long ms)
+            {
+                observeCursor.Invoke(state, [(0d, 1d)]);
+                var frame = sample.Invoke(state, [ms])!;
+                var image = (ImageSource)draw.Invoke(artwork, [artworkKey.GetValue(frame), progress.GetValue(frame),
+                    gazeX.GetValue(frame), gazeY.GetValue(frame), cell.GetValue(frame)])!;
+                return RenderMascotPixels(image, original, 260, 1);
+            }
+
+            Require(!PixelsAt(634).AsSpan().SequenceEqual(frontPixels), "the return drawing is still visible before rest");
+            foreach (var ms in new[] { 635, 700, 900, 1134 })
+                Require(PixelsAt(ms).AsSpan().SequenceEqual(frontPixels),
+                    $"the full character-click {(opening ? "open" : "close")} image must face front at {ms} ms");
+            Require(PixelsAt(1135).AsSpan().SequenceEqual(frontPixels) &&
+                    PixelsAt(1315).AsSpan().SequenceEqual(downPixels),
+                "the nearby cursor turns the character from front to down after the neutral rest");
+        }
+    }
+
+    private static double IrisCenterX(BitmapSource source)
+    {
+        // Select both green irises within the face area of a native 288 x 368 cell.
+        var face = new Int32Rect(40, 103, 211, 69);
+        var bitmap = source.Format == PixelFormats.Bgra32
+            ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        var stride = face.Width * 4;
+        var pixels = new byte[stride * face.Height];
+        bitmap.CopyPixels(face, pixels, stride, 0);
+        var count = 0;
+        var sumX = 0;
+        for (var y = 0; y < face.Height; y++)
+        for (var x = 0; x < face.Width; x++)
+        {
+            var offset = y * stride + x * 4;
+            var b = pixels[offset];
+            var g = pixels[offset + 1];
+            var r = pixels[offset + 2];
+            if (pixels[offset + 3] > 210 && g > 1.04 * r && g > 1.2 * b && g > 58 && r > 40)
+            {
+                count++;
+                sumX += face.X + x;
+            }
+        }
+        Require(count >= 100, $"too few iris pixels for a reliable center: {count}");
+        return (double)sumX / count;
     }
 
     private static byte[] ReadWaistPixels(BitmapSource source)
@@ -574,10 +657,11 @@ internal static class Program
         return pixels;
     }
 
-    private static byte[] RenderLowerMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale)
+    private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,
+        bool lowerBodyOnly = false)
     {
         // Match the leading mascot Image in MainWindow; no production App startup or user data.
-        var width = original.PixelWidth * height / original.PixelHeight;
+        var width = Math.Floor(original.PixelWidth * height * dpiScale / original.PixelHeight) / dpiScale;
         var image = new Image { Source = source, Stretch = Stretch.Uniform,
             StretchDirection = StretchDirection.DownOnly, UseLayoutRounding = true };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
@@ -588,7 +672,7 @@ internal static class Program
         var pixelHeight = (int)Math.Ceiling(height * dpiScale);
         var bitmap = new RenderTargetBitmap(pixelWidth, pixelHeight, 96 * dpiScale, 96 * dpiScale, PixelFormats.Pbgra32);
         bitmap.Render(image);
-        var lowerStart = pixelHeight * 3 / 4;
+        var lowerStart = lowerBodyOnly ? pixelHeight * 3 / 4 : 0;
         var pixels = new byte[pixelWidth * (pixelHeight - lowerStart) * 4];
         bitmap.CopyPixels(new Int32Rect(0, lowerStart, pixelWidth, pixelHeight - lowerStart), pixels, pixelWidth * 4, 0);
         return pixels;

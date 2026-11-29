@@ -1,5 +1,7 @@
 # 腰と足の固定を確認した作画
 
+ここでは初回の腰修正時の結果を記録している。当時の画像は[固定した素材一式](https://github.com/eckolo/HagoromoChan/tree/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review)から参照できる。その後の会話窓の開閉は[現在の比較と再生見本](README.md)を参照。
+
 固定版 [`b62cbc48`](https://github.com/eckolo/HagoromoChan/commit/b62cbc48fb79cefbe82e04f2ed948df099a92d02) の製品用6シートを、同じ正面の静止セルに重ねた。会話窓を閉じる会釈と、会話窓が開く側をのぞく左右の絵を修正した。起動のお辞儀と右クリック用の左右首かしげは、固定版のままで腰から下が一致した。
 
 ## 静止基準と腰アンカー
@@ -43,15 +45,15 @@ RGBAの不一致数には色・線の描き直しも含む。外形がずれた�
 | --- | --- | --- |
 | 起動のお辞儀 | [`7c787505c3c4a09264d9ada5f7cf2787eede573b`](startup-bow/sprite.png) | 200 / 600 / 220 |
 | 会話窓を閉じる会釈 | [`e06253524c52489d304af7b5bddfd7a2680bbc7a`](conversation-close/sprite.png) | 115 / 200 / 120 |
-| 会話窓を開く・画面左へのぞく | [`146b07d89cb164b504c0403ee510570ac96f6f61`](menu-peek-left/sprite.png) | 115 / 210 / 120 |
-| 会話窓を開く・画面右へのぞく | [`79a63ed9c4dae37000e99408099f7572ad890fb1`](menu-peek-right/sprite.png) | 115 / 210 / 120 |
+| 会話窓を開く・画面左へのぞく | [`146b07d89cb164b504c0403ee510570ac96f6f61`](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-left/sprite.png) | 115 / 210 / 120 |
+| 会話窓を開く・画面右へのぞく | [`79a63ed9c4dae37000e99408099f7572ad890fb1`](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-right/sprite.png) | 115 / 210 / 120 |
 | 右クリック・画面左へ首かしげ | [`433d5a6d9636b05f0c17d322fa5b8660bbb5dad7`](conversation-open/sprite.png) | 120 / 260 / 140 |
 | 右クリック・画面右へ首かしげ | [`6bfe0c85ce033923951c51b20fb8c79d5c1593f6`](conversation-open/sprite-right.png) | 120 / 260 / 140 |
 
 | 修正候補 | 通常からの原寸比較 | 帯から足先の重ね比較 | 260 DIP相当の明暗比較・再生 |
 | --- | --- | --- | --- |
-| 会話窓を閉じる会釈 | [全身・原寸](conversation-close/compare-native.png) | [上段が固定版／下段が修正版](conversation-close/waist-native.png) | [止め絵](conversation-close/compare-260.png) ・ [APNG](conversation-close/playback-260.png) |
-| 会話窓を開く・画面左へのぞく | [全身・原寸](menu-peek-left/compare-native.png) | [上段が固定版／下段が修正版](menu-peek-left/waist-native.png) | [止め絵](menu-peek-left/compare-260.png) ・ [APNG](menu-peek-left/playback-260.png) |
-| 会話窓を開く・画面右へのぞく | [全身・原寸](menu-peek-right/compare-native.png) | [上段が固定版／下段が修正版](menu-peek-right/waist-native.png) | [止め絵](menu-peek-right/compare-260.png) ・ [APNG](menu-peek-right/playback-260.png) |
+| 会話窓を閉じる会釈 | [全身・原寸](conversation-close/compare-native.png) | [上段が固定版／下段が修正版](conversation-close/waist-native.png) | [止め絵](conversation-close/compare-260.png) ・ [APNG](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/conversation-close/playback-260.png) |
+| 会話窓を開く・画面左へのぞく | [全身・原寸](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-left/compare-native.png) | [上段が固定版／下段が修正版](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-left/waist-native.png) | [止め絵](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-left/compare-260.png) ・ [APNG](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-left/playback-260.png) |
+| 会話窓を開く・画面右へのぞく | [全身・原寸](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-right/compare-native.png) | [上段が固定版／下段が修正版](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-right/waist-native.png) | [止め絵](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-right/compare-260.png) ・ [APNG](https://github.com/eckolo/HagoromoChan/blob/271e2147b786f6d5535ae5db8772c49230b1f2de/artwork-review/menu-peek-right/playback-260.png) |
 
 原寸の全身比較は通常・入り・頂点・戻りの4枚。260 DIP相当の見本は96 DPIで1枠176×260 px、通常・入り・頂点・戻り・通常の5枚。作画と画像の検品まで。修正版の製品への差し替えとWindows実機での再生は未実施。
