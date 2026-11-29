@@ -18,6 +18,14 @@ public partial class MainWindow
     private bool _animationUnavailable;
     private bool _gazeSampling;
     private bool _reactionsClosed;
+    private bool _mascotFirstFrame;
+
+    private void ObserveInitialMascotFrame()
+    {
+        if (!_initialized || !_mascotFirstFrame) return;
+        _reactions.ObserveStartup(_initialized, _mascotFirstFrame, Environment.TickCount64);
+        RenderReactions(this, EventArgs.Empty);
+    }
 
     private void StartReactions()
     {
@@ -52,7 +60,7 @@ public partial class MainWindow
     private void RefreshReactionSuspension()
     {
         if (!_initialized || _reactionsClosed || _localExitQueued) return;
-        var suspended = _pointerDown || _contextMenu is { IsOpen: true };
+        var suspended = _pointerDown;
         _reactions.Suspend(suspended, Environment.TickCount64, dragging: _dragging);
         if (!AnimationsEnabled || suspended)
         {
@@ -63,7 +71,9 @@ public partial class MainWindow
             if (AnimationsEnabled)
                 RenderReactions(this, EventArgs.Empty);
             else
+            {
                 MascotImage.Source = RestingSilhouette.Source;
+            }
             return;
         }
         RenderReactions(this, EventArgs.Empty);
@@ -135,7 +145,7 @@ public partial class MainWindow
                 && _lastBounds is { } bounds)
                 direction = _panels.UnreadDirection(bounds);
 
-            var image = _reactionArtwork.Frame(frame.Artwork, progress, direction.X, direction.Y);
+            var image = _reactionArtwork.Frame(frame.Artwork, progress, direction.X, direction.Y, frame.ArtworkCell);
             if (!ReferenceEquals(image, MascotImage.Source)) MascotImage.Source = image;
             var interval = frame.AllowsGaze ? 100 : 50;
             if (_reactionTimer.Interval.TotalMilliseconds != interval)
