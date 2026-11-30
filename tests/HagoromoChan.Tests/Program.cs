@@ -459,12 +459,39 @@ static void ThreadMembershipPersistence()
                 "Proactive retry duplicated the message or membership");
             True(store.ReadMessages().Messages.Count == 6, "Rejected destination or retry added an extra message");
         }
+        using (var legacySchema = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            legacySchema.Open();
+            using var command = legacySchema.CreateCommand();
+            command.CommandText = """
+                DROP TABLE message_reply_titles;
+                DROP VIEW messages_with_threads;
+                CREATE VIEW messages_with_threads AS
+                    SELECT m.*, t.thread_id, t.thread_position FROM messages m
+                    LEFT JOIN message_thread_members t ON t.message_id = m.id;
+                PRAGMA user_version = 3;
+                """;
+            command.ExecuteNonQuery();
+        }
+        var rename = Request("rename") with { Thread = new ThreadDestination(false, id) };
         using (var store = new ChatStore(path))
         {
             True(store.GetRequest(root.RequestId).Thread == new ThreadMembership(id, 1), "Membership was not restored");
+            Equal("first topic", store.GetRequest(root.RequestId).ThreadTitle);
             True(store.GetRequest(second.RequestId).Thread == new ThreadMembership(secondId, 1), "Second thread was not restored");
             True(store.GetContext(root.RequestId)[^1].Thread?.ThreadId == id, "Context lost membership");
             True(store.GetRequest(legacy.RequestId).Thread is null, "Reopen changed legacy membership");
+            store.AddUserMessage(rename);
+            store.AddReply(rename.RequestId, "renamed", "保存後の題名");
+        }
+        using (var store = new ChatStore(path))
+        {
+            Equal("保存後の題名", store.GetRequest(root.RequestId).ThreadTitle);
+            Equal("second topic", store.GetRequest(second.RequestId).ThreadTitle);
+            Equal(8, store.ReadMessages().Messages.Count);
+            Equal(rename.RequestId, store.AddReply(rename.RequestId, "renamed", "保存後の題名").InReplyTo);
+            Throws<ConflictException>(() => store.AddReply(rename.RequestId, "renamed", "different title"));
+            Equal(8, store.ReadMessages().Messages.Count);
         }
     }
     finally

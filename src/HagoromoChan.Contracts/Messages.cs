@@ -12,6 +12,10 @@ public sealed record ChatMessage(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ThreadMembership? Thread { get; init; }
+
+    // Display metadata changes without changing the message's membership identity or position.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ThreadTitle { get; init; }
 }
 
 public sealed record SendMessageRequest(string RequestId, string Text, string? InReplyTo)

@@ -102,14 +102,40 @@ public static class ProtocolChecks
         Equal(saved.Id, context[2].GetProperty("in_reply_to").GetString());
         Equal(initialReply.Id, context[3].GetProperty("in_reply_to").GetString());
         Equal(threadId, context[3].GetProperty("thread").GetProperty("thread_id").GetString());
-        _ = ToolPayload(await CallAsync(handler, "tools/call", new
+        Equal("thread root", context[3].GetProperty("thread").GetProperty("title").GetString());
+        var invalidTitle = Result(await CallAsync(handler, "tools/call", new
         {
-            name = "reply", arguments = new { request_id = follow.Id, text = "final" }
+            name = "reply", arguments = new { request_id = follow.Id, text = "final", thread_title = "two\nlines" }
         }));
+        True(invalidTitle.GetProperty("isError").GetBoolean(), "Multiline titles are rejected atomically.");
+        var invalidLegacy = Result(await CallAsync(handler, "tools/call", new
+        {
+            name = "reply", arguments = new { request_id = legacy.RequestId, text = "final", thread_title = "not allowed" }
+        }));
+        True(invalidLegacy.GetProperty("isError").GetBoolean(), "Unthreaded replies cannot set a title.");
+        Equal(6, store.ReadMessages().Messages.Count);
+        var final = new { name = "reply", arguments = new { request_id = follow.Id, text = "final", thread_title = "New title" } };
+        var firstFinal = ToolPayload(await CallAsync(handler, "tools/call", final));
         var reply = store.ReadMessages().Messages.Last();
         Equal(follow.Id, reply.InReplyTo);
         Equal(threadId, reply.Thread!.ThreadId);
         Equal(5L, reply.Thread.Position);
+        Equal("New title", reply.ThreadTitle);
+        Equal("New title", store.GetRequest(root.RequestId).ThreadTitle);
+        var more = store.AddUserMessage(NewMessage("more") with
+        {
+            Thread = new ThreadDestination(false, threadId)
+        });
+        store.AddReply(more.Id, "another reply", "Most recent title");
+        var finalReplay = ToolPayload(await CallAsync(handler, "tools/call", final));
+        Equal(firstFinal.GetProperty("reply_id").GetString(), finalReplay.GetProperty("reply_id").GetString());
+        Equal("Most recent title", store.GetRequest(root.RequestId).ThreadTitle);
+        var conflict = Result(await CallAsync(handler, "tools/call", new
+        {
+            name = "reply", arguments = new { request_id = follow.Id, text = "final", thread_title = "different" }
+        }));
+        True(conflict.GetProperty("isError").GetBoolean(), "A different title is not an identical retry.");
+        Equal(9, store.ReadMessages().Messages.Count);
     }
 
     private static void SignatureMatchesIndependentVector()

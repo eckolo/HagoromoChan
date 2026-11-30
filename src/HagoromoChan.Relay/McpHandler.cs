@@ -118,7 +118,8 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                         properties = new
                         {
                             request_id = new { type = "string", description = "The request_id being answered." },
-                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete final answer for the desktop app." }
+                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete final answer for the desktop app." },
+                            thread_title = new { type = "string", minLength = 1, maxLength = 256, description = "Optional single-line title, at most 40 user-visible characters. Only supply it for a threaded request. Keep it identical on retry." }
                         },
                         required = new[] { "request_id", "text" },
                         additionalProperties = false
@@ -174,7 +175,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         var arguments = RequiredObject(parameters, "arguments");
         if (name == "send_message")
             return SendStandaloneMessage(arguments);
-        ValidateProperties(arguments, name == "reply" ? ["request_id", "text"] : ["request_id"]);
+        ValidateProperties(arguments, name == "reply" ? ["request_id", "text", "thread_title"] : ["request_id"]);
         var requestId = RequiredString(arguments, "request_id");
         var text = name == "reply" ? RequiredString(arguments, "text") : null;
         try
@@ -189,7 +190,9 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                 });
             }
 
-            var reply = store.AddReply(requestId, text!);
+            var title = arguments.TryGetProperty("thread_title", out _)
+                ? RequiredString(arguments, "thread_title") : null;
+            var reply = store.AddReply(requestId, text!, title);
             return ToolResult(new { request_id = requestId, reply_id = reply.Id, sequence = reply.Sequence });
         }
         catch (KeyNotFoundException)
@@ -228,7 +231,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                 ["stored"] = true
             };
             if (message.Thread is { } membership)
-                result["thread"] = DescribeMembership(membership);
+                result["thread"] = DescribeMembership(membership, message.ThreadTitle);
             return ToolResult(result);
         }
         catch (ValidationException)
@@ -429,12 +432,12 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
             ["text_truncated"] = false
         };
         if (message.Thread is { } membership)
-            result["thread"] = DescribeMembership(membership);
+            result["thread"] = DescribeMembership(membership, message.ThreadTitle);
         return result;
     }
 
-    private static object DescribeMembership(ThreadMembership membership) =>
-        new { thread_id = membership.ThreadId, position = membership.Position };
+    private static object DescribeMembership(ThreadMembership membership, string? title) =>
+        new { thread_id = membership.ThreadId, position = membership.Position, title };
 
     private static object ToolResult(object result) => new
     {
