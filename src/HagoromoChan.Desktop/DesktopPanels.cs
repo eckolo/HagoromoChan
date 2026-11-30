@@ -37,7 +37,6 @@ internal sealed class DesktopPanels
     private readonly RepeatButton _older = Repeat("↑");
     private readonly RepeatButton _newer = Repeat("↓");
     private readonly Border _navFrame;
-    private readonly Button _closeConversation = ActionButton("×");
     private readonly TextBlock _historyUnavailable = Label("入力を閉じると履歴を表示できます。", 12);
     private readonly StackPanel _statusContent = new();
     private readonly Action<IReadOnlyList<string>> _markRead;
@@ -175,14 +174,12 @@ internal sealed class DesktopPanels
 
         DescribeButton(_older, "上へ：前の本文ページまたは発言");
         DescribeButton(_newer, "下へ：次の本文ページまたは発言");
-        DescribeButton(_closeConversation, "すべての吹き出しを閉じる（未読・下書きは保持）");
         _older.Click += (_, _) => MoveHistory(-1);
         _newer.Click += (_, _) => MoveHistory(1);
-        _closeConversation.Click += (_, _) => dismissAll();
         var navigation = new UniformGrid { Rows = 1 };
         HistoryComposerButton.Visibility = Visibility.Collapsed;
         HistoryComposerButton.Click += (_, _) => openComposer();
-        foreach (var button in new ButtonBase[] { _older, _newer, HistoryComposerButton, _closeConversation })
+        foreach (var button in new ButtonBase[] { _older, _newer, HistoryComposerButton })
         {
             button.Width = double.NaN;
             button.MinWidth = 0;
@@ -196,7 +193,7 @@ internal sealed class DesktopPanels
         }
         _navFrame = Frame(navigation, Dark, 4);
         _navFrame.BorderBrush = ColorBrush(0x53657A);
-        _navFrame.Width = 118;
+        _navFrame.Width = 80;
         _navFrame.Height = NavHeight;
         _conversationRoot.History = _historyStack;
         _conversationRoot.Hint = _historyUnavailable;
@@ -1066,7 +1063,7 @@ internal sealed class DesktopPanels
                 _historyUnavailable.Text = "右クリックで入力を閉じると履歴を表示できます。";
                 RenderHistory(bodyWidth, available, zone.Side, scale);
                 HistoryComposerButton.Visibility = HistoryOpen && !ComposerOpen ? Visibility.Visible : Visibility.Collapsed;
-                _navFrame.Width = Math.Min(width, HistoryComposerButton.Visibility == Visibility.Visible ? 150 : 118);
+                _navFrame.Width = Math.Min(width, HistoryComposerButton.Visibility == Visibility.Visible ? 118 : 80);
                 _navFrame.HorizontalAlignment = _side == OverlaySide.Left ? HorizontalAlignment.Right
                     : _side == OverlaySide.Right ? HorizontalAlignment.Left : HorizontalAlignment.Center;
                 _conversationRoot.SetClientBudget(width, maxHeight);

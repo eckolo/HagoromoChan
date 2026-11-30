@@ -536,6 +536,13 @@ internal static class Program
                 Equals(start, "read-before") || Equals(start, "oldest-new"),
                 "Unread placement needlessly discarded the previously visible prefix or missed the oldest unread.");
             var composerShortcut = (Button)type.GetProperty("HistoryComposerButton")!.GetValue(panels)!;
+            var navigation = (System.Windows.Controls.Primitives.UniformGrid)composerShortcut.Parent;
+            Require(navigation.Children.Cast<UIElement>().SequenceEqual(new UIElement[]
+            {
+                (UIElement)type.GetField("_older", Flags)!.GetValue(panels)!,
+                (UIElement)type.GetField("_newer", Flags)!.GetValue(panels)!,
+                composerShortcut
+            }), "The bottom navigation must contain only the history arrows and composer shortcut.");
             var positionBeforeInput = anchor.GetValue(panels);
             Require(composerShortcut.IsVisible &&
                 System.Windows.Automation.AutomationProperties.GetName(composerShortcut) == "話しかける",
