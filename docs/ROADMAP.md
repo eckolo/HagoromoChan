@@ -63,6 +63,8 @@
 | MGMT-52 | 手振りの途切れをM53として登録 | 管理 | MGMT-51、M21 | `milestone/MGMT-52-register-finite-motion-continuity` | [MGMT-52](milestones/MGMT-52.md) |
 | M53 | 有限モーションが短い押下で途切れる不具合を修正 | 優先度は着手時に確認 | M21（完了）、M41と共通再生の境界を確認 | `milestone/M53-finite-motion-continuity` | [M53](milestones/M53.md) |
 | MGMT-54 | 共通制御とデータ定義の開発原則を明記 | 管理 | M21・M41・M53 | `milestone/MGMT-54-record-data-driven-design` | [MGMT-54](milestones/MGMT-54.md) |
+| MGMT-55 | 開閉アイコンの現在状態表示を登録 | 管理 | M08・M43 | `milestone/MGMT-55-register-disclosure-state` | [MGMT-55](milestones/MGMT-55.md) |
+| M56 | 開閉アイコンで現在の展開状態を表示 | UI改善 | M08・M43（完了） | `milestone/M56-disclosure-state` | [M56](milestones/M56.md) |
 
 ## 着手順と依存
 
