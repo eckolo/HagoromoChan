@@ -544,16 +544,25 @@ internal static class Program
                 composerShortcut
             }), "The bottom navigation must contain only the history arrows and composer shortcut.");
             var positionBeforeInput = anchor.GetValue(panels);
-            Require(composerShortcut.IsVisible &&
+            Point[] ControlPositions() => navigation.Children.Cast<UIElement>()
+                .Select(button => button.TranslatePoint(new Point(), root)).ToArray();
+            var positions = ControlPositions();
+            var navWidth = navigation.ActualWidth;
+            bool NavigationUnmoved() => Math.Abs(navigation.ActualWidth - navWidth) < 0.1 &&
+                ControlPositions().Zip(positions).All(pair => Math.Abs(pair.First.X - pair.Second.X) < 0.1);
+            Require(composerShortcut.IsVisible && composerShortcut.IsEnabled && composerShortcut.Opacity == 1 &&
                 System.Windows.Automation.AutomationProperties.GetName(composerShortcut) == "話しかける",
                 "The bottom navigation did not expose the composer shortcut.");
             composerShortcut.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, composerShortcut));
             Layout("composer shortcut");
-            Require(!composerShortcut.IsVisible && editor.IsVisible && editor.Text == "保存していた下書き" &&
+            Require(composerShortcut.IsVisible && !composerShortcut.IsEnabled && composerShortcut.Opacity < 1 &&
+                NavigationUnmoved() && editor.IsVisible && editor.Text == "保存していた下書き" &&
                 Equals(anchor.GetValue(panels), positionBeforeInput),
-                "The composer shortcut lost history position, draft, or correct button visibility.");
+                "Opening the composer moved navigation, failed to disable the shortcut, or lost history position or draft.");
             Invoke("CloseComposer");
             Layout("history-only after closing composer");
+            Require(composerShortcut.IsVisible && composerShortcut.IsEnabled && composerShortcut.Opacity == 1 &&
+                NavigationUnmoved(), "Closing the composer did not restore the shortcut in the same position.");
             var oldAnchor = anchor.GetValue(panels);
             Invoke("ScrollHistoryWheel", -120);
             Layout("wheel moves contiguous card range");

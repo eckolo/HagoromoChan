@@ -15,6 +15,7 @@ namespace HagoromoChan.Desktop;
 internal sealed class DesktopPanels
 {
     private const double NavHeight = 44;
+    private const double NavWidth = 118;
     private const double Gap = 6;
     private const int DraftLimit = 32768;
     private static readonly Brush Ink = ColorBrush(0x342D2A);
@@ -177,8 +178,12 @@ internal sealed class DesktopPanels
         _older.Click += (_, _) => MoveHistory(-1);
         _newer.Click += (_, _) => MoveHistory(1);
         var navigation = new UniformGrid { Rows = 1 };
-        HistoryComposerButton.Visibility = Visibility.Collapsed;
-        HistoryComposerButton.Click += (_, _) => openComposer();
+        UpdateHistoryComposerShortcut();
+        ToolTipService.SetShowOnDisabled(HistoryComposerButton, true);
+        HistoryComposerButton.Click += (_, _) =>
+        {
+            if (HistoryOpen && !ComposerOpen) openComposer();
+        };
         foreach (var button in new ButtonBase[] { _older, _newer, HistoryComposerButton })
         {
             button.Width = double.NaN;
@@ -193,7 +198,7 @@ internal sealed class DesktopPanels
         }
         _navFrame = Frame(navigation, Dark, 4);
         _navFrame.BorderBrush = ColorBrush(0x53657A);
-        _navFrame.Width = 80;
+        _navFrame.Width = NavWidth;
         _navFrame.Height = NavHeight;
         _conversationRoot.History = _historyStack;
         _conversationRoot.Hint = _historyUnavailable;
@@ -551,6 +556,14 @@ internal sealed class DesktopPanels
     private HistoryPageIdentity[] VisibleHistoryPages() =>
         _renderedKeys.Where(key => _liveHistory.TryGetValue(key, out var card) && IsLaidOutHistoryCard(card.Card))
             .Select(key => new HistoryPageIdentity(key, 0, 0)).ToArray();
+
+    private void UpdateHistoryComposerShortcut()
+    {
+        var available = HistoryOpen && !ComposerOpen;
+        HistoryComposerButton.IsEnabled = available;
+        HistoryComposerButton.Opacity = available ? 1 : 0.45;
+        HistoryComposerButton.ToolTip = available ? "話しかける" : ComposerOpen ? "入力窓は開いています" : "履歴を開くと使えます";
+    }
 
     private void UpdateHistoryArrows()
     {
@@ -1062,8 +1075,8 @@ internal sealed class DesktopPanels
 
                 _historyUnavailable.Text = "右クリックで入力を閉じると履歴を表示できます。";
                 RenderHistory(bodyWidth, available, zone.Side, scale);
-                HistoryComposerButton.Visibility = HistoryOpen && !ComposerOpen ? Visibility.Visible : Visibility.Collapsed;
-                _navFrame.Width = Math.Min(width, HistoryComposerButton.Visibility == Visibility.Visible ? 118 : 80);
+                UpdateHistoryComposerShortcut();
+                _navFrame.Width = Math.Min(width, NavWidth);
                 _navFrame.HorizontalAlignment = _side == OverlaySide.Left ? HorizontalAlignment.Right
                     : _side == OverlaySide.Right ? HorizontalAlignment.Left : HorizontalAlignment.Center;
                 _conversationRoot.SetClientBudget(width, maxHeight);
