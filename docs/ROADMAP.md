@@ -65,6 +65,8 @@
 | MGMT-54 | 共通制御とデータ定義の開発原則を明記 | 管理 | M21・M41・M53 | `milestone/MGMT-54-record-data-driven-design` | [MGMT-54](milestones/MGMT-54.md) |
 | MGMT-55 | 開閉アイコンの現在状態表示を登録 | 管理 | M08・M43 | `milestone/MGMT-55-register-disclosure-state` | [MGMT-55](milestones/MGMT-55.md) |
 | M56 | 開閉アイコンで現在の展開状態を表示 | UI改善 | M08・M43（完了） | `milestone/M56-disclosure-state` | [M56](milestones/M56.md) |
+| MGMT-57 | 発言単位のスレッド機能を登録 | 管理 | M47・M18・M19との境界確認 | `milestone/MGMT-57-register-message-threads` | [MGMT-57](milestones/MGMT-57.md) |
+| M58 | スレッド機能の実装（発言ごとの返信） | 着手時に確認 | M03・M14。M47・M18・M19と操作境界を確認 | `milestone/M58-message-threads` | [M58](milestones/M58.md) |
 
 ## 着手順と依存
 
