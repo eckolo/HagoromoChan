@@ -31,8 +31,12 @@ internal static class Program
         CheckLocalMotionResources();
         var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
+        object? panelTarget = null;
+        var explicitlyRead = new HashSet<string>(StringComparer.Ordinal);
         var panels = Activator.CreateInstance(type, owner, (Action)(() => { }),
-            (Action)(() => { }), (Action<IReadOnlyList<string>>)(_ => { }), (Action)(() => { }))!;
+            (Action)(() => { }), (Action<IReadOnlyList<string>>)(ids => explicitlyRead.UnionWith(ids)),
+            (Action)(() => type.GetMethod("FocusInput")!.Invoke(panelTarget, null)))!;
+        panelTarget = panels;
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         object? Invoke(string name, params object[] args) => type.GetMethod(name, Flags)!.Invoke(panels, args);
         var window = (Window)type.GetProperty("Conversation")!.GetValue(panels)!;
@@ -505,6 +509,85 @@ internal static class Program
             Layout("leave the source card");
             Require(Active().Body.Text == "次の発言", "The source card did not leave the visible history.");
             ShowFormattedHistory("revisit the source card");
+
+            Phase("Unread placement, history wheel and composer shortcut");
+            Invoke("HideSurfaces");
+            Invoke("SetDraftText", "保存していた下書き");
+            Invoke("UpdateHistory", new[]
+            {
+                new ChatMessage(11, "read-before", "assistant", "前に読んだ", null, DateTimeOffset.UnixEpoch),
+                new ChatMessage(12, "oldest-new", "assistant", "最初の新着", null, DateTimeOffset.UnixEpoch),
+                new ChatMessage(13, "between", "assistant", "間の既読", null, DateTimeOffset.UnixEpoch),
+                new ChatMessage(14, "newest-new", "assistant", "次の新着", null, DateTimeOffset.UnixEpoch)
+            }, new[] { "oldest-new", "newest-new" });
+            Invoke("ShowMessage", "read-before");
+            Layout("passive history show");
+            Require(!explicitlyRead.Overlaps(new[] { "oldest-new", "newest-new" }),
+                "A passive receive marked a new answer read.");
+            var offered = stack.GetType().GetMethod("Offers", Flags)!;
+            int OfferedCount() => stack.Children.Cast<UIElement>().Count(card =>
+                (bool)offered.Invoke(stack, [card])!);
+            var mayRetain = OfferedCount() == 4;
+            Invoke("OpenUnreadMessage", "oldest-new");
+            Layout("explicit unread open");
+            var anchor = type.GetField("_anchorId", Flags)!;
+            var start = anchor.GetValue(panels);
+            Require(mayRetain ? Equals(start, "read-before") :
+                Equals(start, "read-before") || Equals(start, "oldest-new"),
+                "Unread placement needlessly discarded the previously visible prefix or missed the oldest unread.");
+            var composerShortcut = (Button)type.GetProperty("HistoryComposerButton")!.GetValue(panels)!;
+            var positionBeforeInput = anchor.GetValue(panels);
+            Require(composerShortcut.IsVisible &&
+                System.Windows.Automation.AutomationProperties.GetName(composerShortcut) == "話しかける",
+                "The bottom navigation did not expose the composer shortcut.");
+            composerShortcut.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, composerShortcut));
+            Layout("composer shortcut");
+            Require(!composerShortcut.IsVisible && editor.IsVisible && editor.Text == "保存していた下書き" &&
+                Equals(anchor.GetValue(panels), positionBeforeInput),
+                "The composer shortcut lost history position, draft, or correct button visibility.");
+            Invoke("CloseComposer");
+            Layout("history-only after closing composer");
+            var oldAnchor = anchor.GetValue(panels);
+            Invoke("ScrollHistoryWheel", -120);
+            Layout("wheel moves contiguous card range");
+            Require(!Equals(oldAnchor, anchor.GetValue(panels)), "The wheel did not advance to newer history.");
+
+            Invoke("HideSurfaces");
+            Invoke("UpdateHistory", new[]
+            {
+                new ChatMessage(21, "short-before-long", "assistant", "短い前の発言", null, DateTimeOffset.UnixEpoch),
+                new ChatMessage(22, "shared-long", "assistant", longText, null, DateTimeOffset.UnixEpoch)
+            }, Array.Empty<string>());
+            Invoke("ShowMessage", "shared-long");
+            Layout("expand long wheel fixture");
+            Invoke("ShowMessage", "short-before-long");
+            Layout("short card above long wheel fixture");
+            Require(OfferedCount() >= 2, "The wheel-priority fixture did not offer both history cards.");
+            Invoke("ScrollHistoryWheel", -120);
+            Layout("wheel exposes the long card before scrolling its text");
+            Require(Equals(anchor.GetValue(panels), "shared-long") && Active().Body.VerticalOffset <= .01,
+                "Shared history consumed the wheel in a body instead of moving its cards.");
+            Invoke("ScrollHistoryWheel", 120);
+            Layout("wheel reverses at the start of the sole long card");
+            Require(Equals(anchor.GetValue(panels), "short-before-long"),
+                "The reverse direction could not return to the previous card.");
+
+            Invoke("HideSurfaces");
+            explicitlyRead.Clear();
+            Invoke("UpdateHistory", new[]
+            {
+                new ChatMessage(15, "clipped-first", "assistant", longText, null, DateTimeOffset.UnixEpoch),
+                new ChatMessage(16, "clipped-later", "assistant", "次の未読", null, DateTimeOffset.UnixEpoch)
+            }, new[] { "clipped-first", "clipped-later" });
+            Invoke("OpenUnreadMessage", "clipped-first");
+            Layout("long unread starts at the beginning");
+            var longUnread = Active().Body;
+            Require(longUnread.Text == longText && longUnread.VerticalOffset <= .01 && OfferedCount() == 1 &&
+                !explicitlyRead.Contains("clipped-later"), "The hidden newer card was offered or read.");
+            Invoke("ScrollHistoryWheel", -120);
+            Layout("sole history body scrolls");
+            Require(ReferenceEquals(Active().Body, longUnread) && longUnread.VerticalOffset > .01,
+                "A single expanded long card could not be read with the wheel.");
 
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }

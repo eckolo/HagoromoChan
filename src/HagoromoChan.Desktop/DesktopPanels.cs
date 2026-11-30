@@ -56,6 +56,8 @@ internal sealed class DesktopPanels
     private Dictionary<string, ChatMessage> _historyById = new(StringComparer.Ordinal);
     private HashSet<string> _unread = new(StringComparer.Ordinal);
     private string? _anchorId;
+    private UnreadPlacement? _unreadPlacement;
+    private readonly record struct UnreadPlacement(string OldestId, string? VisibleAnchor, HashSet<string> Unread);
     private double _historyMaximum;
     private OverlaySide _side = OverlaySide.Right;
     private readonly List<string> _renderedKeys = [];
@@ -124,6 +126,7 @@ internal sealed class DesktopPanels
     public Button RuntimeToggleButton { get; } = SymbolButton(DisclosureStateGlyph(false), "接続状態の詳細を開く");
     public Button RelayRetryButton { get; } = ActionButton("配信を再試行");
     public Button OpenInputButton { get; } = ActionButton("入力");
+    public Button HistoryComposerButton { get; } = SymbolButton("💬", "話しかける");
     public Button UnreadButton { get; } = ActionButton("新着");
 
     public DesktopPanels(Window owner, Action dismissAll, Action openUnread, Action<IReadOnlyList<string>> markRead, Action openComposer)
@@ -176,10 +179,13 @@ internal sealed class DesktopPanels
         _older.Click += (_, _) => MoveHistory(-1);
         _newer.Click += (_, _) => MoveHistory(1);
         _closeConversation.Click += (_, _) => dismissAll();
-        var navigation = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        foreach (var button in new ButtonBase[] { _older, _newer, _closeConversation })
+        var navigation = new UniformGrid { Rows = 1 };
+        HistoryComposerButton.Visibility = Visibility.Collapsed;
+        HistoryComposerButton.Click += (_, _) => openComposer();
+        foreach (var button in new ButtonBase[] { _older, _newer, HistoryComposerButton, _closeConversation })
         {
-            button.Width = 32;
+            button.Width = double.NaN;
+            button.MinWidth = 0;
             button.Height = 30;
             button.Padding = new Thickness(0);
             button.FontSize = 17;
@@ -225,21 +231,7 @@ internal sealed class DesktopPanels
             }
             if (!HistoryOpen || _history.Length == 0)
                 return;
-            // Consume wheel input inside a clipped native text viewport only
-            // when it can scroll further. At its edge, the same wheel pages.
-            foreach (var entry in _liveHistory.Values)
-                if (!entry.Collapsed && entry.Body.IsMouseOver && ScrollBody(entry.Body, e.Delta))
-                {
-                    e.Handled = true;
-                    return;
-                }
-            _wheelRemainder += e.Delta;
-            while (Math.Abs(_wheelRemainder) >= 120)
-            {
-                var sign = Math.Sign(_wheelRemainder);
-                _wheelRemainder -= sign * 120;
-                MoveHistory(sign > 0 ? -1 : 1);
-            }
+            ScrollHistoryWheel(e.Delta);
             e.Handled = true;
         };
 
@@ -390,11 +382,29 @@ internal sealed class DesktopPanels
 
     public void OpenUnreadMessage(string id)
     {
-        ShowMessage(id);
-        if (!HistoryOpen || !Conversation.IsVisible || !_renderedKeys.Contains(id))
+        if (!_historyById.ContainsKey(id)) return;
+        var visibleAnchor = HistoryOpen && _anchorId is { } anchor &&
+            _liveHistory.TryGetValue(anchor, out var previous) && _historyStack.Offers(previous.Card)
+            ? anchor : null;
+        _unreadPlacement = new UnreadPlacement(id, visibleAnchor, new HashSet<string>(_unread, StringComparer.Ordinal));
+        _historyProtectionDirty = true;
+        try { ShowMessage(id); }
+        finally { _unreadPlacement = null; }
+
+        if (!HistoryOpen || !Conversation.IsVisible) return;
+        Conversation.UpdateLayout();
+        // The native layout is authoritative. If a monitor/DPI transition
+        // changed the offered budget, never leave the requested card hidden.
+        if ((!_liveHistory.TryGetValue(id, out var oldest) || !_historyStack.Offers(oldest.Card)) && _anchorId != id)
+        {
+            _anchorId = id;
+            Arrange();
+            Conversation.UpdateLayout();
+        }
+        if (!_liveHistory.TryGetValue(id, out oldest) || !_historyStack.Offers(oldest.Card))
             return;
+        oldest.Body.ScrollToHome();
         // Unlike a receive, the status button explicitly asks to read history.
-        // It also works if the shared window was already active for input.
         if (Conversation.IsActive || Conversation.Activate())
             QueueHistoryRead(HistoryReadGesture.Activation, [], ignoreComposerFocus: true);
     }
@@ -489,12 +499,41 @@ internal sealed class DesktopPanels
         return index >= 0 ? index : _history.Length - 1;
     }
 
+    private HistoryCard? SoleScrollableHistoryCard()
+    {
+        if (_anchorId is not { } anchor ||
+            !_liveHistory.TryGetValue(anchor, out var card) ||
+            card.Collapsed || !_historyStack.Offers(card.Card) ||
+            _liveHistory.Values.Count(item => _historyStack.Offers(item.Card)) != 1)
+            return null;
+        // A single card may own its native overflow. With more than one card
+        // on screen the gesture always moves the contiguous history slice.
+        return card;
+    }
+
+    private void ScrollHistoryWheel(int delta)
+    {
+        if (_composing || !HistoryOpen || _historyMaximum <= 0) return;
+        if (SoleScrollableHistoryCard() is { } card && ScrollBody(card.Body, delta))
+        {
+            _wheelRemainder = 0;
+            return;
+        }
+        _wheelRemainder += delta;
+        while (Math.Abs(_wheelRemainder) >= 120)
+        {
+            var sign = Math.Sign(_wheelRemainder);
+            _wheelRemainder -= sign * 120;
+            MoveHistory(sign > 0 ? -1 : 1);
+            if (Math.Abs(_wheelRemainder) >= 120) Conversation.UpdateLayout();
+        }
+    }
+
     private void MoveHistory(int direction)
     {
         if (_composing || _history.Length == 0 || !HistoryOpen || _historyMaximum <= 0) return;
         var current = AnchorPosition();
-        if (_liveHistory.TryGetValue(_history[current].Id, out var entry) &&
-            _historyStack.Offers(entry.Card) && !entry.Collapsed && ScrollBody(entry.Body, -direction * 120)) return;
+        if (SoleScrollableHistoryCard() is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
         if (target < 0 || target >= _history.Length) return;
         var before = VisibleHistoryPages();
@@ -526,8 +565,9 @@ internal sealed class DesktopPanels
             return;
         }
 
-        var offset = card.Collapsed ? 0 : card.Body.VerticalOffset;
-        var maximum = card.Collapsed ? 0 : card.Body.ExtentHeight - card.Body.ViewportHeight;
+        var scrollable = SoleScrollableHistoryCard();
+        var offset = scrollable?.Body.VerticalOffset ?? 0;
+        var maximum = scrollable is null ? 0 : scrollable.Body.ExtentHeight - scrollable.Body.ViewportHeight;
         _older.IsEnabled = index > 0 || offset > .01;
         _newer.IsEnabled = index + 1 < _history.Length || maximum - offset > .01;
     }
@@ -631,6 +671,56 @@ internal sealed class DesktopPanels
         _liveHistory.Clear();
     }
 
+    private int ChooseUnreadAnchor(UnreadPlacement request, int oldest, int count, double bodyWidth,
+        double available, double minimum, double chrome, OverlaySide side, double scale, DpiScale dpi)
+    {
+        if (available < minimum) return oldest;
+        var previous = Array.FindIndex(_history, item => item.Id == request.VisibleAnchor);
+        if (previous < 0 || previous >= oldest || oldest - previous >= count) return oldest;
+
+        var width = bodyWidth + 2 * (BubbleLayout.RoundUp(BubbleLayout.TailDepth, scale) +
+            BubbleLayout.RoundUp(BubbleLayout.FramePadding, scale) + BubbleLayout.RoundUp(BubbleLayout.FrameBorder, scale));
+        var probes = new Dictionary<string, (HistoryCard Card, double Minimum)>();
+        int NewestVisibleUnread(int start)
+        {
+            var room = available;
+            var newest = -1;
+            for (var i = start; i < Math.Min(start + count, _history.Length); i++)
+            {
+                if (room < minimum) break;
+                var message = _history[i];
+                if (!probes.TryGetValue(message.Id, out var probe))
+                {
+                    var card = BuildHistoryCard(message, bodyWidth, side);
+                    var measure = MeasureHistory(message, bodyWidth, dpi);
+                    var excerpt = measure.CanCollapse && _historyPresentation.IsCollapsed(message.Id)
+                        ? measure.Excerpts.LastOrDefault(x => x.Height + chrome <= available)
+                        : null;
+                    RenderHistoryBody(card, excerpt, bodyWidth, _historySourceViews.Contains(message.Id));
+                    probe = (card, Math.Max(minimum, excerpt is null ? 0 : excerpt.Height + chrome));
+                    probes.Add(message.Id, probe);
+                }
+                if (room < probe.Minimum) break;
+                probe.Card.Card.Measure(new Size(width, room));
+                var height = Math.Min(room, probe.Card.Card.DesiredSize.Height);
+                if (height <= 0) break;
+                if (i == oldest || request.Unread.Contains(message.Id)) newest = i;
+                room -= height;
+            }
+            return newest;
+        }
+
+        // Starting at the oldest unread gives maximum space to the unread
+        // range. Keep earlier cards only when the same unread range still fits.
+        var best = NewestVisibleUnread(oldest);
+        for (var start = previous; start < oldest; start++)
+        {
+            var newest = NewestVisibleUnread(start);
+            if (newest >= oldest && newest >= best) return start;
+        }
+        return oldest;
+    }
+
     private void RenderHistory(double bodyWidth, double available, OverlaySide side, double scale)
     {
         var minimum = BubbleLayout.HistoryChrome(side, Gap, scale) + 44;
@@ -668,12 +758,7 @@ internal sealed class DesktopPanels
             }, available, _displayedHistory, minimum);
         }
 
-        // The protected range affects disclosure only. Preserve the existing
-        // displayed history slice and never fan out the visible list at latest.
-        var first = AnchorPosition();
         var count = Math.Max(1, (int)(available / minimum));
-        var wanted = _history.Skip(first).Take(count).Select(message => message.Id).ToArray();
-        var previewMinimums = new Dictionary<UIElement, double>();
         var layoutAvailable = available;
         if (_composerBubble is { Visibility: Visibility.Visible } composer)
         {
@@ -681,6 +766,16 @@ internal sealed class DesktopPanels
                 BubbleLayout.FramePadding + BubbleLayout.FrameBorder), available));
             layoutAvailable = Math.Max(0, available - composer.DesiredSize.Height);
         }
+        // Only an explicit unread gesture may backfill before its first unread.
+        // Ordinary latest/received cards still use the usual forward slice.
+        var first = AnchorPosition();
+        if (_unreadPlacement is { } request && _history[first].Id == request.OldestId)
+        {
+            first = ChooseUnreadAnchor(request, first, count, bodyWidth, layoutAvailable, minimum, chrome, side, scale, dpi);
+            _anchorId = _history[first].Id;
+        }
+        var wanted = _history.Skip(first).Take(count).Select(message => message.Id).ToArray();
+        var previewMinimums = new Dictionary<UIElement, double>();
         var ids = wanted.ToHashSet(StringComparer.Ordinal);
         var retainedCards = _liveHistory.Where(entry => ids.Contains(entry.Key))
             .Select(entry => (UIElement)entry.Value.Card).ToHashSet();
@@ -970,6 +1065,8 @@ internal sealed class DesktopPanels
 
                 _historyUnavailable.Text = "右クリックで入力を閉じると履歴を表示できます。";
                 RenderHistory(bodyWidth, available, zone.Side, scale);
+                HistoryComposerButton.Visibility = HistoryOpen && !ComposerOpen ? Visibility.Visible : Visibility.Collapsed;
+                _navFrame.Width = Math.Min(width, HistoryComposerButton.Visibility == Visibility.Visible ? 150 : 118);
                 _navFrame.HorizontalAlignment = _side == OverlaySide.Left ? HorizontalAlignment.Right
                     : _side == OverlaySide.Right ? HorizontalAlignment.Left : HorizontalAlignment.Center;
                 _conversationRoot.SetClientBudget(width, maxHeight);
