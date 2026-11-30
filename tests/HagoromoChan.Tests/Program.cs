@@ -17,6 +17,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ManualRetries", "Manual retry resets transient failures while preserving terminal failures", ManualRetries),
     ("Core.LateFailureAfterManualRetry", "A late failure cannot undo manual retry, including after restart", LateFailureAfterManualRetry),
     ("Core.LateFailureAfterRenewal", "A late failure using an old key cannot undo verified renewal", LateFailureAfterRenewal),
+    ("Core.ThreadMembership", "Thread membership survives restart without changing reply pairing", ThreadMembershipPersistence),
     ("Core.GenerationMigration", "Schema v1 upgrades preserve messages and pending delivery state", GenerationMigration),
     ("Core.ConcurrentRetries", "Concurrent retries commit one user message and one answer", ConcurrentRetries),
     ("Core.ProtocolChecks.RunAll", "MCP protocol, signatures, secure callbacks and two-turn conversation", ProtocolChecks.RunAll),
@@ -422,6 +423,54 @@ static void LateFailureAfterRenewal()
     Equal(0, resumed.Attempts);
     store.MarkDeliveryFailed(resumed.EventId, "callback_expired", DateTimeOffset.MaxValue, 0);
     Equal(resumed.EventId, store.GetNextDelivery(DateTimeOffset.UtcNow)!.EventId);
+}
+
+static void ThreadMembershipPersistence()
+{
+    var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".db");
+    var legacy = Request("legacy");
+    var root = Request("first topic") with { Thread = new ThreadDestination(true, null) };
+    var second = Request("second topic") with { Thread = new ThreadDestination(true, null) };
+    string id;
+    string secondId;
+    try
+    {
+        using (var store = new ChatStore(path))
+        {
+            True(store.AddUserMessage(legacy).Thread is null, "Legacy send became threaded");
+            var first = store.AddUserMessage(root);
+            id = first.Thread?.ThreadId ?? throw new InvalidOperationException("No thread on root");
+            secondId = store.AddUserMessage(second).Thread?.ThreadId ?? throw new InvalidOperationException("No second thread");
+            True(id != secondId && first.Thread?.Position == 1, "Root identity or position is incorrect");
+            True(store.AddUserMessage(root) == first, "Repeating the root created a different assignment");
+            Throws<ConflictException>(() => store.AddUserMessage(root with { Thread = new ThreadDestination(false, secondId) }));
+            var followup = Request("continued") with { Thread = new ThreadDestination(false, id) };
+            True(store.AddUserMessage(followup).Thread?.Position == 2, "Follow-up position is incorrect");
+            var response = store.AddReply(root.RequestId, "answer");
+            True(response.InReplyTo == root.RequestId && response.Thread == new ThreadMembership(id, 3), "Reply pair and membership did not both persist");
+            True(store.AddReply(root.RequestId, "answer") == response, "Repeating the answer allocated another position");
+            Throws<ValidationException>(() => store.AddUserMessage(Request("unknown") with
+                { Thread = new ThreadDestination(false, Guid.NewGuid().ToString("D")) }));
+            var proactiveId = Guid.NewGuid().ToString("D");
+            var proactive = store.AddProactiveMessage(proactiveId, "proactive", new ThreadDestination(false, secondId));
+            True(proactive.InReplyTo is null && proactive.Thread == new ThreadMembership(secondId, 2),
+                "Proactive membership created a reply pair or used the wrong thread");
+            True(store.AddProactiveMessage(proactiveId, "proactive", new ThreadDestination(false, secondId)) == proactive,
+                "Proactive retry duplicated the message or membership");
+            True(store.ReadMessages().Messages.Count == 6, "Rejected destination or retry added an extra message");
+        }
+        using (var store = new ChatStore(path))
+        {
+            True(store.GetRequest(root.RequestId).Thread == new ThreadMembership(id, 1), "Membership was not restored");
+            True(store.GetRequest(second.RequestId).Thread == new ThreadMembership(secondId, 1), "Second thread was not restored");
+            True(store.GetContext(root.RequestId)[^1].Thread?.ThreadId == id, "Context lost membership");
+            True(store.GetRequest(legacy.RequestId).Thread is null, "Reopen changed legacy membership");
+        }
+    }
+    finally
+    {
+        File.Delete(path);
+    }
 }
 
 static void GenerationMigration()
