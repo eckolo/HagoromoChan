@@ -139,7 +139,23 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                         {
                             channel_id = new { type = "string", @enum = new[] { store.ChannelId }, description = "The owner's desktop channel." },
                             message_id = new { type = "string", description = "A caller-chosen stable UUID in D format for this standalone message; reuse on retries." },
-                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete standalone plain-text message for the desktop." }
+                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete standalone plain-text message for the desktop." },
+                            thread = new
+                            {
+                                type = "object",
+                                description = "Omit for an unthreaded message. Specify start_new: true to create a thread, or give an existing thread_id to append. Reuse the exact destination on retry.",
+                                properties = new
+                                {
+                                    start_new = new { type = "boolean" },
+                                    thread_id = new { type = "string" }
+                                },
+                                oneOf = new object[]
+                                {
+                                    new { properties = new { start_new = new { @const = true } }, required = new[] { "start_new" }, not = new { required = new[] { "thread_id" } } },
+                                    new { properties = new { start_new = new { @const = false } }, required = new[] { "thread_id" } }
+                                },
+                                additionalProperties = false
+                            }
                         },
                         required = new[] { "channel_id", "message_id", "text" },
                         additionalProperties = false
@@ -169,7 +185,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                 {
                     request_id = requestId,
                     channel_id = store.ChannelId,
-                    messages = store.GetContext(requestId, 12).Select(DescribeMessage).ToArray()
+                    messages = store.GetContext(requestId, 12, withinThread: true).Select(DescribeMessage).ToArray()
                 });
             }
 
@@ -192,17 +208,28 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
 
     private object SendStandaloneMessage(JsonElement arguments)
     {
-        ValidateProperties(arguments, ["channel_id", "message_id", "text"]);
+        // Older relays reject all unrecognized arguments, including thread. Never downgrade
+        // by retrying without it: the destination is part of the stored idempotency intent.
+        ValidateProperties(arguments, ["channel_id", "message_id", "text", "thread"]);
+        var destination = ParseThreadDestination(arguments);
         if (RequiredString(arguments, "channel_id") != store.ChannelId)
             throw InvalidParams("Unknown channel.");
         var messageId = RequiredString(arguments, "message_id");
         var text = RequiredString(arguments, "text");
         try
         {
-            var message = store.AddProactiveMessage(messageId, text);
-            return ToolResult(new { channel_id = store.ChannelId,
-                message_id = Guid.Parse(messageId).ToString("D"), stored_message_id = message.Id,
-                sequence = message.Sequence, stored = true });
+            var message = store.AddProactiveMessage(messageId, text, destination);
+            var result = new Dictionary<string, object>
+            {
+                ["channel_id"] = store.ChannelId,
+                ["message_id"] = Guid.Parse(messageId).ToString("D"),
+                ["stored_message_id"] = message.Id,
+                ["sequence"] = message.Sequence,
+                ["stored"] = true
+            };
+            if (message.Thread is { } membership)
+                result["thread"] = DescribeMembership(membership);
+            return ToolResult(result);
         }
         catch (ValidationException)
         {
@@ -212,6 +239,30 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         {
             return ToolError("a_different_message_already_exists");
         }
+        catch (KeyNotFoundException)
+        {
+            return ToolError("thread_not_found");
+        }
+    }
+
+    private static ThreadDestination? ParseThreadDestination(JsonElement arguments)
+    {
+        if (!arguments.TryGetProperty("thread", out _))
+            return null;
+
+        var value = RequiredObject(arguments, "thread");
+        ValidateProperties(value, ["start_new", "thread_id"]);
+        bool startNew = false;
+        if (value.TryGetProperty("start_new", out var start))
+        {
+            if (start.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw InvalidParams("start_new must be a boolean.");
+            startNew = start.GetBoolean();
+        }
+        var id = value.TryGetProperty("thread_id", out _) ? RequiredString(value, "thread_id") : null;
+        if (startNew == (id is not null))
+            throw InvalidParams("Supply either start_new: true or an existing thread_id.");
+        return new ThreadDestination(startNew, id);
     }
 
     private object ListEvents(JsonElement parameters)
@@ -366,15 +417,24 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         return "sub_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
     }
 
-    internal static object DescribeMessage(ChatMessage message) => new
+    internal static object DescribeMessage(ChatMessage message)
     {
-        message_id = message.Id,
-        role = message.Role,
-        text = message.Text,
-        in_reply_to = message.InReplyTo,
-        created_at = message.CreatedAt,
-        text_truncated = false
-    };
+        var result = new Dictionary<string, object?>
+        {
+            ["message_id"] = message.Id,
+            ["role"] = message.Role,
+            ["text"] = message.Text,
+            ["in_reply_to"] = message.InReplyTo,
+            ["created_at"] = message.CreatedAt,
+            ["text_truncated"] = false
+        };
+        if (message.Thread is { } membership)
+            result["thread"] = DescribeMembership(membership);
+        return result;
+    }
+
+    private static object DescribeMembership(ThreadMembership membership) =>
+        new { thread_id = membership.ThreadId, position = membership.Position };
 
     private static object ToolResult(object result) => new
     {

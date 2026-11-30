@@ -17,6 +17,99 @@ public static class ProtocolChecks
         FailedVerificationLeavesStoreUnboundAsync().GetAwaiter().GetResult();
         TwoConversationRoundsAndUnsubscribeAsync().GetAwaiter().GetResult();
         InvalidProtocolRequestsHaveExpectedErrorsAsync().GetAwaiter().GetResult();
+        ThreadRoutingAsync().GetAwaiter().GetResult();
+    }
+
+    private static async Task ThreadRoutingAsync()
+    {
+        using var store = new ChatStore(":memory:");
+        using var webhooks = new TestWebhookClient();
+        var handler = new McpHandler(store, webhooks);
+        var legacy = NewMessage("unassigned");
+        Equal("/api/messages", ConversationMessageRoutes.ForSend(legacy));
+        var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        True(!JsonSerializer.SerializeToElement(legacy, wire).TryGetProperty("thread", out _),
+            "A legacy message must retain its old JSON shape.");
+        store.AddUserMessage(legacy);
+
+        var root = legacy with
+        {
+            RequestId = Guid.NewGuid().ToString("D"),
+            Text = "thread root",
+            Thread = new ThreadDestination(true, null)
+        };
+        Equal("/api/thread-messages", ConversationMessageRoutes.ForSend(root));
+        var saved = store.AddUserMessage(root);
+        var threadId = saved.Thread!.ThreadId;
+        var noticeId = Guid.NewGuid().ToString("D");
+        var proactive = new
+        {
+            name = "send_message",
+            arguments = new
+            {
+                channel_id = store.ChannelId, message_id = noticeId, text = "thread update",
+                thread = new { thread_id = threadId }
+            }
+        };
+        var delivered = ToolPayload(await CallAsync(handler, "tools/call", proactive));
+        var replayed = ToolPayload(await CallAsync(handler, "tools/call", proactive));
+        Equal(threadId, delivered.GetProperty("thread").GetProperty("thread_id").GetString());
+        Equal(2L, delivered.GetProperty("thread").GetProperty("position").GetInt64());
+        Equal(delivered.GetProperty("sequence").GetInt64(), replayed.GetProperty("sequence").GetInt64());
+        Equal(3, store.ReadMessages().Messages.Count);
+
+        var invalid = await CallAsync(handler, "tools/call", new
+        {
+            name = "send_message",
+            arguments = new
+            {
+                channel_id = store.ChannelId, message_id = Guid.NewGuid().ToString("D"), text = "invalid",
+                thread = new { start_new = true, thread_id = threadId }
+            }
+        });
+        Equal(-32602, invalid.GetProperty("error").GetProperty("code").GetInt32());
+        var changedDestination = Result(await CallAsync(handler, "tools/call", new
+        {
+            name = "send_message",
+            arguments = new { channel_id = store.ChannelId, message_id = noticeId, text = "thread update" }
+        }));
+        True(changedDestination.GetProperty("isError").GetBoolean(), "A retry must keep the original destination.");
+        Equal(3, store.ReadMessages().Messages.Count);
+
+        var standalone = ToolPayload(await CallAsync(handler, "tools/call", new
+        {
+            name = "send_message",
+            arguments = new
+            {
+                channel_id = store.ChannelId, message_id = Guid.NewGuid().ToString("D"), text = "new thread",
+                thread = new { start_new = true }
+            }
+        }));
+        True(standalone.GetProperty("thread").GetProperty("thread_id").GetString() != threadId,
+            "Starting a thread creates another stable ID.");
+        var initialReply = store.AddReply(saved.Id, "initial answer");
+        var follow = store.AddUserMessage(NewMessage("follow-up", initialReply.Id) with
+        {
+            Thread = new ThreadDestination(false, threadId)
+        });
+        var context = ToolPayload(await CallAsync(handler, "tools/call", new
+        {
+            name = "get_context", arguments = new { request_id = follow.Id }
+        })).GetProperty("messages");
+        Equal(4, context.GetArrayLength());
+        Equal("thread root", context[0].GetProperty("text").GetString());
+        Equal("thread update", context[1].GetProperty("text").GetString());
+        Equal(saved.Id, context[2].GetProperty("in_reply_to").GetString());
+        Equal(initialReply.Id, context[3].GetProperty("in_reply_to").GetString());
+        Equal(threadId, context[3].GetProperty("thread").GetProperty("thread_id").GetString());
+        _ = ToolPayload(await CallAsync(handler, "tools/call", new
+        {
+            name = "reply", arguments = new { request_id = follow.Id, text = "final" }
+        }));
+        var reply = store.ReadMessages().Messages.Last();
+        Equal(follow.Id, reply.InReplyTo);
+        Equal(threadId, reply.Thread!.ThreadId);
+        Equal(5L, reply.Thread.Position);
     }
 
     private static void SignatureMatchesIndependentVector()

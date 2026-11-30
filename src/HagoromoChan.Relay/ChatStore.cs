@@ -211,7 +211,7 @@ public sealed class ChatStore : IDisposable
         }
     }
 
-    public IReadOnlyList<ChatMessage> GetContext(string requestId, int limit = 12)
+    public IReadOnlyList<ChatMessage> GetContext(string requestId, int limit = 12, bool withinThread = false)
     {
         ValidateLimit(limit);
         lock (gate)
@@ -220,9 +220,12 @@ public sealed class ChatStore : IDisposable
             using var command = connection.CreateCommand();
             command.CommandText = """
                 SELECT sequence, id, role, text, in_reply_to, created_at, thread_id, thread_position
-                FROM messages_with_threads WHERE sequence <= $sequence ORDER BY sequence DESC LIMIT $limit;
+                FROM messages_with_threads WHERE sequence <= $sequence
+                    AND ($thread IS NULL OR thread_id = $thread)
+                ORDER BY sequence DESC LIMIT $limit;
                 """;
             command.Parameters.AddWithValue("$sequence", request.Sequence);
+            command.Parameters.AddWithValue("$thread", (object?)(withinThread ? request.Thread?.ThreadId : null) ?? DBNull.Value);
             command.Parameters.AddWithValue("$limit", limit);
             using var reader = command.ExecuteReader();
             var messages = new List<ChatMessage>();
@@ -397,7 +400,7 @@ public sealed class ChatStore : IDisposable
                 message = ReadMessage(reader, 3);
             }
 
-            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id), generation);
+            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id, withinThread: true), generation);
         }
     }
 
