@@ -121,7 +121,7 @@ internal sealed class DesktopPanels
     public TextBlock StatusDetail { get; } = Label("", 12);
     public TextBlock RuntimeSummary { get; } = Label("", 12);
     public TextBlock RuntimeDetail { get; } = Label("", 12);
-    public Button RuntimeToggleButton { get; } = SymbolButton("⌄", "接続状態の詳細を開く");
+    public Button RuntimeToggleButton { get; } = SymbolButton(DisclosureStateGlyph(false), "接続状態の詳細を開く");
     public Button RelayRetryButton { get; } = ActionButton("配信を再試行");
     public Button OpenInputButton { get; } = ActionButton("入力");
     public Button UnreadButton { get; } = ActionButton("新着");
@@ -408,7 +408,7 @@ internal sealed class DesktopPanels
         RuntimeSummary.Visibility = !expanded && summary.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
         RuntimeDetail.Text = text;
         RuntimeDetail.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        RuntimeToggleButton.Content = expanded ? "⌃" : "⌄";
+        RuntimeToggleButton.Content = DisclosureStateGlyph(expanded);
         DescribeButton(RuntimeToggleButton, expanded ? "接続状態の詳細を閉じる" : "接続状態の詳細を開く");
     }
 
@@ -709,7 +709,7 @@ internal sealed class DesktopPanels
                 previewMinimums.Add(card.Card, preview.Height + chrome);
             RenderHistoryBody(card, preview, bodyWidth, _historySourceViews.Contains(id));
             card.Disclosure.Visibility = measure.CanCollapse ? Visibility.Visible : Visibility.Collapsed;
-            card.Disclosure.Content = card.Collapsed ? "⌄" : "⌃";
+            card.Disclosure.Content = DisclosureStateGlyph(!card.Collapsed);
             DescribeButton(card.Disclosure, card.Collapsed ? "全文を表示" : "折りたたむ");
             SetTail(card.Card, message.Role == "user" ? Opposite(side) : side);
             var existing = _historyStack.Children.IndexOf(card.Card);
@@ -736,7 +736,7 @@ internal sealed class DesktopPanels
         var copy = SymbolButton("⧉", "この発言の全文をコピー", () => Copy(message.Text));
         var read = SymbolButton("✓", "この回答を既読にする", () => _markRead([message.Id]));
         read.Visibility = Visibility.Collapsed;
-        var disclosure = SymbolButton("⌄", "全文を表示", () =>
+        var disclosure = SymbolButton(DisclosureStateGlyph(false), "全文を表示", () =>
         {
             if (_liveHistory.TryGetValue(message.Id, out var card))
                 SetHistoryCollapsed(message.Id, !card.Collapsed);
@@ -1202,6 +1202,9 @@ internal sealed class DesktopPanels
         DescribeButton(button, description);
         return button;
     }
+
+    // The chevron describes current state; the tooltip describes the click.
+    private static string DisclosureStateGlyph(bool expanded) => expanded ? "⌄" : "⌃";
 
     private static void DescribeButton(ButtonBase button, string description)
     {

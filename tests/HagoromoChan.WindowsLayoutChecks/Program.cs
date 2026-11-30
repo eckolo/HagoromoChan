@@ -81,6 +81,20 @@ internal static class Program
                 window.UpdateLayout();
                 Phase(stage + ": layout settled");
             }
+            void RequireDisclosure(Button button, bool expanded, string action)
+            {
+                var glyph = expanded ? "⌄" : "⌃";
+                Require(Equals(button.Content, glyph) && Equals(button.ToolTip, action) &&
+                    System.Windows.Automation.AutomationProperties.GetName(button) == action,
+                    "Disclosure must show the current state and describe the next action separately.");
+            }
+            var runtimeToggle = (Button)type.GetProperty("RuntimeToggleButton", Flags)!.GetValue(panels)!;
+            RequireDisclosure(runtimeToggle, false, "接続状態の詳細を開く");
+            Invoke("SetRuntimeDetails", true, "合成の詳細", "合成の要約");
+            RequireDisclosure(runtimeToggle, true, "接続状態の詳細を閉じる");
+            Invoke("SetRuntimeDetails", false, "", "");
+            RequireDisclosure(runtimeToggle, false, "接続状態の詳細を開く");
+
             var topic = string.Join("\r\n", Enumerable.Range(1, 10).Select(i =>
                 $"{i:D2} 合成の検証文です。日本語とABC123を混ぜた段落を折り返して表示します。次の行に続く文章を最後まで読めるか確認します。"))
                 + "\r\n最終行：語😀 gypqç";
@@ -261,7 +275,7 @@ internal static class Program
             Require(topic.StartsWith(previous.Text, StringComparison.Ordinal) && previous.Text != topic &&
                 previous.LineCount == 3 && previous.VerticalOffset <= 1 / scale,
                 "Older history did not return as a whole-line preview at its beginning.");
-            object Disclosure()
+            Button Disclosure()
             {
                 var (_, frame, _) = Active();
                 var header = (DockPanel)((DockPanel)frame.Child).Children[0];
@@ -270,11 +284,13 @@ internal static class Program
             }
             void ToggleDisclosure()
             {
-                var button = (Button)Disclosure();
+                var button = Disclosure();
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
                 Layout("history disclosure");
             }
+            RequireDisclosure(Disclosure(), false, "全文を表示");
             ToggleDisclosure();
+            RequireDisclosure(Disclosure(), true, "折りたたむ");
             Require(ReferenceEquals(Active().Body, previous) && previous.Text == topic,
                 "The same older card should restore all the original text when expanded.");
             // A native resize can perform intermediate layouts before the
@@ -291,6 +307,7 @@ internal static class Program
                 "A transient empty layout closed the same expanded history page on refresh.");
             CheckTailInkAfterScroll(previous, "gypqç");
             ToggleDisclosure();
+            RequireDisclosure(Disclosure(), false, "全文を表示");
             Invoke("SetHistoryPreviewLines", 2);
             Layout("history preview setting");
             Require(Active().Body.LineCount == 2 && Active().Body.Text != topic,
