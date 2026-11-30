@@ -1,6 +1,6 @@
 # M03 v2.3 Windows 確認手順（完了時の残検査）
 
-対象: [M03](../milestones/M03.md) / [画面設計 v2.3](../design/M03-screen-design.md)
+対象: [M03](../milestones/M03.md) / [画面設計 v2.3](../design/desktop-windows.md)
 
 ## 1. 更新と起動
 

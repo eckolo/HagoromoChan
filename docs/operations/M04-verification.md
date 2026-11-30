@@ -1,6 +1,6 @@
 # M04 実機・回帰確認手順
 
-対象: [M04](../milestones/M04.md) / [設計](../design/M04-proactive-messages.md)。
+対象: [M04](../milestones/M04.md) / [設計](../design/proactive-messages.md)。
 既存のM08管理起動を使用。会話履歴・購読・キーを削除したり、新規プロファイルを無条件作成したりしない。M09の未統合成果と混ぜず、M04固定版を確認する。
 
 ## 1. ローカル検証・配置

@@ -2,6 +2,8 @@
 
 Windowsの小窓から、既存のChatGPT Dot「羽衣ちゃん」にメッセージを届けるための初期実装です。入力欄と履歴はWPFで描画します。接続には公開されているMCP Eventsと、Dotが呼ぶ返信用・能動発言用MCPツールを使います。
 
+[製品仕様](docs/design/README.md)では画面・会話・動作・実行環境の仕様を参照できます。
+
 ## 開発・進捗管理
 
 開発時の共通ルールは [AGENTS.md](AGENTS.md)、マイルストーンの定義と進捗は [ROADMAP](docs/ROADMAP.md)・[PROGRESS](docs/PROGRESS.md) を参照してください。ブランチ・検証・統合の手順は [開発運用手順](docs/operations/development-workflow.md) にあります。
@@ -11,11 +13,11 @@ Windowsの小窓から、既存のChatGPT Dot「羽衣ちゃん」にメッセ�
 - 日本語の会話画面、Enterで改行、Ctrl+Enterで送信、最前面表示の切り替え。
 - SQLiteへの発言・返信・購読・送信待ちの保存、再起動後の履歴復元。
 - 同じ送信IDの再試行と、同じ返信・能動発言の重複受信への対応。
-- M04の能動発言受信。Windows側からの依頼なしに `send_message` で発言を保存し、通常返信と区別して履歴に表示する。
+- 能動発言の受信。Windows側からの依頼なしに `send_message` で発言を保存し、通常返信と区別して履歴に表示する。
 - MCPのツール検出、イベント購読、署名付きコールバック検証とイベント配信。
 - OpenAI公式のSecure MCP Tunnelから接続するための標準入出力アダプター。
 
-M03 v2.3では透過キャラクターの常駐表示、クリック・右クリックによる会話操作、統一吹き出し、固定上下操作、独立トグル、ページ分割、位置／サイズ設定を実装しています。ホバー操作窓は廃止し、状態表示は本体近傍に配置します。ユーザーのデザイン受入・完了指示を反映した版で、最終版の残検査は [M03 実機確認手順](docs/operations/M03-verification.md) を参照してください。通信障害復旧・自動起動等は別マイルストーンです。
+透過キャラクターが常駐し、クリック・右クリックで入力と履歴を操作できます。上下操作と入力への導線は固定し、状態表示はキャラクターの近くに出します。詳しくは[デスクトップ画面と操作](docs/design/desktop-windows.md)と[会話履歴](docs/design/conversation-history.md)を参照してください。
 
 現在の会話窓は本文に合わせて伸び、画面内に収まらない履歴や下書きは欄内をスクロールできます。履歴は欄内の端から前後の発言へ移り、入力欄では同じ下書きを末尾まで編集できます。
 
@@ -43,7 +45,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Update.ps1
 
 ### 通常起動
 
-`%LOCALAPPDATA%\HagoromoChan\app\HagoromoChan.exe` を起動します。`Start.ps1` も同じexeを起動し、ビルドはしません。起動後は右クリックの「終了」「再起動」「接続状態」が使えます。自動起動は `Startup.ps1 -Action Enable`、解除は `-Action Disable` です。移行や復旧の詳細は [Windows実機手順](docs/operations/M08-verification.md) を参照してください。
+`%LOCALAPPDATA%\HagoromoChan\app\HagoromoChan.exe` を起動します。`Start.ps1` も同じexeを起動し、ビルドはしません。起動後は右クリックの「終了」「再起動」「接続状態」が使えます。自動起動は `Startup.ps1 -Action Enable`、解除は `-Action Disable` です。移行や復旧の詳細は [起動・終了と実行環境の仕様](docs/design/runtime-management.md) を参照してください。
 
 個別開発起動では、従来どおり先にRelay、別ターミナルでDesktopを実行できます（管理起動と同時には実行しない）。
 
@@ -97,11 +99,11 @@ ChatGPTのプラグイン画面でカスタムMCPサーバーを追加し、接�
 
 購読に成功すると、会話画面の接続状態が変わります。「候補を二つ出して」「二つ目を詳しく」の二往復で文脈の継続を確認できます。イベントが受領されると送信待ち件数が減り、返信待ち件数が増えます。返信ツールによる保存が完了すると画面に本文が表示されます。
 
-### 5. 能動発言（M04 v1.0）
+### 5. 能動発言
 
 Windows側からの依頼への回答は引き続き `reply(request_id, text)` を使用します。対応する依頼のない発言は `send_message(channel_id, message_id, text)` を使用し、`channel_id` は `hagoromo-mini`、`message_id` は発言ごとの非ゼロUUIDを指定します。結果不明時は同じID・本文で再試行します。能動発言は既存の履歴と新着管理に入り、依頼の返信待ち件数は変更しません。
 
-既存プラグインで新ツールが見えない場合はツール情報を更新し、通常返信・イベント購読の健全性も確認します。既存購読やDBの無条件削除・再作成は行いません。購読元接続不一致時の安全な復旧はM06の課題です。ユーザー報告で基本受信と回帰35/35を確認し、M04を完了とします。日次定例の無操作送信は未確認であり、問題発生時に利用者が別途マイルストーン化します。詳細は [M04実機確認手順](docs/operations/M04-verification.md) を参照してください。
+既存プラグインにツールが出ないときはツール情報を更新し、通常返信と購読の状態も確認します。既存購読やDBを無条件に削除・再作成しません。詳しくは[能動発言の仕様](docs/design/proactive-messages.md)を参照してください。
 
 ## 保存と障害時の動作
 

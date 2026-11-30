@@ -67,6 +67,7 @@
 | M56 | 開閉アイコンで現在の展開状態を表示 | UI改善 | M08・M43（完了） | `milestone/M56-disclosure-state` | [M56](milestones/M56.md) |
 | MGMT-57 | 発言単位のスレッド機能を登録 | 管理 | M47・M18・M19との境界確認 | `milestone/MGMT-57-register-message-threads` | [MGMT-57](milestones/MGMT-57.md) |
 | M58 | スレッド機能の実装（発言ごとの返信） | 着手時に確認 | M03・M14。M47・M18・M19と操作境界を確認 | `milestone/M58-message-threads` | [M58](milestones/M58.md) |
+| MGMT-59 | 製品仕様と作業記録の分離 | 管理 | 文書と参照先の照合 | `milestone/MGMT-59-product-specifications` | [MGMT-59](milestones/MGMT-59.md) |
 
 ## 着手順と依存
 
