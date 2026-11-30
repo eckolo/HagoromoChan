@@ -8,6 +8,7 @@
 | [ROADMAP.md](../ROADMAP.md) | 確定した ID、目的、優先順位、依存関係、作業枝 |
 | [PROGRESS.md](../PROGRESS.md) | マージ時点の確定済み状態・登録情報、作業枝を参照するための一覧 |
 | [REQUIREMENTS.md](../REQUIREMENTS.md) | 全体要求・制約 |
+| [製品仕様](../design/README.md) | 完成品としての機能・画面・振る舞い・通信。機能名で管理し、マイルストーン番号は作業記録に置く。 |
 | [ARCHITECTURE.md](../ARCHITECTURE.md) | 現行の構成と合意済み設計 |
 | `docs/milestones/<ID>.md` | 個別の範囲、完了条件、最新作業・検証・統合記録 |
 | [decisions](../decisions/README.md) | 重要な選択と変更理由 |

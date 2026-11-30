@@ -1,4 +1,4 @@
-# M09 既存Mini用アクション素材の確認
+# M09 既存Mini用アクション素材の調査記録
 
 - 確認日: 2026-11-25（JST）
 - 対象: [M09](../milestones/M09.md)
@@ -58,7 +58,7 @@ pet-registration.jsonは2026-11-13作成時点でデフォルメ版を非選択�
 
 ## 4. WPF素材に利用する際の判断
 
-現在の同梱立ち絵は530×780で、標準260 DIP、小120・中180 DIP。物理ピクセルで原寸以上に拡大しない要求がある。[M03設計](M03-screen-design.md)、[素材説明](../../src/HagoromoChan.Desktop/Assets/README.md)、[MascotArtwork](../../src/HagoromoChan.Desktop/MascotArtwork.cs)を参照。
+現在の同梱立ち絵は530×780で、標準260 DIP、小120・中180 DIP。物理ピクセルで原寸以上に拡大しない要求がある。[M03設計](../design/desktop-windows.md)、[素材説明](../../src/HagoromoChan.Desktop/Assets/README.md)、[MascotArtwork](../../src/HagoromoChan.Desktop/MascotArtwork.cs)を参照。
 
 Miniの1セル192×208をそのまま用いると、100%表示の標準260 DIPに必要な画素数に届かず、DPIが高いほど差が大きくなる。さらにセル内の透明余白を含むため、キャラクター自体は208ピクセルより小さい。現在の縦長立ち絵とセルの縦横比も異なる。
 
@@ -71,4 +71,4 @@ Miniの1セル192×208をそのまま用いると、100%表示の標準260 DIP�
 
 Aでは既存画像を拡大補間して高解像度の新素材と呼ばない。Bでは待機も動作も同じパックに揃え、動作時だけ頭身や絵柄が切り替わる構成を避ける。既存のmascot.png差替えを優先し、対応が確認できない動作パックを自動的に混ぜない。
 
-[状況別の設計案](M09-character-reactions.md)へ進む。今回の調査は素材が存在することと内容の参照までであり、WPF向けの品質合格・組込み完了を意味しない。
+[状況別の設計案](../design/character-reactions.md)へ進む。今回の調査は素材が存在することと内容の参照までであり、WPF向けの品質合格・組込み完了を意味しない。
