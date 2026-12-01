@@ -742,6 +742,28 @@ internal static class Program
             Require(metadata is not null && metadata.ClipToBounds &&
                 metadata.TextTrimming == TextTrimming.CharacterEllipsis,
                 "History metadata must put the speaker first and trim the trailing topic before action icons.");
+            Click(modeToggle);
+            Layout("return to grouped history before clicking a preview");
+            var laterUnread = new ChatMessage(103, "later-unread", "assistant", "Bの新着", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicB, 4), ThreadTitle = "話題B" };
+            explicitlyRead.Clear();
+            Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread }, new[] { laterUnread.Id });
+            Invoke("OpenUnreadMessage", laterUnread.Id);
+            Layout("locate unread without drilling in");
+            Require(!explicitlyRead.Contains(laterUnread.Id), "The unread shortcut must not read a grouped preview before activation.");
+            Invoke("ActivateHistoryCard", laterUnread.Id);
+            Layout("activate a grouped unread preview");
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB) &&
+                Equals(anchor.GetValue(panels), laterUnread.Id) && explicitlyRead.Contains(laterUnread.Id),
+                "Activating an unread preview must open its thread at that message and acknowledge the displayed card.");
+            var accepted = new ChatMessage(104, "local-send", "user", "Bへの返事", laterUnread.Id, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicB, 5), ThreadTitle = "話題B" };
+            Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted }, Array.Empty<string>());
+            Invoke("SelectAfterLocalSend");
+            Layout("a local send must preserve the open thread reading position");
+            Require(Equals(anchor.GetValue(panels), laterUnread.Id) && Active().Body.Text == laterUnread.Text &&
+                Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB),
+                "Local acceptance moved the history to the sent message and hid the user's prior reading position.");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

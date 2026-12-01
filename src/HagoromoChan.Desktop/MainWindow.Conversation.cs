@@ -274,7 +274,7 @@ public partial class MainWindow : Window
                 NotifyLocalAcceptance();
                 FinishAcceptedMessage();
                 RefreshHistory();
-                _panels.SelectLatest();
+                _panels.SelectAfterLocalSend();
                 // The regular polling loop remains responsible for authoritative queue counts.
             }
             finally

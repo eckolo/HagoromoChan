@@ -527,7 +527,7 @@ internal sealed class DesktopPanels
         _historyProtectionDirty = true;
     }
 
-    private void OpenThread(string id)
+    private void OpenThread(string id, string? messageId = null)
     {
         if (_composing || _openedThread == id) return;
         if (_openedThread is null) _returnAnchor = _anchorId;
@@ -539,7 +539,8 @@ internal sealed class DesktopPanels
         }
         _anchorId = null;
         ProjectHistory();
-        _anchorId = _history.FirstOrDefault()?.Id;
+        _anchorId = messageId is not null && _history.Any(row => row.Id == messageId)
+            ? messageId : _history.FirstOrDefault()?.Id;
         Arrange();
         // Explicitly opening the thread counts even when the same card was
         // already visible as a still-unread preview in the grouped list.
@@ -570,6 +571,14 @@ internal sealed class DesktopPanels
         ProjectHistory();
         Arrange();
         VisibilityChanged?.Invoke();
+    }
+
+    public void SelectAfterLocalSend()
+    {
+        // An open thread is a reading position, not a request to jump to
+        // the tail. A fresh message is already present in its projection.
+        if (HistoryOpen && _openedThread is not null) return;
+        SelectLatest();
     }
 
     public void SelectLatest()
@@ -1125,7 +1134,7 @@ internal sealed class DesktopPanels
         content.Children.Add(body);
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
-        TrackHistoryClick(bubble, () => SetHistoryCollapsed(message.Id, false));
+        TrackHistoryClick(bubble, () => ActivateHistoryCard(message.Id));
         return new(bubble, content, read, body, disclosure, format, back, label, message.Text);
     }
 
@@ -1172,7 +1181,22 @@ internal sealed class DesktopPanels
         DescribeButton(card.Format, showSource ? "書式付きで表示" : "原文を表示");
     }
 
-    private static void TrackHistoryClick(DockPanel bubble, Action expand)
+    private void ActivateHistoryCard(string messageId)
+    {
+        if (_composing) return;
+        // Only a click on an unread preview in the grouped list drills in.
+        // Detail and chronological cards keep their normal expand gesture.
+        if (!_chronological && _openedThread is null && _unread.Contains(messageId) &&
+            _historyById.GetValueOrDefault(messageId)?.Thread is { } membership)
+        {
+            _historyPresentation.Expand(messageId);
+            OpenThread(membership.ThreadId, messageId);
+            return;
+        }
+        SetHistoryCollapsed(messageId, false);
+    }
+
+    private static void TrackHistoryClick(DockPanel bubble, Action activate)
     {
         Point? pressed = null;
         bool FunctionControl(object? source)
@@ -1208,7 +1232,7 @@ internal sealed class DesktopPanels
                 if (new Rect(bubble.RenderSize).Contains(point) &&
                     Math.Abs(point.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
                     Math.Abs(point.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance)
-                    expand();
+                    activate();
             }
             pressed = null;
         }), true);
