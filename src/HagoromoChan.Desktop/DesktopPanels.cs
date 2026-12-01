@@ -573,14 +573,6 @@ internal sealed class DesktopPanels
         VisibilityChanged?.Invoke();
     }
 
-    public void SelectAfterLocalSend()
-    {
-        // An open thread is a reading position, not a request to jump to
-        // the tail. A fresh message is already present in its projection.
-        if (HistoryOpen && _openedThread is not null) return;
-        SelectLatest();
-    }
-
     public void SelectLatest()
     {
         _anchorId = _history.LastOrDefault()?.Id;

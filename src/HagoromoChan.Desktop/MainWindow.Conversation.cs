@@ -273,8 +273,9 @@ public partial class MainWindow : Window
 
                 NotifyLocalAcceptance();
                 FinishAcceptedMessage();
+                // The regular history refresh retains a valid reading position
+                // in every projection; a send is not a navigation gesture.
                 RefreshHistory();
-                _panels.SelectAfterLocalSend();
                 // The regular polling loop remains responsible for authoritative queue counts.
             }
             finally

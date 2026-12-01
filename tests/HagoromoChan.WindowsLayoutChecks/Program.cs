@@ -759,11 +759,22 @@ internal static class Program
             var accepted = new ChatMessage(104, "local-send", "user", "Bへの返事", laterUnread.Id, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 5), ThreadTitle = "話題B" };
             Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted }, Array.Empty<string>());
-            Invoke("SelectAfterLocalSend");
             Layout("a local send must preserve the open thread reading position");
             Require(Equals(anchor.GetValue(panels), laterUnread.Id) && Active().Body.Text == laterUnread.Text &&
                 Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB),
                 "Local acceptance moved the history to the sent message and hid the user's prior reading position.");
+            Click(modeToggle);
+            Layout("grouped view uses the same anchor behavior");
+            anchor.SetValue(panels, "thread:" + topicB);
+            Invoke("Arrange");
+            Layout("show a grouped card before sending");
+            var newTopic = new ChatMessage(105, "new-local-topic", "user", "別の話題", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicA, 1), ThreadTitle = "別の話題" };
+            Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted, newTopic }, Array.Empty<string>());
+            Layout("grouped send preserves reading position");
+            Require(Equals(anchor.GetValue(panels), "thread:" + topicB) &&
+                type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                "Grouped and detailed history must both retain the viewing position on send.");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally
