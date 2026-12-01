@@ -527,11 +527,7 @@ public partial class MainWindow : Window
     private void OpenUnread()
     {
         _compactSuppressed = false;
-        var messages = _messages.Select(item => item.Message);
-        var answer = messages.FirstOrDefault(message => _preferences.UnreadIds.Contains(message.Id))
-            ?? messages.LastOrDefault();
-        if (answer is not null)
-            ChangeConversationByUser(() => _panels.OpenUnreadMessage(answer.Id));
+        ChangeConversationByUser(_panels.OpenUnread);
         RefreshStatus();
     }
 

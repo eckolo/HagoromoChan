@@ -18,6 +18,7 @@ internal sealed class DesktopPanels
     private const double NavWidth = 154;
     private const double Gap = 6;
     private const int DraftLimit = 32768;
+    private const double IdleHistoryOpacity = .78;
     private static readonly Brush Ink = ColorBrush(0x342D2A);
     private static readonly Brush Gold = ColorBrush(0xCFA76A);
     private static readonly Brush AssistantPaper = ColorBrush(0xFFF7E5);
@@ -78,6 +79,11 @@ internal sealed class DesktopPanels
     private readonly List<string> _renderedKeys = [];
     private readonly Dictionary<string, HistoryCard> _liveHistory = new(StringComparer.Ordinal);
     private readonly HistoryPresentation _historyPresentation = new();
+    private readonly HistoryIdlePresentation _historyIdle = new();
+    private readonly DispatcherTimer _historyIdleTimer = new(DispatcherPriority.Background)
+        { Interval = TimeSpan.FromMilliseconds(500) };
+    private long _historyIdleSince = TimeProvider.System.GetTimestamp();
+    private int _historyProtectedStart;
     private readonly Dictionary<string, (string Text, HistoryBodyMeasurement Measurement)> _historyMeasurements = new(StringComparer.Ordinal);
     private HashSet<string> _displayedHistory = new(StringComparer.Ordinal);
     // Raw view is local to one continuous display of a history card. It
@@ -104,6 +110,41 @@ internal sealed class DesktopPanels
         public RichTextBox? Formatted { get; set; }
         public TextBoxBase Body => (TextBoxBase)Content.Children[1];
     }
+
+    public void SetHistoryAutoHideMinutes(int minutes)
+    {
+        if (_historyIdle.Minutes == HistoryIdlePresentation.NormalizeMinutes(minutes)) return;
+        _historyIdle.Configure(minutes);
+        TouchHistory(restart: true);
+        UpdateHistoryIdleTimer();
+        RequestArrange();
+    }
+
+    private void UpdateHistoryIdleTimer()
+    {
+        if (!_closing && HistoryOpen && _historyIdle.Minutes > 0)
+            _historyIdleTimer.Start();
+        else
+            _historyIdleTimer.Stop();
+    }
+
+    private void TouchHistory(bool restart = false)
+    {
+        _historyIdleSince = TimeProvider.System.GetTimestamp();
+        var before = _historyIdle.Stage;
+        if (restart) _historyIdle.Restart();
+        else _historyIdle.Interact();
+        if (before != _historyIdle.Stage) RequestArrange();
+    }
+
+    private void AdvanceHistoryIdle(TimeSpan elapsed)
+    {
+        if (_historyIdle.Advance(elapsed)) Arrange();
+    }
+
+    private void SetHistoryCardOpacity(UIElement card, int index) =>
+        PresentationOpacity.SetDimmed(card,
+            _historyIdle.Stage == HistoryIdleStage.Dimmed && index < _historyProtectedStart, IdleHistoryOpacity);
 
     public void SetHistoryPreviewLines(int lines)
     {
@@ -258,6 +299,35 @@ internal sealed class DesktopPanels
         _conversationRoot.Children.Add(_navFrame);
         _conversationRoot.VerticalAlignment = VerticalAlignment.Bottom;
         Conversation = Surface("会話", _conversationRoot, dismissAll);
+        _historyIdleTimer.Tick += (_, _) =>
+        {
+            if (_closing || !HistoryOpen || !Conversation.IsVisible) return;
+            if (_historyStack.IsMouseOver || _historyStack.IsMouseCaptureWithin || _navFrame.IsMouseOver || _composing ||
+                (ComposerOpen && (_composerBody.IsKeyboardFocusWithin || _composerBubble?.IsMouseOver == true)))
+            {
+                TouchHistory();
+                return;
+            }
+            AdvanceHistoryIdle(TimeProvider.System.GetElapsedTime(_historyIdleSince));
+        };
+        _historyStack.MouseEnter += (_, _) => TouchHistory();
+        _historyStack.MouseLeave += (_, _) => TouchHistory();
+        _navFrame.MouseEnter += (_, _) => TouchHistory();
+        _navFrame.MouseLeave += (_, _) => TouchHistory();
+        MessageInput.GotKeyboardFocus += (_, _) => TouchHistory();
+        MessageInput.LostKeyboardFocus += (_, _) => TouchHistory();
+        Conversation.PreviewMouseDown += (_, _) =>
+        {
+            // Continue from the first still-visible row when the user resumes
+            // operating the view. Earlier rows still require normal scrolling.
+            var first = AnchorPosition();
+            if (_historyIdle.Stage == HistoryIdleStage.Hidden && first >= 0 && first < _history.Length)
+            {
+                _anchorId = _history[first].Id;
+                TouchHistory(restart: true);
+            }
+            else TouchHistory();
+        };
         _historyStack.LayoutUpdated += (_, _) =>
         {
             QueueHistoryDisplayCommit();
@@ -272,10 +342,11 @@ internal sealed class DesktopPanels
         {
             if (_composing)
                 return;
-            if (_composerBubble?.IsMouseOver == true)
+            // Let a long draft scroll first, but pass the gesture through
+            // to the same history navigation at either edge of the draft.
+            if (IsWheelOver(MessageInput, e) && ScrollBody(MessageInput, e.Delta))
             {
-                if (MessageInput.IsMouseOver && ScrollBody(MessageInput, e.Delta))
-                    e.Handled = true;
+                e.Handled = true;
                 return;
             }
             if (!HistoryOpen || _history.Length == 0)
@@ -390,6 +461,8 @@ internal sealed class DesktopPanels
         // Preserve an active IME composition when toggling only the input.
         if (_composing && ComposerOpen && !visibility.Input) return;
         var wasOpen = ConversationOpen;
+        if (visibility.History && (!HistoryOpen || messageId is not null))
+            TouchHistory(restart: true);
         if (messageId is not null)
             _anchorId = messageId;
         else if (visibility.History && (!wasOpen || _anchorId is null))
@@ -397,6 +470,7 @@ internal sealed class DesktopPanels
 
         if (HistoryOpen && !visibility.History) LeaveHistoryDisplay();
         _visibility = visibility;
+        UpdateHistoryIdleTimer();
         if (visibility.Any) _requested.Add(Conversation);
         else _requested.Remove(Conversation);
         Arrange();
@@ -443,14 +517,25 @@ internal sealed class DesktopPanels
         ShowMessage(id);
     }
 
-    public void OpenUnreadMessage(string id)
+    public void OpenUnread()
+    {
+        if (_closing || _composing || _unread.Count == 0) return;
+        // The button is global, but keep the current view when it has unread
+        // messages, regardless of which rows are currently drawn.
+        var id = _openedThread is not null
+            ? _history.FirstOrDefault(row => _unread.Contains(row.Id))?.Id
+            : null;
+        id ??= _allMessages.FirstOrDefault(m => _unread.Contains(m.Id))?.Id;
+        if (id is not null) OpenUnreadMessage(id);
+    }
+
+    private void OpenUnreadMessage(string id)
     {
         if (!_historyById.ContainsKey(id)) return;
-        if (!_history.Any(row => row.Id == id))
+        if (_openedThread is not null && !_history.Any(row => row.Id == id))
         {
             if (_composing) return;
-            _openedThread = null;
-            ProjectHistory();
+            ProjectThreadList();
         }
         var visibleAnchor = HistoryOpen && _anchorId is { } anchor &&
             _liveHistory.TryGetValue(anchor, out var previous) && _historyStack.Offers(previous.Card)
@@ -514,6 +599,7 @@ internal sealed class DesktopPanels
             _anchorId = _returnAnchor;
         }
         _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread);
+        _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);
         // A moved final message can empty the source while a draft still
         // targets it. Its label must not fall back to “new” or change routing.
         foreach (var group in _allMessages.Where(m => m.Thread is not null).GroupBy(m => m.Thread!.ThreadId))
@@ -551,6 +637,7 @@ internal sealed class DesktopPanels
         if (_composing || _openedThread == id) return;
         if (_openedThread is null) _returnAnchor = _anchorId;
         _openedThread = id;
+        TouchHistory(restart: true);
         if (!MessageInput.IsReadOnly)
         {
             _drafts.Observe(id, explicitOpen: true);
@@ -583,6 +670,7 @@ internal sealed class DesktopPanels
             !_historyById.TryGetValue(id, out var message))
             return;
         _lastPresentedAcceptance = id;
+        TouchHistory(restart: true);
         if ((_openedThread is not null || !_chronological) && message.Thread is { } membership &&
             _openedThread != membership.ThreadId)
         {
@@ -599,12 +687,18 @@ internal sealed class DesktopPanels
     private void CloseThread()
     {
         if (_composing || _openedThread is null) return;
+        ProjectThreadList();
+        Arrange();
+        VisibilityChanged?.Invoke();
+    }
+
+    private void ProjectThreadList()
+    {
         _openedThread = null;
+        TouchHistory(restart: true);
         _chronological = false;
         _anchorId = _returnAnchor;
         ProjectHistory();
-        Arrange();
-        VisibilityChanged?.Invoke();
     }
 
     private void ToggleHistoryMode()
@@ -615,6 +709,7 @@ internal sealed class DesktopPanels
             CloseThread();
             return;
         }
+        TouchHistory(restart: true);
         _chronological = !_chronological;
         ProjectHistory();
         Arrange();
@@ -623,6 +718,7 @@ internal sealed class DesktopPanels
 
     public void SelectLatest()
     {
+        TouchHistory(restart: true);
         _anchorId = _history.LastOrDefault()?.Id;
         RequestArrange();
     }
@@ -677,12 +773,14 @@ internal sealed class DesktopPanels
     public void SetComposing(bool composing)
     {
         _composing = composing;
+        TouchHistory();
         if (!composing) RequestArrange();
     }
 
     private void EditorChanged(object sender, TextChangedEventArgs e)
     {
         if (_assigningDraft) return;
+        TouchHistory();
         _draft = MessageInput.Text;
         _drafts.Write(_draft);
         RefreshDraftSurface();
@@ -708,12 +806,15 @@ internal sealed class DesktopPanels
     private int AnchorPosition()
     {
         var index = Array.FindIndex(_history, item => item.Id == _anchorId);
-        return index >= 0 ? index : _history.Length - 1;
+        var normal = index >= 0 ? index : _history.Length - 1;
+        return _historyIdle.Stage == HistoryIdleStage.Hidden ? Math.Max(normal, _historyProtectedStart) : normal;
     }
 
     private HistoryCard? SoleScrollableHistoryCard()
     {
-        if (_anchorId is not { } anchor ||
+        var index = AnchorPosition();
+        if (index < 0 || index >= _history.Length ||
+            _history[index].Id is not { } anchor ||
             !_liveHistory.TryGetValue(anchor, out var card) ||
             card.Collapsed || !_historyStack.Offers(card.Card) ||
             _historyStack.Children.Cast<UIElement>().Count(_historyStack.Offers) != 1)
@@ -726,6 +827,7 @@ internal sealed class DesktopPanels
     private void ScrollHistoryWheel(int delta)
     {
         if (_composing || !HistoryOpen || _historyMaximum <= 0) return;
+        TouchHistory();
         if (SoleScrollableHistoryCard() is { } card && ScrollBody(card.Body, delta))
         {
             _wheelRemainder = 0;
@@ -745,10 +847,12 @@ internal sealed class DesktopPanels
     {
         if (_composing || _history.Length == 0 || !HistoryOpen || _historyMaximum <= 0) return;
         var current = AnchorPosition();
+        TouchHistory();
         if (SoleScrollableHistoryCard() is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
         if (target < 0 || target >= _history.Length) return;
         var before = VisibleHistoryPages();
+        TouchHistory(restart: true);
         var selected = _anchorId = _history[target].Id;
         _historyProtectionDirty = true;
         Arrange();
@@ -781,6 +885,14 @@ internal sealed class DesktopPanels
     private void UpdateHistoryArrows()
     {
         var index = AnchorPosition();
+        if (HistoryOpen && _historyMaximum > 0 && index == _history.Length && _history.Length > 0)
+        {
+            // Virtual cursor just after the latest row: the existing up
+            // navigation reveals it even if no history cards remain visible.
+            _older.IsEnabled = true;
+            _newer.IsEnabled = false;
+            return;
+        }
         if (!HistoryOpen || _historyMaximum <= 0 || index < 0 ||
             !IsOfferedHistoryRow(_history[index].Id))
         {
@@ -836,6 +948,8 @@ internal sealed class DesktopPanels
 
     private void LeaveHistoryDisplay()
     {
+        _historyIdleTimer.Stop();
+        TouchHistory(restart: true);
         _historyPresentation.LeftDisplay(_displayedHistory);
         _displayedHistory.Clear();
         if (!_composing && !MessageInput.IsReadOnly)
@@ -1038,6 +1152,13 @@ internal sealed class DesktopPanels
         // Only an explicit unread gesture may backfill before its first unread.
         // Ordinary latest/received cards still use the usual forward slice.
         var first = AnchorPosition();
+        if (first == _history.Length)
+        {
+            ClearHistory();
+            _historyUnavailable.Visibility = Visibility.Collapsed;
+            UpdateHistoryArrows();
+            return;
+        }
         if (_unreadPlacement is { } request && _history[first].Id == request.OldestId)
         {
             first = ChooseUnreadAnchor(request, first, count, bodyWidth, layoutAvailable, minimum, chrome, side, scale, dpi);
@@ -1068,6 +1189,7 @@ internal sealed class DesktopPanels
             {
                 if (!_threadCards.TryGetValue(id, out var summary))
                     _threadCards[id] = summary = (BuildThreadCard(row), row);
+                SetHistoryCardOpacity(summary.Element, first + i);
                 var summaryIndex = _historyStack.Children.IndexOf(summary.Element);
                 if (summaryIndex != i)
                 {
@@ -1082,6 +1204,7 @@ internal sealed class DesktopPanels
                 card = BuildHistoryCard(message, bodyWidth, side);
                 _liveHistory[id] = card;
             }
+            SetHistoryCardOpacity(card.Card, first + i);
             card.Metadata.Text = HistoryMetadata(message) + (row.ThreadId is null ? "" : "　｜　");
             card.Header.Text = row.ThreadId is null ? "" : row.Title ?? "スレッド";
             card.HeaderAction.Visibility = row.ThreadId is null ? Visibility.Collapsed : Visibility.Visible;
@@ -1341,6 +1464,11 @@ internal sealed class DesktopPanels
         }), true);
         bubble.MouseLeave += (_, _) => pressed = null;
     }
+
+    private static bool IsWheelOver(UIElement element, MouseWheelEventArgs e) =>
+        e.OriginalSource is Visual source
+            ? ReferenceEquals(source, element) || element.IsAncestorOf(source)
+            : element.IsMouseOver;
 
     private static bool ScrollBody(TextBoxBase box, int wheelDelta)
     {

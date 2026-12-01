@@ -121,6 +121,67 @@ internal static class HistoryPresentationChecks
         Require(drafts.LabelTarget is null && drafts.Destination.StartNew, "Only releasing the fixed reply clears its destination.");
     }
 
+    public static void IdleDisplay()
+    {
+        var timer = new HistoryIdlePresentation();
+        void Require(bool condition, string detail)
+        {
+            if (!condition) throw new InvalidOperationException(detail);
+        }
+
+        ChatMessage Item(long order, string id, string? thread, string role = "assistant") =>
+            new(order, id, role, id, null, DateTimeOffset.UnixEpoch.AddSeconds(order))
+            { Thread = thread is null ? null : new ThreadMembership(thread, order) };
+
+        ChatMessage[] messages =
+        [
+            Item(1, "loose-before", null, "user"),
+            Item(2, "old-a", "A", "user"),
+            Item(3, "new-b", "B"),
+            Item(4, "loose-middle", null, "user"),
+            Item(5, "new-a", "A"),
+            Item(6, "loose-last", null, "user")
+        ];
+        var unread = new HashSet<string>(["new-b", "new-a"], StringComparer.Ordinal);
+        var grouped = ConversationHistory.Project(messages, unread, false, null);
+        var boundary = HistoryIdlePresentation.ProtectedStart(grouped, unread);
+        Require(grouped.Skip(boundary).Select(row => row.Id).SequenceEqual(
+            ["thread:B", "new-b", "loose-middle", "thread:A", "new-a", "loose-last"]),
+            "The first grouped unread must protect its summary and the entire newer suffix.");
+        var detail = ConversationHistory.Project(messages, unread, false, "A");
+        Require(HistoryIdlePresentation.ProtectedStart(detail, unread) == 1,
+            "Only the current detail's unread contributes to its boundary.");
+        unread.Remove("new-a");
+        Require(HistoryIdlePresentation.ProtectedStart(detail, unread) == detail.Length,
+            "With no local unread, all cards are eligible even if another thread is unread.");
+        var chronological = ConversationHistory.Project(messages, unread, true, null);
+        Require(HistoryIdlePresentation.ProtectedStart(chronological, unread) == 2,
+            "Chronological history keeps the unread card and every later message.");
+        Require(HistoryIdlePresentation.ProtectedStart(grouped, new HashSet<string>()) == grouped.Length,
+            "An unread-free view has no protected suffix.");
+
+        foreach (var minutes in HistoryIdlePresentation.Choices.Where(n => n > 0))
+        {
+            timer.Configure(minutes);
+            var dim = TimeSpan.FromMinutes(minutes - 1);
+            var hide = TimeSpan.FromMinutes(minutes);
+            Require(!timer.Advance(dim - TimeSpan.FromMilliseconds(1)), "The stage must not change early.");
+            Require(timer.Advance(dim) && timer.Stage == HistoryIdleStage.Dimmed, "The warning starts one minute before hiding.");
+            timer.Interact();
+            Require(timer.Stage == HistoryIdleStage.Normal, "Reading after warning clears the fade.");
+            Require(timer.Advance(hide) && timer.Stage == HistoryIdleStage.Hidden, "The hide boundary must be inclusive.");
+            timer.Interact();
+            Require(timer.Stage == HistoryIdleStage.Hidden, "A hover must not fetch the old page.");
+            timer.Restart();
+            Require(timer.Stage == HistoryIdleStage.Normal, "An explicit navigation restores normal presentation.");
+        }
+        timer.Configure(0);
+        Require(!timer.Advance(TimeSpan.FromHours(1)) && timer.Stage == HistoryIdleStage.Normal,
+            "The off setting must prevent both stages.");
+        timer.Configure(-3);
+        Require(timer.Minutes == 3, "An unsupported choice must use the default.");
+    }
+
     public static void PreviewPreferences()
     {
         var root = Path.Combine(Path.GetTempPath(), "history-preview-settings-" + Guid.NewGuid().ToString("N"));
@@ -133,8 +194,14 @@ internal static class HistoryPresentationChecks
             p.HistoryPreviewLines = 5;
             store.Save(p);
             if (store.Load().HistoryPreviewLines != 5) throw new InvalidOperationException("The user's choice did not survive restart.");
+            if (p.HistoryAutoHideMinutes != 3) throw new InvalidOperationException("The default idle duration must be three minutes.");
+            p.HistoryAutoHideMinutes = 0;
+            store.Save(p);
+            if (store.Load().HistoryAutoHideMinutes != 0) throw new InvalidOperationException("The off setting must survive restart.");
+            p.HistoryAutoHideMinutes = 17;
             p.HistoryPreviewLines = 50;
             store.Save(p);
+            if (store.Load().HistoryAutoHideMinutes != 3) throw new InvalidOperationException("The invalid idle duration was not normalized.");
             if (store.Load().HistoryPreviewLines != 3) throw new InvalidOperationException("An invalid preview count was not normalized.");
         }
         finally { Directory.Delete(root, recursive: true); }
