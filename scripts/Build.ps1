@@ -1,8 +1,8 @@
 [CmdletBinding()]
-param([ValidateSet('All','Desktop')][string]$Target = 'All')
+param([ValidateSet('All','Desktop')][string]$Target = 'All', [ValidateScript({ $_ -cmatch '\A[a-z0-9][a-z0-9-]{0,39}\z' })][string]$Profile)
 . (Join-Path $PSScriptRoot 'Runtime.ps1')
 $repo = Split-Path $PSScriptRoot -Parent
-$root = Get-HagoromoRoot
+$root = Get-HagoromoRoot $Profile
 [IO.Directory]::CreateDirectory($root) | Out-Null
 $dotnet = (Get-Command dotnet -CommandType Application -ErrorAction Stop).Source
 $stage = Join-Path $root ('app-stage-' + [Guid]::NewGuid().ToString('N'))

@@ -1,0 +1,49 @@
+using HagoromoChan.Contracts;
+
+internal static class RuntimeProfileChecks
+{
+    internal static void Resolve()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "HagoromoChan profile tests " + Guid.NewGuid().ToString("N"));
+        var dir = Directory.CreateDirectory(Path.Combine(root, "settings")).FullName;
+        var baseFile = Path.Combine(dir, "appsettings.json");
+        var profileFile = Path.Combine(dir, "appsettings.develop.json");
+        var legacy = Path.Combine(root, "legacy");
+        try
+        {
+            Check(RuntimeProfile.Resolve(root, null, null).Root == root, "default remains unchanged");
+            Check(RuntimeProfile.Resolve(root, null, legacy).Root == legacy, "existing legacy startup");
+            Reject(() => RuntimeProfile.Resolve(root, "develop", null), "missing overlay");
+            Reject(() => RuntimeProfile.Resolve(root, "../develop", null), "profile path traversal");
+            File.WriteAllText(baseFile, """{"DataDirectory":"../shared data"}""");
+            File.WriteAllText(profileFile, "{}");
+            var inherited = RuntimeProfile.Resolve(root, "develop", legacy);
+            var shared = Path.Combine(root, "shared data");
+            Check(inherited.Root == shared && inherited.Name == "develop" &&
+                  inherited.BaseFile == baseFile && inherited.ProfileFile == profileFile,
+                  "omitted DataDirectory inherits even in a named profile");
+            Check(RuntimeProfile.Resolve(root, null, legacy).Root == shared, "JSON takes precedence over legacy variable");
+            File.WriteAllText(profileFile, """{"DataDirectory":"../開発 用データ"}""");
+            Check(RuntimeProfile.Resolve(root, "develop", legacy).Root == Path.Combine(root, "開発 用データ"),
+                  "overlaid DataDirectory is relative to settings, not the working directory");
+            Check(!Directory.Exists(shared), "resolving settings has no writes to the data directory");
+            File.WriteAllText(profileFile, """{"DataDirectory":null}""");
+            Reject(() => RuntimeProfile.Resolve(root, "develop", null), "invalid value");
+            File.WriteAllText(profileFile, """{"Unknown":true}""");
+            Reject(() => RuntimeProfile.Resolve(root, "develop", null), "unknown key");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static void Check(bool result, string description)
+    {
+        if (!result) throw new InvalidOperationException(description);
+    }
+
+    private static void Reject(Action action, string description)
+    {
+        try { action(); }
+        catch (InvalidDataException) { return; }
+        throw new InvalidOperationException(description);
+    }
+}
