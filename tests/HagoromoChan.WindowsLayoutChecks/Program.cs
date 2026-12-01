@@ -7,6 +7,7 @@ using System.Windows.Automation.Text;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
+using System.Windows.Input;
 using HagoromoChan.LayoutChecks;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -918,6 +919,32 @@ internal static class Program
             Layout("ordinary wheel-up reveals the newest hidden card");
             Require(OfferedHistory().Contains(recentSend.Id) && ActiveContent().Card.Opacity == 1,
                 "Standard history scrolling must recover the hidden card at normal opacity.");
+            Invoke("FocusInput");
+            editor.Text = "";
+            Layout("composer open before auto-hide");
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+            Layout("history hidden while the composer is available");
+            Require(OfferedHistory().Length == 0, "The composer wheel fixture must begin with hidden history.");
+            var composerWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, 120)
+                { RoutedEvent = UIElement.PreviewMouseWheelEvent };
+            editor.RaiseEvent(composerWheel);
+            Layout("wheel-up in the composer directly reveals the newest hidden card");
+            Require(composerWheel.Handled && OfferedHistory().Contains(recentSend.Id) &&
+                ActiveContent().Card.Opacity == 1,
+                "A non-scrolling composer must forward the first wheel-up to history.");
+            editor.Text = longText;
+            editor.ScrollToHome();
+            Layout("long draft can scroll down");
+            var anchorBeforeDraftWheel = anchor.GetValue(panels);
+            var draftWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                { RoutedEvent = UIElement.PreviewMouseWheelEvent };
+            editor.RaiseEvent(draftWheel);
+            Layout("wheel down scrolls draft before history");
+            Require(draftWheel.Handled && editor.VerticalOffset > 0 &&
+                Equals(anchorBeforeDraftWheel, anchor.GetValue(panels)),
+                "A scrollable draft must take precedence without moving history.");
+            Invoke("CloseComposer");
+            Layout("restore the history-only verification layout");
             Invoke("SetHistoryAutoHideMinutes", 0);
             Invoke("AdvanceHistoryIdle", TimeSpan.FromHours(1));
             Layout("idle timer off");

@@ -342,10 +342,11 @@ internal sealed class DesktopPanels
         {
             if (_composing)
                 return;
-            if (_composerBubble?.IsMouseOver == true)
+            // Let a long draft scroll first, but pass the gesture through
+            // to the same history navigation at either edge of the draft.
+            if (IsWheelOver(MessageInput, e) && ScrollBody(MessageInput, e.Delta))
             {
-                if (MessageInput.IsMouseOver && ScrollBody(MessageInput, e.Delta))
-                    e.Handled = true;
+                e.Handled = true;
                 return;
             }
             if (!HistoryOpen || _history.Length == 0)
@@ -1447,6 +1448,11 @@ internal sealed class DesktopPanels
         }), true);
         bubble.MouseLeave += (_, _) => pressed = null;
     }
+
+    private static bool IsWheelOver(UIElement element, MouseWheelEventArgs e) =>
+        e.OriginalSource is Visual source
+            ? ReferenceEquals(source, element) || element.IsAncestorOf(source)
+            : element.IsMouseOver;
 
     private static bool ScrollBody(TextBoxBase box, int wheelDelta)
     {
