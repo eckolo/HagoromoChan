@@ -90,6 +90,13 @@ internal static class HistoryPresentationChecks
             "A new visible row cannot redirect the active draft.");
         drafts.Observe("B", explicitOpen: true);
         Require(drafts.Target == "B" && drafts.Text.Length == 0, "An explicit open switches reply destination.");
+        drafts.Observe("A");
+        Require(drafts.Target == "B" && drafts.Text.Length == 0, "Returning to a different list row must not redirect an empty fixed reply.");
+        drafts.Observe(null);
+        drafts.Toggle();
+        Require(drafts.Destination.StartNew && drafts.LabelTarget == "B", "The list toggle can release an explicitly selected reply without losing its label.");
+        drafts.Toggle();
+        Require(drafts.Target == "B" && drafts.ReplyEnabled, "The same reply can be restored when the list has no visible conversation candidate.");
         drafts.Write("second draft");
         drafts.Observe("A", explicitOpen: true);
         Require(drafts.Text == "first draft" && drafts.Destination.ThreadId == "A", "Per-thread draft recovery failed.");

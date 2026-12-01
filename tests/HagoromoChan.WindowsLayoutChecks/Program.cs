@@ -647,7 +647,7 @@ internal static class Program
             setDraft.Invoke(panels, [""]);
             var modeToggle = (Button)type.GetField("_historyMode", Flags)!.GetValue(panels)!;
             var composerTitle = (Button)type.GetField("_composerTitle", Flags)!.GetValue(panels)!;
-            var closeThread = (Button)type.GetField("_closeThread", Flags)!.GetValue(panels)!;
+            var leadingAction = (Button)type.GetField("_composerLeadingAction", Flags)!.GetValue(panels)!;
             var composerTitleText = (TextBlock)composerTitle.Content;
             Require(composerTitleText.Text.Length == 0 &&
                 System.Windows.Automation.AutomationProperties.GetName(composerTitle) == "新規",
@@ -683,14 +683,21 @@ internal static class Program
             Require(Destination().ThreadId == topicA && !Destination().StartNew,
                 "Opening an existing thread must select it without requiring a second click.");
             Click(composerTitle);
-            Require(Destination().StartNew, "The title band must still support explicitly starting a new thread.");
+            Layout("composer title returns to the thread list");
+            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null && Destination().ThreadId == topicA &&
+                Equals(leadingAction.Content, "↪"), "The composer title must return without losing an empty fixed reply.");
+            Click(leadingAction);
+            Require(Destination().StartNew, "The leading icon must switch to a new message independently of navigation.");
             Click(composerTitle);
+            Layout("composer title opens the named thread");
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) && Destination().ThreadId == topicA,
+                "The composer title in the list must open the named thread.");
             editor.Text = "Aへの下書き";
             Layout("draft in A");
-            Require(Destination().ThreadId == topicA && closeThread.IsVisible && Equals(closeThread.Content, "‹") &&
+            Require(Destination().ThreadId == topicA && leadingAction.IsVisible && Equals(leadingAction.Content, "‹") &&
                 composerTitleText.Text == "話題A" && composerTitle.Opacity == 1 &&
-                ReferenceEquals(closeThread.Parent, composerTitle.Parent) &&
-                closeThread.TranslatePoint(new Point(), root).X < composerTitle.TranslatePoint(new Point(), root).X,
+                ReferenceEquals(leadingAction.Parent, composerTitle.Parent) &&
+                leadingAction.TranslatePoint(new Point(), root).X < composerTitle.TranslatePoint(new Point(), root).X,
                 "Reply was not routed to A or its detail close control was not left of the title.");
             var incoming = new ChatMessage(102, "incoming-b", "assistant", "Bへの新着", null, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 2), ThreadTitle = "話題B" };
@@ -699,19 +706,21 @@ internal static class Program
             Layout("B arrives while writing in A");
             Require(Destination().ThreadId == topicA && editor.Text == "Aへの下書き",
                 "Incoming B silently changed the active draft.");
-            Click(closeThread);
-            Layout("return to the original list anchor");
+            var activeHeader = ((DockPanel)ActiveContent().Content.Children[0]).Children.OfType<Button>()
+                .Single(x => x.Content is TextBlock label && label.Text.EndsWith("｜　話題A", StringComparison.Ordinal));
+            Click(activeHeader);
+            Layout("history title returns to the original list anchor");
             Require(Equals(anchor.GetValue(panels), "thread:" + topicA) && Destination().ThreadId == topicA &&
                 editor.Text == "Aへの下書き", "Closing detail lost the original list position or draft.");
             OpenBySummary(topicB);
             Require(Destination().ThreadId == topicB && editor.Text.Length == 0,
                 "A deliberate switch to B did not swap to B's draft.");
             editor.Text = "Bへの下書き";
-            Click(closeThread);
+            Click(leadingAction);
             Layout("return from B");
             OpenBySummary(topicA);
             Require(editor.Text == "Aへの下書き", "Returning to A did not restore its draft.");
-            Click(closeThread);
+            Click(leadingAction);
             Layout("return to thread list for movement");
             explicitlyRead.Clear();
             var moved = threadA with { Thread = new ThreadMembership(topicB, 3), ThreadTitle = "話題B",
@@ -736,7 +745,8 @@ internal static class Program
             anchor.SetValue(panels, moved.Id);
             Invoke("Arrange");
             Layout("thread metadata in chronological history");
-            var metadata = ((DockPanel)ActiveContent().Content.Children[0]).Children.OfType<TextBlock>()
+            var metadata = ((DockPanel)ActiveContent().Content.Children[0]).Children.OfType<Button>()
+                .Select(x => x.Content).OfType<TextBlock>()
                 .FirstOrDefault(x => x.Text.StartsWith("羽衣ちゃん・自発", StringComparison.Ordinal) &&
                     x.Text.EndsWith("｜　話題B", StringComparison.Ordinal));
             Require(metadata is not null && metadata.ClipToBounds &&

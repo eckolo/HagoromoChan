@@ -39,8 +39,8 @@ internal sealed class DesktopPanels
     private readonly RepeatButton _newer = Repeat("↓");
     private readonly Border _navFrame;
     private readonly Button _historyMode = SymbolButton("▣", "スレッド一覧");
-    private readonly Button _closeThread = SymbolButton("‹", "スレッド一覧に戻る");
-    private readonly Button _composerTitle = SymbolButton("", "返信の切替");
+    private readonly Button _composerLeadingAction = SymbolButton("↪", "返信先に設定");
+    private readonly Button _composerTitle = SymbolButton("", "新規");
     private readonly TextBlock _composerTitleText = Label("", 13);
     private readonly DockPanel _composerTitleBar = new() { Height = 28, Margin = new Thickness(0, 0, 0, 4) };
     private readonly Dictionary<string, (FrameworkElement Element, HistoryRow Row)> _threadCards = new(StringComparer.Ordinal);
@@ -95,7 +95,7 @@ internal sealed class DesktopPanels
     }
 
     private sealed record HistoryCard(DockPanel Card, DockPanel Content, Button Read, TextBox Plain,
-        Button Disclosure, Button Format, Button Back, TextBlock Header, string Source)
+        Button Disclosure, Button Format, Button Back, TextBlock Header, Button HeaderAction, string Source)
     {
         public bool Collapsed { get; set; }
         public bool TriedFormatting { get; set; }
@@ -148,18 +148,22 @@ internal sealed class DesktopPanels
         _owner = owner;
         _markRead = markRead;
 
-        _closeThread.Width = 42;
-        _closeThread.Height = 28;
-        _closeThread.Visibility = Visibility.Collapsed;
-        _closeThread.Click += (_, _) => CloseThread();
-        DockPanel.SetDock(_closeThread, Dock.Left);
-        _composerTitleBar.Children.Add(_closeThread);
-        _composerTitle.Click += (_, _) =>
+        _composerLeadingAction.Width = 42;
+        _composerLeadingAction.Height = 28;
+        _composerLeadingAction.IsEnabled = false;
+        _composerLeadingAction.Click += (_, _) =>
         {
-            if (_composing || MessageInput.IsReadOnly) return;
-            _drafts.Toggle();
-            RefreshDraftSurface();
+            if (_composing) return;
+            if (_openedThread is not null) NavigateThreadTitle(null, showHistory: true);
+            else if (!MessageInput.IsReadOnly)
+            {
+                _drafts.Toggle();
+                RefreshDraftSurface();
+            }
         };
+        DockPanel.SetDock(_composerLeadingAction, Dock.Left);
+        _composerTitleBar.Children.Add(_composerLeadingAction);
+        _composerTitle.Click += (_, _) => NavigateThreadTitle(_drafts.LabelTarget, showHistory: true);
         _composerTitleText.TextTrimming = TextTrimming.CharacterEllipsis;
         _composerTitleText.TextWrapping = TextWrapping.NoWrap;
         _composerTitleText.FontWeight = FontWeights.SemiBold;
@@ -516,7 +520,7 @@ internal sealed class DesktopPanels
                 .FirstOrDefault(t => !string.IsNullOrEmpty(t));
             if (title is not null) _knownThreadTitles[group.Key] = title;
         }
-        _closeThread.Visibility = _openedThread is null ? Visibility.Collapsed : Visibility.Visible;
+        RefreshThreadChrome();
         _historyMode.Content = _openedThread is not null ? "‹" : _chronological ? "☰" : "▣";
         DescribeButton(_historyMode, _openedThread is not null ? "スレッド一覧に戻る"
             : _chronological ? "スレッド一覧へ切り替える" : "時系列表示へ切り替える");
@@ -528,7 +532,19 @@ internal sealed class DesktopPanels
         _historyProtectionDirty = true;
     }
 
-    private void OpenThread(string id, string? messageId = null)
+    private void NavigateThreadTitle(string? threadId, bool showHistory = false)
+    {
+        if (_composing) return;
+        if (_openedThread is not null)
+        {
+            CloseThread();
+            if (showHistory && !HistoryOpen) SetConversation(_visibility with { History = true }, false);
+        }
+        else if (threadId is not null && _allMessages.Any(m => m.Thread?.ThreadId == threadId))
+            OpenThread(threadId, showHistory: showHistory);
+    }
+
+    private void OpenThread(string id, string? messageId = null, bool showHistory = false)
     {
         if (_composing || _openedThread == id) return;
         if (_openedThread is null) _returnAnchor = _anchorId;
@@ -544,7 +560,12 @@ internal sealed class DesktopPanels
             ? messageId : null;
         if (target is not null) _anchorId = target;
         _openAtProtectedRange = target is null;
-        try { Arrange(); }
+        try
+        {
+            if (showHistory && !HistoryOpen)
+                SetConversation(_visibility with { History = true }, false);
+            else Arrange();
+        }
         finally { _openAtProtectedRange = false; }
         // Explicitly opening the thread counts even when the same card was
         // already visible as a still-unread preview in the grouped list.
@@ -589,20 +610,31 @@ internal sealed class DesktopPanels
         RefreshDraftSurface();
     }
 
-    private void RefreshDraftSurface()
+    private void RefreshThreadChrome()
     {
-        var id = _drafts.LabelTarget;
+        var id = _drafts.LabelTarget ?? _openedThread;
         var title = _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
         if (title is null && id is not null)
             title = _knownThreadTitles.GetValueOrDefault(id) ?? "スレッド";
         var label = title ?? "";
         if (_composerTitleText.Text != label) _composerTitleText.Text = label;
-        var replying = id is not null && _drafts.ReplyEnabled;
-        var accessibility = id is null ? "新規" : label + (replying ? "、返信オン" : "、返信オフ");
-        if (System.Windows.Automation.AutomationProperties.GetName(_composerTitle) != accessibility)
-            DescribeButton(_composerTitle, accessibility);
-        // Change the band, not the opacity of the text, to preserve legibility.
+        var replying = _drafts.Target is not null && _drafts.ReplyEnabled;
+        var inDetail = _openedThread is not null;
+        var canOpen = id is not null && _allMessages.Any(m => m.Thread?.ThreadId == id);
+        _composerTitle.IsHitTestVisible = inDetail || canOpen;
+        _composerTitle.Cursor = inDetail || canOpen ? Cursors.Hand : Cursors.Arrow;
+        DescribeButton(_composerTitle, inDetail ? "スレッド一覧に戻る" : canOpen ? label + "を開く" : "新規");
         _composerTitle.Background = replying ? Gold : ActionPaper;
+        _composerLeadingAction.Content = inDetail ? "‹" : "↪";
+        _composerLeadingAction.IsEnabled = inDetail || _drafts.ReplyEnabled || _drafts.LabelTarget is not null;
+        _composerLeadingAction.Background = !inDetail && replying ? Gold : ActionPaper;
+        DescribeButton(_composerLeadingAction, inDetail ? "スレッド一覧に戻る" :
+            replying ? "返信先を解除して新規にする" : "返信先に設定");
+    }
+
+    private void RefreshDraftSurface()
+    {
+        RefreshThreadChrome();
         if (string.Equals(_draft, _drafts.Text, StringComparison.Ordinal)) return;
         _draft = _drafts.Text;
         var text = _draft;
@@ -1013,7 +1045,10 @@ internal sealed class DesktopPanels
                 _liveHistory[id] = card;
             }
             card.Header.Text = HistoryTitle(message, row.Title);
-            card.Header.ToolTip = card.Header.Text;
+            card.HeaderAction.IsHitTestVisible = row.ThreadId is not null;
+            card.HeaderAction.Cursor = row.ThreadId is not null ? Cursors.Hand : Cursors.Arrow;
+            DescribeButton(card.HeaderAction, row.ThreadId is null ? card.Header.Text :
+                card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
             var measure = MeasureHistory(message, bodyWidth, dpi);
             var preview = measure.CanCollapse && _historyPresentation.IsCollapsed(id)
                 ? measure.Excerpts.LastOrDefault(excerpt => excerpt.Height + chrome <= layoutAvailable)
@@ -1064,7 +1099,7 @@ internal sealed class DesktopPanels
             Padding = new Thickness(8, 4, 8, 4)
         };
         DescribeButton(button, (row.Title ?? "スレッド") + "を開く");
-        button.Click += (_, _) => OpenThread(row.ThreadId!);
+        button.Click += (_, _) => NavigateThreadTitle(row.ThreadId);
         var frame = Frame(button, ActionPaper, 3);
         frame.BorderBrush = Gold;
         frame.Margin = new Thickness(7, 0, 7, Gap);
@@ -1126,7 +1161,14 @@ internal sealed class DesktopPanels
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         label.TextWrapping = TextWrapping.NoWrap;
         label.ClipToBounds = true;
-        header.Children.Add(label);
+        var headerAction = ActionButton("", () =>
+            NavigateThreadTitle(_historyById.GetValueOrDefault(message.Id)?.Thread?.ThreadId));
+        headerAction.Content = label;
+        headerAction.Margin = new Thickness(0);
+        headerAction.Padding = new Thickness(0);
+        headerAction.Background = Brushes.Transparent;
+        headerAction.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        header.Children.Add(headerAction);
         var body = HistoryBodyBox();
         body.Text = message.Text;
         body.Width = body.MaxWidth = bodyWidth;
@@ -1137,7 +1179,7 @@ internal sealed class DesktopPanels
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
         TrackHistoryClick(bubble, () => ActivateHistoryCard(message.Id));
-        return new(bubble, content, read, body, disclosure, format, back, label, message.Text);
+        return new(bubble, content, read, body, disclosure, format, back, label, headerAction, message.Text);
     }
 
     private static void RenderHistoryBody(HistoryCard card, HistoryExcerpt? preview, double width, bool showSource)

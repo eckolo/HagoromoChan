@@ -129,11 +129,13 @@ internal static class ConversationHistory
 internal sealed class ConversationDrafts
 {
     private readonly Dictionary<string, string> _buffers = new(StringComparer.Ordinal);
+    private bool _explicitTarget;
+    private string? _replyToggleTarget;
     public bool ReplyEnabled { get; private set; }
     public string? Candidate { get; private set; }
     public string? Target { get; private set; }
     public string Text => _buffers.GetValueOrDefault(Target ?? "") ?? "";
-    public string? LabelTarget => ReplyEnabled ? Target ?? Candidate : Candidate;
+    public string? LabelTarget => ReplyEnabled ? Target ?? Candidate : Candidate ?? _replyToggleTarget;
 
     public void Write(string text)
     {
@@ -141,7 +143,7 @@ internal sealed class ConversationDrafts
         if (text.Length == 0)
         {
             _buffers.Remove(key);
-            if (ReplyEnabled) Target = Candidate;
+            if (ReplyEnabled && !_explicitTarget) Target = Candidate;
         }
         else _buffers[key] = text;
     }
@@ -152,17 +154,30 @@ internal sealed class ConversationDrafts
         if (explicitOpen && candidate is not null)
         {
             ReplyEnabled = true;
+            _explicitTarget = true;
+            _replyToggleTarget = null;
             Target = candidate;
         }
-        else if (ReplyEnabled && Text.Length == 0)
+        else if (ReplyEnabled && !_explicitTarget && Text.Length == 0)
             Target = candidate;
     }
 
     public void Toggle()
     {
-        if (!ReplyEnabled && Candidate is null) return;
-        ReplyEnabled = !ReplyEnabled;
-        Target = ReplyEnabled ? Candidate : null;
+        if (ReplyEnabled)
+        {
+            _replyToggleTarget = _explicitTarget ? Target : null;
+            ReplyEnabled = false;
+            _explicitTarget = false;
+            Target = null;
+            return;
+        }
+        var candidate = Candidate ?? _replyToggleTarget;
+        if (candidate is null) return;
+        ReplyEnabled = true;
+        _explicitTarget = Candidate is null;
+        Target = candidate;
+        _replyToggleTarget = null;
     }
 
     public HagoromoChan.Contracts.ThreadDestination Destination =>
