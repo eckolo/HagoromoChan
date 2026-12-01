@@ -628,6 +628,10 @@ public partial class MainWindow : Window
         return $"管理: {phase}\nDesktop: PID {state.DesktopPid?.ToString() ?? "不明"}\n"
             + $"Relay: {(state.RelayReady ? "応答あり" : "未準備")} (PID {state.RelayPid?.ToString() ?? "なし"})\n"
             + $"Tunnel: {tunnel} (PID {state.TunnelPid?.ToString() ?? "なし"})\n"
+            + $"プロファイル: {state.Profile ?? "既定"}\n"
+            + (state.SettingsBaseFile is null ? "" : $"共通設定: {state.SettingsBaseFile}\n")
+            + (state.SettingsProfileFile is null ? "" : $"差分設定: {state.SettingsProfileFile}\n")
+            + $"DB: {System.IO.Path.Combine(_runtimeDirectory, "conversations.db")}\n"
             + $"購読: {subscription}\nクラウド側の購読・Dot実行状態は別途確認"
             + (string.IsNullOrWhiteSpace(state.Problem) ? "" : "\n" + state.Problem);
     }

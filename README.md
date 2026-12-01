@@ -119,7 +119,7 @@ Windows側からの依頼への回答は引き続き `reply(request_id, text)` �
 | `launcher.json` | トンネルの設定と同一WindowsユーザーのDPAPIで暗号化したruntimeキー（共有・Git登録しない） |
 | `app/`、`logs/` | 配置済みアプリと管理ログ。既存DB・購読と分離 |
 
-検証用に保存先を変更する場合は、Relay、Desktop、トンネルの起動元すべてで `HAGOROMO_DATA_DIR` に同じ絶対パスを指定します。データやキーはリポジトリに含めません。
+手動設定は `%LOCALAPPDATA%\HagoromoChan\settings\appsettings.json` に置きます。別設定を使う場合は `appsettings.<profile>.json` に変更項目だけ書き、`Update.ps1 -Profile <profile>`、`Start.ps1 -Profile <profile>`、`Control.ps1 -Profile <profile>` で同じ名前を指定します。設定ファイルやDBの場所は接続状態で確認できます。ファイルの形式と保存先は[起動・終了と実行環境の仕様](docs/design/runtime-management.md#起動設定プロファイル)を参照してください。
 
 一時的な配信失敗には同じイベントIDで最大8回まで間隔を空けて再試行します。ChatGPTが受領済みの依頼は、返信待ちが長くなっても再送しません。受付結果が不明なローカル送信は画面の再試行ボタンで同じIDを使い、重複を防ぎます。イベント配信の再試行が止まった場合は、接続を修復してから画面の配信再試行を使います。購読の失効や通知先の無効化には羽衣ちゃん側での購読の再確認が必要です。
 

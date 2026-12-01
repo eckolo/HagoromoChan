@@ -55,6 +55,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ConversationUiChecks.RetainedHistoryCards", "History navigation retains surviving cards", ConversationUiChecks.RetainedHistoryCards),
     ("Core.ConversationUiChecks.NearbyAuxiliaryWindows", "Auxiliary surfaces remain adjacent to the mascot", ConversationUiChecks.NearbyAuxiliaryWindows),
     ("Core.ConversationUiChecks.MascotStatusWidth", "Status width follows mascot size without obscuring open conversation", ConversationUiChecks.MascotStatusWidth),
+    ("Core.RuntimeProfileChecks.Resolve", "Runtime profiles inherit and overlay settings consistently", RuntimeProfileChecks.Resolve),
     ("Core.RuntimeControlChecks.SnapshotIdentity", "Runtime snapshots are scoped to the current session and time", RuntimeControlChecks.SnapshotIdentity),
     ("Core.RuntimeControlChecks.PipeCommands", "Current-user runtime control pipe transmits bounded commands and acknowledgements", RuntimeControlChecks.PipeCommands),
     ("Core.RuntimeControlChecks.WindowsArgumentQuoting", "Windows argument quoting handles spaces, Japanese paths, quotes and trailing separators", RuntimeControlChecks.WindowsArgumentQuoting),

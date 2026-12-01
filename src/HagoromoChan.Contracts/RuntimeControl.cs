@@ -10,7 +10,12 @@ public enum RuntimeCommand : byte { Stop = 1, Restart = 2, RestartDesktop = 3, R
 
 public sealed record RuntimeSnapshot(string Session, string Phase, int? DesktopPid,
     int? RelayPid, bool RelayReady, int? TunnelPid, bool TunnelReady, string TunnelState,
-    string? Problem, DateTimeOffset ObservedAt);
+    string? Problem, DateTimeOffset ObservedAt)
+{
+    public string? Profile { get; init; }
+    public string? SettingsBaseFile { get; init; }
+    public string? SettingsProfileFile { get; init; }
+}
 
 public static class RuntimeControl
 {

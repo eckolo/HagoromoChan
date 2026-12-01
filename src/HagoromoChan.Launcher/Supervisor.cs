@@ -27,8 +27,12 @@ internal sealed class Supervisor : IDisposable
     private bool _relayFailureHandled;
     private bool _disposed;
 
-    internal Supervisor(string root, string app)
+    private readonly RuntimeProfile _settings;
+
+    internal Supervisor(RuntimeProfile settings, string app)
     {
+        _settings = settings;
+        var root = settings.Root;
         _root = root; _app = app; _logs = Path.Combine(root, "logs");
         _pipe = RuntimeControl.PipeName(root);
         Directory.CreateDirectory(_logs);
@@ -399,7 +403,12 @@ internal sealed class Supervisor : IDisposable
                 _desktop is { Alive: true } ? _desktop.Pid : null,
                 _relay is { Alive: true } ? _relay.Pid : null, _relayReady,
                 _tunnel is { Alive: true } ? _tunnel.Pid : null, _tunnelReady,
-                _tunnelState, _problem, DateTimeOffset.UtcNow);
+                _tunnelState, _problem, DateTimeOffset.UtcNow)
+            {
+                Profile = _settings.Name,
+                SettingsBaseFile = _settings.BaseFile,
+                SettingsProfileFile = _settings.ProfileFile
+            };
             var destination = Path.Combine(_root, RuntimeControl.StatusFile);
             var temporary = destination + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(snapshot));
