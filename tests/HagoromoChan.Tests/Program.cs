@@ -19,6 +19,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.LateFailureAfterRenewal", "A late failure using an old key cannot undo verified renewal", LateFailureAfterRenewal),
     ("Core.HistoryPresentationChecks.ThreadedHistoryAndDrafts", "Grouped history, detail, chronology and thread-specific drafts", HistoryPresentationChecks.ThreadedHistoryAndDrafts),
     ("Core.ThreadMembership", "Thread membership survives restart without changing reply pairing", ThreadMembershipPersistence),
+    ("Core.ThreadMovement", "Thread moves persist and replay without changing history or reply identity", ThreadMovement),
     ("Core.GenerationMigration", "Schema v1 upgrades preserve messages and pending delivery state", GenerationMigration),
     ("Core.ConcurrentRetries", "Concurrent retries commit one user message and one answer", ConcurrentRetries),
     ("Core.ProtocolChecks.RunAll", "MCP protocol, signatures, secure callbacks and two-turn conversation", ProtocolChecks.RunAll),
@@ -466,6 +467,8 @@ static void ThreadMembershipPersistence()
             using var command = legacySchema.CreateCommand();
             command.CommandText = """
                 DROP TABLE message_reply_titles;
+                DROP TABLE message_thread_moves;
+                DROP TABLE message_thread_positions;
                 DROP VIEW messages_with_threads;
                 CREATE VIEW messages_with_threads AS
                     SELECT m.*, t.thread_id, t.thread_position FROM messages m
@@ -499,6 +502,67 @@ static void ThreadMembershipPersistence()
     {
         File.Delete(path);
     }
+}
+
+static void ThreadMovement()
+{
+    WithDatabase(path =>
+    {
+        var start = new ThreadDestination(true, null);
+        var request = Request("real message identity") with { Thread = start };
+        var op = Guid.NewGuid().ToString("D");
+        var op2 = Guid.NewGuid().ToString("D");
+        var operationForPending = Guid.NewGuid().ToString("D");
+        var looseOp = Guid.NewGuid().ToString("D");
+        ChatMessage original;
+        ChatMessage reply;
+        ChatMessage legacy;
+        string a, b;
+        long historyCursor;
+        using (var store = new ChatStore(path))
+        {
+            original = store.AddUserMessage(request);
+            a = original.Thread!.ThreadId;
+            b = store.AddUserMessage(Request("second") with { Thread = start }).Thread!.ThreadId;
+            Throws<ValidationException>(() => store.MoveMessageToThread(operationForPending, original.Id, b));
+            reply = store.AddReply(request.RequestId, "the answer");
+            legacy = store.AddProactiveMessage(Guid.NewGuid().ToString("D"), "unthreaded");
+            historyCursor = store.ReadMessages().NextCursor;
+            Equal(0, store.ReadThreadChanges().Changes.Count);
+            var moved = store.MoveMessageToThread(op, original.Id, b);
+            Equal(new ThreadMembership(b, 2), moved.Thread);
+            Equal(moved, store.MoveMessageToThread(op, original.Id, b));
+            Throws<ConflictException>(() => store.MoveMessageToThread(op, reply.Id, b));
+            Throws<KeyNotFoundException>(() => store.MoveMessageToThread(op2, "partial ID", b));
+            Throws<ValidationException>(() => store.MoveMessageToThread(op2, original.Id, Guid.NewGuid().ToString("D")));
+            Equal(1, store.ReadThreadChanges().Changes.Count);
+            Equal(0, store.ReadMessages(historyCursor).Messages.Count);
+        }
+        using (var store = new ChatStore(path))
+        {
+            var moved = store.MoveMessageToThread(op2, original.Id, a);
+            Equal(new ThreadMembership(a, 3), moved.Thread);
+            var loose = store.MoveMessageToThread(looseOp, legacy.Id, b);
+            Equal(new ThreadMembership(b, 3), loose.Thread);
+            Equal(new ThreadMembership(b, 2), store.MoveMessageToThread(op, original.Id, b).Thread);
+            Equal(new ThreadMembership(a, 3), store.GetRequest(original.Id).Thread);
+            Equal(new OriginalThreadMembership(original.Thread), store.GetRequest(original.Id).OriginalThread);
+            Equal(reply, store.AddReply(original.Id, "the answer"));
+            Equal(original.Sequence, store.GetRequest(original.Id).Sequence);
+            Equal(original.CreatedAt, store.GetRequest(original.Id).CreatedAt);
+            Equal(original.Text, store.GetRequest(original.Id).Text);
+            Equal(original.InReplyTo, store.GetRequest(original.Id).InReplyTo);
+            var page = store.ReadThreadChanges(0, 2);
+            True(page.HasMore, "Expected more than one change page.");
+            True(page.Changes.All(c => c.Thread == moved.Thread), "Sync uses the current authoritative membership.");
+            var last = store.ReadThreadChanges(page.NextCursor, 2);
+            True(!last.HasMore && last.Changes.Count == 1, "Change cursor repeated or skipped a record.");
+            Equal(new OriginalThreadMembership(null), last.Changes.Single().OriginalThread);
+            Equal(0, store.ReadThreadChanges(last.NextCursor).Changes.Count);
+            Equal(0, store.ReadMessages(historyCursor).Messages.Count);
+            Equal(4, store.ReadMessages().Messages.Count);
+        }
+    });
 }
 
 static void GenerationMigration()

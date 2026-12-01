@@ -32,6 +32,19 @@ internal sealed class RelayClient : IDisposable
     public Task<MessagePage> GetMessagesAsync(long cursor, CancellationToken cancellationToken) =>
         SendAsync<MessagePage>(HttpMethod.Get, $"/api/messages?after={cursor}&limit=100", null, cancellationToken);
 
+    public async Task<ThreadChangePage?> GetThreadChangesAsync(long cursor, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await SendAsync<ThreadChangePage>(HttpMethod.Get,
+                $"/api/thread-changes?after={cursor}&limit=100", null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null; // older relay; legacy history remains usable
+        }
+    }
+
     public Task<ChatMessage> SendMessageAsync(SendMessageRequest message, CancellationToken cancellationToken) =>
         SendAsync<ChatMessage>(HttpMethod.Post, ConversationMessageRoutes.ForSend(message), message, cancellationToken);
 

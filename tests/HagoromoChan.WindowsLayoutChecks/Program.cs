@@ -606,6 +606,80 @@ internal static class Program
             Require(ReferenceEquals(Active().Body, longUnread) && longUnread.VerticalOffset > .01,
                 "A single expanded long card could not be read with the wheel.");
 
+            Phase("Threaded drafts, movement and retained native history");
+            Invoke("HideSurfaces");
+            explicitlyRead.Clear();
+            var topicA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+            var topicB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+            var threadA = new ChatMessage(100, "thread-a", "assistant", "話題A", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicA, 1), ThreadTitle = "話題A" };
+            var threadB = new ChatMessage(101, "thread-b", "assistant", "話題B", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicB, 1), ThreadTitle = "話題B" };
+            Invoke("UpdateHistory", new[] { threadA, threadB }, Array.Empty<string>());
+            Invoke("OpenBoth");
+            Layout("grouped thread list");
+            var setDraft = type.GetMethod("SetDraftText")!;
+            setDraft.Invoke(panels, [""]);
+            var modeToggle = (Button)type.GetField("_historyMode", Flags)!.GetValue(panels)!;
+            var composerTitle = (Button)type.GetField("_composerTitle", Flags)!.GetValue(panels)!;
+            var closeThread = (Button)type.GetField("_closeThread", Flags)!.GetValue(panels)!;
+            void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            ThreadDestination Destination() => (ThreadDestination)type.GetProperty("DraftDestination")!.GetValue(panels)!;
+            void OpenBySummary(string id)
+            {
+                anchor.SetValue(panels, "thread:" + id);
+                Invoke("Arrange");
+                Layout("render the thread summary");
+                var dictionary = (System.Collections.IDictionary)type.GetField("_threadCards", Flags)!.GetValue(panels)!;
+                var pair = dictionary["thread:" + id]!;
+                var frame = (Border)pair.GetType().GetField("Item1")!.GetValue(pair)!;
+                Click((Button)frame.Child);
+                Layout("open detail inside the same window");
+            }
+            OpenBySummary(topicA);
+            Click(composerTitle);
+            editor.Text = "Aへの下書き";
+            Layout("draft in A");
+            Require(Destination().ThreadId == topicA && closeThread.IsVisible &&
+                ReferenceEquals(closeThread.Parent, composerTitle.Parent) &&
+                closeThread.TranslatePoint(new Point(), root).X < composerTitle.TranslatePoint(new Point(), root).X,
+                "Reply was not routed to A or its detail close control was not left of the title.");
+            var incoming = new ChatMessage(102, "incoming-b", "assistant", "Bへの新着", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicB, 2), ThreadTitle = "話題B" };
+            Invoke("UpdateHistory", new[] { threadA, threadB, incoming }, new[] { incoming.Id });
+            Invoke("ShowMessage", incoming.Id);
+            Layout("B arrives while writing in A");
+            Require(Destination().ThreadId == topicA && editor.Text == "Aへの下書き",
+                "Incoming B silently changed the active draft.");
+            Click(closeThread);
+            Layout("return to the original list anchor");
+            Require(Equals(anchor.GetValue(panels), "thread:" + topicA) && Destination().ThreadId == topicA &&
+                editor.Text == "Aへの下書き", "Closing detail lost the original list position or draft.");
+            OpenBySummary(topicB);
+            Require(Destination().ThreadId == topicB && editor.Text.Length == 0,
+                "A deliberate switch to B did not swap to B's draft.");
+            editor.Text = "Bへの下書き";
+            Click(closeThread);
+            Layout("return from B");
+            OpenBySummary(topicA);
+            Require(editor.Text == "Aへの下書き", "Returning to A did not restore its draft.");
+            Click(closeThread);
+            Layout("return to thread list for movement");
+            explicitlyRead.Clear();
+            var moved = threadA with { Thread = new ThreadMembership(topicB, 3), ThreadTitle = "話題B",
+                OriginalThread = new OriginalThreadMembership(threadA.Thread) };
+            Invoke("UpdateHistory", new[] { moved, threadB, incoming }, new[] { incoming.Id });
+            Layout("move existing A into B");
+            Require(explicitlyRead.Count == 0 && editor.Text == "Aへの下書き",
+                "Reprojecting a move marked a message read or lost the ongoing draft.");
+            Invoke("RevealMessage", moved.Id);
+            Layout("same identity after moving");
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB) &&
+                Equals(anchor.GetValue(panels), moved.Id) && Active().Body.Text == moved.Text,
+                "Movement did not preserve the original message's display identity.");
+            Click(modeToggle);
+            Layout("show chronological history");
+            Require((string)modeToggle.Content == "☰", "The toggle did not show the current chronological view.");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

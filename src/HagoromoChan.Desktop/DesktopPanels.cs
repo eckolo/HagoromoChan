@@ -45,6 +45,7 @@ internal sealed class DesktopPanels
     private readonly DockPanel _composerTitleBar = new() { Height = 28, Margin = new Thickness(0, 0, 0, 4) };
     private readonly Dictionary<string, (FrameworkElement Element, HistoryRow Row)> _threadCards = new(StringComparer.Ordinal);
     private readonly ConversationDrafts _drafts = new();
+    private readonly Dictionary<string, string> _knownThreadTitles = new(StringComparer.Ordinal);
     private bool _chronological;
     private string? _openedThread;
     private string? _returnAnchor;
@@ -421,6 +422,16 @@ internal sealed class DesktopPanels
         SetConversation(_visibility with { History = true }, false, shown ? id : null);
     }
 
+    // Explicit navigation by identity follows the actual current membership;
+    // a passive notification continues to use ShowMessage without switching topics.
+    public void RevealMessage(string id)
+    {
+        if (_composing || !_historyById.TryGetValue(id, out var message)) return;
+        if (!_history.Any(row => row.Id == id) && message.Thread is { } membership)
+            OpenThread(membership.ThreadId);
+        ShowMessage(id);
+    }
+
     public void OpenUnreadMessage(string id)
     {
         if (!_historyById.ContainsKey(id)) return;
@@ -493,6 +504,14 @@ internal sealed class DesktopPanels
             _anchorId = _returnAnchor;
         }
         _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread);
+        // A moved final message can empty the source while a draft still
+        // targets it. Its label must not fall back to “new” or change routing.
+        foreach (var group in _allMessages.Where(m => m.Thread is not null).GroupBy(m => m.Thread!.ThreadId))
+        {
+            var title = group.OrderByDescending(m => m.Sequence).Select(m => m.ThreadTitle)
+                .FirstOrDefault(t => !string.IsNullOrEmpty(t));
+            if (title is not null) _knownThreadTitles[group.Key] = title;
+        }
         _closeThread.Visibility = _openedThread is null ? Visibility.Collapsed : Visibility.Visible;
         _historyMode.Content = _chronological && _openedThread is null ? "☰" : "▣";
         DescribeButton(_historyMode, _chronological && _openedThread is null ? "時系列表示" : "スレッド表示");
@@ -566,7 +585,7 @@ internal sealed class DesktopPanels
         var id = _drafts.LabelTarget;
         var title = _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
         if (title is null && id is not null)
-            title = _allMessages.LastOrDefault(m => m.Thread?.ThreadId == id)?.ThreadTitle;
+            title = _knownThreadTitles.GetValueOrDefault(id) ?? "スレッド";
         var label = title ?? "新規";
         if (_composerTitleText.Text != label) _composerTitleText.Text = label;
         var accessibility = id is null ? "新規" : label + (_drafts.ReplyEnabled ? "、返信オン" : "、返信オフ");

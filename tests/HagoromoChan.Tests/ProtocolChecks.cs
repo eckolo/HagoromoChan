@@ -136,6 +136,27 @@ public static class ProtocolChecks
         }));
         True(conflict.GetProperty("isError").GetBoolean(), "A different title is not an identical retry.");
         Equal(9, store.ReadMessages().Messages.Count);
+        var target = standalone.GetProperty("thread").GetProperty("thread_id").GetString();
+        var moveId = Guid.NewGuid().ToString("D");
+        var move = new
+        {
+            name = "move_message_to_thread",
+            arguments = new { channel_id = store.ChannelId, operation_id = moveId, message_id = reply.Id, thread_id = target }
+        };
+        var moved = ToolPayload(await CallAsync(handler, "tools/call", move));
+        Equal(target, moved.GetProperty("thread_id").GetString());
+        Equal(2L, moved.GetProperty("position").GetInt64());
+        Equal(moved.GetProperty("change_sequence").GetInt64(),
+            ToolPayload(await CallAsync(handler, "tools/call", move)).GetProperty("change_sequence").GetInt64());
+        var rejected = await CallAsync(handler, "tools/call", new
+        {
+            name = "move_message_to_thread",
+            arguments = new { channel_id = "other-channel", operation_id = moveId, message_id = reply.Id, thread_id = target }
+        });
+        Equal(-32602, rejected.GetProperty("error").GetProperty("code").GetInt32());
+        Equal(follow.Id, store.ReadMessages().Messages.Single(m => m.Id == reply.Id).InReplyTo);
+        Equal(9, store.ReadMessages().Messages.Count);
+        Equal(1, store.ReadThreadChanges().Changes.Count);
     }
 
     private static void SignatureMatchesIndependentVector()

@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private readonly SemaphoreSlim _relayGate = new(1, 1);
     private SendMessageRequest? _pending;
     private long _cursor;
+    private long _threadCursor;
     private bool _historyLoaded;
     private bool _sending;
     private bool _pendingAccepted;

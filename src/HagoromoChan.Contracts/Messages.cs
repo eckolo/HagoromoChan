@@ -16,6 +16,10 @@ public sealed record ChatMessage(
     // Display metadata changes without changing the message's membership identity or position.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ThreadTitle { get; init; }
+
+    // Present after a move, including if the message originally had no thread.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OriginalThreadMembership? OriginalThread { get; init; }
 }
 
 public sealed record SendMessageRequest(string RequestId, string Text, string? InReplyTo)
@@ -27,6 +31,11 @@ public sealed record SendMessageRequest(string RequestId, string Text, string? I
 // Null destination keeps the established unthreaded wire format.
 public sealed record ThreadDestination(bool StartNew, string? ThreadId);
 public sealed record ThreadMembership(string ThreadId, long Position);
+public sealed record OriginalThreadMembership(ThreadMembership? Membership);
+public sealed record ThreadMoveReceipt(long ChangeSequence, string MessageId, ThreadMembership Thread);
+public sealed record ThreadChange(long ChangeSequence, string MessageId, ThreadMembership Thread,
+    string Title, OriginalThreadMembership OriginalThread);
+public sealed record ThreadChangePage(IReadOnlyList<ThreadChange> Changes, long NextCursor, bool HasMore);
 
 public static class ConversationMessageRoutes
 {

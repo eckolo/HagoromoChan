@@ -162,6 +162,27 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                         additionalProperties = false
                     },
                     annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+                },
+                new
+                {
+                    name = "move_message_to_thread",
+                    description = "Move exactly one stored message to an existing thread only on the owner's explicit request. " +
+                        "Supply exact IDs; ask if either ID is ambiguous. This does not send, copy, delete, or mark the message read. " +
+                        "Reuse the same nonzero operation UUID and arguments after an uncertain result.",
+                    inputSchema = new
+                    {
+                        type = "object",
+                        properties = new
+                        {
+                            channel_id = new { type = "string", @enum = new[] { store.ChannelId } },
+                            operation_id = new { type = "string", format = "uuid" },
+                            message_id = new { type = "string", minLength = 1, maxLength = 80 },
+                            thread_id = new { type = "string", format = "uuid" }
+                        },
+                        required = new[] { "channel_id", "operation_id", "message_id", "thread_id" },
+                        additionalProperties = false
+                    },
+                    annotations = new { readOnlyHint = false, destructiveHint = true, idempotentHint = true, openWorldHint = false }
                 }
             }
         };
@@ -170,11 +191,13 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
     private object CallTool(JsonElement parameters)
     {
         var name = RequiredString(parameters, "name");
-        if (name is not ("get_context" or "reply" or "send_message"))
+        if (name is not ("get_context" or "reply" or "send_message" or "move_message_to_thread"))
             throw InvalidParams("Unknown tool.");
         var arguments = RequiredObject(parameters, "arguments");
         if (name == "send_message")
             return SendStandaloneMessage(arguments);
+        if (name == "move_message_to_thread")
+            return MoveMessageToThread(arguments);
         ValidateProperties(arguments, name == "reply" ? ["request_id", "text", "thread_title"] : ["request_id"]);
         var requestId = RequiredString(arguments, "request_id");
         var text = name == "reply" ? RequiredString(arguments, "text") : null;
@@ -245,6 +268,35 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         catch (KeyNotFoundException)
         {
             return ToolError("thread_not_found");
+        }
+    }
+
+    private object MoveMessageToThread(JsonElement arguments)
+    {
+        ValidateProperties(arguments, ["channel_id", "operation_id", "message_id", "thread_id"]);
+        if (RequiredString(arguments, "channel_id") != store.ChannelId)
+            throw InvalidParams("Unknown channel.");
+        var operation = RequiredString(arguments, "operation_id");
+        var message = RequiredString(arguments, "message_id");
+        var thread = RequiredString(arguments, "thread_id");
+        try
+        {
+            var moved = store.MoveMessageToThread(operation, message, thread);
+            return ToolResult(new { channel_id = store.ChannelId, message_id = moved.MessageId,
+                thread_id = moved.Thread.ThreadId, position = moved.Thread.Position,
+                change_sequence = moved.ChangeSequence });
+        }
+        catch (KeyNotFoundException)
+        {
+            return ToolError("message_not_found");
+        }
+        catch (ValidationException ex)
+        {
+            return ToolError(ex.Message);
+        }
+        catch (ConflictException)
+        {
+            return ToolError("the_operation_id_has_different_arguments");
         }
     }
 

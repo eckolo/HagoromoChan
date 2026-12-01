@@ -103,6 +103,8 @@ app.MapGet("/health", () => Results.Json(new { service = "HagoromoChan", status 
 app.MapGet("/api/status", (ChatStore store) => store.GetStatus());
 app.MapGet("/api/messages", (long? after, int? limit, ChatStore store) =>
     store.ReadMessages(after ?? 0, limit ?? 100));
+app.MapGet("/api/thread-changes", (long? after, int? limit, ChatStore store) =>
+    store.ReadThreadChanges(after ?? 0, limit ?? 100));
 app.MapPost(ConversationMessageRoutes.Legacy, (SendMessageRequest request, ChatStore store) =>
     request.Thread is null
         ? Results.Ok(store.AddUserMessage(request))
