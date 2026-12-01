@@ -170,7 +170,6 @@ internal sealed class DesktopPanels
         _composerTitleText.VerticalAlignment = VerticalAlignment.Center;
         _composerTitle.Padding = new Thickness(8, 0, 8, 0);
         _composerTitle.Content = _composerTitleText;
-        _composerTitle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         _composerTitle.Width = double.NaN;
         _composerTitle.MinWidth = 0;
         _composerTitle.Height = 28;
@@ -1160,6 +1159,7 @@ internal sealed class DesktopPanels
         label.VerticalAlignment = VerticalAlignment.Center;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         label.TextWrapping = TextWrapping.NoWrap;
+        label.TextAlignment = TextAlignment.Left;
         label.ClipToBounds = true;
         var headerAction = ActionButton("", () =>
             NavigateThreadTitle(_historyById.GetValueOrDefault(message.Id)?.Thread?.ThreadId));
@@ -1588,6 +1588,7 @@ internal sealed class DesktopPanels
     private static void StyleButton(ButtonBase button, string text)
     {
         button.Template = (ControlTemplate)Application.Current.FindResource("OverlayButtonTemplate");
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
         ToolTipService.SetShowOnDisabled(button, true);
         button.Content = text;
         button.FontSize = 12;

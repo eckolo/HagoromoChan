@@ -708,6 +708,17 @@ internal static class Program
                 "Incoming B silently changed the active draft.");
             var activeHeader = ((DockPanel)ActiveContent().Content.Children[0]).Children.OfType<Button>()
                 .Single(x => x.Content is TextBlock label && label.Text.EndsWith("｜　話題A", StringComparison.Ordinal));
+            void RequireHistoryHeaderLeft(Button titleButton, DockPanel header, Button? leading)
+            {
+                var label = (TextBlock)titleButton.Content;
+                var labelX = label.TranslatePoint(new Point(), header).X;
+                var expected = leading is null ? 0 :
+                    leading.TranslatePoint(new Point(leading.ActualWidth + leading.Margin.Right, 0), header).X;
+                Require(Math.Abs(labelX - expected) <= 1 && label.TextAlignment == TextAlignment.Left,
+                    $"History speaker and time must start at the left edge after any leading icon: {labelX} vs {expected}.");
+            }
+            RequireHistoryHeaderLeft(activeHeader, (DockPanel)ActiveContent().Content.Children[0],
+                HistoryButton("スレッド一覧に戻る"));
             Click(activeHeader);
             Layout("history title returns to the original list anchor");
             Require(Equals(anchor.GetValue(panels), "thread:" + topicA) && Destination().ThreadId == topicA &&
@@ -752,6 +763,9 @@ internal static class Program
             Require(metadata is not null && metadata.ClipToBounds &&
                 metadata.TextTrimming == TextTrimming.CharacterEllipsis,
                 "History metadata must put the speaker first and trim the trailing topic before action icons.");
+            var chronologicalHeader = (DockPanel)ActiveContent().Content.Children[0];
+            RequireHistoryHeaderLeft(chronologicalHeader.Children.OfType<Button>()
+                .Single(x => ReferenceEquals(x.Content, metadata)), chronologicalHeader, null);
             Click(modeToggle);
             Layout("return to grouped history before clicking a preview");
             var laterUnread = new ChatMessage(103, "later-unread", "assistant", "Bの新着", null, DateTimeOffset.UnixEpoch)
