@@ -542,7 +542,9 @@ internal static class Program
                 (bool)offered.Invoke(stack, [card])!);
             var mayRetain = OfferedCount() == 4;
             Invoke("OpenUnreadMessage", "oldest-new");
-            Layout("explicit unread open");
+            Layout("jump to unread without marking it read");
+            Require(!explicitlyRead.Overlaps(new[] { "oldest-new", "newest-new" }),
+                "The unread shortcut is navigation only and must not acknowledge what it shows.");
             var anchor = type.GetField("_anchorId", Flags)!;
             var start = anchor.GetValue(panels);
             Require(mayRetain ? Equals(start, "read-before") :
@@ -628,7 +630,12 @@ internal static class Program
                 { Thread = new ThreadMembership(topicA, 1), ThreadTitle = "話題A" };
             var threadB = new ChatMessage(101, "thread-b", "assistant", "話題B", null, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 1), ThreadTitle = "話題B" };
-            Invoke("UpdateHistory", new[] { threadA, threadB }, Array.Empty<string>());
+            Invoke("UpdateHistory", new[] { threadA, threadB }, new[] { threadA.Id });
+            Invoke("OpenUnreadMessage", threadA.Id);
+            Layout("jump to a threaded unread preview");
+            Require(!explicitlyRead.Contains(threadA.Id) &&
+                type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                "The grouped unread shortcut must neither enter the thread nor mark its preview read.");
             Invoke("OpenBoth");
             Layout("grouped thread list");
             var setDraft = type.GetMethod("SetDraftText")!;
@@ -657,6 +664,16 @@ internal static class Program
                 Click(open);
                 Layout("open detail inside the same window");
             }
+            OpenBySummary(topicA);
+            Require(explicitlyRead.Contains(threadA.Id), "An explicitly opened thread did not acknowledge its visible unread card.");
+            var historyBack = HistoryButton("スレッド一覧に戻る");
+            Require(historyBack.IsVisible && Equals(historyBack.Content, "‹") && DockPanel.GetDock(historyBack) == Dock.Left,
+                "A conversation card inside its thread must offer a leftward return.");
+            Click(historyBack);
+            Layout("return from the card header");
+            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null &&
+                Equals(anchor.GetValue(panels), "thread:" + topicA),
+                "Card return did not restore the thread list position.");
             OpenBySummary(topicA);
             Click(composerTitle);
             editor.Text = "Aへの下書き";

@@ -94,7 +94,7 @@ internal sealed class DesktopPanels
     }
 
     private sealed record HistoryCard(DockPanel Card, DockPanel Content, Button Read, TextBox Plain,
-        Button Disclosure, Button Format, TextBlock Header, string Source)
+        Button Disclosure, Button Format, Button Back, TextBlock Header, string Source)
     {
         public bool Collapsed { get; set; }
         public bool TriedFormatting { get; set; }
@@ -465,10 +465,9 @@ internal sealed class DesktopPanels
         }
         if (!_liveHistory.TryGetValue(id, out oldest) || !_historyStack.Offers(oldest.Card))
             return;
+        // This action locates an unread card. Do not focus/activate history
+        // here, since that is a separate read gesture.
         oldest.Body.ScrollToHome();
-        // Unlike a receive, the status button explicitly asks to read history.
-        if (Conversation.IsActive || Conversation.Activate())
-            QueueHistoryRead(HistoryReadGesture.Activation, [], ignoreComposerFocus: true);
     }
 
     public void CopyStatus() => Copy(string.Join(Environment.NewLine,
@@ -532,7 +531,6 @@ internal sealed class DesktopPanels
     {
         if (_composing || _openedThread == id) return;
         if (_openedThread is null) _returnAnchor = _anchorId;
-        var before = VisibleHistoryPages();
         _openedThread = id;
         if (!MessageInput.IsReadOnly)
         {
@@ -543,7 +541,9 @@ internal sealed class DesktopPanels
         ProjectHistory();
         _anchorId = _history.FirstOrDefault()?.Id;
         Arrange();
-        QueueHistoryRead(HistoryReadGesture.Navigation, before, ignoreComposerFocus: false);
+        // Explicitly opening the thread counts even when the same card was
+        // already visible as a still-unread preview in the grouped list.
+        QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
         VisibilityChanged?.Invoke();
     }
 
@@ -702,9 +702,12 @@ internal sealed class DesktopPanels
         VisibilityChanged?.Invoke();
     }
 
+    private HistoryPageIdentity HistoryPage(string key) =>
+        new(key, 0, 0, _historyById.GetValueOrDefault(key)?.Thread?.ThreadId);
+
     private HistoryPageIdentity[] VisibleHistoryPages() =>
         _renderedKeys.Where(key => _liveHistory.TryGetValue(key, out var card) && IsLaidOutHistoryCard(card.Card))
-            .Select(key => new HistoryPageIdentity(key, 0, 0)).ToArray();
+            .Select(HistoryPage).ToArray();
 
     private void UpdateHistoryComposerShortcut()
     {
@@ -741,18 +744,19 @@ internal sealed class DesktopPanels
             return;
         // Remember only pages offered by this gesture. A pending receive/layout
         // cannot expand the set before WPF commits the arrange.
-        var offered = _renderedKeys.Select(key => new HistoryPageIdentity(key, 0, 0)).ToArray();
+        var openThreadId = _openedThread;
+        var offered = _renderedKeys.Select(HistoryPage).ToArray();
         if (offered.Length == 0 || (gesture == HistoryReadGesture.Navigation && before.SequenceEqual(offered)))
             return;
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
-            if (_closing || !Conversation.IsVisible || !HistoryOpen)
+            if (_closing || !Conversation.IsVisible || !HistoryOpen || _openedThread != openThreadId)
                 return;
             var composerFocused = !ignoreComposerFocus && _composerBody.IsKeyboardFocusWithin;
             var active = Conversation.IsActive;
             var laidOut = VisibleHistoryPages().ToHashSet();
             var targets = HistoryReadPolicy.Targets(gesture, active, composerFocused, before, offered,
-                laidOut, _unread);
+                laidOut, _unread, openThreadId);
             if (targets.Length > 0)
                 _markRead(targets);
         }));
@@ -1018,6 +1022,7 @@ internal sealed class DesktopPanels
                 _historyStack.Children.Insert(i, card.Card);
             }
             card.Read.Visibility = _unread.Contains(id) ? Visibility.Visible : Visibility.Collapsed;
+            card.Back.Visibility = _openedThread is null ? Visibility.Collapsed : Visibility.Visible;
             _renderedKeys.Add(id);
         }
         _historyStack.SetPreviewMinimums(previewMinimums);
@@ -1069,6 +1074,10 @@ internal sealed class DesktopPanels
         var user = message.Role == "user";
         var title = HistoryTitle(message, null);
         var header = new DockPanel { Height = BubbleLayout.HistoryHeader, Margin = new Thickness(0, 0, 0, BubbleLayout.HistoryHeaderGap) };
+        var back = SymbolButton("‹", "スレッド一覧に戻る", CloseThread);
+        back.Visibility = Visibility.Collapsed;
+        DockPanel.SetDock(back, Dock.Left);
+        header.Children.Add(back);
         var copy = SymbolButton("⧉", "この発言の全文をコピー", () => Copy(message.Text));
         var read = SymbolButton("✓", "この回答を既読にする", () => _markRead([message.Id]));
         read.Visibility = Visibility.Collapsed;
@@ -1117,7 +1126,7 @@ internal sealed class DesktopPanels
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
         TrackHistoryClick(bubble, () => SetHistoryCollapsed(message.Id, false));
-        return new(bubble, content, read, body, disclosure, format, label, message.Text);
+        return new(bubble, content, read, body, disclosure, format, back, label, message.Text);
     }
 
     private static void RenderHistoryBody(HistoryCard card, HistoryExcerpt? preview, double width, bool showSource)
