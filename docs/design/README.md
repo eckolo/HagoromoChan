@@ -1,0 +1,10 @@
+# 製品仕様
+
+画面・機能・通信の持続する仕様を、作業マイルストーンとは別に管理する。作業履歴、検証結果、統合判断は[マイルストーン記録](../milestones/README.md)に残す。
+
+- [デスクトップ画面と操作](desktop-windows.md)
+- [会話履歴](conversation-history.md)
+- [能動発言](proactive-messages.md)
+- [起動・終了と実行環境](runtime-management.md)
+- [キャラクターの反応と視線](character-reactions.md)
+- [キャラクター動作の再生](animation-playback.md)
