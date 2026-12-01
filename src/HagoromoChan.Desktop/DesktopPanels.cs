@@ -1001,7 +1001,7 @@ internal sealed class DesktopPanels
                 card = BuildHistoryCard(message, bodyWidth, side);
                 _liveHistory[id] = card;
             }
-            card.Header.Text = HistoryTitle(message, _chronological && _openedThread is null ? row.Title : null);
+            card.Header.Text = HistoryTitle(message, row.Title);
             card.Header.ToolTip = card.Header.Text;
             var measure = MeasureHistory(message, bodyWidth, dpi);
             var preview = measure.CanCollapse && _historyPresentation.IsCollapsed(id)

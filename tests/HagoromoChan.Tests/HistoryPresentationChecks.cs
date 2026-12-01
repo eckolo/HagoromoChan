@@ -91,8 +91,11 @@ internal static class HistoryPresentationChecks
         drafts.Toggle();
         Require(drafts.Text == "new note" && drafts.Destination.StartNew, "Turning reply off restores the new draft.");
         drafts.Observe("B", explicitOpen: true);
-        Require(!drafts.ReplyEnabled && drafts.Text == "new note" && drafts.LabelTarget == "B",
-            "Opening another thread cannot turn reply on.");
+        Require(drafts.ReplyEnabled && drafts.Target == "B" && drafts.Text == "second draft",
+            "Explicitly opening another thread enables replying and restores its own draft.");
+        drafts.Toggle();
+        Require(drafts.Text == "new note" && drafts.Destination.StartNew,
+            "New-message draft remains intact after opening a thread with reply previously off.");
         drafts.Toggle();
         Require(drafts.Target == "B" && drafts.Text == "second draft", "Reenabling reply restores the selected thread draft.");
         drafts.Observe(null);

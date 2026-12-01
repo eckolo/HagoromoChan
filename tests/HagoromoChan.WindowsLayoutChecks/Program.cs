@@ -636,6 +636,11 @@ internal static class Program
             Require(!explicitlyRead.Contains(threadA.Id) &&
                 type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
                 "The grouped unread shortcut must neither enter the thread nor mark its preview read.");
+            var threadPreview = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+            var previewCard = threadPreview[threadA.Id]!;
+            var previewHeader = (TextBlock)previewCard.GetType().GetProperty("Header")!.GetValue(previewCard)!;
+            Require(previewHeader.Text.EndsWith("｜　話題A", StringComparison.Ordinal),
+                "The unread preview in the grouped list must display its thread title.");
             Invoke("OpenBoth");
             Layout("grouped thread list");
             var setDraft = type.GetMethod("SetDraftText")!;
@@ -675,6 +680,10 @@ internal static class Program
                 Equals(anchor.GetValue(panels), "thread:" + topicA),
                 "Card return did not restore the thread list position.");
             OpenBySummary(topicA);
+            Require(Destination().ThreadId == topicA && !Destination().StartNew,
+                "Opening an existing thread must select it without requiring a second click.");
+            Click(composerTitle);
+            Require(Destination().StartNew, "The title band must still support explicitly starting a new thread.");
             Click(composerTitle);
             editor.Text = "Aへの下書き";
             Layout("draft in A");

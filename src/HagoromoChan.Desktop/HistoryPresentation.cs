@@ -145,7 +145,12 @@ internal sealed class ConversationDrafts
     public void Observe(string? candidate, bool explicitOpen = false)
     {
         Candidate = candidate;
-        if (ReplyEnabled && (explicitOpen || Text.Length == 0))
+        if (explicitOpen && candidate is not null)
+        {
+            ReplyEnabled = true;
+            Target = candidate;
+        }
+        else if (ReplyEnabled && Text.Length == 0)
             Target = candidate;
     }
 
