@@ -17,10 +17,12 @@ internal static class HistoryPresentationChecks
         Update(empty);
         Require(!policy.IsCollapsed("new") && !policy.IsCollapsed("next") && policy.IsCollapsed("third"),
             "Only consecutive full-height cards fit in the initial protected range.");
+        Require(policy.OldestProtectedId == "next", "Opening a conversation should start at the beginning of its protected range.");
         policy.Collapse("new");
         Update(empty);
         Require(policy.IsCollapsed("new") && !policy.IsCollapsed("third") && policy.IsCollapsed("fourth"),
             "A manual collapse already in the protected range admits the next full card only.");
+        Require(policy.OldestProtectedId == "third", "A manual collapse can extend the initial visible range.");
         policy.Expand("new"); // restores its full budget
         Update(new HashSet<string>(["third"], StringComparer.Ordinal));
         Require(!policy.IsCollapsed("third"), "An on-screen card remains open when leaving protection.");
@@ -31,7 +33,10 @@ internal static class HistoryPresentationChecks
         policy.LeftDisplay(["third", "new"]);
         Require(policy.IsCollapsed("third") && !policy.IsCollapsed("new"), "The protected card must not auto-collapse.");
         policy.Recalculate(history, Height, 45, empty);
-        Require(!policy.IsCollapsed("new") && policy.IsCollapsed("next"), "A window that fits only part of the latest message protects that message.");
+        Require(!policy.IsCollapsed("new") && policy.IsCollapsed("next") && policy.OldestProtectedId == "new",
+            "An oversized latest message remains the only protected opening card.");
+        policy.Recalculate([], Height, 235, empty);
+        Require(policy.OldestProtectedId is null, "An empty view must not retain a stale opening anchor.");
     }
 
     public static void ThreadedHistoryAndDrafts()

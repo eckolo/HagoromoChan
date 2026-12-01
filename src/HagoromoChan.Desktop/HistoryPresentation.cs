@@ -15,6 +15,8 @@ internal sealed class HistoryPresentation
     public static int NormalizePreviewLines(int value) =>
         value is >= MinimumPreviewLines and <= MaximumPreviewLines ? value : DefaultPreviewLines;
 
+    public string? OldestProtectedId { get; private set; }
+
     public bool IsCollapsed(string id) => _manual.Contains(id) ||
         (!_protected.Contains(id) && !_open.Contains(id));
 
@@ -36,11 +38,13 @@ internal sealed class HistoryPresentation
     {
         var previous = _protected;
         var next = new HashSet<string>(StringComparer.Ordinal);
+        OldestProtectedId = null;
         foreach (var id in newestFirst)
         {
             var size = height(id, previous.Contains(id) && _manual.Contains(id));
             if (next.Count > 0 && Math.Max(size, minimumCard) > budget) break;
             next.Add(id); // the latest always remains readable through native scroll
+            OldestProtectedId = id;
             budget -= size;
             if (budget <= 0) break;
         }

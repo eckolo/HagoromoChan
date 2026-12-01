@@ -775,6 +775,15 @@ internal static class Program
             Require(Equals(anchor.GetValue(panels), "thread:" + topicB) &&
                 type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
                 "Grouped and detailed history must both retain the viewing position on send.");
+            Invoke("CloseComposer");
+            var old = threadB with { Text = longText };
+            var recentA = laterUnread with { Thread = new ThreadMembership(topicB, 2) };
+            var recentB = accepted with { Thread = new ThreadMembership(topicB, 3) };
+            Invoke("UpdateHistory", new[] { old, recentA, recentB }, Array.Empty<string>());
+            OpenBySummary(topicB);
+            Require(Equals(anchor.GetValue(panels), recentA.Id) && Active().Body.Text == recentA.Text &&
+                stack.Children.Cast<UIElement>().Count(card => (bool)offered.Invoke(stack, [card])!) == 2,
+                "Opening a summary must skip older auto-collapse candidates and show both fitting recent cards.");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

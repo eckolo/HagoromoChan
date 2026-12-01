@@ -49,6 +49,7 @@ internal sealed class DesktopPanels
     private bool _chronological;
     private string? _openedThread;
     private string? _returnAnchor;
+    private bool _openAtProtectedRange;
     private readonly TextBlock _historyUnavailable = Label("入力を閉じると履歴を表示できます。", 12);
     private readonly StackPanel _statusContent = new();
     private readonly Action<IReadOnlyList<string>> _markRead;
@@ -539,9 +540,12 @@ internal sealed class DesktopPanels
         }
         _anchorId = null;
         ProjectHistory();
-        _anchorId = messageId is not null && _history.Any(row => row.Id == messageId)
-            ? messageId : _history.FirstOrDefault()?.Id;
-        Arrange();
+        var target = messageId is not null && _history.Any(row => row.Id == messageId)
+            ? messageId : null;
+        if (target is not null) _anchorId = target;
+        _openAtProtectedRange = target is null;
+        try { Arrange(); }
+        finally { _openAtProtectedRange = false; }
         // Explicitly opening the thread counts even when the same card was
         // already visible as a still-unread preview in the grouped list.
         QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
@@ -935,19 +939,6 @@ internal sealed class DesktopPanels
             _historyProtectionDirty = true;
         }
         var chrome = BubbleLayout.HistoryChrome(side, Gap, scale);
-        if (_historyProtectionDirty || _protectionBudget != (available, side))
-        {
-            _historyProtectionDirty = false;
-            _protectionBudget = (available, side);
-            _historyPresentation.Recalculate(_history.Reverse().Select(message => message.Id), (id, usePreview) =>
-            {
-                if (!_historyById.TryGetValue(id, out var original)) return minimum;
-                var measure = MeasureHistory(original, bodyWidth, dpi);
-                return chrome + (usePreview && measure.CanCollapse ? measure.Preview.Height : measure.FullHeight);
-            }, available, _displayedHistory, minimum);
-        }
-
-        var count = Math.Max(1, (int)(available / minimum));
         var layoutAvailable = available;
         if (_composerBubble is { Visibility: Visibility.Visible } composer)
         {
@@ -955,6 +946,25 @@ internal sealed class DesktopPanels
                 BubbleLayout.FramePadding + BubbleLayout.FrameBorder), available));
             layoutAvailable = Math.Max(0, available - composer.DesiredSize.Height);
         }
+        if (_historyProtectionDirty || _protectionBudget != (layoutAvailable, side))
+        {
+            _historyProtectionDirty = false;
+            _protectionBudget = (layoutAvailable, side);
+            _historyPresentation.Recalculate(_history.Reverse().Select(message => message.Id), (id, usePreview) =>
+            {
+                if (!_historyById.TryGetValue(id, out var original)) return minimum;
+                var measure = MeasureHistory(original, bodyWidth, dpi);
+                return chrome + (usePreview && measure.CanCollapse ? measure.Preview.Height : measure.FullHeight);
+            }, layoutAvailable, _displayedHistory, minimum);
+        }
+
+        // Choose the initial slice from the same policy that protects recent
+        // cards. Explicit message navigation and subsequent refresh retain
+        // their own anchor instead of jumping to this range.
+        if (_openAtProtectedRange && _historyPresentation.OldestProtectedId is { } recent)
+            _anchorId = recent;
+
+        var count = Math.Max(1, (int)(available / minimum));
         // Only an explicit unread gesture may backfill before its first unread.
         // Ordinary latest/received cards still use the usual forward slice.
         var first = AnchorPosition();
