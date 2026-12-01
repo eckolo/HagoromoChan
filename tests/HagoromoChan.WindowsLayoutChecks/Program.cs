@@ -416,9 +416,7 @@ internal static class Program
             {
                 var header = (DockPanel)ActiveContent().Content.Children[0];
                 var names = header.Children.OfType<Button>()
-                    // The metadata title is now a separate navigation surface.
-                    // Test its position independently from the action icons.
-                    .Where(button => button.IsVisible && button.Content is not TextBlock)
+                    .Where(button => button.IsVisible)
                     .OrderBy(button => button.TranslatePoint(new Point(0, 0), header).X)
                     .Select(button => System.Windows.Automation.AutomationProperties.GetName(button))
                     .ToArray();
@@ -711,19 +709,42 @@ internal static class Program
             Layout("B arrives while writing in A");
             Require(Destination().ThreadId == topicA && editor.Text == "Aへの下書き",
                 "Incoming B silently changed the active draft.");
-            var activeHeader = ((DockPanel)ActiveContent().Content.Children[0]).Children.OfType<Button>()
-                .Single(x => x.Content is TextBlock label && label.Text.EndsWith("｜　話題A", StringComparison.Ordinal));
-            void RequireHistoryHeaderLeft(Button titleButton, DockPanel header, Button? leading)
+            (TextBlock Metadata, Button Title) RequireHistoryHeaderTargets(DockPanel header, string expectedTitle, Button? leading)
             {
-                var label = (TextBlock)titleButton.Content;
-                var labelX = label.TranslatePoint(new Point(), header).X;
-                var expected = leading is null ? 0 :
+                var heading = header.Children.OfType<DockPanel>().Single();
+                var metadata = heading.Children.OfType<TextBlock>().Single();
+                var titleButton = heading.Children.OfType<Button>().Single();
+                var title = (TextBlock)titleButton.Content;
+                var metadataX = metadata.TranslatePoint(new Point(), header).X;
+                var expectedX = leading is null ? 0 :
                     leading.TranslatePoint(new Point(leading.ActualWidth + leading.Margin.Right, 0), header).X;
-                Require(Math.Abs(labelX - expected) <= 1 && label.TextAlignment == TextAlignment.Left,
-                    $"History speaker and time must start at the left edge after any leading icon: {labelX} vs {expected}.");
+                Require(Math.Abs(metadataX - expectedX) <= 1 && metadata.TextAlignment == TextAlignment.Left,
+                    $"History speaker and time must start at the left edge after any leading icon: {metadataX} vs {expectedX}.");
+                Require(title.Text == expectedTitle && title.ClipToBounds && title.TextTrimming == TextTrimming.CharacterEllipsis,
+                    "Only the thread name should be in the clipped title action.");
+                var bubble = ActiveContent().Card;
+                var gestureExcluded = type.GetMethod("IsHistoryCardGestureExcluded", BindingFlags.NonPublic | BindingFlags.Static)!;
+                (Button? Button, bool Excluded) HitTarget(FrameworkElement element, double x)
+                {
+                    var point = element.TranslatePoint(new Point(x, element.ActualHeight / 2), header);
+                    var source = header.InputHitTest(point);
+                    var excluded = (bool)gestureExcluded.Invoke(null, [bubble, header, source])!;
+                    for (var hit = source as DependencyObject; hit is Visual; hit = VisualTreeHelper.GetParent(hit))
+                        if (hit is Button button) return (button, excluded);
+                    return (null, excluded);
+                }
+                Require(HitTarget(metadata, metadata.ActualWidth * .2) == (null, true) &&
+                    HitTarget(metadata, metadata.ActualWidth * .8) == (null, true),
+                    "The speaker or timestamp must trigger neither the title action nor the body gesture.");
+                Require(HitTarget(title, title.ActualWidth / 2) == (titleButton, true),
+                    "The title text must own its button and not invoke the body gesture as well.");
+                if (heading.ActualWidth - titleButton.TranslatePoint(new Point(titleButton.ActualWidth, 0), heading).X > 4)
+                    Require(HitTarget(heading, heading.ActualWidth - 2) == (null, true),
+                        "Blank space after the title must trigger neither the title action nor the body gesture.");
+                return (metadata, titleButton);
             }
-            RequireHistoryHeaderLeft(activeHeader, (DockPanel)ActiveContent().Content.Children[0],
-                HistoryButton("スレッド一覧に戻る"));
+            var (_, activeHeader) = RequireHistoryHeaderTargets((DockPanel)ActiveContent().Content.Children[0],
+                "話題A", HistoryButton("スレッド一覧に戻る"));
             Click(activeHeader);
             Layout("history title returns to the original list anchor");
             Require(Equals(anchor.GetValue(panels), "thread:" + topicA) && Destination().ThreadId == topicA &&
@@ -761,16 +782,10 @@ internal static class Program
             anchor.SetValue(panels, moved.Id);
             Invoke("Arrange");
             Layout("thread metadata in chronological history");
-            var metadata = ((DockPanel)ActiveContent().Content.Children[0]).Children.OfType<Button>()
-                .Select(x => x.Content).OfType<TextBlock>()
-                .FirstOrDefault(x => x.Text.StartsWith("羽衣ちゃん・自発", StringComparison.Ordinal) &&
-                    x.Text.EndsWith("｜　話題B", StringComparison.Ordinal));
-            Require(metadata is not null && metadata.ClipToBounds &&
-                metadata.TextTrimming == TextTrimming.CharacterEllipsis,
-                "History metadata must put the speaker first and trim the trailing topic before action icons.");
-            var chronologicalHeader = (DockPanel)ActiveContent().Content.Children[0];
-            RequireHistoryHeaderLeft(chronologicalHeader.Children.OfType<Button>()
-                .Single(x => ReferenceEquals(x.Content, metadata)), chronologicalHeader, null);
+            var (chronologicalMetadata, _) = RequireHistoryHeaderTargets(
+                (DockPanel)ActiveContent().Content.Children[0], "話題B", null);
+            Require(chronologicalMetadata.Text.StartsWith("羽衣ちゃん・自発", StringComparison.Ordinal),
+                "History metadata must put the speaker first, separately from the topic.");
             Click(modeToggle);
             Layout("return to grouped history before clicking a preview");
             Invoke("CloseComposer");
@@ -782,7 +797,7 @@ internal static class Program
             Layout("locate unread without drilling in");
             Require(!explicitlyRead.Contains(laterUnread.Id), "The unread shortcut must not read a grouped preview before activation.");
             var unreadHeader = (DockPanel)ActiveContent().Content.Children[0];
-            var unreadTitle = unreadHeader.Children.OfType<Button>().Single(b => b.Content is TextBlock);
+            var (_, unreadTitle) = RequireHistoryHeaderTargets(unreadHeader, "話題B", null);
             var readOnlyButton = HistoryButton("この回答を既読にする");
             void RequireIndependentHitTarget(Button expected)
             {

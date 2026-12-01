@@ -97,7 +97,7 @@ internal sealed class DesktopPanels
     }
 
     private sealed record HistoryCard(DockPanel Card, DockPanel Content, Button Read, TextBox Plain,
-        Button Disclosure, Button Format, Button Back, TextBlock Header, Button HeaderAction, string Source)
+        Button Disclosure, Button Format, Button Back, TextBlock Metadata, TextBlock Header, Button HeaderAction, string Source)
     {
         public bool Collapsed { get; set; }
         public bool TriedFormatting { get; set; }
@@ -1082,11 +1082,12 @@ internal sealed class DesktopPanels
                 card = BuildHistoryCard(message, bodyWidth, side);
                 _liveHistory[id] = card;
             }
-            card.Header.Text = HistoryTitle(message, row.Title);
-            card.HeaderAction.IsHitTestVisible = row.ThreadId is not null;
-            card.HeaderAction.Cursor = row.ThreadId is not null ? Cursors.Hand : Cursors.Arrow;
-            DescribeButton(card.HeaderAction, row.ThreadId is null ? card.Header.Text :
-                card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
+            card.Metadata.Text = HistoryMetadata(message) + (row.ThreadId is null ? "" : "　｜　");
+            card.Header.Text = row.ThreadId is null ? "" : row.Title ?? "スレッド";
+            card.HeaderAction.Visibility = row.ThreadId is null ? Visibility.Collapsed : Visibility.Visible;
+            if (row.ThreadId is not null)
+                DescribeButton(card.HeaderAction,
+                    card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
             var measure = MeasureHistory(message, bodyWidth, dpi);
             var preview = measure.CanCollapse && _historyPresentation.IsCollapsed(id)
                 ? measure.Excerpts.LastOrDefault(excerpt => excerpt.Height + chrome <= layoutAvailable)
@@ -1144,20 +1145,23 @@ internal sealed class DesktopPanels
         return frame;
     }
 
-    private static string HistoryTitle(ChatMessage message, string? threadTitle)
+    private static string HistoryMetadata(ChatMessage message)
     {
         var role = message.Role == "user" ? "あなた" : message.Role == "assistant"
             ? message.InReplyTo is null ? "羽衣ちゃん・自発" : "羽衣ちゃん"
             : "お知らせ";
-        var baseTitle = $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
-        return threadTitle is null ? baseTitle : $"{baseTitle}　｜　{threadTitle}";
+        return $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
     }
 
     private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side)
     {
         var user = message.Role == "user";
-        var title = HistoryTitle(message, null);
-        var header = new DockPanel { Height = BubbleLayout.HistoryHeader, Margin = new Thickness(0, 0, 0, BubbleLayout.HistoryHeaderGap) };
+        var header = new DockPanel
+        {
+            Height = BubbleLayout.HistoryHeader,
+            Margin = new Thickness(0, 0, 0, BubbleLayout.HistoryHeaderGap),
+            Background = Brushes.Transparent
+        };
         var back = SymbolButton("‹", "スレッド一覧に戻る", CloseThread);
         back.Visibility = Visibility.Collapsed;
         DockPanel.SetDock(back, Dock.Left);
@@ -1193,13 +1197,18 @@ internal sealed class DesktopPanels
             DockPanel.SetDock(button, Dock.Right);
             header.Children.Add(button);
         }
-        var label = Label(title, 12);
-        label.FontWeight = FontWeights.SemiBold;
-        label.VerticalAlignment = VerticalAlignment.Center;
-        label.TextTrimming = TextTrimming.CharacterEllipsis;
-        label.TextWrapping = TextWrapping.NoWrap;
-        label.TextAlignment = TextAlignment.Left;
-        label.ClipToBounds = true;
+        static TextBlock HeaderLabel(string text) => new()
+        {
+            Text = text, FontSize = 12, FontFamily = new FontFamily("Yu Gothic UI, Meiryo"),
+            Foreground = Ink, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
+            TextAlignment = TextAlignment.Left, ClipToBounds = true
+        };
+        var heading = new DockPanel { ClipToBounds = true };
+        var metadata = HeaderLabel(HistoryMetadata(message));
+        DockPanel.SetDock(metadata, Dock.Left);
+        heading.Children.Add(metadata);
+        var label = HeaderLabel("");
         var headerAction = ActionButton("");
         headerAction.Click += (_, e) =>
         {
@@ -1211,8 +1220,10 @@ internal sealed class DesktopPanels
         headerAction.Margin = new Thickness(0);
         headerAction.Padding = new Thickness(0);
         headerAction.Background = Brushes.Transparent;
-        headerAction.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        header.Children.Add(headerAction);
+        headerAction.HorizontalAlignment = HorizontalAlignment.Left;
+        headerAction.HorizontalContentAlignment = HorizontalAlignment.Left;
+        heading.Children.Add(headerAction);
+        header.Children.Add(heading);
         var body = HistoryBodyBox();
         body.Text = message.Text;
         body.Width = body.MaxWidth = bodyWidth;
@@ -1222,8 +1233,8 @@ internal sealed class DesktopPanels
         content.Children.Add(body);
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
-        TrackHistoryClick(bubble, () => ActivateHistoryCard(message.Id));
-        return new(bubble, content, read, body, disclosure, format, back, label, headerAction, message.Text);
+        TrackHistoryClick(bubble, header, () => ActivateHistoryCard(message.Id));
+        return new(bubble, content, read, body, disclosure, format, back, metadata, label, headerAction, message.Text);
     }
 
     private static void RenderHistoryBody(HistoryCard card, HistoryExcerpt? preview, double width, bool showSource)
@@ -1288,24 +1299,24 @@ internal sealed class DesktopPanels
         SetHistoryCollapsed(messageId, false);
     }
 
-    private static void TrackHistoryClick(DockPanel bubble, Action activate)
+    private static bool IsHistoryCardGestureExcluded(DockPanel bubble, DockPanel header, object? source)
+    {
+        for (var child = source as DependencyObject; child is not null && child != bubble;)
+        {
+            // Header metadata and blanks must not fall through to the body gesture.
+            if (child == header || child is ButtonBase or System.Windows.Documents.Hyperlink) return true;
+            child = child is Visual ? VisualTreeHelper.GetParent(child)
+                : child is FrameworkContentElement content ? content.Parent : null;
+        }
+        return false;
+    }
+
+    private static void TrackHistoryClick(DockPanel bubble, DockPanel header, Action activate)
     {
         Point? pressed = null;
-        bool FunctionControl(object? source)
-        {
-            var child = source as DependencyObject;
-            while (child is not null && child != bubble)
-            {
-                if (child is ButtonBase or System.Windows.Documents.Hyperlink) return true;
-                child = child is Visual ? VisualTreeHelper.GetParent(child)
-                    : child is FrameworkContentElement content ? content.Parent : null;
-            }
-            return false;
-        }
-
         bubble.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((_, e) =>
         {
-            pressed = e.ClickCount == 1 && !FunctionControl(e.OriginalSource) ? e.GetPosition(bubble) : null;
+            pressed = e.ClickCount == 1 && !IsHistoryCardGestureExcluded(bubble, header, e.OriginalSource) ? e.GetPosition(bubble) : null;
         }), true);
         bubble.AddHandler(UIElement.PreviewMouseMoveEvent, new MouseEventHandler((_, e) =>
         {
@@ -1318,7 +1329,7 @@ internal sealed class DesktopPanels
         }), true);
         bubble.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler((_, e) =>
         {
-            if (pressed is { } start && !FunctionControl(e.OriginalSource))
+            if (pressed is { } start && !IsHistoryCardGestureExcluded(bubble, header, e.OriginalSource))
             {
                 var point = e.GetPosition(bubble);
                 if (new Rect(bubble.RenderSize).Contains(point) &&
