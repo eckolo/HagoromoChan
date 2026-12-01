@@ -2,10 +2,11 @@
 param(
     [Parameter(ParameterSetName='Build')][ValidateSet('All','Desktop')][string]$Target = 'All',
     [Parameter(ParameterSetName='Stage', Mandatory=$true)][string]$StageDirectory,
+    [ValidateScript({ $_ -cmatch '\A[a-z0-9][a-z0-9-]{0,39}\z' })][string]$Profile,
     [switch]$NoStart
 )
 . (Join-Path $PSScriptRoot 'Runtime.ps1')
-$root = Get-HagoromoRoot
+$root = Get-HagoromoRoot $Profile
 [IO.Directory]::CreateDirectory($root) | Out-Null
 $deploy = Open-HagoromoLock (Join-Path $root 'deployment.lock')
 if ($null -eq $deploy) { throw 'Another deployment or launch is in progress.' }
@@ -16,13 +17,15 @@ try {
     if ($PSCmdlet.ParameterSetName -eq 'Stage') {
         $stage = Assert-HagoromoStage $root $StageDirectory
     } else {
-        $stage = & (Join-Path $PSScriptRoot 'Build.ps1') -Target $Target
+        $buildOptions = @{ Target = $Target }
+        if ($Profile) { $buildOptions.Profile = $Profile }
+        $stage = & (Join-Path $PSScriptRoot 'Build.ps1') @buildOptions
         $stage = Assert-HagoromoStage $root $stage
     }
 
     $instance = Open-HagoromoLock (Join-Path $root 'launcher.lock')
     if ($null -eq $instance) {
-        Invoke-HagoromoControl $root '--stop'
+        Invoke-HagoromoControl $root '--stop' $Profile
         $instance = Wait-HagoromoStopped $root
     }
     Assert-HagoromoChildrenStopped $root
@@ -50,4 +53,4 @@ try {
     if ($null -ne $instance) { $instance.Dispose() }
     $deploy.Dispose()
 }
-if (-not $NoStart) { Start-HagoromoInstalled $root }
+if (-not $NoStart) { Start-HagoromoInstalled $root $Profile }

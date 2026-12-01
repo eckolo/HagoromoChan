@@ -4,10 +4,11 @@ param(
     [string]$ProfileFile,
     [ValidateSet('info','debug','warn')][string]$LogLevel = 'info',
     [switch]$ReuseKey,
+    [ValidateScript({ $_ -cmatch '\A[a-z0-9][a-z0-9-]{0,39}\z' })][string]$Profile,
     [switch]$AllowOtherVersion
 )
 . (Join-Path $PSScriptRoot 'Runtime.ps1')
-$root = Get-HagoromoRoot
+$root = Get-HagoromoRoot $Profile
 [IO.Directory]::CreateDirectory($root) | Out-Null
 $deploy = Open-HagoromoLock (Join-Path $root 'deployment.lock')
 if ($null -eq $deploy) { throw 'A launch/deployment is in progress.' }

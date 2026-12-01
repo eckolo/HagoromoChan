@@ -12,8 +12,26 @@ internal static class Program
     {
         try
         {
-            var root = RuntimeControl.DataDirectory();
-            if (args.Length == 1 && args[0] is "--stop" or "--restart" or "--restart-desktop" or "--restart-tunnel")
+            var control = args.Length > 0 && args[0] is "--stop" or "--restart" or "--restart-desktop" or "--restart-tunnel";
+            var offset = control ? 1 : 0;
+            string? profile = null;
+            if (args.Length == offset + 2 && args[offset] == "--profile") profile = args[offset + 1];
+            else if (args.Length != offset) return 2;
+            var localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HagoromoChan");
+            RuntimeProfile settings;
+            try
+            {
+                settings = RuntimeProfile.Resolve(localRoot, profile, Environment.GetEnvironmentVariable("HAGOROMO_DATA_DIR"));
+                var expected = Environment.GetEnvironmentVariable("HAGOROMO_EXPECTED_DATA_ROOT");
+                if (!string.IsNullOrEmpty(expected) && !string.Equals(expected, settings.Root, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("DataDirectory changed after selecting the installed app. Run the command again.");
+            }
+            catch (Exception error) when (error is InvalidDataException or ArgumentException or NotSupportedException or IOException)
+            {
+                throw new StartupException(error is InvalidDataException ? error.Message : "DataDirectory is invalid.");
+            }
+            var root = settings.Root;
+            if (control)
             {
                 var command = args[0] switch
                 {
@@ -24,7 +42,6 @@ internal static class Program
                 };
                 return RuntimeControl.SendAsync(RuntimeControl.PipeName(root), command).GetAwaiter().GetResult() ? 0 : 2;
             }
-            if (args.Length != 0) return 2;
             Directory.CreateDirectory(root);
             FileStream deploymentGuard;
             try
@@ -54,7 +71,7 @@ internal static class Program
                 // Lock order: deployment, then launcher. The updater holds the
                 // deployment lock while requesting shutdown and switching app trees.
                 guard.Dispose();
-                using var supervisor = new Supervisor(root, AppContext.BaseDirectory);
+                using var supervisor = new Supervisor(settings, AppContext.BaseDirectory);
                 supervisor.RunAsync().GetAwaiter().GetResult();
             }
             return 0;
@@ -62,7 +79,7 @@ internal static class Program
         catch (Exception error)
         {
             // Never include command lines, environment values or arbitrary transport responses.
-            if (args.Length != 0) return 3;
+            if (args.Length > 0 && args[0] is "--stop" or "--restart" or "--restart-desktop" or "--restart-tunnel") return 3;
             System.Windows.Forms.MessageBox.Show(
                 "羽衣ちゃんを起動できません。起動・移行手順と logs/launcher.log を確認してください。\n"
                 + (error is StartupException ? error.Message : error.GetType().Name),
