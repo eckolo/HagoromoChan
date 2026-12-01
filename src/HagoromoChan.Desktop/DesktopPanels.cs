@@ -517,14 +517,25 @@ internal sealed class DesktopPanels
         ShowMessage(id);
     }
 
-    public void OpenUnreadMessage(string id)
+    public void OpenUnread()
+    {
+        if (_closing || _composing || _unread.Count == 0) return;
+        // The button is global, but keep the current view when it has unread
+        // messages, regardless of which rows are currently drawn.
+        var id = _openedThread is not null
+            ? _history.FirstOrDefault(row => _unread.Contains(row.Id))?.Id
+            : null;
+        id ??= _allMessages.FirstOrDefault(m => _unread.Contains(m.Id))?.Id;
+        if (id is not null) OpenUnreadMessage(id);
+    }
+
+    private void OpenUnreadMessage(string id)
     {
         if (!_historyById.ContainsKey(id)) return;
-        if (!_history.Any(row => row.Id == id))
+        if (_openedThread is not null && !_history.Any(row => row.Id == id))
         {
             if (_composing) return;
-            _openedThread = null;
-            ProjectHistory();
+            ProjectThreadList();
         }
         var visibleAnchor = HistoryOpen && _anchorId is { } anchor &&
             _liveHistory.TryGetValue(anchor, out var previous) && _historyStack.Offers(previous.Card)
@@ -676,13 +687,18 @@ internal sealed class DesktopPanels
     private void CloseThread()
     {
         if (_composing || _openedThread is null) return;
+        ProjectThreadList();
+        Arrange();
+        VisibilityChanged?.Invoke();
+    }
+
+    private void ProjectThreadList()
+    {
         _openedThread = null;
         TouchHistory(restart: true);
         _chronological = false;
         _anchorId = _returnAnchor;
         ProjectHistory();
-        Arrange();
-        VisibilityChanged?.Invoke();
     }
 
     private void ToggleHistoryMode()

@@ -35,7 +35,8 @@ internal static class Program
         object? panelTarget = null;
         var explicitlyRead = new HashSet<string>(StringComparer.Ordinal);
         var panels = Activator.CreateInstance(type, owner, (Action)(() => { }),
-            (Action)(() => { }), (Action<IReadOnlyList<string>>)(ids => explicitlyRead.UnionWith(ids)),
+            (Action)(() => type.GetMethod("OpenUnread")!.Invoke(panelTarget, null)),
+            (Action<IReadOnlyList<string>>)(ids => explicitlyRead.UnionWith(ids)),
             (Action)(() => type.GetMethod("FocusInput")!.Invoke(panelTarget, null)))!;
         panelTarget = panels;
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -950,6 +951,30 @@ internal static class Program
             Layout("idle timer off");
             Require(OfferedHistory().Contains(recentSend.Id) && ActiveContent().Card.Opacity == 1,
                 "Off must not fade or hide the displayed history.");
+            var unreadShortcut = (Button)type.GetProperty("UnreadButton")!.GetValue(panels)!;
+            var openedThread = type.GetField("_openedThread", Flags)!;
+            var shortcutMessages = new[] { threadA, old, recentA, recentB, recentSend };
+            Invoke("UpdateHistory", shortcutMessages, new[] { threadA.Id, recentA.Id });
+            Layout("new arrivals in the open thread and another topic");
+            explicitlyRead.Clear();
+            Click(unreadShortcut);
+            Layout("unread shortcut stays in the open thread when possible");
+            Require(Equals(openedThread.GetValue(panels), topicB) &&
+                OfferedHistory().Contains(recentA.Id) && !explicitlyRead.Contains(recentA.Id),
+                "Unread in the current thread must be located without switching topics or acknowledging it.");
+
+            Invoke("UpdateHistory", shortcutMessages, new[] { threadA.Id });
+            Invoke("SetHistoryAutoHideMinutes", 3);
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+            Layout("open thread hides all its read history");
+            Require(Equals(openedThread.GetValue(panels), topicB) && OfferedHistory().Length == 0,
+                "The fallback fixture must have a thread still open but no visible cards.");
+            explicitlyRead.Clear();
+            Click(unreadShortcut);
+            Layout("unread shortcut returns to the grouped list and shows the unread preview");
+            Require(openedThread.GetValue(panels) is null && Equals(modeToggle.Content, "▣") &&
+                OfferedHistory().Contains(threadA.Id) && explicitlyRead.Count == 0,
+                "Unread in another thread must be located in the grouped list without acknowledging it.");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally
