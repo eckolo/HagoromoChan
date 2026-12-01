@@ -623,6 +623,10 @@ internal static class Program
             var modeToggle = (Button)type.GetField("_historyMode", Flags)!.GetValue(panels)!;
             var composerTitle = (Button)type.GetField("_composerTitle", Flags)!.GetValue(panels)!;
             var closeThread = (Button)type.GetField("_closeThread", Flags)!.GetValue(panels)!;
+            var composerTitleText = (TextBlock)composerTitle.Content;
+            Require(composerTitleText.Text.Length == 0 &&
+                System.Windows.Automation.AutomationProperties.GetName(composerTitle) == "新規",
+                "A new topic should keep its accessible name without painting a redundant label.");
             void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
             ThreadDestination Destination() => (ThreadDestination)type.GetProperty("DraftDestination")!.GetValue(panels)!;
             void OpenBySummary(string id)
@@ -633,14 +637,19 @@ internal static class Program
                 var dictionary = (System.Collections.IDictionary)type.GetField("_threadCards", Flags)!.GetValue(panels)!;
                 var pair = dictionary["thread:" + id]!;
                 var frame = (Border)pair.GetType().GetField("Item1")!.GetValue(pair)!;
-                Click((Button)frame.Child);
+                var open = (Button)frame.Child;
+                var row = (DockPanel)open.Content;
+                Require(row.Children[0] is TextBlock arrow && arrow.Text == "›" &&
+                    DockPanel.GetDock(arrow) == Dock.Right, "Thread summary must indicate rightward navigation.");
+                Click(open);
                 Layout("open detail inside the same window");
             }
             OpenBySummary(topicA);
             Click(composerTitle);
             editor.Text = "Aへの下書き";
             Layout("draft in A");
-            Require(Destination().ThreadId == topicA && closeThread.IsVisible &&
+            Require(Destination().ThreadId == topicA && closeThread.IsVisible && Equals(closeThread.Content, "‹") &&
+                composerTitleText.Text == "話題A" && composerTitle.Opacity == 1 &&
                 ReferenceEquals(closeThread.Parent, composerTitle.Parent) &&
                 closeThread.TranslatePoint(new Point(), root).X < composerTitle.TranslatePoint(new Point(), root).X,
                 "Reply was not routed to A or its detail close control was not left of the title.");
@@ -677,9 +686,23 @@ internal static class Program
             Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB) &&
                 Equals(anchor.GetValue(panels), moved.Id) && Active().Body.Text == moved.Text,
                 "Movement did not preserve the original message's display identity.");
+            Require(Equals(modeToggle.Content, "‹"), "The history navigation must offer a leftward return even without the composer.");
+            Click(modeToggle);
+            Layout("history navigation returns to the thread list");
+            Require(Equals(modeToggle.Content, "▣") && type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                "The secondary back entry should return to the list without switching ordering.");
             Click(modeToggle);
             Layout("show chronological history");
             Require((string)modeToggle.Content == "☰", "The toggle did not show the current chronological view.");
+            anchor.SetValue(panels, moved.Id);
+            Invoke("Arrange");
+            Layout("thread metadata in chronological history");
+            var metadata = ((DockPanel)ActiveContent().Content.Children[0]).Children.OfType<TextBlock>()
+                .FirstOrDefault(x => x.Text.StartsWith("羽衣ちゃん・自発", StringComparison.Ordinal) &&
+                    x.Text.EndsWith("｜　話題B", StringComparison.Ordinal));
+            Require(metadata is not null && metadata.ClipToBounds &&
+                metadata.TextTrimming == TextTrimming.CharacterEllipsis,
+                "History metadata must put the speaker first and trim the trailing topic before action icons.");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

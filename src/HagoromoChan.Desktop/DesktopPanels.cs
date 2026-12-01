@@ -39,9 +39,9 @@ internal sealed class DesktopPanels
     private readonly RepeatButton _newer = Repeat("↓");
     private readonly Border _navFrame;
     private readonly Button _historyMode = SymbolButton("▣", "スレッド一覧");
-    private readonly Button _closeThread = SymbolButton("×", "スレッドを閉じる");
+    private readonly Button _closeThread = SymbolButton("‹", "スレッド一覧に戻る");
     private readonly Button _composerTitle = SymbolButton("", "返信の切替");
-    private readonly TextBlock _composerTitleText = Label("新規", 13);
+    private readonly TextBlock _composerTitleText = Label("", 13);
     private readonly DockPanel _composerTitleBar = new() { Height = 28, Margin = new Thickness(0, 0, 0, 4) };
     private readonly Dictionary<string, (FrameworkElement Element, HistoryRow Row)> _threadCards = new(StringComparer.Ordinal);
     private readonly ConversationDrafts _drafts = new();
@@ -161,6 +161,9 @@ internal sealed class DesktopPanels
         };
         _composerTitleText.TextTrimming = TextTrimming.CharacterEllipsis;
         _composerTitleText.TextWrapping = TextWrapping.NoWrap;
+        _composerTitleText.FontWeight = FontWeights.SemiBold;
+        _composerTitleText.VerticalAlignment = VerticalAlignment.Center;
+        _composerTitle.Padding = new Thickness(8, 0, 8, 0);
         _composerTitle.Content = _composerTitleText;
         _composerTitle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         _composerTitle.Width = double.NaN;
@@ -513,8 +516,9 @@ internal sealed class DesktopPanels
             if (title is not null) _knownThreadTitles[group.Key] = title;
         }
         _closeThread.Visibility = _openedThread is null ? Visibility.Collapsed : Visibility.Visible;
-        _historyMode.Content = _chronological && _openedThread is null ? "☰" : "▣";
-        DescribeButton(_historyMode, _chronological && _openedThread is null ? "時系列表示" : "スレッド表示");
+        _historyMode.Content = _openedThread is not null ? "‹" : _chronological ? "☰" : "▣";
+        DescribeButton(_historyMode, _openedThread is not null ? "スレッド一覧に戻る"
+            : _chronological ? "スレッド一覧へ切り替える" : "時系列表示へ切り替える");
         if (!_history.Any(r => r.Id == _anchorId))
         {
             var group = _history.FirstOrDefault(r => r.IsSummary && r.ThreadId == previous?.ThreadId);
@@ -558,11 +562,10 @@ internal sealed class DesktopPanels
         if (_composing || !HistoryOpen) return;
         if (_openedThread is not null)
         {
-            _openedThread = null;
-            _anchorId = _returnAnchor;
-            _chronological = true;
+            CloseThread();
+            return;
         }
-        else _chronological = !_chronological;
+        _chronological = !_chronological;
         ProjectHistory();
         Arrange();
         VisibilityChanged?.Invoke();
@@ -586,12 +589,14 @@ internal sealed class DesktopPanels
         var title = _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
         if (title is null && id is not null)
             title = _knownThreadTitles.GetValueOrDefault(id) ?? "スレッド";
-        var label = title ?? "新規";
+        var label = title ?? "";
         if (_composerTitleText.Text != label) _composerTitleText.Text = label;
-        var accessibility = id is null ? "新規" : label + (_drafts.ReplyEnabled ? "、返信オン" : "、返信オフ");
+        var replying = id is not null && _drafts.ReplyEnabled;
+        var accessibility = id is null ? "新規" : label + (replying ? "、返信オン" : "、返信オフ");
         if (System.Windows.Automation.AutomationProperties.GetName(_composerTitle) != accessibility)
             DescribeButton(_composerTitle, accessibility);
-        _composerTitle.Opacity = id is not null && !_drafts.ReplyEnabled ? .55 : 1.0;
+        // Change the band, not the opacity of the text, to preserve legibility.
+        _composerTitle.Background = replying ? Gold : ActionPaper;
         if (string.Equals(_draft, _drafts.Text, StringComparison.Ordinal)) return;
         _draft = _drafts.Text;
         var text = _draft;
@@ -992,6 +997,7 @@ internal sealed class DesktopPanels
                 _liveHistory[id] = card;
             }
             card.Header.Text = HistoryTitle(message, _chronological && _openedThread is null ? row.Title : null);
+            card.Header.ToolTip = card.Header.Text;
             var measure = MeasureHistory(message, bodyWidth, dpi);
             var preview = measure.CanCollapse && _historyPresentation.IsCollapsed(id)
                 ? measure.Excerpts.LastOrDefault(excerpt => excerpt.Height + chrome <= layoutAvailable)
@@ -1027,9 +1033,16 @@ internal sealed class DesktopPanels
         excerpt.TextTrimming = TextTrimming.CharacterEllipsis;
         content.Children.Add(title);
         content.Children.Add(excerpt);
+        var summary = new DockPanel { ClipToBounds = true };
+        var direction = Label("›", 19);
+        direction.VerticalAlignment = VerticalAlignment.Center;
+        direction.Margin = new Thickness(8, 0, 0, 0);
+        DockPanel.SetDock(direction, Dock.Right);
+        summary.Children.Add(direction);
+        summary.Children.Add(content);
         var button = new Button
         {
-            Content = content, Background = AssistantPaper, Foreground = Ink, BorderBrush = Gold,
+            Content = summary, Background = AssistantPaper, Foreground = Ink, BorderBrush = Gold,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = 48,
             Padding = new Thickness(8, 4, 8, 4)
         };
@@ -1047,7 +1060,7 @@ internal sealed class DesktopPanels
             ? message.InReplyTo is null ? "羽衣ちゃん・自発" : "羽衣ちゃん"
             : "お知らせ";
         var baseTitle = $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
-        return threadTitle is null ? baseTitle : $"{threadTitle}　｜　{baseTitle}";
+        return threadTitle is null ? baseTitle : $"{baseTitle}　｜　{threadTitle}";
     }
 
     private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side)
@@ -1091,6 +1104,7 @@ internal sealed class DesktopPanels
         label.VerticalAlignment = VerticalAlignment.Center;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         label.TextWrapping = TextWrapping.NoWrap;
+        label.ClipToBounds = true;
         header.Children.Add(label);
         var body = HistoryBodyBox();
         body.Text = message.Text;
