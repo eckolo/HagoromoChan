@@ -138,7 +138,14 @@ public partial class MainWindow : Window
     private bool MatchesPending(ChatMessage message) =>
         _pending is not null && message.Role == "user"
         && string.Equals(message.Id, _pending.RequestId, StringComparison.OrdinalIgnoreCase)
-        && message.Text == _pending.Text && message.InReplyTo == _pending.InReplyTo;
+        && message.Text == _pending.Text && message.InReplyTo == _pending.InReplyTo
+        && (_pending.Thread switch
+        {
+            null => message.Thread is null,
+            { StartNew: true } => message.Thread is { Position: 1 },
+            { ThreadId: { } id } => message.Thread?.ThreadId == id,
+            _ => false
+        });
 
     private async Task SendMessageAsync()
     {
@@ -190,9 +197,11 @@ public partial class MainWindow : Window
 
             if (_pending is null)
             {
-                var lastAssistant = _messages.LastOrDefault(item => item.Message.Role == "assistant");
+                var destination = _panels.DraftDestination;
+                var lastAssistant = destination.StartNew ? null : _messages.LastOrDefault(item =>
+                    item.Message.Role == "assistant" && item.Message.Thread?.ThreadId == destination.ThreadId);
                 var request = new SendMessageRequest(Guid.NewGuid().ToString("D"), _panels.DraftText,
-                    lastAssistant?.Message.Id);
+                    lastAssistant?.Message.Id) { Thread = destination };
 
                 // Persist the request ID and exact text before any network side effect.
                 await _pendingStore.SaveAsync(request, _lifetime.Token);

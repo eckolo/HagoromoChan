@@ -66,3 +66,96 @@ internal sealed class HistoryPresentation
         _open.IntersectWith(ids);
     }
 }
+
+internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage? Message,
+    string? ThreadId, string? Title, string? Excerpt)
+{
+    public bool IsSummary => Message is null;
+}
+
+// A summary has a view-only key and never participates in message receipts.
+internal static class ConversationHistory
+{
+    public static HistoryRow[] Project(IReadOnlyList<HagoromoChan.Contracts.ChatMessage> source,
+        IReadOnlySet<string> unread, bool chronological, string? openedThread)
+    {
+        var ordered = source.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).ToArray();
+        var groups = ordered.Where(m => m.Thread is not null)
+            .GroupBy(m => m.Thread!.ThreadId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
+        var titles = groups.ToDictionary(g => g.Key, g =>
+            g.Value.OrderByDescending(m => m.Sequence).Select(m => m.ThreadTitle)
+                .FirstOrDefault(t => !string.IsNullOrWhiteSpace(t))
+            ?? Excerpt(g.Value.MinBy(m => m.Thread!.Position)!.Text), StringComparer.Ordinal);
+
+        HistoryRow MessageRow(HagoromoChan.Contracts.ChatMessage m) =>
+            new(m.Id, m, m.Thread?.ThreadId, m.Thread is { } member ? titles[member.ThreadId] : null, null);
+
+        if (openedThread is not null)
+            return groups.TryGetValue(openedThread, out var detail)
+                ? detail.OrderBy(m => m.Thread!.Position).Select(MessageRow).ToArray() : [];
+        if (chronological)
+            return ordered.Select(MessageRow).ToArray();
+
+        var latest = groups.ToDictionary(g => g.Value[^1].Id, g => g.Key, StringComparer.Ordinal);
+        var rows = new List<HistoryRow>();
+        foreach (var message in ordered)
+        {
+            if (message.Thread is null)
+                rows.Add(MessageRow(message));
+            else if (latest.TryGetValue(message.Id, out var thread))
+            {
+                rows.Add(new HistoryRow("thread:" + thread, null, thread, titles[thread], Excerpt(message.Text)));
+                rows.AddRange(groups[thread].Where(m => unread.Contains(m.Id)).Select(MessageRow));
+            }
+        }
+        return rows.ToArray();
+    }
+
+    private static string Excerpt(string text)
+    {
+        var line = text.Trim().Split(['\r', '\n', '\u2028', '\u2029'], 2)[0].Trim();
+        var info = new System.Globalization.StringInfo(line);
+        return info.LengthInTextElements > 64 ? info.SubstringByTextElements(0, 64) + "…" : line;
+    }
+}
+
+// Layout supplies only the final visible candidate. Selecting a destination
+// swaps its buffered draft; passive movement cannot redirect a nonempty one.
+internal sealed class ConversationDrafts
+{
+    private readonly Dictionary<string, string> _buffers = new(StringComparer.Ordinal);
+    public bool ReplyEnabled { get; private set; }
+    public string? Candidate { get; private set; }
+    public string? Target { get; private set; }
+    public string Text => _buffers.GetValueOrDefault(Target ?? "") ?? "";
+    public string? LabelTarget => ReplyEnabled ? Target ?? Candidate : Candidate;
+
+    public void Write(string text)
+    {
+        var key = Target ?? "";
+        if (text.Length == 0)
+        {
+            _buffers.Remove(key);
+            if (ReplyEnabled) Target = Candidate;
+        }
+        else _buffers[key] = text;
+    }
+
+    public void Observe(string? candidate, bool explicitOpen = false)
+    {
+        Candidate = candidate;
+        if (ReplyEnabled && (explicitOpen || Text.Length == 0))
+            Target = candidate;
+    }
+
+    public void Toggle()
+    {
+        if (!ReplyEnabled && Candidate is null) return;
+        ReplyEnabled = !ReplyEnabled;
+        Target = ReplyEnabled ? Candidate : null;
+    }
+
+    public HagoromoChan.Contracts.ThreadDestination Destination =>
+        Target is null ? new(true, null) : new(false, Target);
+}

@@ -15,7 +15,7 @@ namespace HagoromoChan.Desktop;
 internal sealed class DesktopPanels
 {
     private const double NavHeight = 44;
-    private const double NavWidth = 118;
+    private const double NavWidth = 154;
     private const double Gap = 6;
     private const int DraftLimit = 32768;
     private static readonly Brush Ink = ColorBrush(0x342D2A);
@@ -38,6 +38,16 @@ internal sealed class DesktopPanels
     private readonly RepeatButton _older = Repeat("↑");
     private readonly RepeatButton _newer = Repeat("↓");
     private readonly Border _navFrame;
+    private readonly Button _historyMode = SymbolButton("▣", "スレッド一覧");
+    private readonly Button _closeThread = SymbolButton("×", "スレッドを閉じる");
+    private readonly Button _composerTitle = SymbolButton("", "返信の切替");
+    private readonly TextBlock _composerTitleText = Label("新規", 13);
+    private readonly DockPanel _composerTitleBar = new() { Height = 28, Margin = new Thickness(0, 0, 0, 4) };
+    private readonly Dictionary<string, (FrameworkElement Element, HistoryRow Row)> _threadCards = new(StringComparer.Ordinal);
+    private readonly ConversationDrafts _drafts = new();
+    private bool _chronological;
+    private string? _openedThread;
+    private string? _returnAnchor;
     private readonly TextBlock _historyUnavailable = Label("入力を閉じると履歴を表示できます。", 12);
     private readonly StackPanel _statusContent = new();
     private readonly Action<IReadOnlyList<string>> _markRead;
@@ -52,7 +62,8 @@ internal sealed class DesktopPanels
     private bool _assigningDraft;
     private string _draft = "";
     private int _wheelRemainder;
-    private ChatMessage[] _history = [];
+    private ChatMessage[] _allMessages = [];
+    private HistoryRow[] _history = [];
     private Dictionary<string, ChatMessage> _historyById = new(StringComparer.Ordinal);
     private HashSet<string> _unread = new(StringComparer.Ordinal);
     private string? _anchorId;
@@ -82,7 +93,7 @@ internal sealed class DesktopPanels
     }
 
     private sealed record HistoryCard(DockPanel Card, DockPanel Content, Button Read, TextBox Plain,
-        Button Disclosure, Button Format, string Source)
+        Button Disclosure, Button Format, TextBlock Header, string Source)
     {
         public bool Collapsed { get; set; }
         public bool TriedFormatting { get; set; }
@@ -107,6 +118,7 @@ internal sealed class DesktopPanels
     public bool HistoryOpen => _visibility.History;
     public bool StatusNeedsAlternateAccess => Wants(Status) && !Status.IsVisible;
     public string DraftText => _draft;
+    public ThreadDestination DraftDestination => _drafts.Destination;
     public event Action? VisibilityChanged;
     public event Action? DraftChanged;
 
@@ -133,6 +145,29 @@ internal sealed class DesktopPanels
     {
         _owner = owner;
         _markRead = markRead;
+
+        _closeThread.Width = 42;
+        _closeThread.Height = 28;
+        _closeThread.Visibility = Visibility.Collapsed;
+        _closeThread.Click += (_, _) => CloseThread();
+        DockPanel.SetDock(_closeThread, Dock.Left);
+        _composerTitleBar.Children.Add(_closeThread);
+        _composerTitle.Click += (_, _) =>
+        {
+            if (_composing || MessageInput.IsReadOnly) return;
+            _drafts.Toggle();
+            RefreshDraftSurface();
+        };
+        _composerTitleText.TextTrimming = TextTrimming.CharacterEllipsis;
+        _composerTitleText.TextWrapping = TextWrapping.NoWrap;
+        _composerTitle.Content = _composerTitleText;
+        _composerTitle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        _composerTitle.Width = double.NaN;
+        _composerTitle.MinWidth = 0;
+        _composerTitle.Height = 28;
+        _composerTitleBar.Children.Add(_composerTitle);
+        DockPanel.SetDock(_composerTitleBar, Dock.Top);
+        _composerBody.Children.Add(_composerTitleBar);
 
         MessageInput.IsReadOnly = false;
         MessageInput.MaxLength = DraftLimit;
@@ -184,7 +219,8 @@ internal sealed class DesktopPanels
         {
             if (HistoryOpen && !ComposerOpen) openComposer();
         };
-        foreach (var button in new ButtonBase[] { _older, _newer, HistoryComposerButton })
+        _historyMode.Click += (_, _) => ToggleHistoryMode();
+        foreach (var button in new ButtonBase[] { _older, _newer, _historyMode, HistoryComposerButton })
         {
             button.Width = double.NaN;
             button.MinWidth = 0;
@@ -379,12 +415,21 @@ internal sealed class DesktopPanels
     public void ShowMessage(string id)
     {
         _historyPresentation.Expand(id);
-        SetConversation(_visibility with { History = true }, false, id);
+        // New unread messages are present in the grouped projection. If a
+        // different thread is open, do not replace it on a passive receive.
+        var shown = _history.Any(row => row.Id == id);
+        SetConversation(_visibility with { History = true }, false, shown ? id : null);
     }
 
     public void OpenUnreadMessage(string id)
     {
         if (!_historyById.ContainsKey(id)) return;
+        if (!_history.Any(row => row.Id == id))
+        {
+            if (_composing) return;
+            _openedThread = null;
+            ProjectHistory();
+        }
         var visibleAnchor = HistoryOpen && _anchorId is { } anchor &&
             _liveHistory.TryGetValue(anchor, out var previous) && _historyStack.Offers(previous.Card)
             ? anchor : null;
@@ -427,22 +472,81 @@ internal sealed class DesktopPanels
     public void UpdateHistory(IReadOnlyList<ChatMessage> messages, IEnumerable<string> unread)
     {
         var unreadSet = unread.ToHashSet(StringComparer.Ordinal);
-        if (_history.SequenceEqual(messages) && _unread.SetEquals(unreadSet))
+        if (_allMessages.SequenceEqual(messages) && _unread.SetEquals(unreadSet))
             return;
-        if (!_history.SequenceEqual(messages))
-        {
-            _history = messages.ToArray();
-            _historyById = _history.ToDictionary(message => message.Id, StringComparer.Ordinal);
-            _historyPresentation.KeepOnly(_historyById.Keys.ToHashSet(StringComparer.Ordinal));
-            _historyProtectionDirty = true;
-        }
+        _allMessages = messages.ToArray();
+        _historyById = _allMessages.ToDictionary(message => message.Id, StringComparer.Ordinal);
+        _historyPresentation.KeepOnly(_historyById.Keys.ToHashSet(StringComparer.Ordinal));
         _unread = unreadSet;
-        if (_anchorId is null || !_history.Any(m => m.Id == _anchorId))
-            SelectLatest();
+        ProjectHistory();
         UnreadButton.Content = $"新着 {_unread.Count}";
         UnreadButton.Visibility = _unread.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (ConversationOpen)
-            RequestArrange();
+        if (ConversationOpen) RequestArrange();
+    }
+
+    private void ProjectHistory()
+    {
+        var previous = _history.FirstOrDefault(row => row.Id == _anchorId);
+        if (_openedThread is not null && !_allMessages.Any(m => m.Thread?.ThreadId == _openedThread))
+        {
+            _openedThread = null;
+            _anchorId = _returnAnchor;
+        }
+        _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread);
+        _closeThread.Visibility = _openedThread is null ? Visibility.Collapsed : Visibility.Visible;
+        _historyMode.Content = _chronological && _openedThread is null ? "☰" : "▣";
+        DescribeButton(_historyMode, _chronological && _openedThread is null ? "時系列表示" : "スレッド表示");
+        if (!_history.Any(r => r.Id == _anchorId))
+        {
+            var group = _history.FirstOrDefault(r => r.IsSummary && r.ThreadId == previous?.ThreadId);
+            _anchorId = group?.Id ?? _history.LastOrDefault()?.Id;
+        }
+        _historyProtectionDirty = true;
+    }
+
+    private void OpenThread(string id)
+    {
+        if (_composing || _openedThread == id) return;
+        if (_openedThread is null) _returnAnchor = _anchorId;
+        var before = VisibleHistoryPages();
+        _openedThread = id;
+        if (!MessageInput.IsReadOnly)
+        {
+            _drafts.Observe(id, explicitOpen: true);
+            RefreshDraftSurface();
+        }
+        _anchorId = null;
+        ProjectHistory();
+        _anchorId = _history.FirstOrDefault()?.Id;
+        Arrange();
+        QueueHistoryRead(HistoryReadGesture.Navigation, before, ignoreComposerFocus: false);
+        VisibilityChanged?.Invoke();
+    }
+
+    private void CloseThread()
+    {
+        if (_composing || _openedThread is null) return;
+        _openedThread = null;
+        _chronological = false;
+        _anchorId = _returnAnchor;
+        ProjectHistory();
+        Arrange();
+        VisibilityChanged?.Invoke();
+    }
+
+    private void ToggleHistoryMode()
+    {
+        if (_composing || !HistoryOpen) return;
+        if (_openedThread is not null)
+        {
+            _openedThread = null;
+            _anchorId = _returnAnchor;
+            _chronological = true;
+        }
+        else _chronological = !_chronological;
+        ProjectHistory();
+        Arrange();
+        VisibilityChanged?.Invoke();
     }
 
     public void SelectLatest()
@@ -453,7 +557,25 @@ internal sealed class DesktopPanels
 
     public void SetDraftText(string text)
     {
-        _draft = text;
+        _drafts.Write(text);
+        RefreshDraftSurface();
+    }
+
+    private void RefreshDraftSurface()
+    {
+        var id = _drafts.LabelTarget;
+        var title = _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
+        if (title is null && id is not null)
+            title = _allMessages.LastOrDefault(m => m.Thread?.ThreadId == id)?.ThreadTitle;
+        var label = title ?? "新規";
+        if (_composerTitleText.Text != label) _composerTitleText.Text = label;
+        var accessibility = id is null ? "新規" : label + (_drafts.ReplyEnabled ? "、返信オン" : "、返信オフ");
+        if (System.Windows.Automation.AutomationProperties.GetName(_composerTitle) != accessibility)
+            DescribeButton(_composerTitle, accessibility);
+        _composerTitle.Opacity = id is not null && !_drafts.ReplyEnabled ? .55 : 1.0;
+        if (string.Equals(_draft, _drafts.Text, StringComparison.Ordinal)) return;
+        _draft = _drafts.Text;
+        var text = _draft;
         _assigningDraft = true;
         try
         {
@@ -476,6 +598,8 @@ internal sealed class DesktopPanels
     {
         if (_assigningDraft) return;
         _draft = MessageInput.Text;
+        _drafts.Write(_draft);
+        RefreshDraftSurface();
         RequestArrange();
         DraftChanged?.Invoke();
     }
@@ -506,7 +630,7 @@ internal sealed class DesktopPanels
         if (_anchorId is not { } anchor ||
             !_liveHistory.TryGetValue(anchor, out var card) ||
             card.Collapsed || !_historyStack.Offers(card.Card) ||
-            _liveHistory.Values.Count(item => _historyStack.Offers(item.Card)) != 1)
+            _historyStack.Children.Cast<UIElement>().Count(_historyStack.Offers) != 1)
             return null;
         // A single card may own its native overflow. With more than one card
         // on screen the gesture always moves the contiguous history slice.
@@ -569,7 +693,7 @@ internal sealed class DesktopPanels
     {
         var index = AnchorPosition();
         if (!HistoryOpen || _historyMaximum <= 0 || index < 0 ||
-            !_liveHistory.TryGetValue(_history[index].Id, out var card) || !_historyStack.Offers(card.Card))
+            !IsOfferedHistoryRow(_history[index].Id))
         {
             _older.IsEnabled = _newer.IsEnabled = false;
             return;
@@ -581,6 +705,10 @@ internal sealed class DesktopPanels
         _older.IsEnabled = index > 0 || offset > .01;
         _newer.IsEnabled = index + 1 < _history.Length || maximum - offset > .01;
     }
+
+    private bool IsOfferedHistoryRow(string id) =>
+        (_liveHistory.TryGetValue(id, out var message) && _historyStack.Offers(message.Card)) ||
+        (_threadCards.TryGetValue(id, out var summary) && _historyStack.Offers(summary.Element));
 
     private void QueueHistoryRead(HistoryReadGesture gesture, HistoryPageIdentity[] before, bool ignoreComposerFocus)
     {
@@ -620,6 +748,11 @@ internal sealed class DesktopPanels
     {
         _historyPresentation.LeftDisplay(_displayedHistory);
         _displayedHistory.Clear();
+        if (!_composing && !MessageInput.IsReadOnly)
+        {
+            _drafts.Observe(null);
+            RefreshDraftSurface();
+        }
         _historySourceViews.Clear();
     }
 
@@ -640,6 +773,13 @@ internal sealed class DesktopPanels
             // rounding; that must not undo a user's disclosure choice.
             var next = _renderedKeys.Where(id => _liveHistory.TryGetValue(id, out var card) &&
                 _historyStack.Offers(card.Card)).ToHashSet(StringComparer.Ordinal);
+            if (!_composing && !MessageInput.IsReadOnly)
+            {
+                var bottom = _renderedKeys.LastOrDefault(id => _liveHistory.TryGetValue(id, out var card) &&
+                    IsLaidOutHistoryCard(card.Card));
+                _drafts.Observe(_openedThread ?? (bottom is not null ? _historyById[bottom].Thread?.ThreadId : null));
+                RefreshDraftSurface();
+            }
             _historyPresentation.LeftDisplay(_displayedHistory.Except(next));
             _displayedHistory = next;
             if (_historySourceViews.RemoveWhere(id => !next.Contains(id)) > 0)
@@ -679,6 +819,7 @@ internal sealed class DesktopPanels
         _historyStack.SetPreviewMinimums([]);
         _renderedKeys.Clear();
         _liveHistory.Clear();
+        _threadCards.Clear();
     }
 
     private int ChooseUnreadAnchor(UnreadPlacement request, int oldest, int count, double bodyWidth,
@@ -698,7 +839,14 @@ internal sealed class DesktopPanels
             for (var i = start; i < Math.Min(start + count, _history.Length); i++)
             {
                 if (room < minimum) break;
-                var message = _history[i];
+                var row = _history[i];
+                if (row.Message is not { } message)
+                {
+                    var summary = BuildThreadCard(row);
+                    summary.Measure(new Size(width, room));
+                    room -= Math.Min(room, summary.DesiredSize.Height);
+                    continue;
+                }
                 if (!probes.TryGetValue(message.Id, out var probe))
                 {
                     var card = BuildHistoryCard(message, bodyWidth, side);
@@ -763,7 +911,8 @@ internal sealed class DesktopPanels
             _protectionBudget = (available, side);
             _historyPresentation.Recalculate(_history.Reverse().Select(message => message.Id), (id, usePreview) =>
             {
-                var measure = MeasureHistory(_historyById[id], bodyWidth, dpi);
+                if (!_historyById.TryGetValue(id, out var original)) return minimum;
+                var measure = MeasureHistory(original, bodyWidth, dpi);
                 return chrome + (usePreview && measure.CanCollapse ? measure.Preview.Height : measure.FullHeight);
             }, available, _displayedHistory, minimum);
         }
@@ -784,27 +933,46 @@ internal sealed class DesktopPanels
             first = ChooseUnreadAnchor(request, first, count, bodyWidth, layoutAvailable, minimum, chrome, side, scale, dpi);
             _anchorId = _history[first].Id;
         }
-        var wanted = _history.Skip(first).Take(count).Select(message => message.Id).ToArray();
+        var wanted = _history.Skip(first).Take(count).ToArray();
         var previewMinimums = new Dictionary<UIElement, double>();
-        var ids = wanted.ToHashSet(StringComparer.Ordinal);
-        var retainedCards = _liveHistory.Where(entry => ids.Contains(entry.Key))
+        var byId = wanted.ToDictionary(row => row.Id, StringComparer.Ordinal);
+        var retainedCards = _liveHistory.Where(entry => byId.ContainsKey(entry.Key))
             .Select(entry => (UIElement)entry.Value.Card).ToHashSet();
+        foreach (var (id, summary) in _threadCards.ToArray())
+        {
+            if (byId.GetValueOrDefault(id) == summary.Row)
+                retainedCards.Add(summary.Element);
+            else _threadCards.Remove(id);
+        }
         for (var i = _historyStack.Children.Count - 1; i >= 0; i--)
             if (!retainedCards.Contains(_historyStack.Children[i]))
                 _historyStack.Children.RemoveAt(i);
-        foreach (var id in _liveHistory.Keys.Where(id => !ids.Contains(id)).ToArray())
+        foreach (var id in _liveHistory.Keys.Where(id => !byId.ContainsKey(id)).ToArray())
             _liveHistory.Remove(id);
         _renderedKeys.Clear();
         for (var i = 0; i < wanted.Length; i++)
         {
-            var id = wanted[i];
-            var message = _history[first + i];
+            var row = wanted[i];
+            var id = row.Id;
+            if (row.Message is not { } message)
+            {
+                if (!_threadCards.TryGetValue(id, out var summary))
+                    _threadCards[id] = summary = (BuildThreadCard(row), row);
+                var summaryIndex = _historyStack.Children.IndexOf(summary.Element);
+                if (summaryIndex != i)
+                {
+                    if (summaryIndex >= 0) _historyStack.Children.RemoveAt(summaryIndex);
+                    _historyStack.Children.Insert(i, summary.Element);
+                }
+                continue;
+            }
             if (!_liveHistory.TryGetValue(id, out var card) || card.Source != message.Text)
             {
                 if (card is not null) _historyStack.Children.Remove(card.Card);
                 card = BuildHistoryCard(message, bodyWidth, side);
                 _liveHistory[id] = card;
             }
+            card.Header.Text = HistoryTitle(message, _chronological && _openedThread is null ? row.Title : null);
             var measure = MeasureHistory(message, bodyWidth, dpi);
             var preview = measure.CanCollapse && _historyPresentation.IsCollapsed(id)
                 ? measure.Excerpts.LastOrDefault(excerpt => excerpt.Height + chrome <= layoutAvailable)
@@ -830,13 +998,43 @@ internal sealed class DesktopPanels
         UpdateHistoryArrows();
     }
 
+    private FrameworkElement BuildThreadCard(HistoryRow row)
+    {
+        var content = new StackPanel();
+        var title = Label(row.Title ?? "スレッド", 13);
+        title.FontWeight = FontWeights.SemiBold;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        var excerpt = Label(row.Excerpt ?? "", 12);
+        excerpt.TextTrimming = TextTrimming.CharacterEllipsis;
+        content.Children.Add(title);
+        content.Children.Add(excerpt);
+        var button = new Button
+        {
+            Content = content, Background = AssistantPaper, Foreground = Ink, BorderBrush = Gold,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = 48,
+            Padding = new Thickness(8, 4, 8, 4)
+        };
+        DescribeButton(button, (row.Title ?? "スレッド") + "を開く");
+        button.Click += (_, _) => OpenThread(row.ThreadId!);
+        var frame = Frame(button, ActionPaper, 3);
+        frame.BorderBrush = Gold;
+        frame.Margin = new Thickness(7, 0, 7, Gap);
+        return frame;
+    }
+
+    private static string HistoryTitle(ChatMessage message, string? threadTitle)
+    {
+        var role = message.Role == "user" ? "あなた" : message.Role == "assistant"
+            ? message.InReplyTo is null ? "羽衣ちゃん・自発" : "羽衣ちゃん"
+            : "お知らせ";
+        var baseTitle = $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
+        return threadTitle is null ? baseTitle : $"{threadTitle}　｜　{baseTitle}";
+    }
+
     private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side)
     {
         var user = message.Role == "user";
-        var role = user ? "あなた" : message.Role == "assistant"
-            ? message.InReplyTo is null ? "羽衣ちゃん・自発" : "羽衣ちゃん"
-            : "お知らせ";
-        var title = $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
+        var title = HistoryTitle(message, null);
         var header = new DockPanel { Height = BubbleLayout.HistoryHeader, Margin = new Thickness(0, 0, 0, BubbleLayout.HistoryHeaderGap) };
         var copy = SymbolButton("⧉", "この発言の全文をコピー", () => Copy(message.Text));
         var read = SymbolButton("✓", "この回答を既読にする", () => _markRead([message.Id]));
@@ -885,7 +1083,7 @@ internal sealed class DesktopPanels
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
         TrackHistoryClick(bubble, () => SetHistoryCollapsed(message.Id, false));
-        return new(bubble, content, read, body, disclosure, format, message.Text);
+        return new(bubble, content, read, body, disclosure, format, label, message.Text);
     }
 
     private static void RenderHistoryBody(HistoryCard card, HistoryExcerpt? preview, double width, bool showSource)
@@ -1021,7 +1219,7 @@ internal sealed class DesktopPanels
                 var maxHeight = BubbleLayout.ClientDip(zone.Bounds.Height, clientHeight, scale);
                 var bodyWidth = BubbleLayout.BodyWidth(width, scale);
                 var vertical = zone.Side is OverlaySide.Above or OverlaySide.Below;
-                var composerChrome = vertical ? 84.0 : 72.0;
+                var composerChrome = (vertical ? 84.0 : 72.0) + _composerTitleBar.Height + _composerTitleBar.Margin.Bottom;
                 var available = BubbleLayout.ConversationBodyBudget(maxHeight, NavHeight, scale);
                 if (ComposerOpen)
                 {

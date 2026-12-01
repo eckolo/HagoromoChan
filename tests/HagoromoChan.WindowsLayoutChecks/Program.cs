@@ -541,8 +541,9 @@ internal static class Program
             {
                 (UIElement)type.GetField("_older", Flags)!.GetValue(panels)!,
                 (UIElement)type.GetField("_newer", Flags)!.GetValue(panels)!,
+                (UIElement)type.GetField("_historyMode", Flags)!.GetValue(panels)!,
                 composerShortcut
-            }), "The bottom navigation must contain only the history arrows and composer shortcut.");
+            }), "The bottom navigation must put the display toggle between the arrows and composer shortcut.");
             var positionBeforeInput = anchor.GetValue(panels);
             Point[] ControlPositions() => navigation.Children.Cast<UIElement>()
                 .Select(button => button.TranslatePoint(new Point(), root)).ToArray();
