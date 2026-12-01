@@ -649,9 +649,8 @@ internal static class Program
             var composerTitle = (Button)type.GetField("_composerTitle", Flags)!.GetValue(panels)!;
             var leadingAction = (Button)type.GetField("_composerLeadingAction", Flags)!.GetValue(panels)!;
             var composerTitleText = (TextBlock)composerTitle.Content;
-            Require(composerTitleText.Text.Length == 0 &&
-                System.Windows.Automation.AutomationProperties.GetName(composerTitle) == "新規",
-                "A new topic should keep its accessible name without painting a redundant label.");
+            Require(composerTitleText.Opacity < 1,
+                "An unfixed composer must render its title text faintly.");
             void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
             ThreadDestination Destination() => (ThreadDestination)type.GetProperty("DraftDestination")!.GetValue(panels)!;
             void OpenBySummary(string id)
@@ -688,6 +687,10 @@ internal static class Program
                 Equals(leadingAction.Content, "↪"), "The composer title must return without losing an empty fixed reply.");
             Click(leadingAction);
             Require(Destination().StartNew, "The leading icon must switch to a new message independently of navigation.");
+            Invoke("UpdateHistory", new[] { threadA }, Array.Empty<string>());
+            Layout("read-only summary is a visible reply candidate");
+            Require(composerTitleText.Text == "話題A" && composerTitleText.Opacity < 1,
+                "An already-read summary must supply the unfixed title.");
             Click(composerTitle);
             Layout("composer title opens the named thread");
             Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) && Destination().ThreadId == topicA,
@@ -783,10 +786,10 @@ internal static class Program
             var accepted = new ChatMessage(104, "local-send", "user", "Bへの返事", laterUnread.Id, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 5), ThreadTitle = "話題B" };
             Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted }, Array.Empty<string>());
-            Layout("a local send must preserve the open thread reading position");
+            Layout("passive history updates preserve the open thread reading position");
             Require(Equals(anchor.GetValue(panels), laterUnread.Id) && Active().Body.Text == laterUnread.Text &&
                 Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB),
-                "Local acceptance moved the history to the sent message and hid the user's prior reading position.");
+                "A passive update hid the user's prior reading position.");
             Click(modeToggle);
             Layout("grouped view uses the same anchor behavior");
             anchor.SetValue(panels, "thread:" + topicB);
@@ -795,10 +798,35 @@ internal static class Program
             var newTopic = new ChatMessage(105, "new-local-topic", "user", "別の話題", null, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicA, 1), ThreadTitle = "別の話題" };
             Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted, newTopic }, Array.Empty<string>());
-            Layout("grouped send preserves reading position");
+            Layout("grouped passive update preserves reading position");
             Require(Equals(anchor.GetValue(panels), "thread:" + topicB) &&
                 type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
-                "Grouped and detailed history must both retain the viewing position on send.");
+                "Grouped history must retain the viewing position on a passive update.");
+            Invoke("ShowAcceptedMessage", newTopic.Id);
+            Layout("local acceptance opens the new topic and shows its user message");
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) &&
+                Active().Body.Text == newTopic.Text, "The newest accepted user message must immediately appear in the history.");
+            Click(modeToggle);
+            Layout("return to the list after local acceptance");
+            if (!Destination().StartNew) Click(leadingAction);
+            var summaryMessages = Enumerable.Range(1, 20).Select(i => new ChatMessage(200 + i, $"summary-{i}", "user",
+                $"本文{i}", null, DateTimeOffset.UnixEpoch.AddSeconds(i))
+                { Thread = new ThreadMembership($"topic-{i}", 1), ThreadTitle = $"話題{i}" }).ToArray();
+            Invoke("UpdateHistory", summaryMessages, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("newest read summary is the suggested target");
+            Require(composerTitleText.Text == "話題20" && composerTitleText.Opacity < 1 && Destination().StartNew,
+                "Unfixed reply must reflect the newest visible read summary.");
+            for (var i = 0; i < 19 && composerTitleText.Text == "話題20"; i++)
+            {
+                Invoke("MoveHistory", -1);
+                Layout("scroll back to another visible read summary");
+            }
+            var scrolledTitle = composerTitleText.Text;
+            Require(scrolledTitle.Length != 0 && scrolledTitle != "話題20", "The unfixed title must follow list scrolling.");
+            Click(leadingAction);
+            Require(Destination().ThreadId == "topic-" + scrolledTitle["話題".Length..] && composerTitleText.Opacity == 1,
+                "Re-fixing must select the summary currently shown, not the old fixed topic.");
             Invoke("CloseComposer");
             var old = threadB with { Text = longText };
             var recentA = laterUnread with { Thread = new ThreadMembership(topicB, 2) };
@@ -808,6 +836,15 @@ internal static class Program
             Require(Equals(anchor.GetValue(panels), recentA.Id) && Active().Body.Text == recentA.Text &&
                 stack.Children.Cast<UIElement>().Count(card => (bool)offered.Invoke(stack, [card])!) == 2,
                 "Opening a summary must skip older auto-collapse candidates and show both fitting recent cards.");
+            var recentSend = accepted with { Id = "recent-send", Sequence = 106, Thread = new ThreadMembership(topicB, 4) };
+            Invoke("UpdateHistory", new[] { old, recentA, recentB, recentSend }, Array.Empty<string>());
+            Invoke("ShowAcceptedMessage", recentSend.Id);
+            Layout("local acceptance shows the recent range within the current thread");
+            var live = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+            var newest = live[recentSend.Id];
+            Require(newest is not null && (bool)offered.Invoke(stack, [newest.GetType().GetProperty("Card")!.GetValue(newest)])! &&
+                Equals(anchor.GetValue(panels), recentA.Id),
+                "Local acceptance must show the newest sent message together with the other protected messages.");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

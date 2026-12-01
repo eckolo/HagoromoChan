@@ -50,6 +50,8 @@ internal sealed class DesktopPanels
     private string? _openedThread;
     private string? _returnAnchor;
     private bool _openAtProtectedRange;
+    private string? _lastPresentedAcceptance;
+    private HistoryRow[] _renderedRows = [];
     private readonly TextBlock _historyUnavailable = Label("入力を閉じると履歴を表示できます。", 12);
     private readonly StackPanel _statusContent = new();
     private readonly Action<IReadOnlyList<string>> _markRead;
@@ -157,6 +159,7 @@ internal sealed class DesktopPanels
             if (_openedThread is not null) NavigateThreadTitle(null, showHistory: true);
             else if (!MessageInput.IsReadOnly)
             {
+                _drafts.Observe(VisibleThreadCandidate());
                 _drafts.Toggle();
                 RefreshDraftSurface();
             }
@@ -558,7 +561,16 @@ internal sealed class DesktopPanels
         var target = messageId is not null && _history.Any(row => row.Id == messageId)
             ? messageId : null;
         if (target is not null) _anchorId = target;
-        _openAtProtectedRange = target is null;
+        ArrangeHistoryAtOpening(target is null, showHistory);
+        // Explicitly opening the thread counts even when the same card was
+        // already visible as a still-unread preview in the grouped list.
+        QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
+        VisibilityChanged?.Invoke();
+    }
+
+    private void ArrangeHistoryAtOpening(bool protectedRange, bool showHistory)
+    {
+        _openAtProtectedRange = protectedRange;
         try
         {
             if (showHistory && !HistoryOpen)
@@ -566,9 +578,24 @@ internal sealed class DesktopPanels
             else Arrange();
         }
         finally { _openAtProtectedRange = false; }
-        // Explicitly opening the thread counts even when the same card was
-        // already visible as a still-unread preview in the grouped list.
-        QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
+    }
+
+    public void ShowAcceptedMessage(string id)
+    {
+        if (_closing || !ConversationOpen || _lastPresentedAcceptance == id ||
+            !_historyById.TryGetValue(id, out var message))
+            return;
+        _lastPresentedAcceptance = id;
+        if ((_openedThread is not null || !_chronological) && message.Thread is { } membership &&
+            _openedThread != membership.ThreadId)
+        {
+            _returnAnchor = "thread:" + membership.ThreadId;
+            _openedThread = membership.ThreadId;
+            ProjectHistory();
+        }
+        _anchorId = _history.LastOrDefault()?.Id;
+        _historyProtectionDirty = true;
+        ArrangeHistoryAtOpening(protectedRange: true, showHistory: true);
         VisibilityChanged?.Invoke();
     }
 
@@ -624,6 +651,7 @@ internal sealed class DesktopPanels
         _composerTitle.Cursor = inDetail || canOpen ? Cursors.Hand : Cursors.Arrow;
         DescribeButton(_composerTitle, inDetail ? "スレッド一覧に戻る" : canOpen ? label + "を開く" : "新規");
         _composerTitle.Background = replying ? Gold : ActionPaper;
+        _composerTitleText.Opacity = replying ? 1 : 0.60;
         _composerLeadingAction.Content = inDetail ? "‹" : "↪";
         _composerLeadingAction.IsEnabled = inDetail || _drafts.ReplyEnabled || _drafts.LabelTarget is not null;
         _composerLeadingAction.Background = !inDetail && replying ? Gold : ActionPaper;
@@ -821,6 +849,21 @@ internal sealed class DesktopPanels
         _historySourceViews.Clear();
     }
 
+    private string? VisibleThreadCandidate()
+    {
+        if (!HistoryOpen) return null;
+        if (_openedThread is not null) return _openedThread;
+        // Include summaries for already-read threads, not just cards
+        // eligible for message read receipts.
+        return _renderedRows.LastOrDefault(row =>
+        {
+            var element = row.IsSummary
+                ? _threadCards.GetValueOrDefault(row.Id).Element
+                : _liveHistory.GetValueOrDefault(row.Id)?.Card;
+            return element is not null && IsLaidOutHistoryCard(element);
+        })?.ThreadId;
+    }
+
     private void QueueHistoryDisplayCommit()
     {
         if (_historyDisplayCommitQueued || _closing || !HistoryOpen || !Conversation.IsVisible)
@@ -840,9 +883,7 @@ internal sealed class DesktopPanels
                 _historyStack.Offers(card.Card)).ToHashSet(StringComparer.Ordinal);
             if (!_composing && !MessageInput.IsReadOnly)
             {
-                var bottom = _renderedKeys.LastOrDefault(id => _liveHistory.TryGetValue(id, out var card) &&
-                    IsLaidOutHistoryCard(card.Card));
-                _drafts.Observe(_openedThread ?? (bottom is not null ? _historyById[bottom].Thread?.ThreadId : null));
+                _drafts.Observe(VisibleThreadCandidate());
                 RefreshDraftSurface();
             }
             _historyPresentation.LeftDisplay(_displayedHistory.Except(next));
@@ -885,6 +926,7 @@ internal sealed class DesktopPanels
         _renderedKeys.Clear();
         _liveHistory.Clear();
         _threadCards.Clear();
+        _renderedRows = [];
     }
 
     private int ChooseUnreadAnchor(UnreadPlacement request, int oldest, int count, double bodyWidth,
@@ -1004,7 +1046,7 @@ internal sealed class DesktopPanels
             first = ChooseUnreadAnchor(request, first, count, bodyWidth, layoutAvailable, minimum, chrome, side, scale, dpi);
             _anchorId = _history[first].Id;
         }
-        var wanted = _history.Skip(first).Take(count).ToArray();
+        var wanted = _renderedRows = _history.Skip(first).Take(count).ToArray();
         var previewMinimums = new Dictionary<UIElement, double>();
         var byId = wanted.ToDictionary(row => row.Id, StringComparer.Ordinal);
         var retainedCards = _liveHistory.Where(entry => byId.ContainsKey(entry.Key))

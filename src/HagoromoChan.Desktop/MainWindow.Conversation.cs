@@ -273,9 +273,6 @@ public partial class MainWindow : Window
 
                 NotifyLocalAcceptance();
                 FinishAcceptedMessage();
-                // The regular history refresh retains a valid reading position
-                // in every projection; a send is not a navigation gesture.
-                RefreshHistory();
                 // The regular polling loop remains responsible for authoritative queue counts.
             }
             finally
@@ -304,6 +301,7 @@ public partial class MainWindow : Window
 
     private void FinishAcceptedMessage()
     {
+        var id = _pending?.RequestId;
         try
         {
             _pendingStore.Clear();
@@ -316,6 +314,14 @@ public partial class MainWindow : Window
         {
             ShowSendFeedback("送信は受理されました。確認済みデータの整理を再試行してください。" +
                 Environment.NewLine + error.Message);
+        }
+
+        // Both POST success and acceptance recovered by polling use the
+        // same presentation path after the authoritative row is available.
+        if (id is not null)
+        {
+            RefreshHistory();
+            _panels.ShowAcceptedMessage(id);
         }
     }
 

@@ -94,9 +94,12 @@ internal static class HistoryPresentationChecks
         Require(drafts.Target == "B" && drafts.Text.Length == 0, "Returning to a different list row must not redirect an empty fixed reply.");
         drafts.Observe(null);
         drafts.Toggle();
-        Require(drafts.Destination.StartNew && drafts.LabelTarget == "B", "The list toggle can release an explicitly selected reply without losing its label.");
+        Require(drafts.Destination.StartNew && drafts.LabelTarget is null, "Unpinning with no visible candidate must clear the outdated label.");
+        drafts.Observe("A");
+        Require(drafts.LabelTarget == "A" && drafts.Destination.StartNew, "The visible thread updates the label without selecting a destination.");
         drafts.Toggle();
-        Require(drafts.Target == "B" && drafts.ReplyEnabled, "The same reply can be restored when the list has no visible conversation candidate.");
+        Require(drafts.Target == "A" && drafts.ReplyEnabled, "Pin the current candidate, not the previously fixed reply.");
+        drafts.Observe("B", explicitOpen: true);
         drafts.Write("second draft");
         drafts.Observe("A", explicitOpen: true);
         Require(drafts.Text == "first draft" && drafts.Destination.ThreadId == "A", "Per-thread draft recovery failed.");
@@ -113,7 +116,9 @@ internal static class HistoryPresentationChecks
         drafts.Observe(null);
         Require(drafts.Target == "B", "An offscreen card cannot redirect a nonempty draft.");
         drafts.Write("");
-        Require(drafts.Target is null && drafts.Destination.StartNew, "An empty reply follows the absence of a visible candidate.");
+        Require(drafts.Target == "B" && !drafts.Destination.StartNew, "A fixed reply remains selected after clearing its draft.");
+        drafts.Toggle();
+        Require(drafts.LabelTarget is null && drafts.Destination.StartNew, "Only releasing the fixed reply clears its destination.");
     }
 
     public static void PreviewPreferences()
