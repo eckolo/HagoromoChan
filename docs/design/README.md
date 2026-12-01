@@ -4,6 +4,7 @@
 
 - [デスクトップ画面と操作](desktop-windows.md)
 - [会話履歴](conversation-history.md)
+- [会話スレッド](conversation-threads.md)
 - [能動発言](proactive-messages.md)
 - [起動・終了と実行環境](runtime-management.md)
 - [キャラクターの反応と視線](character-reactions.md)

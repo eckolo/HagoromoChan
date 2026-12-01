@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace HagoromoChan.Contracts;
 
 public sealed record ChatMessage(
@@ -6,9 +8,43 @@ public sealed record ChatMessage(
     string Role,
     string Text,
     string? InReplyTo,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ThreadMembership? Thread { get; init; }
 
-public sealed record SendMessageRequest(string RequestId, string Text, string? InReplyTo);
+    // Display metadata changes without changing the message's membership identity or position.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ThreadTitle { get; init; }
+
+    // Present after a move, including if the message originally had no thread.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OriginalThreadMembership? OriginalThread { get; init; }
+}
+
+public sealed record SendMessageRequest(string RequestId, string Text, string? InReplyTo)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ThreadDestination? Thread { get; init; }
+}
+
+// Null destination keeps the established unthreaded wire format.
+public sealed record ThreadDestination(bool StartNew, string? ThreadId);
+public sealed record ThreadMembership(string ThreadId, long Position);
+public sealed record OriginalThreadMembership(ThreadMembership? Membership);
+public sealed record ThreadMoveReceipt(long ChangeSequence, string MessageId, ThreadMembership Thread);
+public sealed record ThreadChange(long ChangeSequence, string MessageId, ThreadMembership Thread,
+    string Title, OriginalThreadMembership OriginalThread);
+public sealed record ThreadChangePage(IReadOnlyList<ThreadChange> Changes, long NextCursor, bool HasMore);
+
+public static class ConversationMessageRoutes
+{
+    public const string Legacy = "/api/messages";
+    // Separate route: an older relay must return 404 before it can store a threaded send.
+    public const string Threaded = "/api/thread-messages";
+
+    public static string ForSend(SendMessageRequest request) => request.Thread is null ? Legacy : Threaded;
+}
 
 public sealed record MessagePage(IReadOnlyList<ChatMessage> Messages, long NextCursor, bool HasMore);
 

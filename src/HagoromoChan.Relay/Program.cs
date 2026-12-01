@@ -103,8 +103,26 @@ app.MapGet("/health", () => Results.Json(new { service = "HagoromoChan", status 
 app.MapGet("/api/status", (ChatStore store) => store.GetStatus());
 app.MapGet("/api/messages", (long? after, int? limit, ChatStore store) =>
     store.ReadMessages(after ?? 0, limit ?? 100));
-app.MapPost("/api/messages", (SendMessageRequest request, ChatStore store) =>
-    Results.Json(store.AddUserMessage(request), statusCode: StatusCodes.Status200OK));
+app.MapGet("/api/thread-changes", (long? after, int? limit, ChatStore store) =>
+    store.ReadThreadChanges(after ?? 0, limit ?? 100));
+app.MapPost(ConversationMessageRoutes.Legacy, (SendMessageRequest request, ChatStore store) =>
+    request.Thread is null
+        ? Results.Ok(store.AddUserMessage(request))
+        : Results.BadRequest(new ApiError("スレッド宛ての送信には専用の送信先を使ってください。")));
+app.MapPost(ConversationMessageRoutes.Threaded, (SendMessageRequest request, ChatStore store) =>
+{
+    if (request.Thread is null)
+        return Results.BadRequest(new ApiError("スレッドの宛先を指定してください。"));
+    try
+    {
+        return Results.Ok(store.AddUserMessage(request));
+    }
+    catch (KeyNotFoundException)
+    {
+        // Reserve 404 for a relay that does not implement this route.
+        return Results.BadRequest(new ApiError("指定したスレッドが見つかりません。"));
+    }
+});
 app.MapPost("/api/retry", (ChatStore store) =>
 {
     store.RetryFailedDeliveries();

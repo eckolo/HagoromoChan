@@ -93,9 +93,22 @@ internal static class Program
                     "Disclosure must show the current state and describe the next action separately.");
             }
             var runtimeToggle = (Button)type.GetProperty("RuntimeToggleButton", Flags)!.GetValue(panels)!;
+            var runtimeActions = (Panel)runtimeToggle.Parent!;
+            var statusContent = (Panel)runtimeActions.Parent!;
+            var runtimeSummary = (TextBlock)type.GetProperty("RuntimeSummary", Flags)!.GetValue(panels)!;
+            var runtimeDetail = (TextBlock)type.GetProperty("RuntimeDetail", Flags)!.GetValue(panels)!;
+            var actionRow = statusContent.Children.IndexOf(runtimeActions);
+            Require(actionRow >= 0 && actionRow < statusContent.Children.IndexOf(runtimeSummary) &&
+                actionRow < statusContent.Children.IndexOf(runtimeDetail),
+                "Like a history card, the status disclosure must stay above its expandable content.");
+            Invoke("SetRuntimeDetails", false, "合成の詳細", "合成の要約");
             RequireDisclosure(runtimeToggle, false, "接続状態の詳細を開く");
+            Require(runtimeSummary.Visibility == Visibility.Visible && runtimeDetail.Visibility == Visibility.Collapsed,
+                "Collapsed status must show only its summary.");
             Invoke("SetRuntimeDetails", true, "合成の詳細", "合成の要約");
             RequireDisclosure(runtimeToggle, true, "接続状態の詳細を閉じる");
+            Require(runtimeSummary.Visibility == Visibility.Collapsed && runtimeDetail.Visibility == Visibility.Visible,
+                "Expanded status must show details below the same disclosure.");
             Invoke("SetRuntimeDetails", false, "", "");
             RequireDisclosure(runtimeToggle, false, "接続状態の詳細を開く");
 
@@ -403,7 +416,9 @@ internal static class Program
             {
                 var header = (DockPanel)ActiveContent().Content.Children[0];
                 var names = header.Children.OfType<Button>()
-                    .Where(button => button.IsVisible)
+                    // The metadata title is now a separate navigation surface.
+                    // Test its position independently from the action icons.
+                    .Where(button => button.IsVisible && button.Content is not TextBlock)
                     .OrderBy(button => button.TranslatePoint(new Point(0, 0), header).X)
                     .Select(button => System.Windows.Automation.AutomationProperties.GetName(button))
                     .ToArray();
@@ -529,7 +544,9 @@ internal static class Program
                 (bool)offered.Invoke(stack, [card])!);
             var mayRetain = OfferedCount() == 4;
             Invoke("OpenUnreadMessage", "oldest-new");
-            Layout("explicit unread open");
+            Layout("jump to unread without marking it read");
+            Require(!explicitlyRead.Overlaps(new[] { "oldest-new", "newest-new" }),
+                "The unread shortcut is navigation only and must not acknowledge what it shows.");
             var anchor = type.GetField("_anchorId", Flags)!;
             var start = anchor.GetValue(panels);
             Require(mayRetain ? Equals(start, "read-before") :
@@ -541,8 +558,9 @@ internal static class Program
             {
                 (UIElement)type.GetField("_older", Flags)!.GetValue(panels)!,
                 (UIElement)type.GetField("_newer", Flags)!.GetValue(panels)!,
+                (UIElement)type.GetField("_historyMode", Flags)!.GetValue(panels)!,
                 composerShortcut
-            }), "The bottom navigation must contain only the history arrows and composer shortcut.");
+            }), "The bottom navigation must put the display toggle between the arrows and composer shortcut.");
             var positionBeforeInput = anchor.GetValue(panels);
             Point[] ControlPositions() => navigation.Children.Cast<UIElement>()
                 .Select(button => button.TranslatePoint(new Point(), root)).ToArray();
@@ -605,6 +623,271 @@ internal static class Program
             Require(ReferenceEquals(Active().Body, longUnread) && longUnread.VerticalOffset > .01,
                 "A single expanded long card could not be read with the wheel.");
 
+            Phase("Threaded drafts, movement and retained native history");
+            Invoke("HideSurfaces");
+            explicitlyRead.Clear();
+            var topicA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+            var topicB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+            var threadA = new ChatMessage(100, "thread-a", "assistant", "話題A", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicA, 1), ThreadTitle = "話題A" };
+            var threadB = new ChatMessage(101, "thread-b", "assistant", "話題B", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicB, 1), ThreadTitle = "話題B" };
+            Invoke("UpdateHistory", new[] { threadA, threadB }, new[] { threadA.Id });
+            Invoke("OpenUnreadMessage", threadA.Id);
+            Layout("jump to a threaded unread preview");
+            Require(!explicitlyRead.Contains(threadA.Id) &&
+                type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                "The grouped unread shortcut must neither enter the thread nor mark its preview read.");
+            var threadPreview = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+            var previewCard = threadPreview[threadA.Id]!;
+            var previewHeader = (TextBlock)previewCard.GetType().GetProperty("Header")!.GetValue(previewCard)!;
+            Require(previewHeader.Text.EndsWith("｜　話題A", StringComparison.Ordinal),
+                "The unread preview in the grouped list must display its thread title.");
+            Invoke("OpenBoth");
+            Layout("grouped thread list");
+            var setDraft = type.GetMethod("SetDraftText")!;
+            setDraft.Invoke(panels, [""]);
+            var modeToggle = (Button)type.GetField("_historyMode", Flags)!.GetValue(panels)!;
+            var composerTitle = (Button)type.GetField("_composerTitle", Flags)!.GetValue(panels)!;
+            var leadingAction = (Button)type.GetField("_composerLeadingAction", Flags)!.GetValue(panels)!;
+            var composerTitleText = (TextBlock)composerTitle.Content;
+            Require(composerTitleText.Opacity < 1,
+                "An unfixed composer must render its title text faintly.");
+            void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            ThreadDestination Destination() => (ThreadDestination)type.GetProperty("DraftDestination")!.GetValue(panels)!;
+            void OpenBySummary(string id)
+            {
+                anchor.SetValue(panels, "thread:" + id);
+                Invoke("Arrange");
+                Layout("render the thread summary");
+                var dictionary = (System.Collections.IDictionary)type.GetField("_threadCards", Flags)!.GetValue(panels)!;
+                var pair = dictionary["thread:" + id]!;
+                var frame = (Border)pair.GetType().GetField("Item1")!.GetValue(pair)!;
+                var open = (Button)frame.Child;
+                var row = (DockPanel)open.Content;
+                Require(row.Children[0] is TextBlock arrow && arrow.Text == "›" &&
+                    DockPanel.GetDock(arrow) == Dock.Right, "Thread summary must indicate rightward navigation.");
+                Click(open);
+                Layout("open detail inside the same window");
+            }
+            OpenBySummary(topicA);
+            Require(explicitlyRead.Contains(threadA.Id), "An explicitly opened thread did not acknowledge its visible unread card.");
+            var historyBack = HistoryButton("スレッド一覧に戻る");
+            Require(historyBack.IsVisible && Equals(historyBack.Content, "‹") && DockPanel.GetDock(historyBack) == Dock.Left,
+                "A conversation card inside its thread must offer a leftward return.");
+            Click(historyBack);
+            Layout("return from the card header");
+            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null &&
+                Equals(anchor.GetValue(panels), "thread:" + topicA),
+                "Card return did not restore the thread list position.");
+            OpenBySummary(topicA);
+            Require(Destination().ThreadId == topicA && !Destination().StartNew,
+                "Opening an existing thread must select it without requiring a second click.");
+            Click(composerTitle);
+            Layout("composer title returns to the thread list");
+            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null && Destination().ThreadId == topicA &&
+                Equals(leadingAction.Content, "↪"), "The composer title must return without losing an empty fixed reply.");
+            Click(leadingAction);
+            Require(Destination().StartNew, "The leading icon must switch to a new message independently of navigation.");
+            Invoke("UpdateHistory", new[] { threadA }, Array.Empty<string>());
+            Layout("read-only summary is a visible reply candidate");
+            Require(composerTitleText.Text == "話題A" && composerTitleText.Opacity < 1,
+                "An already-read summary must supply the unfixed title.");
+            Click(composerTitle);
+            Layout("composer title opens the named thread");
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) && Destination().ThreadId == topicA,
+                "The composer title in the list must open the named thread.");
+            editor.Text = "Aへの下書き";
+            Layout("draft in A");
+            Require(Destination().ThreadId == topicA && leadingAction.IsVisible && Equals(leadingAction.Content, "‹") &&
+                composerTitleText.Text == "話題A" && composerTitle.Opacity == 1 &&
+                ReferenceEquals(leadingAction.Parent, composerTitle.Parent) &&
+                leadingAction.TranslatePoint(new Point(), root).X < composerTitle.TranslatePoint(new Point(), root).X,
+                "Reply was not routed to A or its detail close control was not left of the title.");
+            var incoming = new ChatMessage(102, "incoming-b", "assistant", "Bへの新着", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicB, 2), ThreadTitle = "話題B" };
+            Invoke("UpdateHistory", new[] { threadA, threadB, incoming }, new[] { incoming.Id });
+            Invoke("ShowMessage", incoming.Id);
+            Layout("B arrives while writing in A");
+            Require(Destination().ThreadId == topicA && editor.Text == "Aへの下書き",
+                "Incoming B silently changed the active draft.");
+            var activeHeader = ((DockPanel)ActiveContent().Content.Children[0]).Children.OfType<Button>()
+                .Single(x => x.Content is TextBlock label && label.Text.EndsWith("｜　話題A", StringComparison.Ordinal));
+            void RequireHistoryHeaderLeft(Button titleButton, DockPanel header, Button? leading)
+            {
+                var label = (TextBlock)titleButton.Content;
+                var labelX = label.TranslatePoint(new Point(), header).X;
+                var expected = leading is null ? 0 :
+                    leading.TranslatePoint(new Point(leading.ActualWidth + leading.Margin.Right, 0), header).X;
+                Require(Math.Abs(labelX - expected) <= 1 && label.TextAlignment == TextAlignment.Left,
+                    $"History speaker and time must start at the left edge after any leading icon: {labelX} vs {expected}.");
+            }
+            RequireHistoryHeaderLeft(activeHeader, (DockPanel)ActiveContent().Content.Children[0],
+                HistoryButton("スレッド一覧に戻る"));
+            Click(activeHeader);
+            Layout("history title returns to the original list anchor");
+            Require(Equals(anchor.GetValue(panels), "thread:" + topicA) && Destination().ThreadId == topicA &&
+                editor.Text == "Aへの下書き", "Closing detail lost the original list position or draft.");
+            OpenBySummary(topicB);
+            Require(Destination().ThreadId == topicB && editor.Text.Length == 0,
+                "A deliberate switch to B did not swap to B's draft.");
+            editor.Text = "Bへの下書き";
+            Click(leadingAction);
+            Layout("return from B");
+            OpenBySummary(topicA);
+            Require(editor.Text == "Aへの下書き", "Returning to A did not restore its draft.");
+            Click(leadingAction);
+            Layout("return to thread list for movement");
+            explicitlyRead.Clear();
+            var moved = threadA with { Thread = new ThreadMembership(topicB, 3), ThreadTitle = "話題B",
+                OriginalThread = new OriginalThreadMembership(threadA.Thread) };
+            Invoke("UpdateHistory", new[] { moved, threadB, incoming }, new[] { incoming.Id });
+            Layout("move existing A into B");
+            Require(explicitlyRead.Count == 0 && editor.Text == "Aへの下書き",
+                "Reprojecting a move marked a message read or lost the ongoing draft.");
+            Invoke("RevealMessage", moved.Id);
+            Layout("same identity after moving");
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB) &&
+                Equals(anchor.GetValue(panels), moved.Id) && Active().Body.Text == moved.Text,
+                "Movement did not preserve the original message's display identity.");
+            Require(Equals(modeToggle.Content, "‹"), "The history navigation must offer a leftward return even without the composer.");
+            Click(modeToggle);
+            Layout("history navigation returns to the thread list");
+            Require(Equals(modeToggle.Content, "▣") && type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                "The secondary back entry should return to the list without switching ordering.");
+            Click(modeToggle);
+            Layout("show chronological history");
+            Require((string)modeToggle.Content == "☰", "The toggle did not show the current chronological view.");
+            anchor.SetValue(panels, moved.Id);
+            Invoke("Arrange");
+            Layout("thread metadata in chronological history");
+            var metadata = ((DockPanel)ActiveContent().Content.Children[0]).Children.OfType<Button>()
+                .Select(x => x.Content).OfType<TextBlock>()
+                .FirstOrDefault(x => x.Text.StartsWith("羽衣ちゃん・自発", StringComparison.Ordinal) &&
+                    x.Text.EndsWith("｜　話題B", StringComparison.Ordinal));
+            Require(metadata is not null && metadata.ClipToBounds &&
+                metadata.TextTrimming == TextTrimming.CharacterEllipsis,
+                "History metadata must put the speaker first and trim the trailing topic before action icons.");
+            var chronologicalHeader = (DockPanel)ActiveContent().Content.Children[0];
+            RequireHistoryHeaderLeft(chronologicalHeader.Children.OfType<Button>()
+                .Single(x => ReferenceEquals(x.Content, metadata)), chronologicalHeader, null);
+            Click(modeToggle);
+            Layout("return to grouped history before clicking a preview");
+            Invoke("CloseComposer");
+            var laterUnread = new ChatMessage(103, "later-unread", "assistant", "Bの新着", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicB, 4), ThreadTitle = "話題B" };
+            explicitlyRead.Clear();
+            Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread }, new[] { laterUnread.Id });
+            Invoke("OpenUnreadMessage", laterUnread.Id);
+            Layout("locate unread without drilling in");
+            Require(!explicitlyRead.Contains(laterUnread.Id), "The unread shortcut must not read a grouped preview before activation.");
+            var unreadHeader = (DockPanel)ActiveContent().Content.Children[0];
+            var unreadTitle = unreadHeader.Children.OfType<Button>().Single(b => b.Content is TextBlock);
+            var readOnlyButton = HistoryButton("この回答を既読にする");
+            void RequireIndependentHitTarget(Button expected)
+            {
+                var point = expected.TranslatePoint(new Point(expected.ActualWidth / 2, expected.ActualHeight / 2), unreadHeader);
+                for (var hit = unreadHeader.InputHitTest(point) as DependencyObject; hit is Visual; hit = VisualTreeHelper.GetParent(hit))
+                    if (hit is Button button)
+                    {
+                        Require(ReferenceEquals(button, expected), "A history title or check resolved to the wrong button.");
+                        return;
+                    }
+                Require(false, "A visible history title or check did not own its own hit area.");
+            }
+            RequireIndependentHitTarget(unreadTitle);
+            RequireIndependentHitTarget(readOnlyButton);
+            Click(readOnlyButton);
+            Require(explicitlyRead.SetEquals([laterUnread.Id]) &&
+                type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                "The check must only acknowledge the relevant preview, not navigate.");
+            // This fixture records receipts without changing the source unread set.
+            explicitlyRead.Clear();
+            Click(unreadTitle);
+            Layout("activate the grouped unread preview by its title");
+            string[] OfferedHistory() => ((List<string>)type.GetField("_renderedKeys", Flags)!.GetValue(panels)!)
+                .Where(id => (bool)Invoke("IsOfferedHistoryRow", id)!).ToArray();
+            var viaUnread = OfferedHistory();
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB) &&
+                viaUnread.Length >= 2 && viaUnread.Contains(laterUnread.Id) && explicitlyRead.Contains(laterUnread.Id),
+                "The unread title must show the protected range and acknowledge only displayed unread messages.");
+            Click(modeToggle);
+            Layout("return to compare thread entry points");
+            OpenBySummary(topicB);
+            Require(OfferedHistory().SequenceEqual(viaUnread),
+                "The summary and unread title must open exactly the same visible history range.");
+            Click(modeToggle);
+            Layout("return before opening by clicking the unread body");
+            Invoke("OpenUnreadMessage", laterUnread.Id);
+            Invoke("ActivateHistoryCard", laterUnread.Id);
+            Layout("open the same topic from its unread body");
+            Require(OfferedHistory().SequenceEqual(viaUnread),
+                "The unread body must use the same open range as the title and summary.");
+            Invoke("OpenBoth");
+            Layout("reopen composer after comparing the entry points");
+            var detailAnchor = anchor.GetValue(panels);
+            var accepted = new ChatMessage(104, "local-send", "user", "Bへの返事", laterUnread.Id, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicB, 5), ThreadTitle = "話題B" };
+            Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted }, Array.Empty<string>());
+            Layout("passive history updates preserve the open thread reading position");
+            Require(Equals(anchor.GetValue(panels), detailAnchor) &&
+                Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB),
+                "A passive update hid the user's prior reading position.");
+            Click(modeToggle);
+            Layout("grouped view uses the same anchor behavior");
+            anchor.SetValue(panels, "thread:" + topicB);
+            Invoke("Arrange");
+            Layout("show a grouped card before sending");
+            var newTopic = new ChatMessage(105, "new-local-topic", "user", "別の話題", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicA, 1), ThreadTitle = "別の話題" };
+            Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted, newTopic }, Array.Empty<string>());
+            Layout("grouped passive update preserves reading position");
+            Require(Equals(anchor.GetValue(panels), "thread:" + topicB) &&
+                type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                "Grouped history must retain the viewing position on a passive update.");
+            Invoke("ShowAcceptedMessage", newTopic.Id);
+            Layout("local acceptance opens the new topic and shows its user message");
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) &&
+                Active().Body.Text == newTopic.Text, "The newest accepted user message must immediately appear in the history.");
+            Click(modeToggle);
+            Layout("return to the list after local acceptance");
+            if (!Destination().StartNew) Click(leadingAction);
+            var summaryMessages = Enumerable.Range(1, 20).Select(i => new ChatMessage(200 + i, $"summary-{i}", "user",
+                $"本文{i}", null, DateTimeOffset.UnixEpoch.AddSeconds(i))
+                { Thread = new ThreadMembership($"topic-{i}", 1), ThreadTitle = $"話題{i}" }).ToArray();
+            Invoke("UpdateHistory", summaryMessages, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("newest read summary is the suggested target");
+            Require(composerTitleText.Text == "話題20" && composerTitleText.Opacity < 1 && Destination().StartNew,
+                "Unfixed reply must reflect the newest visible read summary.");
+            for (var i = 0; i < 19 && composerTitleText.Text == "話題20"; i++)
+            {
+                Invoke("MoveHistory", -1);
+                Layout("scroll back to another visible read summary");
+            }
+            var scrolledTitle = composerTitleText.Text;
+            Require(scrolledTitle.Length != 0 && scrolledTitle != "話題20", "The unfixed title must follow list scrolling.");
+            Click(leadingAction);
+            Require(Destination().ThreadId == "topic-" + scrolledTitle["話題".Length..] && composerTitleText.Opacity == 1,
+                "Re-fixing must select the summary currently shown, not the old fixed topic.");
+            Invoke("CloseComposer");
+            var old = threadB with { Text = longText };
+            var recentA = laterUnread with { Thread = new ThreadMembership(topicB, 2) };
+            var recentB = accepted with { Thread = new ThreadMembership(topicB, 3) };
+            Invoke("UpdateHistory", new[] { old, recentA, recentB }, Array.Empty<string>());
+            OpenBySummary(topicB);
+            Require(Equals(anchor.GetValue(panels), recentA.Id) && Active().Body.Text == recentA.Text &&
+                stack.Children.Cast<UIElement>().Count(card => (bool)offered.Invoke(stack, [card])!) == 2,
+                "Opening a summary must skip older auto-collapse candidates and show both fitting recent cards.");
+            var recentSend = accepted with { Id = "recent-send", Sequence = 106, Thread = new ThreadMembership(topicB, 4) };
+            Invoke("UpdateHistory", new[] { old, recentA, recentB, recentSend }, Array.Empty<string>());
+            Invoke("ShowAcceptedMessage", recentSend.Id);
+            Layout("local acceptance shows the recent range within the current thread");
+            var live = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+            var newest = live[recentSend.Id];
+            Require(newest is not null && (bool)offered.Invoke(stack, [newest.GetType().GetProperty("Card")!.GetValue(newest)])! &&
+                Equals(anchor.GetValue(panels), recentA.Id),
+                "Local acceptance must show the newest sent message together with the other protected messages.");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

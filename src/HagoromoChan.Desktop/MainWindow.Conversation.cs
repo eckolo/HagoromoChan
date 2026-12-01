@@ -56,6 +56,7 @@ public partial class MainWindow : Window
                     var status = await _relay.GetStatusAsync(cancellationToken);
                     ShowStatus(status);
                     await ReadMessagesAsync(cancellationToken);
+                    await ReadThreadChangesAsync(cancellationToken);
                 }
                 finally
                 {
@@ -118,6 +119,48 @@ public partial class MainWindow : Window
         RefreshComposer();
     }
 
+    private async Task ReadThreadChangesAsync(CancellationToken cancellationToken)
+    {
+        var changed = false;
+        Dictionary<string, MessageDisplay>? byId = null;
+        while (await _relay.GetThreadChangesAsync(_threadCursor, cancellationToken) is { } page)
+        {
+            if (page.Changes is null || page.NextCursor < _threadCursor ||
+                (page.HasMore && page.NextCursor <= _threadCursor))
+                throw new InvalidDataException("スレッド変更の続きの位置を読み取れません。");
+            var previous = _threadCursor;
+            foreach (var move in page.Changes)
+            {
+                if (move.ChangeSequence <= previous || move.ChangeSequence > page.NextCursor ||
+                    move.Thread is not { Position: > 0 } || move.OriginalThread is null)
+                    throw new InvalidDataException("スレッド変更の順序または所属が無効です。");
+                previous = move.ChangeSequence;
+            }
+            if (previous != page.NextCursor)
+                throw new InvalidDataException("スレッド変更の末尾がカーソルと一致しません。");
+
+            foreach (var move in page.Changes)
+            {
+                // A message committed after the main scan will already carry
+                // its new membership when the next main page returns it.
+                byId ??= _messages.ToDictionary(item => item.Message.Id, StringComparer.Ordinal);
+                if (!byId.TryGetValue(move.MessageId, out var display)) continue;
+                var current = display.Message;
+                if (current.Thread != move.Thread || current.ThreadTitle != move.Title ||
+                    current.OriginalThread != move.OriginalThread)
+                {
+                    display.Message = current with { Thread = move.Thread, ThreadTitle = move.Title,
+                        OriginalThread = move.OriginalThread };
+                    changed = true;
+                }
+            }
+            _threadCursor = page.NextCursor;
+            if (!page.HasMore) break;
+        }
+        // Membership changes never enter the append, unread, or reaction paths.
+        if (changed) RefreshHistory();
+    }
+
     private bool AddMessage(ChatMessage message)
     {
         if (!_seenSequences.Add(message.Sequence))
@@ -138,7 +181,18 @@ public partial class MainWindow : Window
     private bool MatchesPending(ChatMessage message) =>
         _pending is not null && message.Role == "user"
         && string.Equals(message.Id, _pending.RequestId, StringComparison.OrdinalIgnoreCase)
-        && message.Text == _pending.Text && message.InReplyTo == _pending.InReplyTo;
+        && message.Text == _pending.Text && message.InReplyTo == _pending.InReplyTo
+        && MatchesSendDestination(_pending.Thread,
+            message.OriginalThread is { } original ? original.Membership : message.Thread);
+
+    private static bool MatchesSendDestination(ThreadDestination? destination, ThreadMembership? original) =>
+        destination switch
+        {
+            null => original is null,
+            { StartNew: true } => original is { Position: 1 },
+            { ThreadId: { } id } => original?.ThreadId == id,
+            _ => false
+        };
 
     private async Task SendMessageAsync()
     {
@@ -190,9 +244,11 @@ public partial class MainWindow : Window
 
             if (_pending is null)
             {
-                var lastAssistant = _messages.LastOrDefault(item => item.Message.Role == "assistant");
+                var destination = _panels.DraftDestination;
+                var lastAssistant = destination.StartNew ? null : _messages.LastOrDefault(item =>
+                    item.Message.Role == "assistant" && item.Message.Thread?.ThreadId == destination.ThreadId);
                 var request = new SendMessageRequest(Guid.NewGuid().ToString("D"), _panels.DraftText,
-                    lastAssistant?.Message.Id);
+                    lastAssistant?.Message.Id) { Thread = destination };
 
                 // Persist the request ID and exact text before any network side effect.
                 await _pendingStore.SaveAsync(request, _lifetime.Token);
@@ -217,8 +273,6 @@ public partial class MainWindow : Window
 
                 NotifyLocalAcceptance();
                 FinishAcceptedMessage();
-                RefreshHistory();
-                _panels.SelectLatest();
                 // The regular polling loop remains responsible for authoritative queue counts.
             }
             finally
@@ -247,6 +301,7 @@ public partial class MainWindow : Window
 
     private void FinishAcceptedMessage()
     {
+        var id = _pending?.RequestId;
         try
         {
             _pendingStore.Clear();
@@ -259,6 +314,14 @@ public partial class MainWindow : Window
         {
             ShowSendFeedback("送信は受理されました。確認済みデータの整理を再試行してください。" +
                 Environment.NewLine + error.Message);
+        }
+
+        // Both POST success and acceptance recovered by polling use the
+        // same presentation path after the authoritative row is available.
+        if (id is not null)
+        {
+            RefreshHistory();
+            _panels.ShowAcceptedMessage(id);
         }
     }
 
@@ -582,6 +645,6 @@ public partial class MainWindow : Window
 
     private sealed class MessageDisplay(ChatMessage message)
     {
-        public ChatMessage Message { get; } = message;
+        public ChatMessage Message { get; set; } = message;
     }
 }

@@ -54,6 +54,7 @@ public sealed class ChatStore : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var requestId = ValidateRequestId(request.RequestId);
+        var threadIntent = NormalizeThreadDestination(request.Thread);
 
         lock (gate)
         {
@@ -62,7 +63,8 @@ public sealed class ChatStore : IDisposable
             var existing = FindMessage(requestId, transaction);
             if (existing is not null)
             {
-                if (existing.Text != request.Text || existing.InReplyTo != request.InReplyTo)
+                if (existing.Role != "user" || existing.Text != request.Text || existing.InReplyTo != request.InReplyTo ||
+                    ReadThreadIntent(requestId, transaction) != threadIntent)
                     throw new ConflictException("同じ送信IDに異なる内容が指定されています。");
                 transaction.Commit();
                 return existing;
@@ -80,6 +82,7 @@ public sealed class ChatStore : IDisposable
             var createdAt = DateTimeOffset.UtcNow;
             var message = InsertMessage(requestId, "user", request.Text, request.InReplyTo,
                 requestId, createdAt, transaction);
+            message = AssignThread(message, threadIntent, transaction);
 
             // Keep the destination after expiration or unsubscribe, so queued messages
             // cannot silently move to a different dot when a connection is replaced.
@@ -100,9 +103,21 @@ public sealed class ChatStore : IDisposable
         }
     }
 
-    public ChatMessage AddReply(string requestId, string text)
+    public ChatMessage AddReply(string requestId, string text, string? threadTitle = null) =>
+        SaveReply(requestId, text, threadTitle);
+
+    internal ChatMessage AddReceivedReply(string requestId, IncomingConversationText text) =>
+        SaveReply(requestId, text.Body, text.Title, text);
+
+    private ChatMessage SaveReply(string requestId, string text, string? threadTitle,
+        IncomingConversationText? incoming = null)
     {
         requestId = ValidateRequestId(requestId);
+        var wireIntent = incoming is null ? null : NormalizeThreadDestination(incoming.Destination);
+        if (threadTitle is not null &&
+            (threadTitle.Length > 256 || string.IsNullOrWhiteSpace(threadTitle) ||
+             threadTitle.Any(IsTitleControl) || new StringInfo(threadTitle).LengthInTextElements > 40))
+            throw new ValidationException("スレッド名は制御文字を含まない、1行40文字以内で指定してください。");
 
         lock (gate)
         {
@@ -116,30 +131,72 @@ public sealed class ChatStore : IDisposable
             var existing = FindMessage(replyId, transaction);
             if (existing is not null)
             {
-                if (existing.Text != text)
+                if (existing.Text != text || ReadReplyTitle(replyId, transaction) != threadTitle ||
+                    (incoming is not null && !MatchesReceivedIntent(replyId, wireIntent!, incoming.IsEnvelope, transaction)))
                     throw new ConflictException("このメッセージには既に別の回答が届いています。");
                 transaction.Commit();
                 return existing;
             }
 
             ValidateText(text);
+            if (threadTitle is not null && incoming is null && request.Thread is null)
+                throw new ValidationException("無所属の発言への回答では題名を設定できません。");
 
             var reply = InsertMessage(replyId, "assistant", text, requestId, requestId,
                 DateTimeOffset.UtcNow, transaction);
+            reply = AssignThread(reply, incoming is null ? request.Thread?.ThreadId : wireIntent,
+                transaction, receivedFromMcp: incoming is not null);
+            if (threadTitle is not null)
+            {
+                using var rename = connection.CreateCommand();
+                rename.Transaction = transaction;
+                rename.CommandText = """
+                    INSERT INTO message_reply_titles(reply_id, title) VALUES ($reply, $title);
+                    UPDATE message_threads SET title = $title WHERE id = $thread;
+                    """;
+                rename.Parameters.AddWithValue("$reply", reply.Id);
+                rename.Parameters.AddWithValue("$title", threadTitle);
+                rename.Parameters.AddWithValue("$thread", reply.Thread!.ThreadId);
+                rename.ExecuteNonQuery();
+                reply = reply with { ThreadTitle = threadTitle };
+            }
             transaction.Commit();
             return reply;
         }
     }
 
+    private static bool IsTitleControl(char c) => char.IsControl(c) || c is '\u2028' or '\u2029';
+
+    private string? ReadReplyTitle(string replyId, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT title FROM message_reply_titles WHERE reply_id = $reply;";
+        command.Parameters.AddWithValue("$reply", replyId);
+        return (string?)command.ExecuteScalar();
+    }
+
     // A proactive assistant message has no corresponding user request. Its
     // internal correlation key is its own namespaced ID, never a user GUID.
-    // Keep schema v2 and the existing reply/outbox invariants intact.
-    public ChatMessage AddProactiveMessage(string messageId, string text)
+    // Keep the existing reply/outbox invariants intact.
+    public ChatMessage AddProactiveMessage(string messageId, string text, ThreadDestination? thread = null) =>
+        SaveProactiveMessage(messageId, text, thread);
+
+    internal ChatMessage AddReceivedProactiveMessage(string messageId, IncomingConversationText text)
+    {
+        if (text.Title is not null)
+            throw new ValidationException("スレッド名の更新は回答で指定してください。");
+        return SaveProactiveMessage(messageId, text.Body, text.Destination, text);
+    }
+
+    private ChatMessage SaveProactiveMessage(string messageId, string text, ThreadDestination? thread,
+        IncomingConversationText? incoming = null)
     {
         if (!Guid.TryParseExact(messageId, "D", out var parsed) || parsed == Guid.Empty)
             throw new ValidationException("発言IDには有効なGUIDを指定してください。");
         ValidateText(text);
         var id = "proactive_" + parsed.ToString("D");
+        var threadIntent = NormalizeThreadDestination(thread);
 
         lock (gate)
         {
@@ -149,7 +206,8 @@ public sealed class ChatStore : IDisposable
             if (existing is not null)
             {
                 if (existing.Role != "assistant" || existing.InReplyTo is not null ||
-                    existing.Text != text)
+                    existing.Text != text || (incoming is null ? ReadThreadIntent(id, transaction) != threadIntent
+                        : !MatchesReceivedIntent(id, threadIntent!, incoming.IsEnvelope, transaction)))
                     throw new ConflictException("同じ発言IDに異なる内容が指定されています。");
                 transaction.Commit();
                 return existing;
@@ -158,8 +216,99 @@ public sealed class ChatStore : IDisposable
             // Do not insert an outbox entry or synthesize a user request.
             var message = InsertMessage(id, "assistant", text, null, id,
                 DateTimeOffset.UtcNow, transaction);
+            message = AssignThread(message, threadIntent, transaction, receivedFromMcp: incoming is not null);
             transaction.Commit();
             return message;
+        }
+    }
+
+    public ThreadMoveReceipt MoveMessageToThread(string operationId, string messageId, string threadId)
+    {
+        operationId = ValidateRequestId(operationId);
+        var destination = NormalizeThreadDestination(new ThreadDestination(false, threadId))!;
+        if (string.IsNullOrWhiteSpace(messageId) || messageId.Length > 80 || messageId.Any(char.IsControl))
+            throw new ValidationException("正確な発言IDを一つ指定してください。");
+
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.Parameters.AddWithValue("$operation", operationId);
+            command.Parameters.AddWithValue("$message", messageId);
+            command.Parameters.AddWithValue("$thread", destination);
+            command.CommandText = """
+                SELECT change_sequence, message_id, destination, destination_position
+                FROM message_thread_moves WHERE operation_id = $operation;
+                """;
+            ThreadMoveReceipt? previous = null;
+            using (var row = command.ExecuteReader())
+            {
+                if (row.Read())
+                {
+                    if (row.GetString(1) != messageId || row.GetString(2) != destination)
+                        throw new ConflictException("同じ操作IDに異なる対象または宛先が指定されています。");
+                    previous = new ThreadMoveReceipt(row.GetInt64(0), messageId,
+                        new ThreadMembership(destination, row.GetInt64(3)));
+                }
+            }
+            if (previous is not null)
+            {
+                transaction.Commit();
+                return previous;
+            }
+
+            var message = FindMessage(messageId, transaction)
+                ?? throw new KeyNotFoundException("指定した発言が見つかりません。");
+            if (message.Role == "user" && FindMessage("reply_" + messageId, transaction) is null)
+                throw new ValidationException("回答待ちの発言は移動できません。");
+            if (message.Thread?.ThreadId == destination)
+                throw new ValidationException("発言はすでに指定のスレッドにあります。");
+
+            var position = NextThreadPosition(destination, transaction);
+            command.Parameters.AddWithValue("$position", position);
+            command.Parameters.AddWithValue("$priorThread", (object?)message.Thread?.ThreadId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$priorPosition", (object?)message.Thread?.Position ?? DBNull.Value);
+            command.CommandText = """
+                INSERT INTO message_thread_members(message_id, thread_id, thread_position)
+                VALUES ($message, $thread, $position)
+                ON CONFLICT(message_id) DO UPDATE SET thread_id = excluded.thread_id,
+                    thread_position = excluded.thread_position;
+                INSERT INTO message_thread_moves(operation_id, message_id, destination, destination_position,
+                    prior_thread, prior_position)
+                VALUES ($operation, $message, $thread, $position, $priorThread, $priorPosition)
+                RETURNING change_sequence;
+                """;
+            var change = Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            transaction.Commit();
+            return new ThreadMoveReceipt(change, messageId, new ThreadMembership(destination, position));
+        }
+    }
+
+    public ThreadChangePage ReadThreadChanges(long after = 0, int limit = 100)
+    {
+        if (after < 0) throw new ValidationException("変更カーソルが無効です。");
+        ValidateLimit(limit);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT event.change_sequence, event.message_id, m.thread_id, m.thread_position, m.thread_title,
+                    m.original_thread, m.original_position
+                FROM message_thread_moves event JOIN messages_with_threads m ON m.id = event.message_id
+                WHERE event.change_sequence > $after ORDER BY event.change_sequence LIMIT $limit;
+                """;
+            command.Parameters.AddWithValue("$after", after);
+            command.Parameters.AddWithValue("$limit", limit + 1);
+            using var row = command.ExecuteReader();
+            var changes = new List<ThreadChange>();
+            while (changes.Count < limit && row.Read())
+                changes.Add(new ThreadChange(row.GetInt64(0), row.GetString(1),
+                    new ThreadMembership(row.GetString(2), row.GetInt64(3)), row.GetString(4),
+                    new OriginalThreadMembership(row.IsDBNull(5) ? null : new ThreadMembership(row.GetString(5), row.GetInt64(6)))));
+            return new ThreadChangePage(changes, changes.Count == 0 ? after : changes[^1].ChangeSequence, row.Read());
         }
     }
 
@@ -174,8 +323,8 @@ public sealed class ChatStore : IDisposable
             ThrowIfDisposed();
             using var command = connection.CreateCommand();
             command.CommandText = """
-                SELECT sequence, id, role, text, in_reply_to, created_at
-                FROM messages WHERE sequence > $after ORDER BY sequence LIMIT $limit;
+                SELECT sequence, id, role, text, in_reply_to, created_at, thread_id, thread_position, thread_title, first_move, original_thread, original_position
+                FROM messages_with_threads WHERE sequence > $after ORDER BY sequence LIMIT $limit;
                 """;
             command.Parameters.AddWithValue("$after", after);
             command.Parameters.AddWithValue("$limit", limit + 1);
@@ -205,7 +354,7 @@ public sealed class ChatStore : IDisposable
         }
     }
 
-    public IReadOnlyList<ChatMessage> GetContext(string requestId, int limit = 12)
+    public IReadOnlyList<ChatMessage> GetContext(string requestId, int limit = 12, bool withinThread = false)
     {
         ValidateLimit(limit);
         lock (gate)
@@ -213,10 +362,13 @@ public sealed class ChatStore : IDisposable
             var request = GetRequest(requestId);
             using var command = connection.CreateCommand();
             command.CommandText = """
-                SELECT sequence, id, role, text, in_reply_to, created_at
-                FROM messages WHERE sequence <= $sequence ORDER BY sequence DESC LIMIT $limit;
+                SELECT sequence, id, role, text, in_reply_to, created_at, thread_id, thread_position, thread_title, first_move, original_thread, original_position
+                FROM messages_with_threads WHERE sequence <= $sequence
+                    AND ($thread IS NULL OR thread_id = $thread)
+                ORDER BY sequence DESC LIMIT $limit;
                 """;
             command.Parameters.AddWithValue("$sequence", request.Sequence);
+            command.Parameters.AddWithValue("$thread", (object?)(withinThread ? request.Thread?.ThreadId : null) ?? DBNull.Value);
             command.Parameters.AddWithValue("$limit", limit);
             using var reader = command.ExecuteReader();
             var messages = new List<ChatMessage>();
@@ -368,8 +520,8 @@ public sealed class ChatStore : IDisposable
 
             using var command = connection.CreateCommand();
             command.CommandText = """
-                SELECT o.event_id, o.attempts, o.generation, m.sequence, m.id, m.role, m.text, m.in_reply_to, m.created_at
-                FROM outbox o JOIN messages m ON m.id = o.request_id
+                SELECT o.event_id, o.attempts, o.generation, m.sequence, m.id, m.role, m.text, m.in_reply_to, m.created_at, m.thread_id, m.thread_position, m.thread_title, m.first_move, m.original_thread, m.original_position
+                FROM outbox o JOIN messages_with_threads m ON m.id = o.request_id
                 WHERE o.delivered = 0 AND o.subscription_id = $subscriptionId AND o.next_attempt <= $now
                   AND NOT EXISTS (SELECT 1 FROM messages reply
                     WHERE reply.request_id = o.request_id AND reply.role = 'assistant')
@@ -391,7 +543,7 @@ public sealed class ChatStore : IDisposable
                 message = ReadMessage(reader, 3);
             }
 
-            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id), generation);
+            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id, withinThread: true), generation);
         }
     }
 
@@ -485,7 +637,8 @@ public sealed class ChatStore : IDisposable
     {
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version;";
-        if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) > 2)
+        var version = Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        if (version > 5)
             throw new InvalidOperationException("このデータベースには新しいバージョンのアプリが必要です。");
 
         using var transaction = connection.BeginTransaction();
@@ -505,6 +658,39 @@ public sealed class ChatStore : IDisposable
                 created_at TEXT NOT NULL,
                 UNIQUE (request_id, role)
             );
+            CREATE TABLE IF NOT EXISTS message_threads (
+                id TEXT PRIMARY KEY NOT NULL,
+                root_message_id TEXT NOT NULL UNIQUE REFERENCES messages(id),
+                title TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS message_thread_members (
+                message_id TEXT PRIMARY KEY NOT NULL REFERENCES messages(id),
+                thread_id TEXT NOT NULL REFERENCES message_threads(id),
+                thread_position INTEGER NOT NULL CHECK (thread_position > 0),
+                UNIQUE (thread_id, thread_position)
+            );
+            CREATE TABLE IF NOT EXISTS message_thread_intents (
+                message_id TEXT PRIMARY KEY NOT NULL REFERENCES messages(id),
+                destination TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS message_reply_titles (
+                reply_id TEXT PRIMARY KEY NOT NULL REFERENCES messages(id),
+                title TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS message_thread_positions (
+                thread_id TEXT PRIMARY KEY NOT NULL REFERENCES message_threads(id),
+                last_position INTEGER NOT NULL CHECK (last_position > 0)
+            );
+            CREATE TABLE IF NOT EXISTS message_thread_moves (
+                change_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                operation_id TEXT NOT NULL UNIQUE,
+                message_id TEXT NOT NULL REFERENCES messages(id),
+                destination TEXT NOT NULL REFERENCES message_threads(id),
+                destination_position INTEGER NOT NULL,
+                prior_thread TEXT REFERENCES message_threads(id),
+                prior_position INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS thread_moves_by_message ON message_thread_moves(message_id, change_sequence);
             CREATE TABLE IF NOT EXISTS outbox (
                 event_id TEXT PRIMARY KEY,
                 request_id TEXT NOT NULL UNIQUE REFERENCES messages(id),
@@ -549,8 +735,25 @@ public sealed class ChatStore : IDisposable
             command.CommandText = "ALTER TABLE outbox ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;";
             command.ExecuteNonQuery();
         }
-        command.CommandText = "PRAGMA user_version = 2;";
-        command.ExecuteNonQuery();
+        if (version < 5)
+        {
+            command.CommandText = """
+                INSERT OR IGNORE INTO message_thread_positions(thread_id, last_position)
+                    SELECT thread_id, MAX(thread_position) FROM message_thread_members GROUP BY thread_id;
+                DROP VIEW IF EXISTS messages_with_threads;
+                CREATE VIEW messages_with_threads AS
+                    SELECT m.*, t.thread_id, t.thread_position, h.title AS thread_title,
+                        f.change_sequence AS first_move, f.prior_thread AS original_thread,
+                        f.prior_position AS original_position FROM messages m
+                    LEFT JOIN message_thread_members t ON t.message_id = m.id
+                    LEFT JOIN message_threads h ON h.id = t.thread_id
+                    LEFT JOIN message_thread_moves f ON f.change_sequence = (
+                        SELECT change_sequence FROM message_thread_moves
+                        WHERE message_id = m.id ORDER BY change_sequence LIMIT 1);
+                PRAGMA user_version = 5;
+                """;
+            command.ExecuteNonQuery();
+        }
         transaction.Commit();
     }
 
@@ -579,7 +782,7 @@ public sealed class ChatStore : IDisposable
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            SELECT sequence, id, role, text, in_reply_to, created_at FROM messages WHERE id = $id;
+            SELECT sequence, id, role, text, in_reply_to, created_at, thread_id, thread_position, thread_title, first_move, original_thread, original_position FROM messages_with_threads WHERE id = $id;
             """;
         command.Parameters.AddWithValue("$id", id);
         using var reader = command.ExecuteReader();
@@ -601,7 +804,100 @@ public sealed class ChatStore : IDisposable
     private static ChatMessage ReadMessage(SqliteDataReader reader, int offset = 0) =>
         new(reader.GetInt64(offset), reader.GetString(offset + 1), reader.GetString(offset + 2),
             reader.GetString(offset + 3), reader.IsDBNull(offset + 4) ? null : reader.GetString(offset + 4),
-            ParseTimestamp(reader.GetString(offset + 5)));
+            ParseTimestamp(reader.GetString(offset + 5)))
+        {
+            Thread = reader.IsDBNull(offset + 6)
+                ? null : new ThreadMembership(reader.GetString(offset + 6), reader.GetInt64(offset + 7)),
+            ThreadTitle = reader.IsDBNull(offset + 8) ? null : reader.GetString(offset + 8),
+            OriginalThread = reader.IsDBNull(offset + 9) ? null : new OriginalThreadMembership(
+                reader.IsDBNull(offset + 10) ? null : new ThreadMembership(
+                    reader.GetString(offset + 10), reader.GetInt64(offset + 11)))
+        };
+
+    private const string NewThreadIntent = "new";
+
+    private static string? NormalizeThreadDestination(ThreadDestination? destination)
+    {
+        if (destination is null) return null;
+        if (destination.StartNew && destination.ThreadId is null) return NewThreadIntent;
+        if (!destination.StartNew && Guid.TryParseExact(destination.ThreadId, "D", out var id) && id != Guid.Empty)
+            return id.ToString("D");
+        throw new ValidationException("新しいスレッドか、有効な宛先IDを一つ指定してください。");
+    }
+
+    private string? ReadThreadIntent(string messageId, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT destination FROM message_thread_intents WHERE message_id = $message;";
+        command.Parameters.AddWithValue("$message", messageId);
+        return (string?)command.ExecuteScalar();
+    }
+
+    private const string ReceivedIntentPrefix = "wire:";
+
+    private bool MatchesReceivedIntent(string messageId, string intent, bool isEnvelope, SqliteTransaction transaction)
+    {
+        var recorded = ReadThreadIntent(messageId, transaction);
+        if (recorded?.StartsWith(ReceivedIntentPrefix, StringComparison.Ordinal) == true)
+            return recorded == ReceivedIntentPrefix + intent;
+        // Already delivered legacy plain text can be retried without moving
+        // it or allocating another ID after upgrading the receiver.
+        return !isEnvelope;
+    }
+
+    private ChatMessage AssignThread(ChatMessage message, string? intent, SqliteTransaction transaction,
+        bool receivedFromMcp = false)
+    {
+        if (intent is null) return message;
+        var threadId = intent == NewThreadIntent ? Guid.NewGuid().ToString("D") : intent;
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$message", message.Id);
+        command.Parameters.AddWithValue("$thread", threadId);
+        if (intent == NewThreadIntent)
+        {
+            var firstLine = message.Text.Trim().Split(['\r', '\n', '\u2028', '\u2029'], 2)[0];
+            var line = new string(firstLine.Where(c => !IsTitleControl(c)).ToArray()).Trim();
+            if (line.Length == 0) line = "新規";
+            var title = new StringInfo(line);
+            command.Parameters.AddWithValue("$title",
+                title.LengthInTextElements <= 40 ? line : title.SubstringByTextElements(0, 40) + "…");
+            command.CommandText = "INSERT INTO message_threads(id, root_message_id, title) VALUES ($thread, $message, $title);";
+            command.ExecuteNonQuery();
+        }
+        var position = NextThreadPosition(threadId, transaction);
+        command.Parameters.AddWithValue("$position", position);
+        command.CommandText = """
+            INSERT INTO message_thread_members(message_id, thread_id, thread_position)
+            VALUES ($message, $thread, $position);
+            """;
+        command.ExecuteNonQuery();
+        command.Parameters.AddWithValue("$intent", receivedFromMcp ? ReceivedIntentPrefix + intent : intent);
+        command.CommandText = "INSERT INTO message_thread_intents(message_id, destination) VALUES ($message, $intent);";
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT title FROM message_threads WHERE id = $thread;";
+        return message with
+        {
+            Thread = new ThreadMembership(threadId, position),
+            ThreadTitle = (string?)command.ExecuteScalar()
+        };
+    }
+
+    private long NextThreadPosition(string threadId, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$thread", threadId);
+        command.CommandText = """
+            INSERT INTO message_thread_positions(thread_id, last_position)
+            SELECT id, 1 FROM message_threads WHERE id = $thread
+            ON CONFLICT(thread_id) DO UPDATE SET last_position = last_position + 1
+            RETURNING last_position;
+            """;
+        return command.ExecuteScalar() is long position ? position :
+            throw new ValidationException("指定されたスレッドは見つかりません。");
+    }
 
     private static string ValidateRequestId(string requestId)
     {

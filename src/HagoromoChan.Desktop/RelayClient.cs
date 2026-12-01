@@ -32,8 +32,21 @@ internal sealed class RelayClient : IDisposable
     public Task<MessagePage> GetMessagesAsync(long cursor, CancellationToken cancellationToken) =>
         SendAsync<MessagePage>(HttpMethod.Get, $"/api/messages?after={cursor}&limit=100", null, cancellationToken);
 
+    public async Task<ThreadChangePage?> GetThreadChangesAsync(long cursor, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await SendAsync<ThreadChangePage>(HttpMethod.Get,
+                $"/api/thread-changes?after={cursor}&limit=100", null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null; // older relay; legacy history remains usable
+        }
+    }
+
     public Task<ChatMessage> SendMessageAsync(SendMessageRequest message, CancellationToken cancellationToken) =>
-        SendAsync<ChatMessage>(HttpMethod.Post, "/api/messages", message, cancellationToken);
+        SendAsync<ChatMessage>(HttpMethod.Post, ConversationMessageRoutes.ForSend(message), message, cancellationToken);
 
     public Task<RelayStatus> RetryDeliveryAsync(CancellationToken cancellationToken) =>
         SendAsync<RelayStatus>(HttpMethod.Post, "/api/retry", null, cancellationToken);
@@ -61,6 +74,8 @@ internal sealed class RelayClient : IDisposable
             {
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
                     "中継の認証に失敗しました。起動スクリプトを再実行してください。",
+                HttpStatusCode.NotFound when path == ConversationMessageRoutes.Threaded =>
+                    "この中継はスレッド宛ての送信に対応していません。未分類には送信していません。",
                 HttpStatusCode.BadRequest => "送信内容を受け付けられませんでした。",
                 HttpStatusCode.Conflict => "保存済みの送信内容と一致しません。未確認のメッセージを確認してください。",
                 _ => $"中継でエラーが発生しました（HTTP {(int)response.StatusCode}）。"

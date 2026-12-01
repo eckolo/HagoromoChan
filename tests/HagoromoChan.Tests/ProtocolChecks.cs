@@ -17,6 +17,198 @@ public static class ProtocolChecks
         FailedVerificationLeavesStoreUnboundAsync().GetAwaiter().GetResult();
         TwoConversationRoundsAndUnsubscribeAsync().GetAwaiter().GetResult();
         InvalidProtocolRequestsHaveExpectedErrorsAsync().GetAwaiter().GetResult();
+        ThreadRoutingAsync().GetAwaiter().GetResult();
+    }
+
+    private static async Task ThreadRoutingAsync()
+    {
+        using var store = new ChatStore(":memory:");
+        using var webhooks = new TestWebhookClient();
+        var handler = new McpHandler(store, webhooks);
+        var legacy = NewMessage("unassigned");
+        Equal("/api/messages", ConversationMessageRoutes.ForSend(legacy));
+        var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        True(!JsonSerializer.SerializeToElement(legacy, wire).TryGetProperty("thread", out _),
+            "A legacy message must retain its old JSON shape.");
+        store.AddUserMessage(legacy);
+
+        var root = legacy with
+        {
+            RequestId = Guid.NewGuid().ToString("D"),
+            Text = "thread root",
+            Thread = new ThreadDestination(true, null)
+        };
+        Equal("/api/thread-messages", ConversationMessageRoutes.ForSend(root));
+        var saved = store.AddUserMessage(root);
+        var threadId = saved.Thread!.ThreadId;
+        var noticeId = Guid.NewGuid().ToString("D");
+        const string envelopePrefix = "HAGOROMO-MESSAGE\n";
+        static string Envelope(string body, string? id, string? title = null) =>
+            envelopePrefix + JsonSerializer.Serialize(
+                new { version = 1, text = body, thread_id = id, thread_title = title });
+        var proactive = new
+        {
+            name = "send_message",
+            arguments = new
+            {
+                channel_id = store.ChannelId, message_id = noticeId, text = Envelope("thread update", threadId)
+            }
+        };
+        var delivered = ToolPayload(await CallAsync(handler, "tools/call", proactive));
+        var replayed = ToolPayload(await CallAsync(handler, "tools/call", proactive));
+        Equal(threadId, delivered.GetProperty("thread").GetProperty("thread_id").GetString());
+        Equal(2L, delivered.GetProperty("thread").GetProperty("position").GetInt64());
+        Equal(delivered.GetProperty("sequence").GetInt64(), replayed.GetProperty("sequence").GetInt64());
+        Equal(3, store.ReadMessages().Messages.Count);
+
+        var invalid = await CallAsync(handler, "tools/call", new
+        {
+            name = "send_message",
+            arguments = new
+            {
+                channel_id = store.ChannelId, message_id = Guid.NewGuid().ToString("D"), text = "invalid",
+                thread = new { thread_id = threadId }
+            }
+        });
+        Equal(-32602, invalid.GetProperty("error").GetProperty("code").GetInt32());
+        var changedDestination = Result(await CallAsync(handler, "tools/call", new
+        {
+            name = "send_message",
+            arguments = new { channel_id = store.ChannelId, message_id = noticeId, text = "thread update" }
+        }));
+        True(changedDestination.GetProperty("isError").GetBoolean(), "A retry must keep the original destination.");
+        Equal(3, store.ReadMessages().Messages.Count);
+
+        var standalone = ToolPayload(await CallAsync(handler, "tools/call", new
+        {
+            name = "send_message",
+            arguments = new
+            {
+                channel_id = store.ChannelId, message_id = Guid.NewGuid().ToString("D"), text = Envelope("new thread", "")
+            }
+        }));
+        True(standalone.GetProperty("thread").GetProperty("thread_id").GetString() != threadId,
+            "Starting a thread creates another stable ID.");
+        var initialReply = store.AddReply(saved.Id, "initial answer");
+        var oldReplyReplay = ToolPayload(await CallAsync(handler, "tools/call", new
+        { name = "reply", arguments = new { request_id = saved.Id, text = "initial answer" } }));
+        Equal(initialReply.Id, oldReplyReplay.GetProperty("reply_id").GetString());
+        Equal(threadId, oldReplyReplay.GetProperty("thread").GetProperty("thread_id").GetString());
+        var follow = store.AddUserMessage(NewMessage("follow-up", initialReply.Id) with
+        {
+            Thread = new ThreadDestination(false, threadId)
+        });
+        var contextResult = ToolPayload(await CallAsync(handler, "tools/call", new
+        {
+            name = "get_context", arguments = new { request_id = follow.Id }
+        }));
+        Equal(1, contextResult.GetProperty("text_envelope_version").GetInt32());
+        var context = contextResult.GetProperty("messages");
+        Equal(4, context.GetArrayLength());
+        Equal("thread root", context[0].GetProperty("text").GetString());
+        Equal("thread update", context[1].GetProperty("text").GetString());
+        Equal(saved.Id, context[2].GetProperty("in_reply_to").GetString());
+        Equal(initialReply.Id, context[3].GetProperty("in_reply_to").GetString());
+        Equal(threadId, context[3].GetProperty("thread").GetProperty("thread_id").GetString());
+        Equal("thread root", context[3].GetProperty("thread").GetProperty("title").GetString());
+        var invalidTitle = Result(await CallAsync(handler, "tools/call", new
+        {
+            name = "reply", arguments = new { request_id = follow.Id, text = Envelope("final", threadId, "two\nlines") }
+        }));
+        True(invalidTitle.GetProperty("isError").GetBoolean(), "Multiline titles are rejected atomically.");
+        var invalidLegacy = await CallAsync(handler, "tools/call", new
+        {
+            name = "reply", arguments = new { request_id = legacy.RequestId, text = "final", thread_title = "not an argument" }
+        });
+        Equal(-32602, invalidLegacy.GetProperty("error").GetProperty("code").GetInt32());
+        Equal(6, store.ReadMessages().Messages.Count);
+        var final = new { name = "reply", arguments = new { request_id = follow.Id, text = Envelope("final", threadId, "New title") } };
+        var firstFinal = ToolPayload(await CallAsync(handler, "tools/call", final));
+        var reply = store.ReadMessages().Messages.Last();
+        Equal(follow.Id, reply.InReplyTo);
+        Equal(threadId, reply.Thread!.ThreadId);
+        Equal(5L, reply.Thread.Position);
+        Equal("New title", reply.ThreadTitle);
+        Equal("New title", store.GetRequest(root.RequestId).ThreadTitle);
+        var more = store.AddUserMessage(NewMessage("more") with
+        {
+            Thread = new ThreadDestination(false, threadId)
+        });
+        store.AddReply(more.Id, "another reply", "Most recent title");
+        var finalReplay = ToolPayload(await CallAsync(handler, "tools/call", final));
+        Equal(firstFinal.GetProperty("reply_id").GetString(), finalReplay.GetProperty("reply_id").GetString());
+        Equal("Most recent title", store.GetRequest(root.RequestId).ThreadTitle);
+        var conflict = Result(await CallAsync(handler, "tools/call", new
+        {
+            name = "reply", arguments = new { request_id = follow.Id, text = Envelope("final", threadId, "different") }
+        }));
+        True(conflict.GetProperty("isError").GetBoolean(), "A different title is not an identical retry.");
+        Equal(9, store.ReadMessages().Messages.Count);
+        var target = standalone.GetProperty("thread").GetProperty("thread_id").GetString();
+        var moveId = Guid.NewGuid().ToString("D");
+        var move = new
+        {
+            name = "move_message_to_thread",
+            arguments = new { channel_id = store.ChannelId, operation_id = moveId, message_id = reply.Id, thread_id = target }
+        };
+        var moved = ToolPayload(await CallAsync(handler, "tools/call", move));
+        Equal(target, moved.GetProperty("thread_id").GetString());
+        Equal(2L, moved.GetProperty("position").GetInt64());
+        Equal(moved.GetProperty("change_sequence").GetInt64(),
+            ToolPayload(await CallAsync(handler, "tools/call", move)).GetProperty("change_sequence").GetInt64());
+        var rejected = await CallAsync(handler, "tools/call", new
+        {
+            name = "move_message_to_thread",
+            arguments = new { channel_id = "other-channel", operation_id = moveId, message_id = reply.Id, thread_id = target }
+        });
+        Equal(-32602, rejected.GetProperty("error").GetProperty("code").GetInt32());
+        Equal(follow.Id, store.ReadMessages().Messages.Single(m => m.Id == reply.Id).InReplyTo);
+        Equal(9, store.ReadMessages().Messages.Count);
+        Equal(1, store.ReadThreadChanges().Changes.Count);
+
+        var plain = """{"version":1,"text":"普通のJSON例"}""";
+        var plainId = Guid.NewGuid().ToString("D");
+        var plainArgs = new { name = "send_message", arguments = new { channel_id = store.ChannelId, message_id = plainId, text = plain } };
+        var plainResult = ToolPayload(await CallAsync(handler, "tools/call", plainArgs));
+        var plainThread = plainResult.GetProperty("thread").GetProperty("thread_id").GetString();
+        True(Guid.TryParseExact(plainThread, "D", out _), "An ordinary body receives a fresh thread ID.");
+        Equal(plain, store.ReadMessages().Messages.Last().Text);
+        Equal(plainThread, ToolPayload(await CallAsync(handler, "tools/call", plainArgs))
+            .GetProperty("thread").GetProperty("thread_id").GetString());
+        var newLegacyReply = new { name = "reply", arguments = new { request_id = legacy.RequestId, text = "普通の返事" } };
+        var newReplyResult = ToolPayload(await CallAsync(handler, "tools/call", newLegacyReply));
+        var newReplyThread = newReplyResult.GetProperty("thread").GetProperty("thread_id").GetString();
+        True(Guid.TryParseExact(newReplyThread, "D", out _) && newReplyThread != plainThread,
+            "A plain reply gets an independent fresh thread.");
+        Equal(legacy.RequestId, store.ReadMessages().Messages.Last().InReplyTo);
+        Equal(newReplyThread, ToolPayload(await CallAsync(handler, "tools/call", newLegacyReply))
+            .GetProperty("thread").GetProperty("thread_id").GetString());
+
+        var another = store.AddUserMessage(NewMessage("belongs to the original topic") with
+        { Thread = new ThreadDestination(false, threadId) });
+        var otherReply = new { name = "reply", arguments = new { request_id = another.Id, text = Envelope("cross topic reply", target) } };
+        var otherResult = ToolPayload(await CallAsync(handler, "tools/call", otherReply));
+        Equal(target, otherResult.GetProperty("thread").GetProperty("thread_id").GetString());
+        Equal(another.Id, store.ReadMessages().Messages.Last().InReplyTo);
+        var otherDestination = new { name = "reply", arguments = new { request_id = another.Id, text = Envelope("cross topic reply", threadId) } };
+        True(Result(await CallAsync(handler, "tools/call", otherDestination)).GetProperty("isError").GetBoolean(),
+            "Changing reply membership on retry must fail.");
+
+        foreach (var malformed in new[] { envelopePrefix + "{",
+            envelopePrefix + """{"version":2,"text":"future"}""", Envelope("unknown thread", Guid.NewGuid().ToString("D")) })
+        {
+            var bad = new { name = "send_message", arguments = new
+                { channel_id = store.ChannelId, message_id = Guid.NewGuid().ToString("D"), text = malformed } };
+            True(Result(await CallAsync(handler, "tools/call", bad)).GetProperty("isError").GetBoolean(),
+                "A malformed envelope, unknown version, or missing destination must fail instead of displaying raw JSON.");
+        }
+        var legacyId = Guid.NewGuid().ToString("D");
+        var savedLegacy = store.AddProactiveMessage(legacyId, "old accepted");
+        var legacyReplay = ToolPayload(await CallAsync(handler, "tools/call", new
+        { name = "send_message", arguments = new { channel_id = store.ChannelId, message_id = legacyId, text = "old accepted" } }));
+        True(!legacyReplay.TryGetProperty("thread", out _), "An already stored legacy retry must not assign a new thread.");
+        Equal(savedLegacy.Sequence, legacyReplay.GetProperty("sequence").GetInt64());
+        Equal(14, store.ReadMessages().Messages.Count);
     }
 
     private static void SignatureMatchesIndependentVector()
