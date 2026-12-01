@@ -68,6 +68,8 @@
 | MGMT-57 | 発言単位のスレッド機能を登録 | 管理 | M47・M18・M19との境界確認 | `milestone/MGMT-57-register-message-threads` | [MGMT-57](milestones/MGMT-57.md) |
 | M58 | スレッド機能の実装（発言ごとの返信） | 着手時に確認 | M03・M14。M47・M18・M19と操作境界を確認 | `milestone/M58-message-threads` | [M58](milestones/M58.md) |
 | MGMT-59 | 製品仕様と作業記録の分離 | 管理 | 文書と参照先の照合 | `milestone/MGMT-59-product-specifications` | [MGMT-59](milestones/MGMT-59.md) |
+| M60 | 起動設定プロファイル | 着手承認済み | M08 | `milestone/M60-startup-profiles` | [M60](milestones/M60.md) |
+| MGMT-61 | 起動設定プロファイルの登録 | 管理 | 採番・登録照合 | `milestone/MGMT-61-register-startup-profiles` | [MGMT-61](milestones/MGMT-61.md) |
 
 ## 着手順と依存
 
