@@ -291,12 +291,6 @@ internal sealed class DesktopPanels
         _statusContent.Children.Add(QueueText);
         _statusContent.Children.Add(ConnectionErrorText);
         _statusContent.Children.Add(StatusDetail);
-        RuntimeSummary.Foreground = White;
-        RuntimeSummary.Visibility = Visibility.Collapsed;
-        _statusContent.Children.Add(RuntimeSummary);
-        RuntimeDetail.Foreground = White;
-        RuntimeDetail.Visibility = Visibility.Collapsed;
-        _statusContent.Children.Add(RuntimeDetail);
         var actions = new WrapPanel();
         RelayRetryButton.Visibility = Visibility.Collapsed;
         UnreadButton.Visibility = Visibility.Collapsed;
@@ -309,6 +303,13 @@ internal sealed class DesktopPanels
         actions.Children.Add(RuntimeToggleButton);
         actions.Children.Add(SymbolButton("⧉", "状態の詳細をコピー", CopyStatus));
         _statusContent.Children.Add(actions);
+        // Keep the disclosure above its body, as in a history card.
+        RuntimeSummary.Foreground = White;
+        RuntimeSummary.Visibility = Visibility.Collapsed;
+        _statusContent.Children.Add(RuntimeSummary);
+        RuntimeDetail.Foreground = White;
+        RuntimeDetail.Visibility = Visibility.Collapsed;
+        _statusContent.Children.Add(RuntimeDetail);
         Status = Surface("通知・状態", Frame(_statusContent, Dark, 8), () => SetVisible(Status!, false));
         _windows = [Conversation, Status];
     }

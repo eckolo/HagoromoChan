@@ -93,9 +93,22 @@ internal static class Program
                     "Disclosure must show the current state and describe the next action separately.");
             }
             var runtimeToggle = (Button)type.GetProperty("RuntimeToggleButton", Flags)!.GetValue(panels)!;
+            var runtimeActions = (Panel)runtimeToggle.Parent!;
+            var statusContent = (Panel)runtimeActions.Parent!;
+            var runtimeSummary = (TextBlock)type.GetProperty("RuntimeSummary", Flags)!.GetValue(panels)!;
+            var runtimeDetail = (TextBlock)type.GetProperty("RuntimeDetail", Flags)!.GetValue(panels)!;
+            var actionRow = statusContent.Children.IndexOf(runtimeActions);
+            Require(actionRow >= 0 && actionRow < statusContent.Children.IndexOf(runtimeSummary) &&
+                actionRow < statusContent.Children.IndexOf(runtimeDetail),
+                "Like a history card, the status disclosure must stay above its expandable content.");
+            Invoke("SetRuntimeDetails", false, "合成の詳細", "合成の要約");
             RequireDisclosure(runtimeToggle, false, "接続状態の詳細を開く");
+            Require(runtimeSummary.Visibility == Visibility.Visible && runtimeDetail.Visibility == Visibility.Collapsed,
+                "Collapsed status must show only its summary.");
             Invoke("SetRuntimeDetails", true, "合成の詳細", "合成の要約");
             RequireDisclosure(runtimeToggle, true, "接続状態の詳細を閉じる");
+            Require(runtimeSummary.Visibility == Visibility.Collapsed && runtimeDetail.Visibility == Visibility.Visible,
+                "Expanded status must show details below the same disclosure.");
             Invoke("SetRuntimeDetails", false, "", "");
             RequireDisclosure(runtimeToggle, false, "接続状態の詳細を開く");
 
