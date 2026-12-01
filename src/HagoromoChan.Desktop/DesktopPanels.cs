@@ -546,7 +546,7 @@ internal sealed class DesktopPanels
             OpenThread(threadId, showHistory: showHistory);
     }
 
-    private void OpenThread(string id, string? messageId = null, bool showHistory = false)
+    private void OpenThread(string id, bool showHistory = false)
     {
         if (_composing || _openedThread == id) return;
         if (_openedThread is null) _returnAnchor = _anchorId;
@@ -558,19 +558,16 @@ internal sealed class DesktopPanels
         }
         _anchorId = null;
         ProjectHistory();
-        var target = messageId is not null && _history.Any(row => row.Id == messageId)
-            ? messageId : null;
-        if (target is not null) _anchorId = target;
-        ArrangeHistoryAtOpening(target is null, showHistory);
+        ArrangeHistoryAtRecentRange(showHistory);
         // Explicitly opening the thread counts even when the same card was
         // already visible as a still-unread preview in the grouped list.
         QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
         VisibilityChanged?.Invoke();
     }
 
-    private void ArrangeHistoryAtOpening(bool protectedRange, bool showHistory)
+    private void ArrangeHistoryAtRecentRange(bool showHistory)
     {
-        _openAtProtectedRange = protectedRange;
+        _openAtProtectedRange = true;
         try
         {
             if (showHistory && !HistoryOpen)
@@ -595,7 +592,7 @@ internal sealed class DesktopPanels
         }
         _anchorId = _history.LastOrDefault()?.Id;
         _historyProtectionDirty = true;
-        ArrangeHistoryAtOpening(protectedRange: true, showHistory: true);
+        ArrangeHistoryAtRecentRange(showHistory: true);
         VisibilityChanged?.Invoke();
     }
 
@@ -1274,13 +1271,7 @@ internal sealed class DesktopPanels
 
     private void ActivateHistoryTitle(string messageId)
     {
-        if (!_historyById.TryGetValue(messageId, out var message) || message.Thread is not { } membership)
-            return;
-        // An unread preview is an entrance to this exact message, whether the
-        // title or its body was clicked; the adjacent check only records read.
-        if (!_chronological && _openedThread is null && _unread.Contains(messageId))
-            ActivateHistoryCard(messageId);
-        else NavigateThreadTitle(membership.ThreadId);
+        NavigateThreadTitle(_historyById.GetValueOrDefault(messageId)?.Thread?.ThreadId);
     }
 
     private void ActivateHistoryCard(string messageId)
@@ -1291,8 +1282,7 @@ internal sealed class DesktopPanels
         if (!_chronological && _openedThread is null && _unread.Contains(messageId) &&
             _historyById.GetValueOrDefault(messageId)?.Thread is { } membership)
         {
-            _historyPresentation.Expand(messageId);
-            OpenThread(membership.ThreadId, messageId);
+            NavigateThreadTitle(membership.ThreadId);
             return;
         }
         SetHistoryCollapsed(messageId, false);

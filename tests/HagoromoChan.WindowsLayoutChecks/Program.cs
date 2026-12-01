@@ -773,6 +773,7 @@ internal static class Program
                 .Single(x => ReferenceEquals(x.Content, metadata)), chronologicalHeader, null);
             Click(modeToggle);
             Layout("return to grouped history before clicking a preview");
+            Invoke("CloseComposer");
             var laterUnread = new ChatMessage(103, "later-unread", "assistant", "Bの新着", null, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 4), ThreadTitle = "話題B" };
             explicitlyRead.Clear();
@@ -804,14 +805,32 @@ internal static class Program
             explicitlyRead.Clear();
             Click(unreadTitle);
             Layout("activate the grouped unread preview by its title");
+            string[] OfferedHistory() => ((List<string>)type.GetField("_renderedKeys", Flags)!.GetValue(panels)!)
+                .Where(id => (bool)Invoke("IsOfferedHistoryRow", id)!).ToArray();
+            var viaUnread = OfferedHistory();
             Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB) &&
-                Equals(anchor.GetValue(panels), laterUnread.Id) && explicitlyRead.Contains(laterUnread.Id),
-                "The unread title must open at the selected message and acknowledge it only once displayed.");
+                viaUnread.Length >= 2 && viaUnread.Contains(laterUnread.Id) && explicitlyRead.Contains(laterUnread.Id),
+                "The unread title must show the protected range and acknowledge only displayed unread messages.");
+            Click(modeToggle);
+            Layout("return to compare thread entry points");
+            OpenBySummary(topicB);
+            Require(OfferedHistory().SequenceEqual(viaUnread),
+                "The summary and unread title must open exactly the same visible history range.");
+            Click(modeToggle);
+            Layout("return before opening by clicking the unread body");
+            Invoke("OpenUnreadMessage", laterUnread.Id);
+            Invoke("ActivateHistoryCard", laterUnread.Id);
+            Layout("open the same topic from its unread body");
+            Require(OfferedHistory().SequenceEqual(viaUnread),
+                "The unread body must use the same open range as the title and summary.");
+            Invoke("OpenBoth");
+            Layout("reopen composer after comparing the entry points");
+            var detailAnchor = anchor.GetValue(panels);
             var accepted = new ChatMessage(104, "local-send", "user", "Bへの返事", laterUnread.Id, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 5), ThreadTitle = "話題B" };
             Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted }, Array.Empty<string>());
             Layout("passive history updates preserve the open thread reading position");
-            Require(Equals(anchor.GetValue(panels), laterUnread.Id) && Active().Body.Text == laterUnread.Text &&
+            Require(Equals(anchor.GetValue(panels), detailAnchor) &&
                 Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB),
                 "A passive update hid the user's prior reading position.");
             Click(modeToggle);
