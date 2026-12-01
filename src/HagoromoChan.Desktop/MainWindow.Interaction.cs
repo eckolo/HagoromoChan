@@ -327,6 +327,18 @@ public partial class MainWindow : Window
             }));
         }
         menu.Items.Add(historyLines);
+        var historyTimeout = new MenuItem { Header = "履歴の自動非表示" };
+        foreach (var minutes in HistoryIdlePresentation.Choices)
+        {
+            historyTimeout.Items.Add(ToggleMenuCommand(minutes == 0 ? "消えない" : $"{minutes}分",
+                _preferences.HistoryAutoHideMinutes == minutes, () =>
+            {
+                _preferences.HistoryAutoHideMinutes = minutes;
+                _panels.SetHistoryAutoHideMinutes(minutes);
+                SavePreferences();
+            }));
+        }
+        menu.Items.Add(historyTimeout);
         menu.Items.Add(MenuCommand("表示位置を初期化", () =>
         {
             RestorePosition(reset: true);

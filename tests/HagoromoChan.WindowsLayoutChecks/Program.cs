@@ -903,6 +903,26 @@ internal static class Program
             Require(newest is not null && (bool)offered.Invoke(stack, [newest.GetType().GetProperty("Card")!.GetValue(newest)])! &&
                 Equals(anchor.GetValue(panels), recentA.Id),
                 "Local acceptance must show the newest sent message together with the other protected messages.");
+            explicitlyRead.Clear();
+            var renderedBeforeIdle = OfferedHistory();
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(2));
+            Layout("idle fades but does not change the rendered slice");
+            Require(OfferedHistory().SequenceEqual(renderedBeforeIdle) && ActiveContent().Card.Opacity < 1,
+                "The warning must dim without removing or moving the displayed history.");
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+            Layout("idle hides history without hiding the upper navigation");
+            Require(OfferedHistory().Length == 0 && explicitlyRead.Count == 0 &&
+                ((ButtonBase)type.GetField("_older", Flags)!.GetValue(panels)!).IsEnabled,
+                "An unread-free view must be recoverable through the normal navigation after timing out.");
+            Invoke("ScrollHistoryWheel", 120);
+            Layout("ordinary wheel-up reveals the newest hidden card");
+            Require(OfferedHistory().Contains(recentSend.Id) && ActiveContent().Card.Opacity == 1,
+                "Standard history scrolling must recover the hidden card at normal opacity.");
+            Invoke("SetHistoryAutoHideMinutes", 0);
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromHours(1));
+            Layout("idle timer off");
+            Require(OfferedHistory().Contains(recentSend.Id) && ActiveContent().Card.Opacity == 1,
+                "Off must not fade or hide the displayed history.");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

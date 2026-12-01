@@ -71,6 +71,57 @@ internal sealed class HistoryPresentation
     }
 }
 
+internal enum HistoryIdleStage { Normal, Dimmed, Hidden }
+
+internal sealed class HistoryIdlePresentation
+{
+    public const int DefaultMinutes = 3;
+    public static IReadOnlyList<int> Choices { get; } = Array.AsReadOnly(new[] { 2, DefaultMinutes, 5, 0 });
+    public int Minutes { get; private set; } = DefaultMinutes;
+    public HistoryIdleStage Stage { get; private set; }
+
+    public static int NormalizeMinutes(int minutes) => Choices.Contains(minutes) ? minutes : DefaultMinutes;
+
+    public void Configure(int minutes)
+    {
+        Minutes = NormalizeMinutes(minutes);
+        Restart();
+    }
+
+    public void Restart() => Stage = HistoryIdleStage.Normal;
+
+    public void Interact()
+    {
+        // Pausing the countdown does not fetch old pages. Navigation does.
+        if (Stage == HistoryIdleStage.Dimmed) Restart();
+    }
+
+    public bool Advance(TimeSpan idle)
+    {
+        if (Minutes == 0 || Stage == HistoryIdleStage.Hidden) return false;
+        var next = idle >= TimeSpan.FromMinutes(Minutes) ? HistoryIdleStage.Hidden :
+            idle >= TimeSpan.FromMinutes(Minutes - 1) ? HistoryIdleStage.Dimmed : HistoryIdleStage.Normal;
+        if (next == Stage) return false;
+        Stage = next;
+        return true;
+    }
+
+    public static int ProtectedStart(IReadOnlyList<HistoryRow> view, IReadOnlySet<string> unread)
+    {
+        // Work only with the active projection, not other thread details.
+        // In the grouped view an unread preview also protects its summary.
+        var unreadThreads = view.Where(row => row.ThreadId is not null &&
+            !row.IsSummary && unread.Contains(row.Id)).Select(row => row.ThreadId).ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < view.Count; i++)
+        {
+            var row = view[i];
+            if (row.IsSummary ? unreadThreads.Contains(row.ThreadId) : unread.Contains(row.Id))
+                return i;
+        }
+        return view.Count; // without unread, there is no protected suffix
+    }
+}
+
 internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage? Message,
     string? ThreadId, string? Title, string? Excerpt)
 {
