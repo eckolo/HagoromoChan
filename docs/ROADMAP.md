@@ -70,6 +70,8 @@
 | MGMT-59 | 製品仕様と作業記録の分離 | 管理 | 文書と参照先の照合 | `milestone/MGMT-59-product-specifications` | [MGMT-59](milestones/MGMT-59.md) |
 | M60 | 起動設定プロファイル | 着手承認済み | M08 | `milestone/M60-startup-profiles` | [M60](milestones/M60.md) |
 | MGMT-61 | 起動設定プロファイルの登録 | 管理 | 採番・登録照合 | `milestone/MGMT-61-register-startup-profiles` | [MGMT-61](milestones/MGMT-61.md) |
+| M62 | 履歴カードのスレッドタイトルのクリック範囲修正 | 着手承認済み | M58（完了） | `milestone/M62-thread-title-hit-target` | [M62](milestones/M62.md) |
+| MGMT-63 | スレッドタイトルのクリック範囲修正の登録 | 管理 | M58の完了と採番の照合 | `milestone/MGMT-63-register-thread-title-hit-target` | [MGMT-63](milestones/MGMT-63.md) |
 
 ## 着手順と依存
 
