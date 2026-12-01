@@ -416,7 +416,9 @@ internal static class Program
             {
                 var header = (DockPanel)ActiveContent().Content.Children[0];
                 var names = header.Children.OfType<Button>()
-                    .Where(button => button.IsVisible)
+                    // The metadata title is now a separate navigation surface.
+                    // Test its position independently from the action icons.
+                    .Where(button => button.IsVisible && button.Content is not TextBlock)
                     .OrderBy(button => button.TranslatePoint(new Point(0, 0), header).X)
                     .Select(button => System.Windows.Automation.AutomationProperties.GetName(button))
                     .ToArray();
@@ -778,11 +780,33 @@ internal static class Program
             Invoke("OpenUnreadMessage", laterUnread.Id);
             Layout("locate unread without drilling in");
             Require(!explicitlyRead.Contains(laterUnread.Id), "The unread shortcut must not read a grouped preview before activation.");
-            Invoke("ActivateHistoryCard", laterUnread.Id);
-            Layout("activate a grouped unread preview");
+            var unreadHeader = (DockPanel)ActiveContent().Content.Children[0];
+            var unreadTitle = unreadHeader.Children.OfType<Button>().Single(b => b.Content is TextBlock);
+            var readOnlyButton = HistoryButton("この回答を既読にする");
+            void RequireIndependentHitTarget(Button expected)
+            {
+                var point = expected.TranslatePoint(new Point(expected.ActualWidth / 2, expected.ActualHeight / 2), unreadHeader);
+                for (var hit = unreadHeader.InputHitTest(point) as DependencyObject; hit is Visual; hit = VisualTreeHelper.GetParent(hit))
+                    if (hit is Button button)
+                    {
+                        Require(ReferenceEquals(button, expected), "A history title or check resolved to the wrong button.");
+                        return;
+                    }
+                Require(false, "A visible history title or check did not own its own hit area.");
+            }
+            RequireIndependentHitTarget(unreadTitle);
+            RequireIndependentHitTarget(readOnlyButton);
+            Click(readOnlyButton);
+            Require(explicitlyRead.SetEquals([laterUnread.Id]) &&
+                type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                "The check must only acknowledge the relevant preview, not navigate.");
+            // This fixture records receipts without changing the source unread set.
+            explicitlyRead.Clear();
+            Click(unreadTitle);
+            Layout("activate the grouped unread preview by its title");
             Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB) &&
                 Equals(anchor.GetValue(panels), laterUnread.Id) && explicitlyRead.Contains(laterUnread.Id),
-                "Activating an unread preview must open its thread at that message and acknowledge the displayed card.");
+                "The unread title must open at the selected message and acknowledge it only once displayed.");
             var accepted = new ChatMessage(104, "local-send", "user", "Bへの返事", laterUnread.Id, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 5), ThreadTitle = "話題B" };
             Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted }, Array.Empty<string>());

@@ -1203,8 +1203,13 @@ internal sealed class DesktopPanels
         label.TextWrapping = TextWrapping.NoWrap;
         label.TextAlignment = TextAlignment.Left;
         label.ClipToBounds = true;
-        var headerAction = ActionButton("", () =>
-            NavigateThreadTitle(_historyById.GetValueOrDefault(message.Id)?.Thread?.ThreadId));
+        var headerAction = ActionButton("");
+        headerAction.Click += (_, e) =>
+        {
+            e.Handled = true;
+            ActivateHistoryTitle(message.Id);
+        };
+        headerAction.ClipToBounds = true;
         headerAction.Content = label;
         headerAction.Margin = new Thickness(0);
         headerAction.Padding = new Thickness(0);
@@ -1265,6 +1270,17 @@ internal sealed class DesktopPanels
         }
         card.Format.Visibility = preview is null && card.Formatted is not null ? Visibility.Visible : Visibility.Collapsed;
         DescribeButton(card.Format, showSource ? "書式付きで表示" : "原文を表示");
+    }
+
+    private void ActivateHistoryTitle(string messageId)
+    {
+        if (!_historyById.TryGetValue(messageId, out var message) || message.Thread is not { } membership)
+            return;
+        // An unread preview is an entrance to this exact message, whether the
+        // title or its body was clicked; the adjacent check only records read.
+        if (!_chronological && _openedThread is null && _unread.Contains(messageId))
+            ActivateHistoryCard(messageId);
+        else NavigateThreadTitle(membership.ThreadId);
     }
 
     private void ActivateHistoryCard(string messageId)
