@@ -103,9 +103,17 @@ public sealed class ChatStore : IDisposable
         }
     }
 
-    public ChatMessage AddReply(string requestId, string text, string? threadTitle = null)
+    public ChatMessage AddReply(string requestId, string text, string? threadTitle = null) =>
+        SaveReply(requestId, text, threadTitle);
+
+    internal ChatMessage AddReceivedReply(string requestId, IncomingConversationText text) =>
+        SaveReply(requestId, text.Body, text.Title, text);
+
+    private ChatMessage SaveReply(string requestId, string text, string? threadTitle,
+        IncomingConversationText? incoming = null)
     {
         requestId = ValidateRequestId(requestId);
+        var wireIntent = incoming is null ? null : NormalizeThreadDestination(incoming.Destination);
         if (threadTitle is not null &&
             (threadTitle.Length > 256 || string.IsNullOrWhiteSpace(threadTitle) ||
              threadTitle.Any(IsTitleControl) || new StringInfo(threadTitle).LengthInTextElements > 40))
@@ -123,19 +131,21 @@ public sealed class ChatStore : IDisposable
             var existing = FindMessage(replyId, transaction);
             if (existing is not null)
             {
-                if (existing.Text != text || ReadReplyTitle(replyId, transaction) != threadTitle)
+                if (existing.Text != text || ReadReplyTitle(replyId, transaction) != threadTitle ||
+                    (incoming is not null && !MatchesReceivedIntent(replyId, wireIntent!, incoming.IsEnvelope, transaction)))
                     throw new ConflictException("このメッセージには既に別の回答が届いています。");
                 transaction.Commit();
                 return existing;
             }
 
             ValidateText(text);
-            if (threadTitle is not null && request.Thread is null)
+            if (threadTitle is not null && incoming is null && request.Thread is null)
                 throw new ValidationException("無所属の発言への回答では題名を設定できません。");
 
             var reply = InsertMessage(replyId, "assistant", text, requestId, requestId,
                 DateTimeOffset.UtcNow, transaction);
-            reply = AssignThread(reply, request.Thread?.ThreadId, transaction);
+            reply = AssignThread(reply, incoming is null ? request.Thread?.ThreadId : wireIntent,
+                transaction, receivedFromMcp: incoming is not null);
             if (threadTitle is not null)
             {
                 using var rename = connection.CreateCommand();
@@ -146,7 +156,7 @@ public sealed class ChatStore : IDisposable
                     """;
                 rename.Parameters.AddWithValue("$reply", reply.Id);
                 rename.Parameters.AddWithValue("$title", threadTitle);
-                rename.Parameters.AddWithValue("$thread", request.Thread!.ThreadId);
+                rename.Parameters.AddWithValue("$thread", reply.Thread!.ThreadId);
                 rename.ExecuteNonQuery();
                 reply = reply with { ThreadTitle = threadTitle };
             }
@@ -169,7 +179,18 @@ public sealed class ChatStore : IDisposable
     // A proactive assistant message has no corresponding user request. Its
     // internal correlation key is its own namespaced ID, never a user GUID.
     // Keep the existing reply/outbox invariants intact.
-    public ChatMessage AddProactiveMessage(string messageId, string text, ThreadDestination? thread = null)
+    public ChatMessage AddProactiveMessage(string messageId, string text, ThreadDestination? thread = null) =>
+        SaveProactiveMessage(messageId, text, thread);
+
+    internal ChatMessage AddReceivedProactiveMessage(string messageId, IncomingConversationText text)
+    {
+        if (text.Title is not null)
+            throw new ValidationException("スレッド名の更新は回答で指定してください。");
+        return SaveProactiveMessage(messageId, text.Body, text.Destination, text);
+    }
+
+    private ChatMessage SaveProactiveMessage(string messageId, string text, ThreadDestination? thread,
+        IncomingConversationText? incoming = null)
     {
         if (!Guid.TryParseExact(messageId, "D", out var parsed) || parsed == Guid.Empty)
             throw new ValidationException("発言IDには有効なGUIDを指定してください。");
@@ -185,7 +206,8 @@ public sealed class ChatStore : IDisposable
             if (existing is not null)
             {
                 if (existing.Role != "assistant" || existing.InReplyTo is not null ||
-                    existing.Text != text || ReadThreadIntent(id, transaction) != threadIntent)
+                    existing.Text != text || (incoming is null ? ReadThreadIntent(id, transaction) != threadIntent
+                        : !MatchesReceivedIntent(id, threadIntent!, incoming.IsEnvelope, transaction)))
                     throw new ConflictException("同じ発言IDに異なる内容が指定されています。");
                 transaction.Commit();
                 return existing;
@@ -194,7 +216,7 @@ public sealed class ChatStore : IDisposable
             // Do not insert an outbox entry or synthesize a user request.
             var message = InsertMessage(id, "assistant", text, null, id,
                 DateTimeOffset.UtcNow, transaction);
-            message = AssignThread(message, threadIntent, transaction);
+            message = AssignThread(message, threadIntent, transaction, receivedFromMcp: incoming is not null);
             transaction.Commit();
             return message;
         }
@@ -812,7 +834,20 @@ public sealed class ChatStore : IDisposable
         return (string?)command.ExecuteScalar();
     }
 
-    private ChatMessage AssignThread(ChatMessage message, string? intent, SqliteTransaction transaction)
+    private const string ReceivedIntentPrefix = "wire:";
+
+    private bool MatchesReceivedIntent(string messageId, string intent, bool isEnvelope, SqliteTransaction transaction)
+    {
+        var recorded = ReadThreadIntent(messageId, transaction);
+        if (recorded?.StartsWith(ReceivedIntentPrefix, StringComparison.Ordinal) == true)
+            return recorded == ReceivedIntentPrefix + intent;
+        // Already delivered legacy plain text can be retried without moving
+        // it or allocating another ID after upgrading the receiver.
+        return !isEnvelope;
+    }
+
+    private ChatMessage AssignThread(ChatMessage message, string? intent, SqliteTransaction transaction,
+        bool receivedFromMcp = false)
     {
         if (intent is null) return message;
         var threadId = intent == NewThreadIntent ? Guid.NewGuid().ToString("D") : intent;
@@ -838,7 +873,7 @@ public sealed class ChatStore : IDisposable
             VALUES ($message, $thread, $position);
             """;
         command.ExecuteNonQuery();
-        command.Parameters.AddWithValue("$intent", intent);
+        command.Parameters.AddWithValue("$intent", receivedFromMcp ? ReceivedIntentPrefix + intent : intent);
         command.CommandText = "INSERT INTO message_thread_intents(message_id, destination) VALUES ($message, $intent);";
         command.ExecuteNonQuery();
         command.CommandText = "SELECT title FROM message_threads WHERE id = $thread;";

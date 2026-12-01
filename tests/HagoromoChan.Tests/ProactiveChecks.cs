@@ -124,6 +124,10 @@ internal static class ProactiveChecks
         True(tools.ContainsKey("move_message_to_thread"), "Single-message movement has a separate tool.");
         True(tools.ContainsKey("reply") && tools.ContainsKey("get_context"), "Keep existing tools.");
         var tool = tools["send_message"];
+        string[] Fields(JsonElement entry) => entry.GetProperty("inputSchema").GetProperty("properties")
+            .EnumerateObject().Select(property => property.Name).Order().ToArray();
+        True(Fields(tool).SequenceEqual(["channel_id", "message_id", "text"]) &&
+            Fields(tools["reply"]).SequenceEqual(["request_id", "text"]), "The public transport arguments remain unchanged.");
         True(!tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean(), "Send is a write action.");
         True(tool.GetProperty("annotations").GetProperty("idempotentHint").GetBoolean(), "Same input can be retried.");
         Equal(store.ChannelId, tool.GetProperty("inputSchema").GetProperty("properties")

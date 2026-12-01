@@ -118,8 +118,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                         properties = new
                         {
                             request_id = new { type = "string", description = "The request_id being answered." },
-                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete final answer for the desktop app." },
-                            thread_title = new { type = "string", minLength = 1, maxLength = 256, description = "Optional single-line title, at most 40 user-visible characters. Only supply it for a threaded request. Keep it identical on retry." }
+                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete final answer for the desktop app." }
                         },
                         required = new[] { "request_id", "text" },
                         additionalProperties = false
@@ -140,23 +139,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                         {
                             channel_id = new { type = "string", @enum = new[] { store.ChannelId }, description = "The owner's desktop channel." },
                             message_id = new { type = "string", description = "A caller-chosen stable UUID in D format for this standalone message; reuse on retries." },
-                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete standalone plain-text message for the desktop." },
-                            thread = new
-                            {
-                                type = "object",
-                                description = "Omit for an unthreaded message. Specify start_new: true to create a thread, or give an existing thread_id to append. Reuse the exact destination on retry.",
-                                properties = new
-                                {
-                                    start_new = new { type = "boolean" },
-                                    thread_id = new { type = "string" }
-                                },
-                                oneOf = new object[]
-                                {
-                                    new { properties = new { start_new = new { @const = true } }, required = new[] { "start_new" }, not = new { required = new[] { "thread_id" } } },
-                                    new { properties = new { start_new = new { @const = false } }, required = new[] { "thread_id" } }
-                                },
-                                additionalProperties = false
-                            }
+                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete standalone plain-text message for the desktop." }
                         },
                         required = new[] { "channel_id", "message_id", "text" },
                         additionalProperties = false
@@ -198,7 +181,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
             return SendStandaloneMessage(arguments);
         if (name == "move_message_to_thread")
             return MoveMessageToThread(arguments);
-        ValidateProperties(arguments, name == "reply" ? ["request_id", "text", "thread_title"] : ["request_id"]);
+        ValidateProperties(arguments, name == "reply" ? ["request_id", "text"] : ["request_id"]);
         var requestId = RequiredString(arguments, "request_id");
         var text = name == "reply" ? RequiredString(arguments, "text") : null;
         try
@@ -209,14 +192,14 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                 {
                     request_id = requestId,
                     channel_id = store.ChannelId,
+                    text_envelope_version = IncomingConversationText.Version,
                     messages = store.GetContext(requestId, 12, withinThread: true).Select(DescribeMessage).ToArray()
                 });
             }
 
-            var title = arguments.TryGetProperty("thread_title", out _)
-                ? RequiredString(arguments, "thread_title") : null;
-            var reply = store.AddReply(requestId, text!, title);
-            return ToolResult(new { request_id = requestId, reply_id = reply.Id, sequence = reply.Sequence });
+            var reply = store.AddReceivedReply(requestId, IncomingConversationText.Parse(text!));
+            return ToolResult(new { request_id = requestId, reply_id = reply.Id, sequence = reply.Sequence,
+                thread = reply.Thread is { } member ? DescribeMembership(member, reply.ThreadTitle) : null });
         }
         catch (KeyNotFoundException)
         {
@@ -234,17 +217,14 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
 
     private object SendStandaloneMessage(JsonElement arguments)
     {
-        // Older relays reject all unrecognized arguments, including thread. Never downgrade
-        // by retrying without it: the destination is part of the stored idempotency intent.
-        ValidateProperties(arguments, ["channel_id", "message_id", "text", "thread"]);
-        var destination = ParseThreadDestination(arguments);
+        ValidateProperties(arguments, ["channel_id", "message_id", "text"]);
         if (RequiredString(arguments, "channel_id") != store.ChannelId)
             throw InvalidParams("Unknown channel.");
         var messageId = RequiredString(arguments, "message_id");
         var text = RequiredString(arguments, "text");
         try
         {
-            var message = store.AddProactiveMessage(messageId, text, destination);
+            var message = store.AddReceivedProactiveMessage(messageId, IncomingConversationText.Parse(text));
             var result = new Dictionary<string, object>
             {
                 ["channel_id"] = store.ChannelId,
@@ -298,26 +278,6 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         {
             return ToolError("the_operation_id_has_different_arguments");
         }
-    }
-
-    private static ThreadDestination? ParseThreadDestination(JsonElement arguments)
-    {
-        if (!arguments.TryGetProperty("thread", out _))
-            return null;
-
-        var value = RequiredObject(arguments, "thread");
-        ValidateProperties(value, ["start_new", "thread_id"]);
-        bool startNew = false;
-        if (value.TryGetProperty("start_new", out var start))
-        {
-            if (start.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                throw InvalidParams("start_new must be a boolean.");
-            startNew = start.GetBoolean();
-        }
-        var id = value.TryGetProperty("thread_id", out _) ? RequiredString(value, "thread_id") : null;
-        if (startNew == (id is not null))
-            throw InvalidParams("Supply either start_new: true or an existing thread_id.");
-        return new ThreadDestination(startNew, id);
     }
 
     private object ListEvents(JsonElement parameters)
