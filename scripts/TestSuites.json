@@ -12,6 +12,18 @@
     "selectArgument": "--test-name"
   },
   {
+    "name": "WindowsRuntime",
+    "platform": "Windows",
+    "project": "HagoromoChan.Tests",
+    "framework": "net10.0",
+    "arguments": [
+      "--test-name", "WindowsRuntime.ControlPipe"
+    ],
+    "cases": [
+      "WindowsRuntime.ControlPipe"
+    ]
+  },
+  {
     "name": "WindowsLayout",
     "platform": "Windows",
     "project": "HagoromoChan.WindowsLayoutChecks",

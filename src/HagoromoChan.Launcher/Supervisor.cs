@@ -16,7 +16,7 @@ internal sealed class Supervisor : IDisposable
         { Timeout = TimeSpan.FromSeconds(1) };
     private readonly CancellationTokenSource _controlLifetime = new();
     private readonly Channel<RuntimeCommand> _commands = Channel.CreateBounded<RuntimeCommand>(1);
-    private int _commandPending;
+    private readonly RuntimeCommandAdmission _commandAdmission;
     private string _session = Guid.NewGuid().ToString("N");
     private ChildProcess? _desktop, _relay, _tunnel;
     private EventWaitHandle? _desktopStop, _relayStop;
@@ -31,6 +31,7 @@ internal sealed class Supervisor : IDisposable
 
     internal Supervisor(RuntimeProfile settings, string app)
     {
+        _commandAdmission = new(_commands.Writer.TryWrite);
         _settings = settings;
         var root = settings.Root;
         _root = root; _app = app; _logs = Path.Combine(root, "logs");
@@ -70,7 +71,7 @@ internal sealed class Supervisor : IDisposable
                                 break;
                         }
                     }
-                    finally { Interlocked.Exchange(ref _commandPending, 0); }
+                    finally { _commandAdmission.Complete(); }
                 }
                 else if (_desktop is not { Alive: true })
                 {
@@ -115,17 +116,7 @@ internal sealed class Supervisor : IDisposable
             requestDeadline.CancelAfter(TimeSpan.FromSeconds(3));
             try
             {
-                var request = new byte[1];
-                var count = await pipe.ReadAsync(request, requestDeadline.Token).ConfigureAwait(false);
-                var accepted = false;
-                if (count == 1 && Enum.IsDefined((RuntimeCommand)request[0]) &&
-                    Interlocked.CompareExchange(ref _commandPending, 1, 0) == 0)
-                {
-                    accepted = _commands.Writer.TryWrite((RuntimeCommand)request[0]);
-                    if (!accepted) Interlocked.Exchange(ref _commandPending, 0);
-                }
-                await pipe.WriteAsync(new byte[] { accepted ? (byte)1 : (byte)0 }, requestDeadline.Token).ConfigureAwait(false);
-                await pipe.FlushAsync(requestDeadline.Token).ConfigureAwait(false);
+                await RuntimeControl.ReceiveCommandAsync(pipe, _commandAdmission, requestDeadline.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
             catch (IOException) { }

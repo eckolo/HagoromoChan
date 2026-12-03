@@ -92,7 +92,7 @@ try {
     foreach ($check in $checks) {
         $name = $check.name
         if ($check.platform -eq 'Windows' -and $env:OS -ne 'Windows_NT') {
-            $results += "SKIP $name (requires an interactive Windows desktop)"
+            $results += "SKIP $name (requires Windows)"
             $unsupported = $true
             if ($TestName) { $failed = $true }
             continue
