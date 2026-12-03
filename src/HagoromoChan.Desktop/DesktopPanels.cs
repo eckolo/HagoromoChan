@@ -614,8 +614,11 @@ internal sealed class DesktopPanels
             : _chronological ? "スレッド一覧へ切り替える" : "時系列表示へ切り替える");
         if (!_history.Any(r => r.Id == _anchorId))
         {
-            var group = _history.FirstOrDefault(r => r.IsSummary && r.ThreadId == previous?.ThreadId);
-            _anchorId = group?.Id ?? _history.LastOrDefault()?.Id;
+            var threadId = previous?.ThreadId ?? (_anchorId is { } anchor &&
+                anchor.StartsWith("thread:", StringComparison.Ordinal) ? anchor["thread:".Length..] :
+                _anchorId is { } messageId ? _historyById.GetValueOrDefault(messageId)?.Thread?.ThreadId : null);
+            var replacement = threadId is null ? null : _history.FirstOrDefault(row => row.ThreadId == threadId);
+            _anchorId = replacement?.Id ?? _history.LastOrDefault()?.Id;
         }
         _historyProtectionDirty = true;
     }
@@ -698,7 +701,15 @@ internal sealed class DesktopPanels
         TouchHistory(restart: true);
         _chronological = false;
         _anchorId = _returnAnchor;
+        ResetEmptyReplyOnThreadList();
         ProjectHistory();
+    }
+
+    private void ResetEmptyReplyOnThreadList()
+    {
+        if (MessageInput.IsReadOnly) return;
+        _drafts.ReleaseEmptyReply();
+        RefreshDraftSurface();
     }
 
     private void ToggleHistoryMode()
@@ -711,6 +722,7 @@ internal sealed class DesktopPanels
         }
         TouchHistory(restart: true);
         _chronological = !_chronological;
+        if (!_chronological) ResetEmptyReplyOnThreadList();
         ProjectHistory();
         Arrange();
         VisibilityChanged?.Invoke();
@@ -868,7 +880,7 @@ internal sealed class DesktopPanels
     }
 
     private HistoryPageIdentity HistoryPage(string key) =>
-        new(key, 0, 0, _historyById.GetValueOrDefault(key)?.Thread?.ThreadId);
+        new(key, 0, 0, _renderedRows.FirstOrDefault(row => row.Id == key && row.ShowsThreadTitle)?.ThreadId);
 
     private HistoryPageIdentity[] VisibleHistoryPages() =>
         _renderedKeys.Where(key => _liveHistory.TryGetValue(key, out var card) && IsLaidOutHistoryCard(card.Card))
@@ -1205,10 +1217,10 @@ internal sealed class DesktopPanels
                 _liveHistory[id] = card;
             }
             SetHistoryCardOpacity(card.Card, first + i);
-            card.Metadata.Text = HistoryMetadata(message) + (row.ThreadId is null ? "" : "　｜　");
-            card.Header.Text = row.ThreadId is null ? "" : row.Title ?? "スレッド";
-            card.HeaderAction.Visibility = row.ThreadId is null ? Visibility.Collapsed : Visibility.Visible;
-            if (row.ThreadId is not null)
+            card.Metadata.Text = HistoryMetadata(message) + (row.ShowsThreadTitle ? "　｜　" : "");
+            card.Header.Text = row.Title ?? "";
+            card.HeaderAction.Visibility = row.ShowsThreadTitle ? Visibility.Visible : Visibility.Collapsed;
+            if (row.ShowsThreadTitle)
                 DescribeButton(card.HeaderAction,
                     card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
             var measure = MeasureHistory(message, bodyWidth, dpi);
@@ -1414,9 +1426,9 @@ internal sealed class DesktopPanels
         // Only a click on an unread preview in the grouped list drills in.
         // Detail and chronological cards keep their normal expand gesture.
         if (!_chronological && _openedThread is null && _unread.Contains(messageId) &&
-            _historyById.GetValueOrDefault(messageId)?.Thread is { } membership)
+            _history.FirstOrDefault(row => row.Id == messageId && row.ShowsThreadTitle)?.ThreadId is { } threadId)
         {
-            NavigateThreadTitle(membership.ThreadId);
+            NavigateThreadTitle(threadId);
             return;
         }
         SetHistoryCollapsed(messageId, false);

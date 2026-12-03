@@ -126,6 +126,7 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     string? ThreadId, string? Title, string? Excerpt)
 {
     public bool IsSummary => Message is null;
+    public bool ShowsThreadTitle => Title is not null;
 }
 
 // A summary has a view-only key and never participates in message receipts.
@@ -156,8 +157,10 @@ internal static class ConversationHistory
         var rows = new List<HistoryRow>();
         foreach (var message in ordered)
         {
-            if (message.Thread is null)
+            if (message.Thread is not { } member)
                 rows.Add(MessageRow(message));
+            else if (groups[member.ThreadId].Length == 1)
+                rows.Add(MessageRow(message) with { Title = null });
             else if (latest.TryGetValue(message.Id, out var thread))
             {
                 rows.Add(new HistoryRow("thread:" + thread, null, thread, titles[thread], Excerpt(message.Text)));
@@ -204,6 +207,11 @@ internal sealed class ConversationDrafts
             ReplyEnabled = true;
             Target = candidate;
         }
+    }
+
+    public void ReleaseEmptyReply()
+    {
+        if (ReplyEnabled && Text.Length == 0) Toggle();
     }
 
     public void Toggle()

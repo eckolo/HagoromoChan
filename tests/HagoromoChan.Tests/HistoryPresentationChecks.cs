@@ -77,6 +77,23 @@ internal static class HistoryPresentationChecks
         Require(detail.Select(row => row.Id).SequenceEqual(["A1", "A2", "A3"]),
             "Detail retains read cards and uses stable membership order.");
 
+        var single = Message(7, "single", "C", 1, "Private title");
+        var singleUnread = new HashSet<string>([single.Id]);
+        var standalone = ConversationHistory.Project([..history, single], singleUnread, false, null);
+        Require(standalone[^1] is { IsSummary: false, ShowsThreadTitle: false, ThreadId: "C" } && standalone[^1].Message == single,
+            "A singleton appears once as its original message, without title chrome or lost membership.");
+        var readStandalone = ConversationHistory.Project([..history, single], new HashSet<string>(), false, null);
+        Require(readStandalone[^1].Id == single.Id && !readStandalone[^1].ShowsThreadTitle,
+            "Reading a singleton does not remove it from the list.");
+        var second = Message(8, "second", "C", 2, "Topic C");
+        var joined = ConversationHistory.Project([..history, single, second], singleUnread, false, null);
+        Require(joined[^2] is { Id: "thread:C", IsSummary: true } &&
+            joined[^1] is { Id: "single", ShowsThreadTitle: true },
+            "A second message promotes the singleton to one summary and the unread preview.");
+        Require(ConversationHistory.Project([single], singleUnread, true, null)[0].ShowsThreadTitle &&
+            ConversationHistory.Project([single], singleUnread, false, "C")[0].ShowsThreadTitle,
+            "The singleton exception applies only to the grouped list.");
+
         var drafts = new ConversationDrafts();
         drafts.Write("new note");
         drafts.Observe("A");
@@ -92,9 +109,13 @@ internal static class HistoryPresentationChecks
         Require(drafts.Target == "B" && drafts.Text.Length == 0, "An explicit open switches reply destination.");
         drafts.Observe("A");
         Require(drafts.Target == "B" && drafts.Text.Length == 0, "Returning to a different list row must not redirect an empty fixed reply.");
+        drafts.ReleaseEmptyReply();
+        Require(drafts.Destination.StartNew && !drafts.ReplyEnabled && drafts.LabelTarget == "A" &&
+            drafts.Text == "new note", "Returning to the list with an empty reply must restore the new-message draft and leave the candidate unfixed.");
+        drafts.ReleaseEmptyReply();
+        Require(drafts.Destination.StartNew && drafts.Text == "new note", "An additional list return must not pin a reply.");
         drafts.Observe(null);
-        drafts.Toggle();
-        Require(drafts.Destination.StartNew && drafts.LabelTarget is null, "Unpinning with no visible candidate must clear the outdated label.");
+        Require(drafts.LabelTarget is null, "An unfixed reply with no visible candidate has no label.");
         drafts.Observe("A");
         Require(drafts.LabelTarget == "A" && drafts.Destination.StartNew, "The visible thread updates the label without selecting a destination.");
         drafts.Toggle();
@@ -114,7 +135,8 @@ internal static class HistoryPresentationChecks
         drafts.Toggle();
         Require(drafts.Target == "B" && drafts.Text == "second draft", "Reenabling reply restores the selected thread draft.");
         drafts.Observe(null);
-        Require(drafts.Target == "B", "An offscreen card cannot redirect a nonempty draft.");
+        drafts.ReleaseEmptyReply();
+        Require(drafts.Target == "B" && drafts.Text == "second draft", "Returning to the list cannot redirect a nonempty draft.");
         drafts.Write("");
         Require(drafts.Target == "B" && !drafts.Destination.StartNew, "A fixed reply remains selected after clearing its draft.");
         drafts.Toggle();
@@ -146,8 +168,13 @@ internal static class HistoryPresentationChecks
         var grouped = ConversationHistory.Project(messages, unread, false, null);
         var boundary = HistoryIdlePresentation.ProtectedStart(grouped, unread);
         Require(grouped.Skip(boundary).Select(row => row.Id).SequenceEqual(
-            ["thread:B", "new-b", "loose-middle", "thread:A", "new-a", "loose-last"]),
-            "The first grouped unread must protect its summary and the entire newer suffix.");
+            ["new-b", "loose-middle", "thread:A", "new-a", "loose-last"]),
+            "An unread singleton must protect itself and the entire newer suffix without a summary.");
+        var onlyGroupedUnread = new HashSet<string>(["new-a"], StringComparer.Ordinal);
+        var multi = ConversationHistory.Project(messages, onlyGroupedUnread, false, null);
+        Require(multi.Skip(HistoryIdlePresentation.ProtectedStart(multi, onlyGroupedUnread)).Select(row => row.Id)
+            .SequenceEqual(["thread:A", "new-a", "loose-last"]),
+            "The first unread in a multi-message thread still protects its summary and the newer suffix.");
         var detail = ConversationHistory.Project(messages, unread, false, "A");
         Require(HistoryIdlePresentation.ProtectedStart(detail, unread) == 1,
             "Only the current detail's unread contributes to its boundary.");
