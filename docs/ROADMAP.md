@@ -72,6 +72,8 @@
 | MGMT-61 | 起動設定プロファイルの登録 | 管理 | 採番・登録照合 | `milestone/MGMT-61-register-startup-profiles` | [MGMT-61](milestones/MGMT-61.md) |
 | M62 | 履歴カードのスレッドタイトルのクリック範囲修正 | 着手承認済み | M58（完了） | `milestone/M62-thread-title-hit-target` | [M62](milestones/M62.md) |
 | MGMT-63 | スレッドタイトルのクリック範囲修正の登録 | 管理 | M58の完了と採番の照合 | `milestone/MGMT-63-register-thread-title-hit-target` | [MGMT-63](milestones/MGMT-63.md) |
+| M64 | スレッド一覧の返信先と単独発言表示 | 着手承認済み | M58・M62・M26（完了） | `milestone/M64-clear-empty-reply-on-thread-list` | [M64](milestones/M64.md) |
+| MGMT-65 | スレッド一覧の操作改善の登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-65-register-empty-reply-reset` | [MGMT-65](milestones/MGMT-65.md) |
 
 ## 着手順と依存
 
