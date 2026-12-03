@@ -656,9 +656,9 @@ internal static class Program
                 "The grouped unread shortcut must neither enter the thread nor mark its preview read.");
             var threadPreview = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
             var previewCard = threadPreview[threadA.Id]!;
-            var previewHeader = (TextBlock)previewCard.GetType().GetProperty("Header")!.GetValue(previewCard)!;
-            Require(previewHeader.Text.EndsWith("｜　話題A", StringComparison.Ordinal),
-                "The unread preview in the grouped list must display its thread title.");
+            var previewTitleButton = (Button)previewCard.GetType().GetProperty("HeaderAction")!.GetValue(previewCard)!;
+            Require(previewTitleButton.IsVisible && previewTitleButton.Content is TextBlock { Text: "話題A" },
+                "Promoting a singleton must display its title in the grouped unread preview's title button.");
             Invoke("OpenBoth");
             Layout("grouped thread list");
             var setDraft = type.GetMethod("SetDraftText")!;
