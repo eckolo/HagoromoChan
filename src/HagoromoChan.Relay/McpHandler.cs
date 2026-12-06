@@ -167,13 +167,62 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                     },
                     annotations = new { readOnlyHint = false, destructiveHint = true, idempotentHint = true, openWorldHint = false }
                 }
-            }
+            }.Concat(store.BodyRetrievalEnabled ? [DescribeBodyTool()] : []).ToArray()
         };
+    }
+
+    private static object DescribeBodyTool() => new
+    {
+        name = "get_message_chunk",
+        description = "Read the next bounded page of an original message from this desktop request's context. " +
+            "Use offset 0 initially and follow next_offset unchanged until it is null.",
+        inputSchema = new
+        {
+            type = "object",
+            properties = new
+            {
+                request_id = new { type = "string", format = "uuid" },
+                message_id = new { type = "string" },
+                offset = new { type = "integer", minimum = 0 }
+            },
+            required = new[] { "request_id", "message_id", "offset" },
+            additionalProperties = false
+        },
+        annotations = new { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+    };
+
+    private object ReadMessageChunk(JsonElement arguments)
+    {
+        ValidateProperties(arguments, ["request_id", "message_id", "offset"]);
+        var requestId = RequiredString(arguments, "request_id");
+        var messageId = RequiredString(arguments, "message_id");
+        if (!arguments.TryGetProperty("offset", out var value) || value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetInt32(out var offset))
+            throw InvalidParams("A non-negative offset is required.");
+        try
+        {
+            var request = store.GetRequest(requestId);
+            var message = store.GetContext(requestId, 12, withinThread: true)
+                .SingleOrDefault(x => x.Id == messageId && x.Thread?.ThreadId == request.Thread?.ThreadId);
+            if (message is null)
+                return ToolError("message_not_in_request_context");
+            return MessageBodyPages.EncodeContent(MessageBodyPages.Read(request.Id, message.Text, offset, 8192, message.Id));
+        }
+        catch (KeyNotFoundException)
+        {
+            return ToolError("request_not_found");
+        }
+        catch (ValidationException error)
+        {
+            return ToolError(error.Message);
+        }
     }
 
     private object CallTool(JsonElement parameters)
     {
         var name = RequiredString(parameters, "name");
+        if (store.BodyRetrievalEnabled && name == "get_message_chunk")
+            return ReadMessageChunk(RequiredObject(parameters, "arguments"));
         if (name is not ("get_context" or "reply" or "send_message" or "move_message_to_thread"))
             throw InvalidParams("Unknown tool.");
         var arguments = RequiredObject(parameters, "arguments");
@@ -188,13 +237,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         {
             if (name == "get_context")
             {
-                return ToolResult(new
-                {
-                    request_id = requestId,
-                    channel_id = store.ChannelId,
-                    text_envelope_version = IncomingConversationText.Version,
-                    messages = store.GetContext(requestId, 12, withinThread: true).Select(DescribeMessage).ToArray()
-                });
+                return BuildContextResult(requestId, store.GetContext(requestId, 12, withinThread: true));
             }
 
             var reply = store.AddReceivedReply(requestId, IncomingConversationText.Parse(text!));
@@ -311,6 +354,8 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                             channel_id = new { type = "string", @enum = new[] { store.ChannelId } },
                             text = new { type = "string" },
                             in_reply_to = new { type = new[] { "string", "null" } },
+                            body_retrieval_version = new { type = "integer", @const = 1 },
+                            body_total_code_units = new { type = "integer", minimum = 1 },
                             context = new
                             {
                                 type = "array",
@@ -432,17 +477,56 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         return "sub_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
     }
 
-    internal static object DescribeMessage(ChatMessage message)
+    private object BuildContextResult(string requestId, IReadOnlyList<ChatMessage> source)
     {
+        // Local trial budget only; validate the hosted receiver independently.
+        const int contentBudget = 32 * 1024;
+        if (!store.BodyRetrievalEnabled)
+            return Encode(source.Select(x => DescribeMessage(x)).ToArray());
+
+        var messages = source.Select(x => DescribeMessage(x, omitBody: true)).ToArray();
+        if (JsonSerializer.SerializeToUtf8Bytes(Encode(messages)).Length > contentBudget)
+            return ToolError("request_context_metadata_budget_exceeded");
+
+        // Keep IDs and thread information first, then prefer the target request
+        // and the nearest history when adding complete bodies.
+        for (var i = messages.Length - 1; i >= 0; i--)
+        {
+            if (source[i].Text.Length > contentBudget)
+                continue;
+            var reference = messages[i];
+            messages[i] = DescribeMessage(source[i]);
+            if (JsonSerializer.SerializeToUtf8Bytes(Encode(messages)).Length > contentBudget)
+                messages[i] = reference;
+        }
+        return Encode(messages);
+
+        object Encode(object[] messages) => ToolResult(new
+        {
+            request_id = requestId,
+            channel_id = store.ChannelId,
+            text_envelope_version = IncomingConversationText.Version,
+            messages
+        });
+    }
+
+    internal static object DescribeMessage(ChatMessage message, bool omitBody = false)
+    {
+        var detached = omitBody && message.Text.Length != 0;
         var result = new Dictionary<string, object?>
         {
             ["message_id"] = message.Id,
             ["role"] = message.Role,
-            ["text"] = message.Text,
+            ["text"] = detached ? "" : message.Text,
             ["in_reply_to"] = message.InReplyTo,
             ["created_at"] = message.CreatedAt,
-            ["text_truncated"] = false
+            ["text_truncated"] = detached
         };
+        if (detached)
+        {
+            result["body_retrieval_version"] = 1;
+            result["body_total_code_units"] = message.Text.Length;
+        }
         if (message.Thread is { } membership)
             result["thread"] = DescribeMembership(membership, message.ThreadTitle);
         return result;

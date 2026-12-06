@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using HagoromoChan.Relay;
+using HagoromoChan.Contracts;
 
 internal static class MessageBodyChecks
 {
@@ -39,6 +40,107 @@ internal static class MessageBodyChecks
         Reject(() => MessageBodyPages.Read(requestId, "a😀b", 2, budget), "invalid_body_offset");
         Reject(() => MessageBodyPages.Read(requestId, "a😀b", 4, budget), "invalid_body_offset");
         Reject(() => MessageBodyPages.Read(requestId, "😀", 0, 1), "body_page_budget_too_small");
+    }
+
+    public static void ReferenceWorkflow()
+    {
+        var id = Guid.NewGuid().ToString("D");
+        var original = string.Concat(Enumerable.Repeat("日本語😀\r\n", 13500)) + "末尾";
+        var request = new SendMessageRequest(id, original, null) { Thread = new(true, null) };
+        using var legacy = new ChatStore(":memory:");
+        using var webhooks = new WebhookClient();
+        using var enabled = new ChatStore(":memory:", bodyRetrievalEnabled: true);
+        var legacyHandler = new McpHandler(legacy, webhooks);
+        var handler = new McpHandler(enabled, webhooks);
+
+        if (Call(legacyHandler, "tools/list", new { }).GetProperty("result").GetProperty("tools")
+                .EnumerateArray().Any(tool => tool.GetProperty("name").GetString() == "get_message_chunk"))
+            throw new Exception("The old connection must not advertise unapproved body retrieval.");
+
+        var oldRejected = false;
+        try { legacy.AddUserMessage(request); }
+        catch (ValidationException) { oldRejected = true; }
+        if (!oldRejected || legacy.ReadMessages().Messages.Count != 0)
+            throw new Exception("The unsupported path must not store a long outgoing request.");
+
+        var ordinary = enabled.AddUserMessage(new(Guid.NewGuid().ToString("D"), "いつもの短文", null)
+            { Thread = new(true, null) });
+        var longRow = enabled.AddUserMessage(request);
+        if (enabled.AddUserMessage(request) != longRow)
+            throw new Exception("Concurrent transport retries must refer to a single original row.");
+        if (ordinary.Thread?.ThreadId == longRow.Thread?.ThreadId)
+            throw new Exception("The separate-thread test fixture is invalid.");
+
+        var sub = new Subscription("synthetic", "https://example.test/", "unused", DateTimeOffset.UtcNow.AddDays(1));
+        PendingDelivery Delivery(ChatMessage message, bool supportsReference) =>
+            new("evt_" + message.Id, message, sub, 0, [message], AllowBodyReference: supportsReference);
+        using var compact = JsonDocument.Parse(WebhookClient.CreateEventBody(Delivery(ordinary, true)));
+        using var originalNormal = JsonDocument.Parse(WebhookClient.CreateEventBody(Delivery(ordinary, false)));
+        if (compact.RootElement.GetRawText() != originalNormal.RootElement.GetRawText())
+            throw new Exception("The ordinary event must keep its exact wire shape.");
+        var eventBytes = WebhookClient.CreateEventBody(Delivery(longRow, true));
+        using var notice = JsonDocument.Parse(eventBytes);
+        var eventData = notice.RootElement.GetProperty("data");
+        if (eventBytes.Length > 256 * 1024 ||
+            notice.RootElement.GetProperty("eventId").GetString() != "evt_" + id ||
+            eventData.GetProperty("request_id").GetString() != id ||
+            eventData.GetProperty("text").GetString() != "" ||
+            eventData.GetProperty("body_retrieval_version").GetInt32() != 1 ||
+            eventData.GetProperty("body_total_code_units").GetInt32() != original.Length ||
+            !eventBytes.AsSpan().SequenceEqual(WebhookClient.CreateEventBody(Delivery(longRow, true))))
+            throw new Exception("Reference event escaped its budget or changed its identity on retry.");
+
+        var context = Content(Call(handler, "tools/call", new
+        {
+            name = "get_context", arguments = new { request_id = id }
+        })).GetProperty("messages")[0];
+        if (!context.GetProperty("text_truncated").GetBoolean() ||
+            context.GetProperty("body_total_code_units").GetInt32() != original.Length)
+            throw new Exception("A referenced body must not silently return a partial instruction.");
+
+        var crossThread = Call(handler, "tools/call", new
+        {
+            name = "get_message_chunk",
+            arguments = new { request_id = id, message_id = ordinary.Id, offset = 0 }
+        }).GetProperty("result");
+        if (!crossThread.GetProperty("isError").GetBoolean())
+            throw new Exception("Body retrieval must not reach a different conversation.");
+
+        var assembled = new StringBuilder();
+        int? next = 0;
+        while (next is int offset)
+        {
+            var fragment = Content(Call(handler, "tools/call", new
+            {
+                name = "get_message_chunk",
+                arguments = new { request_id = id, message_id = id, offset }
+            })).Deserialize<MessageBodyPages.Page>()!;
+            if (fragment.offset != offset || fragment.message_id != id || fragment.text.Length == 0)
+                throw new Exception("A chunk returned content for the wrong position or message.");
+            assembled.Append(fragment.text);
+            next = fragment.next_offset;
+        }
+        if (assembled.ToString() != original)
+            throw new Exception("MCP did not deliver the complete source.");
+        var reply = enabled.AddReply(id, "元の発言への返信");
+        if (reply.InReplyTo != id || reply.Thread?.ThreadId != longRow.Thread?.ThreadId ||
+            enabled.ReadMessages().Messages.Count != 3)
+            throw new Exception("Retrieval must not add history rows or change reply membership.");
+
+        static JsonElement Call(McpHandler mcp, string method, object parameters)
+        {
+            var rpc = JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = 1, method, @params = parameters });
+            return JsonSerializer.SerializeToElement(mcp.HandleAsync(rpc, CancellationToken.None).GetAwaiter().GetResult());
+        }
+
+        static JsonElement Content(JsonElement rpc)
+        {
+            var result = rpc.GetProperty("result");
+            if (result.GetProperty("isError").GetBoolean())
+                throw new Exception(result.ToString());
+            using var json = JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!);
+            return json.RootElement.Clone();
+        }
     }
 
     private static void Reject(Action read, string expected)

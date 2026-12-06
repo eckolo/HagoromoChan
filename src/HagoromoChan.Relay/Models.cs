@@ -10,7 +10,8 @@ public sealed record PendingDelivery(
     Subscription Subscription,
     int Attempts,
     IReadOnlyList<ChatMessage> Context,
-    int Generation = 0);
+    int Generation = 0,
+    bool AllowBodyReference = false);
 
 public sealed class ConflictException(string message) : Exception(message);
 

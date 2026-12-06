@@ -13,12 +13,15 @@ public sealed class ChatStore : IDisposable
     private bool disposed;
 
     public string ChannelId { get; }
+    public bool BodyRetrievalEnabled { get; }
+    private const int MaximumStoredBodyBytes = 1024 * 1024;
 
-    public ChatStore(string databasePath, string channelId = "hagoromo-mini")
+    public ChatStore(string databasePath, string channelId = "hagoromo-mini", bool bodyRetrievalEnabled = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(channelId);
         ChannelId = channelId;
+        BodyRetrievalEnabled = bodyRetrievalEnabled;
 
         if (databasePath != ":memory:")
         {
@@ -69,7 +72,15 @@ public sealed class ChatStore : IDisposable
                 return existing;
             }
 
-            ValidateText(request.Text);
+            if (BodyRetrievalEnabled && ConversationTextLimits.ExceedsLegacyLimit(request.Text))
+            {
+                if (System.Text.Encoding.UTF8.GetByteCount(request.Text) > MaximumStoredBodyBytes)
+                    throw new ValidationException("body_storage_budget_exceeded");
+            }
+            else
+            {
+                ValidateText(request.Text);
+            }
 
             if (request.InReplyTo is not null)
             {
@@ -542,7 +553,7 @@ public sealed class ChatStore : IDisposable
                 message = ReadMessage(reader, 3);
             }
 
-            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id, withinThread: true), generation);
+            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id, withinThread: true), generation, BodyRetrievalEnabled);
         }
     }
 

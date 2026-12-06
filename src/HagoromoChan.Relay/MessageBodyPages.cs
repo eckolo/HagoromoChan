@@ -7,9 +7,10 @@ namespace HagoromoChan.Relay;
 public static class MessageBodyPages
 {
     public sealed record Page(
-        string request_id, int offset, int total_code_units, string text, int? next_offset);
+        string request_id, string message_id, int offset, int total_code_units, string text, int? next_offset);
 
-    public static Page Read(string requestId, string text, int offset, int contentByteBudget)
+    public static Page Read(string requestId, string text, int offset, int contentByteBudget,
+        string? messageId = null)
     {
         if (offset < 0 || offset >= text.Length || !IsBoundary(text, offset))
             throw new ValidationException("invalid_body_offset");
@@ -53,7 +54,7 @@ public static class MessageBodyPages
 
         return best ?? throw new ValidationException("body_page_budget_too_small");
 
-        Page MakePage(int end) => new(requestId, offset, text.Length,
+        Page MakePage(int end) => new(requestId, messageId ?? requestId, offset, text.Length,
             text[offset..end], end == text.Length ? null : end);
     }
 
