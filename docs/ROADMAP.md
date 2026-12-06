@@ -76,6 +76,7 @@
 | MGMT-65 | スレッド一覧の操作改善の登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-65-register-empty-reply-reset` | [MGMT-65](milestones/MGMT-65.md) |
 | M66 | メッセージ文字数制限の撤廃または明示 | 優先度未定 | 既存の入力・中継経路 | `milestone/M66-message-length-policy` | [M66](milestones/M66.md) |
 | MGMT-67 | メッセージ文字数制限見直しの登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-67-register-message-length-policy` | [MGMT-67](milestones/MGMT-67.md) |
+| MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 
 ## 着手順と依存
 
