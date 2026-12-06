@@ -632,7 +632,23 @@ internal static class Program
                 { Thread = new ThreadMembership(topicA, 1), ThreadTitle = "話題A" };
             var threadB = new ChatMessage(101, "thread-b", "assistant", "話題B", null, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 1), ThreadTitle = "話題B" };
-            Invoke("UpdateHistory", new[] { threadA, threadB }, new[] { threadA.Id });
+            var companionA = threadA with { Id = "thread-a-second", Sequence = 110,
+                Thread = new ThreadMembership(topicA, 2) };
+            var companionB = threadB with { Id = "thread-b-second", Sequence = 111,
+                Thread = new ThreadMembership(topicB, 2) };
+            Invoke("UpdateHistory", new[] { threadA }, new[] { threadA.Id });
+            Invoke("OpenUnreadMessage", threadA.Id);
+            Layout("a singleton is a normal card in the grouped list");
+            var singletonCard = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+            var singleton = singletonCard[threadA.Id]!;
+            var singletonTitle = (Button)singleton.GetType().GetProperty("HeaderAction")!.GetValue(singleton)!;
+            Require(singletonTitle.Visibility == Visibility.Collapsed && !explicitlyRead.Contains(threadA.Id),
+                "A singleton must not show the thread title or be marked read on passive display.");
+            Invoke("ActivateHistoryCard", threadA.Id);
+            Layout("a singleton body retains ordinary card behavior");
+            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                "A singleton body must not drill into a thread in the grouped list.");
+            Invoke("UpdateHistory", new[] { threadA, threadB, companionA, companionB }, new[] { threadA.Id });
             Invoke("OpenUnreadMessage", threadA.Id);
             Layout("jump to a threaded unread preview");
             Require(!explicitlyRead.Contains(threadA.Id) &&
@@ -640,9 +656,9 @@ internal static class Program
                 "The grouped unread shortcut must neither enter the thread nor mark its preview read.");
             var threadPreview = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
             var previewCard = threadPreview[threadA.Id]!;
-            var previewHeader = (TextBlock)previewCard.GetType().GetProperty("Header")!.GetValue(previewCard)!;
-            Require(previewHeader.Text.EndsWith("｜　話題A", StringComparison.Ordinal),
-                "The unread preview in the grouped list must display its thread title.");
+            var previewTitleButton = (Button)previewCard.GetType().GetProperty("HeaderAction")!.GetValue(previewCard)!;
+            Require(previewTitleButton.IsVisible && previewTitleButton.Content is TextBlock { Text: "話題A" },
+                "Promoting a singleton must display its title in the grouped unread preview's title button.");
             Invoke("OpenBoth");
             Layout("grouped thread list");
             var setDraft = type.GetMethod("SetDraftText")!;
@@ -678,21 +694,37 @@ internal static class Program
             Click(historyBack);
             Layout("return from the card header");
             Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null &&
-                Equals(anchor.GetValue(panels), "thread:" + topicA),
-                "Card return did not restore the thread list position.");
+                Equals(anchor.GetValue(panels), "thread:" + topicA) && Destination().StartNew,
+                "Card return must restore the list position and unfix the empty reply.");
             OpenBySummary(topicA);
             Require(Destination().ThreadId == topicA && !Destination().StartNew,
                 "Opening an existing thread must select it without requiring a second click.");
             Click(composerTitle);
             Layout("composer title returns to the thread list");
-            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null && Destination().ThreadId == topicA &&
-                Equals(leadingAction.Content, "↪"), "The composer title must return without losing an empty fixed reply.");
+            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null && Destination().StartNew &&
+                Equals(leadingAction.Content, "↪") && composerTitleText.Opacity < 1,
+                "The composer title must unfix an empty reply on return to the list.");
             Click(leadingAction);
-            Require(Destination().StartNew, "The leading icon must switch to a new message independently of navigation.");
-            Invoke("UpdateHistory", new[] { threadA }, Array.Empty<string>());
-            Layout("read-only summary is a visible reply candidate");
-            Require(composerTitleText.Text == "話題A" && composerTitleText.Opacity < 1,
-                "An already-read summary must supply the unfixed title.");
+            Require(!Destination().StartNew, "The leading icon must still fix the visible candidate.");
+            Click(leadingAction);
+            Require(Destination().StartNew, "The leading icon must still allow an explicit new message.");
+            Invoke("UpdateHistory", new[] { threadA, companionA }, Array.Empty<string>());
+            void LayoutReplyCandidate(string stage)
+            {
+                // Arrange and the subsequent observation of the laid-out
+                // history rows are separate dispatcher callbacks.
+                Layout(stage);
+                window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
+                window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            }
+            string ReplyCandidateDetails() =>
+                $"Title='{composerTitleText.Text}', opacity={composerTitleText.Opacity}, " +
+                $"visible candidate={Invoke("VisibleThreadCandidate") ?? "<none>"}, " +
+                $"anchor={anchor.GetValue(panels)}, new={Destination().StartNew}.";
+            LayoutReplyCandidate("read-only summary is a visible reply candidate");
+            Require(composerTitleText.Text == "話題A" && composerTitleText.Opacity < 1 && Destination().StartNew,
+                "An already-read summary must supply the unfixed title. " + ReplyCandidateDetails());
             Click(composerTitle);
             Layout("composer title opens the named thread");
             Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) && Destination().ThreadId == topicA,
@@ -706,7 +738,7 @@ internal static class Program
                 "Reply was not routed to A or its detail close control was not left of the title.");
             var incoming = new ChatMessage(102, "incoming-b", "assistant", "Bへの新着", null, DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 2), ThreadTitle = "話題B" };
-            Invoke("UpdateHistory", new[] { threadA, threadB, incoming }, new[] { incoming.Id });
+            Invoke("UpdateHistory", new[] { threadA, threadB, companionA, incoming }, new[] { incoming.Id });
             Invoke("ShowMessage", incoming.Id);
             Layout("B arrives while writing in A");
             Require(Destination().ThreadId == topicA && editor.Text == "Aへの下書き",
@@ -869,24 +901,26 @@ internal static class Program
             Click(modeToggle);
             Layout("return to the list after local acceptance");
             if (!Destination().StartNew) Click(leadingAction);
-            var summaryMessages = Enumerable.Range(1, 20).Select(i => new ChatMessage(200 + i, $"summary-{i}", "user",
-                $"本文{i}", null, DateTimeOffset.UnixEpoch.AddSeconds(i))
-                { Thread = new ThreadMembership($"topic-{i}", 1), ThreadTitle = $"話題{i}" }).ToArray();
+            var summaryMessages = Enumerable.Range(1, 20).SelectMany(i => new[] { 1, 2 }.Select(position =>
+                new ChatMessage(200 + i * 2 + position, $"summary-{i}-{position}", "user",
+                    $"本文{i}", null, DateTimeOffset.UnixEpoch.AddSeconds(i))
+                { Thread = new ThreadMembership($"topic-{i}", position), ThreadTitle = $"話題{i}" })).ToArray();
             Invoke("UpdateHistory", summaryMessages, Array.Empty<string>());
             Invoke("SelectLatest");
-            Layout("newest read summary is the suggested target");
+            LayoutReplyCandidate("newest read summary is the suggested target");
             Require(composerTitleText.Text == "話題20" && composerTitleText.Opacity < 1 && Destination().StartNew,
-                "Unfixed reply must reflect the newest visible read summary.");
+                "Unfixed reply must reflect the newest visible read summary. " + ReplyCandidateDetails());
             for (var i = 0; i < 19 && composerTitleText.Text == "話題20"; i++)
             {
                 Invoke("MoveHistory", -1);
-                Layout("scroll back to another visible read summary");
+                LayoutReplyCandidate("scroll back to another visible read summary");
             }
             var scrolledTitle = composerTitleText.Text;
-            Require(scrolledTitle.Length != 0 && scrolledTitle != "話題20", "The unfixed title must follow list scrolling.");
+            Require(scrolledTitle.Length != 0 && scrolledTitle != "話題20",
+                "The unfixed title must follow list scrolling. " + ReplyCandidateDetails());
             Click(leadingAction);
             Require(Destination().ThreadId == "topic-" + scrolledTitle["話題".Length..] && composerTitleText.Opacity == 1,
-                "Re-fixing must select the summary currently shown, not the old fixed topic.");
+                "Re-fixing must select the summary currently shown, not the old fixed topic. " + ReplyCandidateDetails());
             Invoke("CloseComposer");
             var old = threadB with { Text = longText };
             var recentA = laterUnread with { Thread = new ThreadMembership(topicB, 2) };

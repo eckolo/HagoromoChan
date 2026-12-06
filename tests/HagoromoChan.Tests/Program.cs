@@ -58,10 +58,13 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ConversationUiChecks.MascotStatusWidth", "Status width follows mascot size without obscuring open conversation", ConversationUiChecks.MascotStatusWidth),
     ("Core.RuntimeProfileChecks.Resolve", "Runtime profiles inherit and overlay settings consistently", RuntimeProfileChecks.Resolve),
     ("Core.RuntimeControlChecks.SnapshotIdentity", "Runtime snapshots are scoped to the current session and time", RuntimeControlChecks.SnapshotIdentity),
-    ("Core.RuntimeControlChecks.PipeCommands", "Current-user runtime control pipe transmits bounded commands and acknowledgements", RuntimeControlChecks.PipeCommands),
+    ("Core.RuntimeControlChecks.CommandProtocol", "Runtime control validates commands and acknowledgements without an OS pipe", RuntimeControlChecks.CommandProtocol),
     ("Core.RuntimeControlChecks.WindowsArgumentQuoting", "Windows argument quoting handles spaces, Japanese paths, quotes and trailing separators", RuntimeControlChecks.WindowsArgumentQuoting),
     ("Core.RuntimeControlChecks.TunnelStdioCommandQuoting", "Tunnel stdio command preserves Windows paths through the inner parser", RuntimeControlChecks.TunnelStdioCommandQuoting)
 };
+
+(string Id, string Name, Action Run) windowsControl =
+    ("WindowsRuntime.ControlPipe", "Current-user control pipe transmits commands and acknowledgements on Windows", RuntimeControlChecks.WindowsPipeTransport);
 
 if (tests.Select(test => test.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != tests.Length)
     throw new InvalidOperationException("Duplicate Core test IDs.");
@@ -74,7 +77,7 @@ if (args is ["--list"])
 var selectedTests = tests;
 if (args is ["--test-name", var testId])
 {
-    selectedTests = tests.Where(test => string.Equals(test.Id, testId, StringComparison.Ordinal)).ToArray();
+    selectedTests = tests.Append(windowsControl).Where(test => string.Equals(test.Id, testId, StringComparison.Ordinal)).ToArray();
     if (selectedTests.Length != 1)
     {
         Console.Error.WriteLine($"Unknown Core test: {testId}. Use --list.");

@@ -79,10 +79,25 @@ public static class RuntimeControl
         using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         await client.ConnectAsync(timeout.Token).ConfigureAwait(false);
-        await client.WriteAsync(new byte[] { (byte)command }, timeout.Token).ConfigureAwait(false);
-        await client.FlushAsync(timeout.Token).ConfigureAwait(false);
+        return await ExchangeCommandAsync(client, command, timeout.Token).ConfigureAwait(false);
+    }
+
+    // Connection ownership, OS permissions and timeouts remain with the caller.
+    public static async Task<bool> ExchangeCommandAsync(Stream connection, RuntimeCommand command, CancellationToken token)
+    {
+        await connection.WriteAsync(new byte[] { (byte)command }, token).ConfigureAwait(false);
+        await connection.FlushAsync(token).ConfigureAwait(false);
         var buffer = new byte[1];
-        return await client.ReadAsync(buffer, timeout.Token).ConfigureAwait(false) == 1 && buffer[0] == 1;
+        return await connection.ReadAsync(buffer, token).ConfigureAwait(false) == 1 && buffer[0] == 1;
+    }
+
+    public static async Task ReceiveCommandAsync(Stream connection, RuntimeCommandAdmission admission, CancellationToken token)
+    {
+        var buffer = new byte[1];
+        var accepted = await connection.ReadAsync(buffer, token).ConfigureAwait(false) == 1 &&
+            Enum.IsDefined((RuntimeCommand)buffer[0]) && admission.TryAccept((RuntimeCommand)buffer[0]);
+        await connection.WriteAsync(new byte[] { accepted ? (byte)1 : (byte)0 }, token).ConfigureAwait(false);
+        await connection.FlushAsync(token).ConfigureAwait(false);
     }
 
     [SupportedOSPlatform("windows")]
@@ -109,4 +124,22 @@ public static class RuntimeControl
             handle.Dispose();
         }
     }
+}
+
+
+// Accept at most one control request until processing completes, even if it
+// has already left the queue. A full queue does not claim the pending slot.
+public sealed class RuntimeCommandAdmission(Func<RuntimeCommand, bool> tryEnqueue)
+{
+    private int _pending;
+
+    internal bool TryAccept(RuntimeCommand command)
+    {
+        if (Interlocked.CompareExchange(ref _pending, 1, 0) != 0) return false;
+        if (tryEnqueue(command)) return true;
+        Complete();
+        return false;
+    }
+
+    public void Complete() => Interlocked.Exchange(ref _pending, 0);
 }
