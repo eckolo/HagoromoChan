@@ -12,3 +12,21 @@
 - 読み取りは既存の認証境界の中で、当該リクエスト・同一スレッドの許可済み範囲に限定する。対象の本人発言から始め、プレビューを指示本文として実行しない。変更されない原文に対して範囲を返し、同一ID・同一カーソルの再試行で内容が変わらない。断片はサロゲート対を割らず、内外のエスケープを含むJSONの実サイズを境界判定に使う。応答は位置・総長・次位置を持ち、欠落・重複・途中トランケーションを検知する。全件を取得した場合だけ全文として扱う。
 - モデルが読める合計量と、通信1回のバイト数は別に管理する。合計の自動取得量・回数・時間を制限し、日本語・絵文字・コード・ログで末尾まで届くことを実測してから本番値を決める。過去の長文を毎回取得しない。上限超過または再試行後の欠落時は、取得できた範囲または取得できなかった旨を元の依頼への返信で明示し、元の発言を消さない。
 - 今回の長文取得はSSPから受ける依頼が対象。SSPへ長い回答を返す経路の拡張は同時に有効化しない。
+
+## 独立した接続での確認手順
+
+通常版とは別のポート・空のデータフォルダーでのみ、長文取得を明示的に有効にできる。通常の起動方法と通常のトンネル設定は変更しない。試験中も、長文対応の中継で有効な購読が確認できるまでは、入力欄は下書きを保持するだけで長文を送らない。ローカル送信の試験値は、UTF-8としてエンコードした送信JSON全体で1 MiB。これはOpenAIのイベント受信やツールの上限を意味しない。
+
+Windowsで対象枝をビルドした後、リポジトリ直下のPowerShellで以下を実行する。ポートが空いていることを確認する。開発用フォルダーと既存の設定や会話データは共有しない。
+
+```powershell
+dotnet build src/HagoromoChan.Relay -c Release
+dotnet build src/HagoromoChan.Desktop -c Release
+$env:HAGOROMO_DATA_DIR = Join-Path $env:LOCALAPPDATA ("HagoromoChan-long-check-" + [guid]::NewGuid().ToString("N"))
+$env:HAGOROMO_RELAY_PORT = "48733"
+Start-Process ./src/HagoromoChan.Relay/bin/Release/net10.0/HagoromoChan.Relay.exe -ArgumentList "--enable-long-message-retrieval"
+# 中継が立ち上がってから、同じPowerShellから試験用Desktopを起動する
+Start-Process ./src/HagoromoChan.Desktop/bin/Release/net10.0-windows/HagoromoChan.Desktop.exe
+```
+
+新しい試験用トンネル／ChatGPT接続だけに、中継の `--mcp-stdio` を同じ2つの環境変数で指定する。既存トンネルの設定を編集せず、既存の購読を解除しない。試験接続の購読は `hagoromo-mini` の `message.created` を対象とする。通知または文脈に長文参照があれば、プレビューで作業せず、対象の `request_id` と `message_id` を確認して `get_message_chunk` を位置0から使う。総長、各位置、本文の長さ、次位置を照合し、合わない断片は同じ位置から再取得する。取得が揃わない場合は原文の一部を根拠に作業せず、元の発言に失敗と確認できた範囲を返す。試験は合成データのみ、冒頭・中間・末尾に異なる検証語を置き、応答の1件性と通常スレッドへの所属も確認する。キーやトークンをチャットに貼らない。

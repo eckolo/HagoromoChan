@@ -17,9 +17,16 @@ internal sealed class RelayClient : IDisposable
         UseProxy = false
     })
     {
-        BaseAddress = new Uri("http://127.0.0.1:48732"),
+        BaseAddress = SelectEndpoint(),
         Timeout = TimeSpan.FromSeconds(10)
     };
+
+    private static Uri SelectEndpoint()
+    {
+        var endpoint = new UriBuilder("http://127.0.0.1:48732");
+        endpoint.Port = RuntimeControl.ResolveRelayPort(endpoint.Port);
+        return endpoint.Uri;
+    }
 
     public RelayClient(string dataDirectory)
     {
@@ -77,6 +84,7 @@ internal sealed class RelayClient : IDisposable
                 HttpStatusCode.NotFound when path == ConversationMessageRoutes.Threaded =>
                     "この中継はスレッド宛ての送信に対応していません。未分類には送信していません。",
                 HttpStatusCode.BadRequest => "送信内容を受け付けられませんでした。",
+                HttpStatusCode.RequestEntityTooLarge => "現在の中継の受信容量を超えています。",
                 HttpStatusCode.Conflict => "保存済みの送信内容と一致しません。未確認のメッセージを確認してください。",
                 _ => $"中継でエラーが発生しました（HTTP {(int)response.StatusCode}）。"
             };

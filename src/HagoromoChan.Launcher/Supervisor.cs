@@ -247,6 +247,7 @@ internal sealed class Supervisor : IDisposable
     private Dictionary<string, string?> ChildEnvironment(string? stopName) => new(StringComparer.OrdinalIgnoreCase)
     {
         ["HAGOROMO_DATA_DIR"] = _root,
+        [RuntimeControl.RelayPortVariable] = null,
         [RuntimeControl.SessionVariable] = _session,
         [RuntimeControl.PipeVariable] = _pipe,
         [RuntimeControl.StopVariable] = stopName,

@@ -24,6 +24,19 @@ public static class RuntimeControl
     public const string PipeVariable = "HAGOROMO_CONTROL_PIPE";
     public const string StatusFile = "runtime-status.json";
     public const string LockFile = "launcher.lock";
+    public const string RelayPortVariable = "HAGOROMO_RELAY_PORT";
+
+    public static int ResolveRelayPort(int defaultPort)
+    {
+        var value = Environment.GetEnvironmentVariable(RelayPortVariable);
+        if (string.IsNullOrEmpty(value))
+            return defaultPort;
+        if (!int.TryParse(value, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var port) || port is < 1024 or > 65535)
+            throw new InvalidDataException("中継ポートは1024～65535の整数を指定してください。");
+        return port;
+    }
+
 
     public static string DataDirectory()
     {

@@ -14,7 +14,6 @@ public sealed class ChatStore : IDisposable
 
     public string ChannelId { get; }
     public bool BodyRetrievalEnabled { get; }
-    private const int MaximumStoredBodyBytes = 1024 * 1024;
 
     public ChatStore(string databasePath, string channelId = "hagoromo-mini", bool bodyRetrievalEnabled = false)
     {
@@ -72,10 +71,14 @@ public sealed class ChatStore : IDisposable
                 return existing;
             }
 
+            var savedSubscription = ReadSavedSubscription(transaction);
             if (BodyRetrievalEnabled && ConversationTextLimits.ExceedsLegacyLimit(request.Text))
             {
-                if (System.Text.Encoding.UTF8.GetByteCount(request.Text) > MaximumStoredBodyBytes)
-                    throw new ValidationException("body_storage_budget_exceeded");
+                if (savedSubscription is not { Active: true } ||
+                    savedSubscription.Subscription.RefreshBefore <= DateTimeOffset.UtcNow)
+                    throw new ValidationException("長文を受け取れる購読が有効ではありません。下書きを残してください。");
+                if (!ConversationTextLimits.FitsExtendedRequest(request))
+                    throw new ValidationException("送信内容のJSONが1 MiBを超えています。原文を残して量を調整してください。");
             }
             else
             {
@@ -96,7 +99,6 @@ public sealed class ChatStore : IDisposable
 
             // Keep the destination after expiration or unsubscribe, so queued messages
             // cannot silently move to a different dot when a connection is replaced.
-            var savedSubscription = ReadSavedSubscription(transaction);
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
@@ -424,7 +426,10 @@ public sealed class ChatStore : IDisposable
                 """;
             var lastError = command.ExecuteScalar() as string;
             return new RelayStatus(ChannelId, subscribed, subscription?.Subscription.RefreshBefore,
-                queued, awaitingReply, lastError);
+                queued, awaitingReply, lastError)
+            {
+                BodyRetrievalProtocol = BodyRetrievalEnabled && subscribed ? ConversationTextLimits.BodyRetrievalVersion : null
+            };
         }
     }
 

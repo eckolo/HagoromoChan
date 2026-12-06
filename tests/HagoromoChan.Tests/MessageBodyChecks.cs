@@ -1,4 +1,10 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using HagoromoChan.Relay;
 using HagoromoChan.Contracts;
@@ -52,6 +58,7 @@ internal static class MessageBodyChecks
         using var enabled = new ChatStore(":memory:", bodyRetrievalEnabled: true);
         var legacyHandler = new McpHandler(legacy, webhooks);
         var handler = new McpHandler(enabled, webhooks);
+        enabled.SaveSubscription(TrialSubscription);
 
         if (Call(legacyHandler, "tools/list", new { }).GetProperty("result").GetProperty("tools")
                 .EnumerateArray().Any(tool => tool.GetProperty("name").GetString() == "get_message_chunk"))
@@ -106,16 +113,32 @@ internal static class MessageBodyChecks
         if (!crossThread.GetProperty("isError").GetBoolean())
             throw new Exception("Body retrieval must not reach a different conversation.");
 
+        var firstPage = Content(Call(handler, "tools/call", new
+        {
+            name = "get_message_chunk", arguments = new { request_id = id, message_id = id, offset = 0 }
+        })).Deserialize<MessageBodyPages.Page>()!;
+        var retryOffset = firstPage.next_offset ?? throw new Exception("The test needs multiple pages.");
+        MessageBodyPages.Page ReadAt(int offset) => Content(Call(handler, "tools/call", new
+        {
+            name = "get_message_chunk", arguments = new { request_id = id, message_id = id, offset }
+        })).Deserialize<MessageBodyPages.Page>()!;
+        // Simulate a bad second response (tail absent) before retrying the same cursor.
+        var intact = ReadAt(retryOffset);
+        var incomplete = intact with { text = intact.text[..^1] };
+        bool Continuous(MessageBodyPages.Page page, int expected) =>
+            page.offset == expected && page.request_id == id && page.message_id == id &&
+            page.total_code_units == original.Length &&
+            (page.next_offset ?? page.total_code_units) == expected + page.text.Length;
+        if (Continuous(incomplete, retryOffset) || ReadAt(retryOffset) != intact ||
+            !Continuous(intact, retryOffset) || enabled.ReadMessages().Messages.Count != 2)
+            throw new Exception("A truncated fragment must fail its extent check and resume without adding a row.");
+
         var assembled = new StringBuilder();
         int? next = 0;
         while (next is int offset)
         {
-            var fragment = Content(Call(handler, "tools/call", new
-            {
-                name = "get_message_chunk",
-                arguments = new { request_id = id, message_id = id, offset }
-            })).Deserialize<MessageBodyPages.Page>()!;
-            if (fragment.offset != offset || fragment.message_id != id || fragment.text.Length == 0)
+            var fragment = ReadAt(offset);
+            if (!Continuous(fragment, offset) || fragment.text.Length == 0)
                 throw new Exception("A chunk returned content for the wrong position or message.");
             assembled.Append(fragment.text);
             next = fragment.next_offset;
@@ -141,6 +164,69 @@ internal static class MessageBodyChecks
             using var json = JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!);
             return json.RootElement.Clone();
         }
+    }
+
+    private static Subscription TrialSubscription => new("synthetic", "https://example.test/", "unused",
+        DateTimeOffset.UtcNow.AddDays(1));
+
+    public static void LoopbackSubmission() => CheckLoopbackSubmission().GetAwaiter().GetResult();
+
+    private static async Task CheckLoopbackSubmission()
+    {
+        using var enabled = new ChatStore(":memory:", bodyRetrievalEnabled: true);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(enabled);
+        builder.WebHost.ConfigureKestrel(k =>
+        {
+            k.Listen(IPAddress.Loopback, 0);
+            k.Limits.MaxRequestBodySize = ConversationTextLimits.LegacyHttpRequestBytes;
+        });
+        await using var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            MessageSubmission.ApplyBodyLimit(context, enabled);
+            try { await next(context); }
+            catch (ValidationException)
+            {
+                context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+            }
+        });
+        MessageSubmission.MapRoutes(app);
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false })
+                { BaseAddress = new Uri(app.Urls.Single()) };
+            var original = new string('漢', 50000) + "最後😀";
+            var request = new SendMessageRequest(Guid.NewGuid().ToString("D"), original, null)
+                { Thread = new(true, null) };
+            if (ConversationTextLimits.CanSend(request, null) ||
+                ConversationTextLimits.CanSend(request, enabled.GetStatus()))
+                throw new Exception("Unknown or inactive capability must retain the longer text without sending.");
+
+            using var noSubscription = await client.PostAsJsonAsync(ConversationMessageRoutes.Threaded, request);
+            if (noSubscription.StatusCode != HttpStatusCode.BadRequest || enabled.ReadMessages().Messages.Count != 0)
+                throw new Exception($"A direct POST must not queue an extended message without a subscriber: {noSubscription.StatusCode}.");
+
+            enabled.SaveSubscription(TrialSubscription);
+            var status = enabled.GetStatus();
+            if (!ConversationTextLimits.CanSend(request, status) ||
+                ConversationTextLimits.CanSend(request, status with { BodyRetrievalProtocol = 2 }))
+                throw new Exception("Only the supported advertised retrieval protocol enables long sends.");
+            using var accepted = await client.PostAsJsonAsync(ConversationMessageRoutes.Threaded, request);
+            accepted.EnsureSuccessStatusCode();
+            var row = await accepted.Content.ReadFromJsonAsync<ChatMessage>();
+            if (row?.Id != request.RequestId || row.Text != original)
+                throw new Exception("The local HTTP path did not retain the original long body.");
+
+            var tooLarge = request with { RequestId = Guid.NewGuid().ToString("D"), Text = new string('漢', 180000) };
+            using var rejected = await client.PostAsJsonAsync(ConversationMessageRoutes.Threaded, tooLarge);
+            if (rejected.StatusCode != HttpStatusCode.RequestEntityTooLarge ||
+                ConversationTextLimits.CanSend(tooLarge, status) || enabled.ReadMessages().Messages.Count != 1)
+                throw new Exception("The serialized request limit must reject without creating another row.");
+        }
+        finally { await app.StopAsync(); }
     }
 
     private static void Reject(Action read, string expected)

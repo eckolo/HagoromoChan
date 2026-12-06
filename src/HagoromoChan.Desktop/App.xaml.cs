@@ -36,7 +36,7 @@ public partial class App : Application
                 MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown();
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException)
         {
             MessageBox.Show($"保存先を開けません。\n{error.Message}", "羽衣ちゃん",
                 MessageBoxButton.OK, MessageBoxImage.Error);

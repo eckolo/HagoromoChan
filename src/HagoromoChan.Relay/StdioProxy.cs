@@ -11,7 +11,7 @@ public static class StdioProxy
     {
         using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
         {
-            BaseAddress = new Uri(RelaySettings.BaseUrl),
+            BaseAddress = settings.Endpoint,
             Timeout = TimeSpan.FromSeconds(25)
         };
         Console.InputEncoding = new UTF8Encoding(false);
