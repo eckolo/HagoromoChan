@@ -709,17 +709,22 @@ internal static class Program
             Click(leadingAction);
             Require(Destination().StartNew, "The leading icon must still allow an explicit new message.");
             Invoke("UpdateHistory", new[] { threadA, companionA }, Array.Empty<string>());
-            // The arrange callback can enqueue a second Background callback
-            // to observe the laid-out summary. Drain both before asserting.
-            Layout("read-only summary is a visible reply candidate");
-            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            window.UpdateLayout();
-            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            Require(composerTitleText.Text == "話題A" && composerTitleText.Opacity < 1 && Destination().StartNew,
-                $"An already-read summary must supply the unfixed title. " +
+            void LayoutReplyCandidate(string stage)
+            {
+                // Arrange and the subsequent observation of the laid-out
+                // history rows are separate dispatcher callbacks.
+                Layout(stage);
+                window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
+                window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            }
+            string ReplyCandidateDetails() =>
                 $"Title='{composerTitleText.Text}', opacity={composerTitleText.Opacity}, " +
                 $"visible candidate={Invoke("VisibleThreadCandidate") ?? "<none>"}, " +
-                $"anchor={anchor.GetValue(panels)}, new={Destination().StartNew}.");
+                $"anchor={anchor.GetValue(panels)}, new={Destination().StartNew}.";
+            LayoutReplyCandidate("read-only summary is a visible reply candidate");
+            Require(composerTitleText.Text == "話題A" && composerTitleText.Opacity < 1 && Destination().StartNew,
+                "An already-read summary must supply the unfixed title. " + ReplyCandidateDetails());
             Click(composerTitle);
             Layout("composer title opens the named thread");
             Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) && Destination().ThreadId == topicA,
@@ -902,19 +907,20 @@ internal static class Program
                 { Thread = new ThreadMembership($"topic-{i}", position), ThreadTitle = $"話題{i}" })).ToArray();
             Invoke("UpdateHistory", summaryMessages, Array.Empty<string>());
             Invoke("SelectLatest");
-            Layout("newest read summary is the suggested target");
+            LayoutReplyCandidate("newest read summary is the suggested target");
             Require(composerTitleText.Text == "話題20" && composerTitleText.Opacity < 1 && Destination().StartNew,
-                "Unfixed reply must reflect the newest visible read summary.");
+                "Unfixed reply must reflect the newest visible read summary. " + ReplyCandidateDetails());
             for (var i = 0; i < 19 && composerTitleText.Text == "話題20"; i++)
             {
                 Invoke("MoveHistory", -1);
-                Layout("scroll back to another visible read summary");
+                LayoutReplyCandidate("scroll back to another visible read summary");
             }
             var scrolledTitle = composerTitleText.Text;
-            Require(scrolledTitle.Length != 0 && scrolledTitle != "話題20", "The unfixed title must follow list scrolling.");
+            Require(scrolledTitle.Length != 0 && scrolledTitle != "話題20",
+                "The unfixed title must follow list scrolling. " + ReplyCandidateDetails());
             Click(leadingAction);
             Require(Destination().ThreadId == "topic-" + scrolledTitle["話題".Length..] && composerTitleText.Opacity == 1,
-                "Re-fixing must select the summary currently shown, not the old fixed topic.");
+                "Re-fixing must select the summary currently shown, not the old fixed topic. " + ReplyCandidateDetails());
             Invoke("CloseComposer");
             var old = threadB with { Text = longText };
             var recentA = laterUnread with { Thread = new ThreadMembership(topicB, 2) };
