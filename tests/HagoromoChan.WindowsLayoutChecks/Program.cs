@@ -382,6 +382,17 @@ internal static class Program
             Layout("draft after undo");
             Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
                 "Undo did not restore the full draft.");
+            Phase("Draft: retain text beyond the legacy send limit");
+            var extended = string.Concat(Enumerable.Repeat("日本語😀\r\n", 5000)) + "末尾";
+            Require(editor.MaxLength == 0 && extended.Length > ConversationTextLimits.LegacyCodeUnitLimit,
+                "The draft editor must not impose the legacy transport limit.");
+            editor.SelectAll();
+            editor.SelectedText = extended;
+            Require(editor.Text == extended && Equals(type.GetProperty("DraftText")!.GetValue(panels), extended),
+                "An over-limit native edit must retain the whole draft, including the last line.");
+            editor.Undo();
+            Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
+                "Undo must restore the previous draft without data loss.");
             Phase("Native Markdown history and original view");
             Invoke("CloseComposer");
             const string safeLink = "[確認](https://example.invalid/a)";

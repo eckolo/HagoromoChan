@@ -13,6 +13,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ExpiredSubscription", "Expired and revoked subscriptions stop delivery", ExpiredSubscription),
     ("Core.SubscriptionBinding", "Pending messages cannot be redirected to another subscriber", SubscriptionBinding),
     ("Core.ReplyBeforeReceipt", "A reply racing webhook receipt never regresses or gets sent again", ReplyBeforeReceipt),
+    ("Core.MessageBodyChecks.BoundedLosslessPages", "MCP body pages preserve the source within the serialized byte budget", MessageBodyChecks.BoundedLosslessPages),
     ("Core.ContextSnapshot", "Context includes the request and only messages known at its creation", ContextSnapshot),
     ("Core.ManualRetries", "Manual retry resets transient failures while preserving terminal failures", ManualRetries),
     ("Core.LateFailureAfterManualRetry", "A late failure cannot undo manual retry, including after restart", LateFailureAfterManualRetry),

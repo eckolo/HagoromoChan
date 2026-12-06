@@ -118,7 +118,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                         properties = new
                         {
                             request_id = new { type = "string", description = "The request_id being answered." },
-                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete final answer for the desktop app." }
+                            text = new { type = "string", minLength = 1, maxLength = ConversationTextLimits.LegacyCodeUnitLimit, description = "The complete final answer for the desktop app." }
                         },
                         required = new[] { "request_id", "text" },
                         additionalProperties = false
@@ -139,7 +139,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                         {
                             channel_id = new { type = "string", @enum = new[] { store.ChannelId }, description = "The owner's desktop channel." },
                             message_id = new { type = "string", description = "A caller-chosen stable UUID in D format for this standalone message; reuse on retries." },
-                            text = new { type = "string", minLength = 1, maxLength = 32768, description = "The complete standalone plain-text message for the desktop." }
+                            text = new { type = "string", minLength = 1, maxLength = ConversationTextLimits.LegacyCodeUnitLimit, description = "The complete standalone plain-text message for the desktop." }
                         },
                         required = new[] { "channel_id", "message_id", "text" },
                         additionalProperties = false

@@ -6,7 +6,6 @@ namespace HagoromoChan.Relay;
 
 public sealed class ChatStore : IDisposable
 {
-    private const int MaximumTextLength = 32768;
     private const int MaximumPageSize = 100;
     private const string DeliveryFailureMessage = "メッセージの配信に失敗しました。再試行を待っています。";
     private readonly object gate = new();
@@ -908,8 +907,8 @@ public sealed class ChatStore : IDisposable
 
     private static void ValidateText(string text)
     {
-        if (string.IsNullOrWhiteSpace(text) || text.Length > MaximumTextLength)
-            throw new ValidationException($"本文には1文字以上{MaximumTextLength}文字以下のテキストを指定してください。");
+        if (string.IsNullOrWhiteSpace(text) || ConversationTextLimits.ExceedsLegacyLimit(text))
+            throw new ValidationException($"本文には1文字以上{ConversationTextLimits.LegacyCodeUnitLimit} UTF-16単位以下のテキストを指定してください。");
     }
 
     private static void ValidateLimit(int limit)

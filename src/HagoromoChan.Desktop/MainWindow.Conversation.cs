@@ -16,6 +16,11 @@ namespace HagoromoChan.Desktop;
 
 public partial class MainWindow : Window
 {
+    private string? _sendFeedback;
+    private static string OversizeDraftFeedback(string text) =>
+        $"未送信：現在の送信上限は {ConversationTextLimits.LegacyCodeUnitLimit:N0} UTF-16単位です。" +
+        $"（下書き: {text.Length:N0}、全文保持）";
+
     private async Task RestorePendingAsync()
     {
         try
@@ -226,9 +231,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_pending is null && _panels.DraftText.Length > 32768)
+        if (_pending is null && ConversationTextLimits.ExceedsLegacyLimit(_panels.DraftText))
         {
-            ShowSendFeedback("送信できる文字数は32768文字までです。下書きを調整してください。");
+            ShowSendFeedback(null);
             return;
         }
 
@@ -352,7 +357,9 @@ public partial class MainWindow : Window
         SendButton.ToolTip = sendDescription;
         System.Windows.Automation.AutomationProperties.SetName(SendButton, sendDescription);
         SendButton.IsEnabled = !_closing && !_exitRequested && !_controlRequest && !_sending && (_storageBlocked || _pending is not null
-            || (_historyLoaded && !string.IsNullOrWhiteSpace(_panels.DraftText)));
+            || (_historyLoaded && !string.IsNullOrWhiteSpace(_panels.DraftText)
+                && !ConversationTextLimits.ExceedsLegacyLimit(_panels.DraftText)));
+        RefreshSendFeedback();
         if (_initialized)
         {
             _panels.RequestArrange();
@@ -388,9 +395,20 @@ public partial class MainWindow : Window
 
     private void ShowSendFeedback(string? message)
     {
-        SendFeedbackText.Text = message;
-        SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+        _sendFeedback = message;
+        RefreshSendFeedback();
         RefreshStatus();
+    }
+
+    private void RefreshSendFeedback()
+    {
+        var draft = _panels.DraftText;
+        var oversize = _pending is null && ConversationTextLimits.ExceedsLegacyLimit(draft)
+            ? OversizeDraftFeedback(draft) : null;
+        var message = oversize ?? _sendFeedback;
+        SendFeedbackText.Text = message;
+        SendFeedbackText.ToolTip = message;
+        SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static bool IsRecoverable(Exception error) =>

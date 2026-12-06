@@ -22,7 +22,7 @@ internal sealed class PendingMessageStore
                 4096, FileOptions.Asynchronous);
             var pending = await JsonSerializer.DeserializeAsync<SendMessageRequest>(stream, JsonOptions, cancellationToken);
             if (pending is null || !Guid.TryParseExact(pending.RequestId, "D", out _)
-                || string.IsNullOrWhiteSpace(pending.Text) || pending.Text.Length > 32768)
+                || string.IsNullOrWhiteSpace(pending.Text) || ConversationTextLimits.ExceedsLegacyLimit(pending.Text))
             {
                 throw new InvalidDataException("未確認のメッセージの保存内容を読み取れません。");
             }

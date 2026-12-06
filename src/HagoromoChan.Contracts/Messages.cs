@@ -37,6 +37,14 @@ public sealed record ThreadChange(long ChangeSequence, string MessageId, ThreadM
     string Title, OriginalThreadMembership OriginalThread);
 public sealed record ThreadChangePage(IReadOnlyList<ThreadChange> Changes, long NextCursor, bool HasMore);
 
+public static class ConversationTextLimits
+{
+    // Old MCP receivers and the existing send route still use this limit.
+    public const int LegacyCodeUnitLimit = 32_768;
+
+    public static bool ExceedsLegacyLimit(string text) => text.Length > LegacyCodeUnitLimit;
+}
+
 public static class ConversationMessageRoutes
 {
     public const string Legacy = "/api/messages";
