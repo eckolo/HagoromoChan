@@ -78,6 +78,7 @@
 | MGMT-67 | メッセージ文字数制限見直しの登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-67-register-message-length-policy` | [MGMT-67](milestones/MGMT-67.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
+| MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
 
 ## 着手順と依存
 
