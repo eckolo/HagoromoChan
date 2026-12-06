@@ -1,6 +1,10 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([switch]$List, [ValidateNotNullOrEmpty()][string]$TestName)
+param(
+    [switch]$List,
+    [ValidateNotNullOrEmpty()][string]$TestName,
+    [ValidateSet('Trace', 'Normal')][string]$LogLevel = 'Trace'
+)
 if ($List -and $TestName) {
     throw 'Choose either a listing mode or one exact test name.'
 }
@@ -132,7 +136,10 @@ try {
             # Only stdout is parsed. Native stderr remains visible and does
             # not become a terminating PowerShell error on 5.1.
             & $dotnet @testArguments | ForEach-Object {
-                Write-Host $_
+                # This affects display only. Parse failures and preserve the native exit unchanged.
+                if ($LogLevel -eq 'Trace' -or -not $_.StartsWith('TRACE ', [StringComparison]::Ordinal)) {
+                    Write-Host $_
+                }
                 if ($_ -cmatch '^TEST-FAIL ([A-Za-z][A-Za-z0-9.-]*): (.*)$') {
                     $id = $Matches[1]
                     if (($check.selectionPrefix -and $id.StartsWith($check.selectionPrefix, [StringComparison]::Ordinal)) -or
