@@ -74,6 +74,8 @@
 | MGMT-63 | スレッドタイトルのクリック範囲修正の登録 | 管理 | M58の完了と採番の照合 | `milestone/MGMT-63-register-thread-title-hit-target` | [MGMT-63](milestones/MGMT-63.md) |
 | M64 | スレッド一覧の返信先と単独発言表示 | 着手承認済み | M58・M62・M26（完了） | `milestone/M64-clear-empty-reply-on-thread-list` | [M64](milestones/M64.md) |
 | MGMT-65 | スレッド一覧の操作改善の登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-65-register-empty-reply-reset` | [MGMT-65](milestones/MGMT-65.md) |
+| M66 | メッセージ文字数制限の撤廃または明示 | 優先度未定 | 既存の入力・中継経路 | `milestone/M66-message-length-policy` | [M66](milestones/M66.md) |
+| MGMT-67 | メッセージ文字数制限見直しの登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-67-register-message-length-policy` | [MGMT-67](milestones/MGMT-67.md) |
 
 ## 着手順と依存
 
