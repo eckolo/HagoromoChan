@@ -709,9 +709,17 @@ internal static class Program
             Click(leadingAction);
             Require(Destination().StartNew, "The leading icon must still allow an explicit new message.");
             Invoke("UpdateHistory", new[] { threadA, companionA }, Array.Empty<string>());
+            // The arrange callback can enqueue a second Background callback
+            // to observe the laid-out summary. Drain both before asserting.
             Layout("read-only summary is a visible reply candidate");
-            Require(composerTitleText.Text == "話題A" && composerTitleText.Opacity < 1,
-                "An already-read summary must supply the unfixed title.");
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            window.UpdateLayout();
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Require(composerTitleText.Text == "話題A" && composerTitleText.Opacity < 1 && Destination().StartNew,
+                $"An already-read summary must supply the unfixed title. " +
+                $"Title='{composerTitleText.Text}', opacity={composerTitleText.Opacity}, " +
+                $"visible candidate={Invoke("VisibleThreadCandidate") ?? "<none>"}, " +
+                $"anchor={anchor.GetValue(panels)}, new={Destination().StartNew}.");
             Click(composerTitle);
             Layout("composer title opens the named thread");
             Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) && Destination().ThreadId == topicA,
