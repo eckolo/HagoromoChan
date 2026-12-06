@@ -142,10 +142,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1 -TestName
 
 `-List` はIDを表示するために必要なビルドをしますが、テストは実行しません。`-TestName` は一覧にあるIDを完全一致で1件だけ実行し、不明なIDは非ゼロ終了です。Windowsの描画テストは合成データのみを使い、普段のアプリを停止する必要はありません。Windows以外では描画検査を `SKIP` とし、残りが合格しても全体は `PARTIAL` と表示します。実行できない検査を直接指定した場合は非ゼロ終了です。失敗後も独立した検査を続け、最後に結果をまとめます。失敗した検査が特定できる場合は、再実行に使えるIDを `FAILED TEST` として表示します。各検査のビルド出力は実行ごとに新しい一時フォルダーへ分け、作業コピーの既存の `bin` / `obj` は使いません。終了時に今回の一時出力だけを削除します。失敗したビルドの古いバイナリは実行しません。
 
-出力が長い場合は、同じコマンドに `-LogLevel Normal` を追加します。テスト本体の `TRACE ` 行だけが非表示になり、通常出力、ビルド出力、エラー、合否と終了コードは変わりません。指定しない場合と `-LogLevel Trace` は従来どおりです。
+出力が長い場合は、同じコマンドに `-LogLevel Information` を追加します。テストの診断ログは .NET と同じ順序（`Trace` → `Debug` → `Information` → `Warning` → `Error` → `Critical`）で、指定以上のレベルを表示します。`None` は診断ログのみ非表示。標準出力の先頭に大文字のレベル名と空白がある行が診断ログです。合否、レベル表示のない通常出力、ビルド出力、標準エラー、終了コードは対象外です。既定の `Trace` は従来どおりで、旧 `Normal` は `Information` に置き換わりました。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1 -TestName WindowsLayout.RenderedHistory -LogLevel Normal
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1 -TestName WindowsLayout.RenderedHistory -LogLevel Information
 ```
 
 旧M14の固定版検査 `scripts/Test-M14-HistoryRead.ps1` は当時のコミットとローカルNuGetパッケージを指定する履歴再現用です。現在のソースの自動回帰には含めません。
