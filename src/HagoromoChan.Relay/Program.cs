@@ -21,18 +21,9 @@ if (args is ["--mcp-stdio"])
     await StdioProxy.RunAsync(settings);
     return;
 }
-var bodyRetrievalEnabled = args is ["--enable-long-message-retrieval"];
-if (args.Length != 0 && !bodyRetrievalEnabled)
+if (args.Length != 0)
 {
-    Console.Error.WriteLine("Usage: HagoromoChan.Relay [--mcp-stdio | --enable-long-message-retrieval]");
-    Environment.ExitCode = 2;
-    return;
-}
-
-try { settings.GuardBodyRetrievalMode(bodyRetrievalEnabled); }
-catch (InvalidDataException error)
-{
-    Console.Error.WriteLine(error.Message);
+    Console.Error.WriteLine("Usage: HagoromoChan.Relay [--mcp-stdio]");
     Environment.ExitCode = 2;
     return;
 }
@@ -52,25 +43,17 @@ catch (IOException)
 }
 
 using var relayLock = processLock;
-try { settings.GuardBodyRetrievalMode(bodyRetrievalEnabled, writeMarker: true); }
-catch (InvalidDataException error)
-{
-    Console.Error.WriteLine(error.Message);
-    Environment.ExitCode = 2;
-    return;
-}
-
 var tokenBytes = Encoding.ASCII.GetBytes(settings.GetOrCreateToken());
 var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>
 {
-    server.Listen(IPAddress.Loopback, settings.ListenPort);
+    server.Listen(IPAddress.Loopback, RelaySettings.Port);
     server.Limits.MaxRequestBodySize = ConversationTextLimits.LegacyHttpRequestBytes;
 });
 builder.Logging.ClearProviders();
 builder.Logging.AddSimpleConsole(options => options.SingleLine = true);
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
-using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId, bodyRetrievalEnabled);
+using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId, bodyRetrievalEnabled: true);
 builder.Services.AddSingleton(store);
 builder.Services.AddSingleton<WebhookClient>();
 builder.Services.AddSingleton<McpHandler>();

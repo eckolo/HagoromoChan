@@ -340,7 +340,9 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                         type = "object",
                         properties = new
                         {
-                            channel_id = new { type = "string", @enum = new[] { store.ChannelId }, description = "The owner's desktop conversation channel." }
+                            channel_id = new { type = "string", @enum = new[] { store.ChannelId }, description = "The owner's desktop conversation channel." },
+                            body_retrieval_version = new { type = "integer", @const = ConversationTextLimits.BodyRetrievalVersion,
+                                description = "Optional, enable only after testing message body retrieval in the consumer." }
                         },
                         required = new[] { "channel_id" },
                         additionalProperties = false
@@ -397,7 +399,10 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
             lifetime = TimeSpan.FromMilliseconds(Math.Min(milliseconds, (long)SubscriptionLifetime.TotalMilliseconds));
         }
 
-        var subscription = new Subscription(SubscriptionId(callback.Url), callback.Url, callback.Secret!, DateTimeOffset.UtcNow.Add(lifetime));
+        var subscription = new Subscription(SubscriptionId(callback.Url), callback.Url, callback.Secret!, DateTimeOffset.UtcNow.Add(lifetime))
+        {
+            BodyRetrievalProtocol = callback.BodyRetrievalProtocol
+        };
         try
         {
             WebhookClient.ValidateSubscription(subscription);
@@ -446,12 +451,20 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         }
     }
 
-    private (string Url, string? Secret) ValidateEventParameters(JsonElement parameters, bool requireSecret)
+    private (string Url, string? Secret, int? BodyRetrievalProtocol) ValidateEventParameters(JsonElement parameters, bool requireSecret)
     {
         if (RequiredString(parameters, "name") != EventName)
             throw InvalidParams("Unknown event.");
         var arguments = RequiredObject(parameters, "arguments");
-        ValidateProperties(arguments, ["channel_id"]);
+        ValidateProperties(arguments, ["channel_id", "body_retrieval_version"]);
+        int? protocol = null;
+        if (arguments.TryGetProperty("body_retrieval_version", out var bodyVersion))
+        {
+            if (!store.BodyRetrievalEnabled || bodyVersion.ValueKind != JsonValueKind.Number ||
+                !bodyVersion.TryGetInt32(out var version) || version != ConversationTextLimits.BodyRetrievalVersion)
+                throw InvalidParams("Unsupported message body retrieval protocol.");
+            protocol = version;
+        }
         if (RequiredString(arguments, "channel_id") != store.ChannelId)
             throw InvalidParams("Unknown channel.");
         var delivery = RequiredObject(parameters, "delivery");
@@ -467,7 +480,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         {
             throw InvalidParams("The callback URL is invalid.");
         }
-        return (url, secret);
+        return (url, secret, protocol);
     }
 
     private string SubscriptionId(string callbackUrl)
@@ -481,7 +494,9 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
     {
         // Local trial budget only; validate the hosted receiver independently.
         const int contentBudget = 32 * 1024;
-        if (!store.BodyRetrievalEnabled)
+        if (!store.BodyRetrievalEnabled ||
+            (!store.CanAcceptExtendedBodies() &&
+             !source.Any(x => ConversationTextLimits.ExceedsLegacyLimit(x.Text))))
             return Encode(source.Select(x => DescribeMessage(x)).ToArray());
 
         var messages = source.Select(x => DescribeMessage(x, omitBody: true)).ToArray();

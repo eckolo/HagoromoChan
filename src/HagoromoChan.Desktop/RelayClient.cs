@@ -17,16 +17,9 @@ internal sealed class RelayClient : IDisposable
         UseProxy = false
     })
     {
-        BaseAddress = SelectEndpoint(),
+        BaseAddress = new Uri("http://127.0.0.1:48732"),
         Timeout = TimeSpan.FromSeconds(10)
     };
-
-    private static Uri SelectEndpoint()
-    {
-        var endpoint = new UriBuilder("http://127.0.0.1:48732");
-        endpoint.Port = RuntimeControl.ResolveRelayPort(endpoint.Port);
-        return endpoint.Uri;
-    }
 
     public RelayClient(string dataDirectory)
     {

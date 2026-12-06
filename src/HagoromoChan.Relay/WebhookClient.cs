@@ -1,4 +1,5 @@
 using System.Globalization;
+using HagoromoChan.Contracts;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
@@ -183,11 +184,10 @@ public class WebhookClient : IDisposable
             ["in_reply_to"] = delivery.Message.InReplyTo,
             ["context"] = context
         };
+        if (delivery.AllowBodyReference)
+            data["body_retrieval_version"] = ConversationTextLimits.BodyRetrievalVersion;
         if (bodyReference)
-        {
-            data["body_retrieval_version"] = 1;
             data["body_total_code_units"] = delivery.Message.Text.Length;
-        }
         return JsonSerializer.SerializeToUtf8Bytes(new
         {
             eventId = delivery.EventId,

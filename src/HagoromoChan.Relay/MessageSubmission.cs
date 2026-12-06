@@ -8,10 +8,10 @@ public static class MessageSubmission
     // Applies after the existing loopback and token checks, only to local uploads.
     public static void ApplyBodyLimit(HttpContext context, ChatStore store)
     {
-        if (store.BodyRetrievalEnabled &&
-            HttpMethods.IsPost(context.Request.Method) &&
+        if (HttpMethods.IsPost(context.Request.Method) &&
             (context.Request.Path == ConversationMessageRoutes.Legacy ||
              context.Request.Path == ConversationMessageRoutes.Threaded) &&
+            store.CanAcceptExtendedBodies() &&
             context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
             limit.MaxRequestBodySize = ConversationTextLimits.ExtendedHttpRequestBytes;
     }

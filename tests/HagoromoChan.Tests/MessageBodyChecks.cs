@@ -83,8 +83,13 @@ internal static class MessageBodyChecks
             new("evt_" + message.Id, message, sub, 0, [message], AllowBodyReference: supportsReference);
         using var compact = JsonDocument.Parse(WebhookClient.CreateEventBody(Delivery(ordinary, true)));
         using var originalNormal = JsonDocument.Parse(WebhookClient.CreateEventBody(Delivery(ordinary, false)));
-        if (compact.RootElement.GetRawText() != originalNormal.RootElement.GetRawText())
-            throw new Exception("The ordinary event must keep its exact wire shape.");
+        var optInData = compact.RootElement.GetProperty("data");
+        var normalData = originalNormal.RootElement.GetProperty("data");
+        if (normalData.TryGetProperty("body_retrieval_version", out _) ||
+            optInData.GetProperty("body_retrieval_version").GetInt32() != 1 ||
+            optInData.TryGetProperty("body_total_code_units", out _) ||
+            normalData.EnumerateObject().Any(p => optInData.GetProperty(p.Name).GetRawText() != p.Value.GetRawText()))
+            throw new Exception("An ordinary message must keep its original text and addressing.");
         var eventBytes = WebhookClient.CreateEventBody(Delivery(longRow, true));
         using var notice = JsonDocument.Parse(eventBytes);
         var eventData = notice.RootElement.GetProperty("data");
@@ -166,8 +171,94 @@ internal static class MessageBodyChecks
         }
     }
 
+    public static void ExistingSubscriptionNegotiation()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "HagoromoChan-body-protocol-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var db = Path.Combine(directory, "test.db");
+            using var callback = new SuccessfulVerification();
+            const string endpoint = "https://example.test/chatgpt";
+            var expectedId = "";
+            var requestId = Guid.NewGuid().ToString("D");
+            var shortId = Guid.NewGuid().ToString("D");
+            var body = new string('漢', 48000);
+
+            using (var baseStore = new ChatStore(db))
+                expectedId = Subscribe(baseStore, new { channel_id = baseStore.ChannelId }).GetProperty("result").GetProperty("id").GetString()!;
+
+            using (var candidate = new ChatStore(db, bodyRetrievalEnabled: true))
+            {
+                if (candidate.CanAcceptExtendedBodies() || candidate.GetSubscription()?.Id != expectedId)
+                    throw new Exception("An existing subscription must open unchanged, without capability.");
+                var invalid = Subscribe(candidate, new { channel_id = candidate.ChannelId, body_retrieval_version = 2 });
+                if (!invalid.TryGetProperty("error", out _) || candidate.CanAcceptExtendedBodies())
+                    throw new Exception("An unsupported protocol must not activate long sends.");
+                var updated = Subscribe(candidate, new { channel_id = candidate.ChannelId, body_retrieval_version = 1 });
+                if (!candidate.CanAcceptExtendedBodies() ||
+                    updated.GetProperty("result").GetProperty("id").GetString() != expectedId)
+                    throw new Exception("An enabled receiver must reuse the exact same subscription identity.");
+                candidate.AddUserMessage(new(requestId, body, null) { Thread = new(true, null) });
+            }
+
+            using (var candidate = new ChatStore(db, bodyRetrievalEnabled: true))
+            {
+                var longPending = candidate.GetNextDelivery(DateTimeOffset.UtcNow);
+                if (longPending?.EventId != "evt_" + requestId || !longPending.AllowBodyReference)
+                    throw new Exception("Long-message capability must survive a normal restart.");
+                var withdrawn = Subscribe(candidate, new { channel_id = candidate.ChannelId });
+                if (!withdrawn.TryGetProperty("result", out _) || candidate.CanAcceptExtendedBodies() ||
+                    candidate.GetNextDelivery(DateTimeOffset.UtcNow) is not null)
+                    throw new Exception("Removing the capability must hold the pending long request.");
+                candidate.AddUserMessage(new(shortId, "通常の発言", null));
+                var shortPending = candidate.GetNextDelivery(DateTimeOffset.UtcNow);
+                if (shortPending?.EventId != "evt_" + shortId || shortPending.AllowBodyReference)
+                    throw new Exception("A held long request must not block ordinary messages.");
+                candidate.MarkDelivered(shortPending.EventId);
+                var resumed = Subscribe(candidate, new { channel_id = candidate.ChannelId, body_retrieval_version = 1 });
+                var longAgain = candidate.GetNextDelivery(DateTimeOffset.UtcNow);
+                if (!resumed.TryGetProperty("result", out _) || longAgain?.EventId != longPending.EventId ||
+                    longAgain.Message.Text != body || longAgain.Message.Thread != longPending.Message.Thread)
+                    throw new Exception("Renewal must resume the same original message with its existing thread.");
+                candidate.MarkDelivered(longAgain.EventId);
+                candidate.AddReply(requestId, "確認済み");
+                Subscribe(candidate, new { channel_id = candidate.ChannelId });
+            }
+
+            using var rolledBack = new ChatStore(db);
+            if (rolledBack.GetSubscription()?.Id != expectedId ||
+                rolledBack.ReadMessages().Messages.Single(x => x.Id == requestId).Text != body ||
+                rolledBack.GetNextDelivery(DateTimeOffset.UtcNow) is not null)
+                throw new Exception("The ordinary mode must retain completed conversations after rollback.");
+
+            JsonElement Subscribe(ChatStore store, object arguments)
+            {
+                var rpc = JsonSerializer.SerializeToElement(new
+                {
+                    jsonrpc = "2.0", id = 9, method = "events/subscribe", @params = new
+                    {
+                        name = "message.created", arguments, delivery = new
+                        {
+                            mode = "webhook", url = endpoint, secret = "whsec_" + Convert.ToBase64String(new byte[32])
+                        }
+                    }
+                });
+                return JsonSerializer.SerializeToElement(new McpHandler(store, callback)
+                    .HandleAsync(rpc, CancellationToken.None).GetAwaiter().GetResult());
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private sealed class SuccessfulVerification : WebhookClient
+    {
+        public override Task VerifyAsync(Subscription subscription, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+    }
+
     private static Subscription TrialSubscription => new("synthetic", "https://example.test/", "unused",
-        DateTimeOffset.UtcNow.AddDays(1));
+        DateTimeOffset.UtcNow.AddDays(1)) { BodyRetrievalProtocol = ConversationTextLimits.BodyRetrievalVersion };
 
     public static void LoopbackSubmission() => CheckLoopbackSubmission().GetAwaiter().GetResult();
 
@@ -206,7 +297,7 @@ internal static class MessageBodyChecks
                 throw new Exception("Unknown or inactive capability must retain the longer text without sending.");
 
             using var noSubscription = await client.PostAsJsonAsync(ConversationMessageRoutes.Threaded, request);
-            if (noSubscription.StatusCode != HttpStatusCode.BadRequest || enabled.ReadMessages().Messages.Count != 0)
+            if (noSubscription.StatusCode != HttpStatusCode.RequestEntityTooLarge || enabled.ReadMessages().Messages.Count != 0)
                 throw new Exception($"A direct POST must not queue an extended message without a subscriber: {noSubscription.StatusCode}.");
 
             enabled.SaveSubscription(TrialSubscription);
