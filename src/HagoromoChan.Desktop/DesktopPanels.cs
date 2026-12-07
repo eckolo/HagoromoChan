@@ -1313,6 +1313,8 @@ internal sealed class DesktopPanels
 
     internal event Action<string, MessageAttachment>? SaveHistoryAttachmentRequested;
 
+    internal event Action<string, MessageAttachment, Button, Image, TextBlock>? PreviewAttachmentRequested;
+
     private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side)
     {
         var user = message.Role == "user";
@@ -1406,12 +1408,35 @@ internal sealed class DesktopPanels
                 };
                 DockPanel.SetDock(save, Dock.Right);
                 row.Children.Add(save);
+                var group = new StackPanel();
+                group.Children.Add(row);
+                if (AttachmentPreviewPolicy.IsCandidate(attachment.Name, attachment.Length))
+                {
+                    var previewButton = ActionButton("画像");
+                    DescribeButton(previewButton, attachment.Name + "のプレビュー");
+                    var image = new Image
+                    {
+                        MaxWidth = bodyWidth, MaxHeight = 150, Stretch = Stretch.Uniform,
+                        HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed
+                    };
+                    var feedback = Label("", 11);
+                    feedback.Visibility = Visibility.Collapsed;
+                    previewButton.Click += (_, args) =>
+                    {
+                        args.Handled = true;
+                        PreviewAttachmentRequested?.Invoke(message.Id, attachment, previewButton, image, feedback);
+                    };
+                    DockPanel.SetDock(previewButton, Dock.Right);
+                    row.Children.Add(previewButton);
+                    group.Children.Add(image);
+                    group.Children.Add(feedback);
+                }
                 var name = Label(attachment.Name + "　" + size, 12);
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
                 name.TextWrapping = TextWrapping.NoWrap;
                 name.VerticalAlignment = VerticalAlignment.Center;
                 row.Children.Add(name);
-                files.Children.Add(row);
+                files.Children.Add(group);
             }
             DockPanel.SetDock(files, Dock.Bottom);
             content.Children.Add(files);
