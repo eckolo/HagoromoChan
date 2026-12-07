@@ -9,13 +9,17 @@ function Read-HagoromoSettings([string]$Path) {
     if ($null -eq $config) { throw "Expected a JSON object in $Path." }
     $result = $null
     foreach ($property in $config.PSObject.Properties) {
-        if ($property.Name -ieq 'DataDirectory' -and $null -eq $result -and
-                $property.Value -is [string] -and -not [string]::IsNullOrWhiteSpace($property.Value) -and
-                $property.Value -notmatch '[\x00-\x1f\x7f-\x9f]') {
+        if ($property.Name -ieq 'DataDirectory') {
+            if ($null -ne $result -or $property.Value -isnot [string] -or
+                    [string]::IsNullOrWhiteSpace($property.Value) -or
+                    $property.Value -match '[\x00-\x1f\x7f-\x9f]') {
+                throw "Invalid setting in $Path."
+            }
             $result = $property.Value
-        } elseif ($property.Name -ine 'AttachmentsEnabled' -or $property.Value -isnot [bool]) {
+        } elseif ($property.Name -ieq 'AttachmentsEnabled' -and $property.Value -isnot [bool]) {
             throw "Invalid setting in $Path."
         }
+        # Other keys may belong to a newer version. They do not select a data directory.
     }
     return $result
 }

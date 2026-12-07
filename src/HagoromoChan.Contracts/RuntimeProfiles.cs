@@ -51,7 +51,7 @@ public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile,
                         throw new JsonException();
                     attachments = item.Value.GetBoolean();
                 }
-                else throw new JsonException();
+                // Newer versions may add settings. Unknown keys cannot affect an older runtime.
             }
             return (root, attachments);
         }
