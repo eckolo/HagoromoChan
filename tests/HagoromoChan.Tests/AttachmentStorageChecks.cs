@@ -153,6 +153,81 @@ internal static class AttachmentStorageChecks
         finally { Directory.Delete(folder, recursive: true); }
     }
 
+    public static void AuthorizedMcpRead()
+    {
+        string dir = Directory.CreateTempSubdirectory("hagoromo-attachment-mcp-").FullName;
+        try
+        {
+            using var disabled = new ChatStore(":memory:");
+            using var enabled = new ChatStore(Path.Combine(dir, "conversations.db"), attachmentDeliveryEnabled: true);
+            using var hook = new AcceptCallback();
+            var legacy = new McpHandler(disabled, hook);
+            var handler = new McpHandler(enabled, hook);
+            System.Text.Json.JsonElement Call(McpHandler target, string method, object parameters) =>
+                System.Text.Json.JsonSerializer.SerializeToElement(target.HandleAsync(
+                    System.Text.Json.JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = 1, method, @params = parameters }),
+                    CancellationToken.None).GetAwaiter().GetResult());
+            bool HasReadTool(McpHandler target) => Call(target, "tools/list", new { }).GetProperty("result")
+                .GetProperty("tools").EnumerateArray().Any(v => v.GetProperty("name").GetString() == "get_attachment_chunk");
+            var subscribe = new
+            {
+                name = "message.created",
+                arguments = new { channel_id = "hagoromo-mini", attachment_receive_version = 1 },
+                delivery = new { mode = "webhook", url = "https://example.test/", secret =
+                    "whsec_" + Convert.ToBase64String(new byte[32]) }
+            };
+            Check(!HasReadTool(legacy) && HasReadTool(handler));
+            Check(Call(legacy, "events/subscribe", subscribe).TryGetProperty("error", out _));
+            Check(Call(handler, "events/subscribe", subscribe).TryGetProperty("result", out _));
+            var request = Guid.NewGuid().ToString("D");
+            var plain = enabled.AddUserMessage(new(Guid.NewGuid().ToString("D"), "other", null));
+            var bytes = Enumerable.Range(0, 35001).Select(x => (byte)(x * 31)).ToArray();
+            var id = Guid.NewGuid();
+            using var source = new MemoryStream(bytes);
+            var item = PreparedAttachment.Read(id, "日本語", source, bytes.Length);
+            enabled.AddUserMessageWithAttachments(new(request, "", null), [item], requireAttachmentPeer: true);
+
+            System.Text.Json.JsonElement Read(string requestId, int offset, Guid? fileId = null) =>
+                Call(handler, "tools/call", new
+                {
+                    name = "get_attachment_chunk",
+                    arguments = new { request_id = requestId, attachment_id = fileId ?? id, offset }
+                }).GetProperty("result");
+            var mismatch = Read(plain.Id, 0);
+            Check(mismatch.GetProperty("isError").GetBoolean());
+            Check(Read(request, bytes.Length).GetProperty("isError").GetBoolean());
+            using var assembled = new MemoryStream();
+            int position = 0;
+            while (true)
+            {
+                var result = Read(request, position);
+                Check(result.GetRawText() == Read(request, position).GetRawText() && result.GetRawText().Length < 24 * 1024);
+                using var page = System.Text.Json.JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!);
+                var info = page.RootElement;
+                Check(info.GetProperty("request_id").GetString() == request);
+                Check(info.GetProperty("attachment_id").GetString() == item.Descriptor.Id);
+                Check(info.GetProperty("sha256").GetString() == item.Descriptor.Sha256);
+                var coded = info.GetProperty("data_base64url").GetString()!.Replace('-', '+').Replace('_', '/');
+                var incoming = Convert.FromBase64String(coded.PadRight((coded.Length + 3) / 4 * 4, '='));
+                Check(incoming.Length <= ChatStore.AttachmentPageBytes && info.GetProperty("offset").GetInt32() == position);
+                assembled.Write(incoming);
+                var next = info.GetProperty("next_offset");
+                if (next.ValueKind == System.Text.Json.JsonValueKind.Null) break;
+                Check(next.GetInt32() == position + incoming.Length);
+                position = next.GetInt32();
+            }
+            Check(assembled.ToArray().SequenceEqual(bytes));
+            enabled.Unsubscribe(enabled.GetSubscription()!.Id);
+            Check(Read(request, 0).GetProperty("isError").GetBoolean());
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    private sealed class AcceptCallback : WebhookClient
+    {
+        public override Task VerifyAsync(Subscription subscription, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private sealed class ManualTimeProvider : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;

@@ -55,7 +55,8 @@ builder.WebHost.ConfigureKestrel(server =>
 builder.Logging.ClearProviders();
 builder.Logging.AddSimpleConsole(options => options.SingleLine = true);
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
-using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId, bodyRetrievalEnabled: true);
+using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId, bodyRetrievalEnabled: true,
+    attachmentDeliveryEnabled: prepareAttachments);
 builder.Services.AddSingleton(store);
 if (prepareAttachments)
     builder.Services.AddSingleton<AttachmentPreparation>();

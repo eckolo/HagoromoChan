@@ -8,6 +8,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.AttachmentStorageChecks.PersistenceAndBinding", "Attachment snapshot stays intact, scoped and idempotent across restart", AttachmentStorageChecks.PersistenceAndBinding),
     ("Core.AttachmentStorageChecks.ExpiryAndMemoryBudget", "Prepared attachments expire and share a bounded memory budget", AttachmentStorageChecks.ExpiryAndMemoryBudget),
     ("Core.AttachmentStorageChecks.CommitAndNegotiateDelivery", "Attachment commits are atomic and wait for a capable subscriber", AttachmentStorageChecks.CommitAndNegotiateDelivery),
+    ("Core.AttachmentStorageChecks.AuthorizedMcpRead", "MCP reads bounded exact file bytes only for the active subscribed request", AttachmentStorageChecks.AuthorizedMcpRead),
     ("Core.AttachmentStorageChecks.InvalidSnapshotsAndRollback", "Attachment rejection preserves the message and delivery transaction boundary", AttachmentStorageChecks.InvalidSnapshotsAndRollback),
     ("Core.Idempotency", "Identical sends and replies are idempotent, conflicting retries fail", Idempotency),
     ("Core.Validation", "Invalid messages and reply destinations are rejected atomically", Validation),

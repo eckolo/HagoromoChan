@@ -189,7 +189,8 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                     },
                     annotations = new { readOnlyHint = false, destructiveHint = true, idempotentHint = true, openWorldHint = false }
                 }
-            }.Concat(store.BodyRetrievalEnabled ? [DescribeBodyTool()] : []).ToArray()
+            }.Concat(store.BodyRetrievalEnabled ? [DescribeBodyTool()] : [])
+                .Concat(store.AttachmentDeliveryEnabled ? [DescribeAttachmentTool()] : []).ToArray()
         };
     }
 
@@ -240,9 +241,59 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
         }
     }
 
+    private static object DescribeAttachmentTool() => new
+    {
+        name = "get_attachment_chunk",
+        description = "Read one bounded page of a committed file attached to this exact desktop request. " +
+            "Start at byte offset 0 and follow next_offset; returned data uses unpadded base64url.",
+        inputSchema = new
+        {
+            type = "object",
+            properties = new
+            {
+                request_id = new { type = "string", format = "uuid" },
+                attachment_id = new { type = "string", format = "uuid" },
+                offset = new { type = "integer", minimum = 0 }
+            },
+            required = new[] { "request_id", "attachment_id", "offset" },
+            additionalProperties = false
+        },
+        annotations = new { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+    };
+
+    private object ReadAttachmentChunk(JsonElement arguments)
+    {
+        ValidateProperties(arguments, ["request_id", "attachment_id", "offset"]);
+        var requestId = RequiredString(arguments, "request_id");
+        if (!Guid.TryParseExact(RequiredString(arguments, "attachment_id"), "D", out var id) ||
+            !arguments.TryGetProperty("offset", out var position) || position.ValueKind != JsonValueKind.Number ||
+            !position.TryGetInt32(out var offset))
+            throw InvalidParams("A valid attachment ID and byte offset are required.");
+        try
+        {
+            var (file, bytes, next) = store.ReadAttachmentPage(requestId, id, offset);
+            return ToolResult(new
+            {
+                request_id = requestId,
+                attachment_id = file.Id,
+                file_name = file.Name,
+                total_bytes = file.Length,
+                sha256 = file.Sha256,
+                offset,
+                next_offset = next,
+                data_base64url = Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+            });
+        }
+        catch (KeyNotFoundException) { return ToolError("attachment_not_in_request_context"); }
+        catch (ValidationException) { return ToolError("attachment_read_not_available"); }
+        catch (IOException) { return ToolError("attachment_original_unavailable"); }
+    }
+
     private object CallTool(JsonElement parameters)
     {
         var name = RequiredString(parameters, "name");
+        if (store.AttachmentDeliveryEnabled && name == "get_attachment_chunk")
+            return ReadAttachmentChunk(RequiredObject(parameters, "arguments"));
         if (store.BodyRetrievalEnabled && name == "get_message_chunk")
             return ReadMessageChunk(RequiredObject(parameters, "arguments"));
         if (name is not ("get_context" or "reply" or "send_message" or "move_message_to_thread"))
@@ -364,7 +415,9 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                         {
                             channel_id = new { type = "string", @enum = new[] { store.ChannelId }, description = "The owner's desktop conversation channel." },
                             body_retrieval_version = new { type = "integer", @const = ConversationTextLimits.BodyRetrievalVersion,
-                                description = "Optional, enable only after testing message body retrieval in the consumer." }
+                                description = "Optional, enable only after testing message body retrieval in the consumer." },
+                            attachment_receive_version = new { type = "integer", @const = ChatStore.AttachmentProtocolVersion,
+                                description = "Optional, enable only after verifying attachment retrieval in the consumer." }
                         },
                         required = new[] { "channel_id" },
                         additionalProperties = false
@@ -380,6 +433,8 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                             in_reply_to = new { type = new[] { "string", "null" } },
                             body_retrieval_version = new { type = "integer", @const = 1 },
                             body_total_code_units = new { type = "integer", minimum = 1 },
+                            attachment_version = new { type = "integer", @const = ChatStore.AttachmentProtocolVersion },
+                            attachment_ids = new { type = "array", maxItems = 5, items = new { type = "string", format = "uuid" } },
                             context = new
                             {
                                 type = "array",
@@ -423,7 +478,8 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
 
         var subscription = new Subscription(SubscriptionId(callback.Url), callback.Url, callback.Secret!, DateTimeOffset.UtcNow.Add(lifetime))
         {
-            BodyRetrievalProtocol = callback.BodyRetrievalProtocol
+            BodyRetrievalProtocol = callback.BodyRetrievalProtocol,
+            AttachmentReceiveProtocol = callback.AttachmentReceiveProtocol
         };
         try
         {
@@ -475,12 +531,12 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
         }
     }
 
-    private (string Url, string? Secret, int? BodyRetrievalProtocol) ValidateEventParameters(JsonElement parameters, bool requireSecret)
+    private (string Url, string? Secret, int? BodyRetrievalProtocol, int? AttachmentReceiveProtocol) ValidateEventParameters(JsonElement parameters, bool requireSecret)
     {
         if (RequiredString(parameters, "name") != EventName)
             throw InvalidParams("Unknown event.");
         var arguments = RequiredObject(parameters, "arguments");
-        ValidateProperties(arguments, ["channel_id", "body_retrieval_version"]);
+        ValidateProperties(arguments, ["channel_id", "body_retrieval_version", "attachment_receive_version"]);
         int? protocol = null;
         if (arguments.TryGetProperty("body_retrieval_version", out var bodyVersion))
         {
@@ -488,6 +544,14 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                 !bodyVersion.TryGetInt32(out var version) || version != ConversationTextLimits.BodyRetrievalVersion)
                 throw InvalidParams("Unsupported message body retrieval protocol.");
             protocol = version;
+        }
+        int? attachmentProtocol = null;
+        if (arguments.TryGetProperty("attachment_receive_version", out var attachmentVersion))
+        {
+            if ((requireSecret && !store.AttachmentDeliveryEnabled) || attachmentVersion.ValueKind != JsonValueKind.Number ||
+                !attachmentVersion.TryGetInt32(out var version) || version != ChatStore.AttachmentProtocolVersion)
+                throw InvalidParams("Unsupported attachment receive protocol.");
+            attachmentProtocol = version;
         }
         if (RequiredString(arguments, "channel_id") != store.ChannelId)
             throw InvalidParams("Unknown channel.");
@@ -504,7 +568,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
         {
             throw InvalidParams("The callback URL is invalid.");
         }
-        return (url, secret, protocol);
+        return (url, secret, protocol, attachmentProtocol);
     }
 
     private string SubscriptionId(string callbackUrl)

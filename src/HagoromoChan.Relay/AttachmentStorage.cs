@@ -175,6 +175,44 @@ public sealed partial class ChatStore
             attachment.MakeDurable(attachmentFolder!);
     }
 
+    internal const int AttachmentPageBytes = 12 * 1024;
+
+    internal (StoredAttachment Descriptor, byte[] Data, int? NextOffset) ReadAttachmentPage(
+        string requestId, Guid attachmentId, int offset)
+    {
+        requestId = ValidateRequestId(requestId);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            var saved = ReadSavedSubscription();
+            if (!CanDeliverAttachments(saved, DateTimeOffset.UtcNow))
+                throw new ValidationException("添付を取得できる購読が有効ではありません。");
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    SELECT 1 FROM outbox WHERE request_id = $request AND subscription_id = $subscription;
+                    """;
+                command.Parameters.AddWithValue("$request", requestId);
+                command.Parameters.AddWithValue("$subscription", saved!.Subscription.Id);
+                if (command.ExecuteScalar() is null)
+                    throw new KeyNotFoundException("この購読で利用できる発言ではありません。");
+            }
+            var (item, original) = OpenMessageAttachment(requestId, attachmentId);
+            using (original)
+            {
+                if (offset < 0 || offset > item.Length || (offset == item.Length && item.Length != 0))
+                    throw new ValidationException("添付の読み取り位置が無効です。");
+                if (original.Length != item.Length)
+                    throw new IOException("添付の保存内容が見つからないか、サイズが一致しません。");
+                original.Position = offset;
+                var data = new byte[Math.Min(AttachmentPageBytes, item.Length - offset)];
+                original.ReadExactly(data);
+                int end = offset + data.Length;
+                return (item, data, end < item.Length ? end : null);
+            }
+        }
+    }
+
     // Authorization of the requester belongs to the transport. Even an authorized
     // transport can only resolve an attachment by its owning message and its ID.
     internal (StoredAttachment Descriptor, Stream Original) OpenMessageAttachment(string messageId, Guid attachmentId)
