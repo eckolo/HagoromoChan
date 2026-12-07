@@ -7,6 +7,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.Persistence", "Messages and channel binding persist across a restart", Persistence),
     ("Core.AttachmentStorageChecks.PersistenceAndBinding", "Attachment snapshot stays intact, scoped and idempotent across restart", AttachmentStorageChecks.PersistenceAndBinding),
     ("Core.AttachmentPreviewChecks.HeadersAndBudget", "Preview requires matching bounded PNG or JPEG dimensions", AttachmentPreviewChecks.HeadersAndBudget),
+    ("Core.AttachmentDraftSelectionChecks.PickerAndDropShareSelection", "Attachment picker and drop append without duplicates or partial overflow", AttachmentDraftSelectionChecks.PickerAndDropShareSelection),
     ("Core.AttachmentStorageChecks.ExpiryAndMemoryBudget", "Prepared attachments expire and share a bounded memory budget", AttachmentStorageChecks.ExpiryAndMemoryBudget),
     ("Core.AttachmentStorageChecks.CommitAndNegotiateDelivery", "Attachment commits are atomic and wait for a capable subscriber", AttachmentStorageChecks.CommitAndNegotiateDelivery),
     ("Core.AttachmentStorageChecks.AuthorizedMcpRead", "MCP reads bounded exact file bytes only for the active subscribed request", AttachmentStorageChecks.AuthorizedMcpRead),

@@ -2,6 +2,7 @@ using System.IO;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using HagoromoChan.Contracts;
 using Microsoft.Win32;
 
@@ -18,37 +19,89 @@ public partial class MainWindow
     private bool AttachmentReselectionRequired => _attachmentReselect.Contains(_panels.DraftDestination);
     private bool CanSendAttachments => _status?.AttachmentReceiveProtocol == 1;
 
-    private void ShowAttachmentMenu()
+    private const int MaxDraftAttachments = 5;
+    private bool CanEditAttachmentDraft => !_sending && _pending is null && !_closing;
+    private bool CanAddAttachment => CanEditAttachmentDraft && CanSendAttachments;
+
+    private void WireAttachmentInput()
     {
-        if (_pending is not null || _sending || _closing)
+        _panels.AttachButton.Click += (_, _) => PickAttachmentFiles();
+        _panels.AttachButton.PreviewMouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            ShowAttachmentMenu();
+        };
+        _panels.AttachButton.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Apps && !(e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))
+                return;
+            e.Handled = true;
+            ShowAttachmentMenu();
+        };
+        var target = _panels.AttachmentDropTarget;
+        target.AllowDrop = true;
+        target.PreviewDragEnter += EvaluateAttachmentDrop;
+        target.PreviewDragOver += EvaluateAttachmentDrop;
+        target.PreviewDrop += DropAttachmentFiles;
+    }
+
+    private void PickAttachmentFiles()
+    {
+        if (!CanAddAttachment)
             return;
         var destination = _panels.DraftDestination;
-        if (!_attachmentDrafts.TryGetValue(destination, out var files))
-            _attachmentDrafts.Add(destination, files = []);
-        var menu = new ContextMenu { PlacementTarget = _panels.AttachButton };
-        var add = new MenuItem { Header = "ファイルを選ぶ…", IsEnabled = files.Count < 5 };
-        add.Click += (_, _) =>
+        var dialog = new OpenFileDialog
         {
-            var dialog = new OpenFileDialog
-            {
-                Title = "添付ファイルを選ぶ", Multiselect = true, CheckFileExists = true,
-                DereferenceLinks = false, Filter = "すべてのファイル|*.*"
-            };
-            if (dialog.ShowDialog(this) != true)
-                return;
-            var combined = files.Concat(dialog.FileNames).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            if (combined.Length > 5)
-            {
-                ShowSendFeedback("添付は1発言につき5件までです。選択は変更していません。");
-                return;
-            }
-            files.Clear();
-            files.AddRange(combined);
-            _attachmentReselect.Remove(destination);
-            ShowSendFeedback(null);
-            RefreshComposer();
+            Title = "添付ファイルを選ぶ", Multiselect = true, CheckFileExists = true,
+            DereferenceLinks = false, Filter = "すべてのファイル|*.*"
         };
-        menu.Items.Add(add);
+        if (dialog.ShowDialog(this) == true)
+            AddAttachmentFiles(destination, dialog.FileNames);
+    }
+
+    private void EvaluateAttachmentDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop, autoConvert: false))
+            return; // Keep the editor's usual text drag behavior.
+        e.Handled = true;
+        e.Effects = CanAddAttachment && (e.AllowedEffects & DragDropEffects.Copy) != 0
+            ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+
+    private void DropAttachmentFiles(object sender, DragEventArgs e)
+    {
+        EvaluateAttachmentDrop(sender, e);
+        if (!e.Handled || e.Effects != DragDropEffects.Copy)
+            return;
+        if (e.Data.GetData(DataFormats.FileDrop, autoConvert: false) is string[] files)
+            AddAttachmentFiles(_panels.DraftDestination, files);
+    }
+
+    private void AddAttachmentFiles(ThreadDestination destination, IReadOnlyList<string> added)
+    {
+        if (!CanAddAttachment || _panels.DraftDestination != destination)
+            return;
+        var existing = _attachmentDrafts.TryGetValue(destination, out var list) ? list : [];
+        if (!AttachmentDraftSelection.TryMerge(existing, added, MaxDraftAttachments, out var combined))
+        {
+            ShowSendFeedback("添付は1発言につき5件までです。選択は変更していません。");
+            return;
+        }
+        if (combined.Count == 0)
+            return;
+        _attachmentDrafts[destination] = combined;
+        _attachmentReselect.Remove(destination);
+        ShowSendFeedback(null);
+        RefreshComposer();
+    }
+
+    private void ShowAttachmentMenu()
+    {
+        if (!CanEditAttachmentDraft)
+            return;
+        var destination = _panels.DraftDestination;
+        var files = _attachmentDrafts.TryGetValue(destination, out var list) ? list : [];
+        var menu = new ContextMenu { PlacementTarget = _panels.AttachButton };
         if (_attachmentReselect.Contains(destination))
         {
             var removeMissing = new MenuItem { Header = "添付なしにする" };
@@ -71,7 +124,8 @@ public partial class MainWindow
             };
             menu.Items.Add(remove);
         }
-        menu.IsOpen = true;
+        if (menu.Items.Count > 0)
+            menu.IsOpen = true;
     }
 
     private void RefreshAttachmentButton()
@@ -79,10 +133,11 @@ public partial class MainWindow
         var files = SelectedAttachments;
         _panels.AttachButton.Visibility = CanSendAttachments || files.Count > 0 || AttachmentReselectionRequired || _pending?.AttachmentPreparation is not null
             ? Visibility.Visible : Visibility.Collapsed;
-        _panels.AttachButton.IsEnabled = !_sending && _pending is null && !_closing;
+        _panels.AttachButton.IsEnabled = CanEditAttachmentDraft;
         _panels.AttachButton.Content = files.Count > 0 ? $"添{files.Count}" : "添付";
+        var names = _pending?.AttachmentPreparation?.Files.Select(file => file.Name) ?? files.Select(Path.GetFileName);
         _panels.AttachButton.ToolTip = string.Join(Environment.NewLine,
-            _pending?.AttachmentPreparation?.Files.Select(file => file.Name) ?? files.Select(path => Path.GetFileName(path)));
+            new[] { "クリックまたはファイルをドロップして添付。右クリックで外す。" }.Concat(names));
     }
 
     private async void SaveHistoryAttachment(string messageId, MessageAttachment file)

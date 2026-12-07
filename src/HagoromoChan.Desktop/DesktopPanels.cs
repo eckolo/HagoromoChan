@@ -169,6 +169,7 @@ internal sealed class DesktopPanels
 
     public TextBox MessageInput { get; } = BodyBox();
     public Button SendButton { get; } = ActionButton("➤");
+    internal UIElement AttachmentDropTarget => _composerBody;
     internal Button AttachButton { get; } = ActionButton("添付");
     public TextBlock SendFeedbackText { get; } = Label("", 12);
     public TextBlock ConnectionText { get; } = Label("接続を確認しています", 12);
