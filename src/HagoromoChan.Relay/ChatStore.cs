@@ -133,11 +133,12 @@ public sealed partial class ChatStore : IDisposable
     public ChatMessage AddReply(string requestId, string text, string? threadTitle = null) =>
         SaveReply(requestId, text, threadTitle);
 
-    internal ChatMessage AddReceivedReply(string requestId, IncomingConversationText text) =>
-        SaveReply(requestId, text.Body, text.Title, text);
+    internal ChatMessage AddReceivedReply(string requestId, IncomingConversationText text,
+        Guid[]? ids = null, PreparedAttachment[]? attachments = null) =>
+        SaveReply(requestId, text.Body, text.Title, text, ids, attachments);
 
     private ChatMessage SaveReply(string requestId, string text, string? threadTitle,
-        IncomingConversationText? incoming = null)
+        IncomingConversationText? incoming = null, Guid[]? ids = null, PreparedAttachment[]? attachments = null)
     {
         requestId = ValidateRequestId(requestId);
         var wireIntent = incoming is null ? null : NormalizeThreadDestination(incoming.Destination);
@@ -159,13 +160,15 @@ public sealed partial class ChatStore : IDisposable
             if (existing is not null)
             {
                 if (existing.Text != text || ReadReplyTitle(replyId, transaction) != threadTitle ||
-                    (incoming is not null && !MatchesReceivedIntent(replyId, wireIntent!, incoming.IsEnvelope, transaction)))
+                    (incoming is not null && !MatchesReceivedIntent(replyId, wireIntent!, incoming.IsEnvelope, transaction)) ||
+                    !IncomingAttachmentRetryMatches(replyId, ids, attachments, transaction))
                     throw new ConflictException("このメッセージには既に別の回答が届いています。");
                 transaction.Commit();
                 return existing;
             }
 
-            ValidateText(text);
+            if (text != "" || ids is not { Length: > 0 })
+                ValidateText(text);
             if (threadTitle is not null && incoming is null && request.Thread is null)
                 throw new ValidationException("無所属の発言への回答では題名を設定できません。");
 
@@ -173,6 +176,7 @@ public sealed partial class ChatStore : IDisposable
                 DateTimeOffset.UtcNow, transaction);
             reply = AssignThread(reply, incoming is null ? request.Thread?.ThreadId : wireIntent,
                 transaction, receivedFromMcp: incoming is not null);
+            SaveIncomingAttachmentList(replyId, ids, attachments, transaction);
             if (threadTitle is not null)
             {
                 using var rename = connection.CreateCommand();
@@ -209,19 +213,21 @@ public sealed partial class ChatStore : IDisposable
     public ChatMessage AddProactiveMessage(string messageId, string text, ThreadDestination? thread = null) =>
         SaveProactiveMessage(messageId, text, thread);
 
-    internal ChatMessage AddReceivedProactiveMessage(string messageId, IncomingConversationText text)
+    internal ChatMessage AddReceivedProactiveMessage(string messageId, IncomingConversationText text,
+        Guid[]? ids = null, PreparedAttachment[]? attachments = null)
     {
         if (text.Title is not null)
             throw new ValidationException("スレッド名の更新は回答で指定してください。");
-        return SaveProactiveMessage(messageId, text.Body, text.Destination, text);
+        return SaveProactiveMessage(messageId, text.Body, text.Destination, text, ids, attachments);
     }
 
     private ChatMessage SaveProactiveMessage(string messageId, string text, ThreadDestination? thread,
-        IncomingConversationText? incoming = null)
+        IncomingConversationText? incoming = null, Guid[]? ids = null, PreparedAttachment[]? attachments = null)
     {
         if (!Guid.TryParseExact(messageId, "D", out var parsed) || parsed == Guid.Empty)
             throw new ValidationException("発言IDには有効なGUIDを指定してください。");
-        ValidateText(text);
+        if (text != "" || ids is not { Length: > 0 })
+            ValidateText(text);
         var id = "proactive_" + parsed.ToString("D");
         var threadIntent = NormalizeThreadDestination(thread);
 
@@ -234,7 +240,8 @@ public sealed partial class ChatStore : IDisposable
             {
                 if (existing.Role != "assistant" || existing.InReplyTo is not null ||
                     existing.Text != text || (incoming is null ? ReadThreadIntent(id, transaction) != threadIntent
-                        : !MatchesReceivedIntent(id, threadIntent!, incoming.IsEnvelope, transaction)))
+                        : !MatchesReceivedIntent(id, threadIntent!, incoming.IsEnvelope, transaction)) ||
+                    !IncomingAttachmentRetryMatches(id, ids, attachments, transaction))
                     throw new ConflictException("同じ発言IDに異なる内容が指定されています。");
                 transaction.Commit();
                 return existing;
@@ -244,6 +251,7 @@ public sealed partial class ChatStore : IDisposable
             var message = InsertMessage(id, "assistant", text, null, id,
                 DateTimeOffset.UtcNow, transaction);
             message = AssignThread(message, threadIntent, transaction, receivedFromMcp: incoming is not null);
+            SaveIncomingAttachmentList(id, ids, attachments, transaction);
             transaction.Commit();
             return message;
         }

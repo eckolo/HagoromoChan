@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace HagoromoChan.Relay;
 
-internal sealed class AttachmentPreparation : IDisposable
+internal sealed partial class AttachmentPreparation : IDisposable
 {
     private const int MaxSessions = 8, MaxFiles = 5;
     private const long MaxSessionBytes = 20L * 1024 * 1024, MaxBytes = 40L * 1024 * 1024;
@@ -164,6 +164,7 @@ internal sealed class AttachmentPreparation : IDisposable
     private void Prune()
     {
         var now = clock.GetUtcNow();
+        PruneIncoming(now);
         foreach (var item in sessions.Where(pair => pair.Value.Expires <= now &&
                  pair.Value.Files.Values.All(slot => slot.Attachment is not null)).ToArray())
         {
@@ -178,6 +179,7 @@ internal sealed class AttachmentPreparation : IDisposable
         {
             disposed = true;
             sessions.Clear();
+            incomingFiles.Clear();
             reserved = 0;
         }
         sweep.Dispose();

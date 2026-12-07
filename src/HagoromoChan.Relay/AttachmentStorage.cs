@@ -32,11 +32,7 @@ internal sealed class PreparedAttachment
         int length, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        if (id == Guid.Empty || string.IsNullOrWhiteSpace(displayName) || displayName.Length > 255 ||
-            displayName is "." or ".." || displayName.Any(c => char.IsControl(c) || c is '/' or '\\' or ':'))
-            throw new ValidationException("添付のIDまたは表示名が無効です。");
-        if (length is < 0 or > MaximumBytes)
-            throw new ValidationException("添付ファイルの送信上限を超えています。");
+        ValidateInput(id, displayName, length);
         var buffer = new byte[length];
         try { await source.ReadExactlyAsync(buffer, cancellationToken); }
         catch (EndOfStreamException)
@@ -45,7 +41,22 @@ internal sealed class PreparedAttachment
         }
         if (await source.ReadAsync(new byte[1], cancellationToken) != 0)
             throw new ValidationException("添付ファイルのサイズが一致しません。");
-        return new(new StoredAttachment(id.ToString("D"), displayName, length,
+        return FromOwnedBytes(id, displayName, buffer);
+    }
+
+    internal static void ValidateInput(Guid id, string displayName, int length)
+    {
+        if (id == Guid.Empty || string.IsNullOrWhiteSpace(displayName) || displayName.Length > 255 ||
+            displayName is "." or ".." || displayName.Any(c => char.IsControl(c) || c is '/' or '\\' or ':'))
+            throw new ValidationException("添付のIDまたは表示名が無効です。");
+        if (length is < 0 or > MaximumBytes)
+            throw new ValidationException("添付ファイルの送信上限を超えています。");
+    }
+
+    internal static PreparedAttachment FromOwnedBytes(Guid id, string displayName, byte[] buffer)
+    {
+        ValidateInput(id, displayName, buffer.Length);
+        return new(new StoredAttachment(id.ToString("D"), displayName, buffer.Length,
             Convert.ToHexStringLower(SHA256.HashData(buffer))), buffer);
     }
 
@@ -141,6 +152,28 @@ public sealed partial class ChatStore
         while (rows.Read())
             result.Add(new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2), rows.GetString(3)));
         return result.ToArray();
+    }
+
+    private static bool AttachmentIdsMatch(IEnumerable<StoredAttachment> files, Guid[]? ids) =>
+        files.Select(file => file.Id).SequenceEqual((ids ?? []).Select(id => id.ToString("D")));
+
+    private bool IncomingAttachmentRetryMatches(string messageId, Guid[]? ids,
+        PreparedAttachment[]? prepared, SqliteTransaction transaction)
+    {
+        var saved = ReadAttachmentList(messageId, transaction);
+        return AttachmentIdsMatch(saved, ids) &&
+            (prepared is null || prepared.All(file => saved.Contains(file.Descriptor)));
+    }
+
+    private void SaveIncomingAttachmentList(string messageId, Guid[]? ids,
+        PreparedAttachment[]? attachments, SqliteTransaction transaction)
+    {
+        if (ids is not { Length: > 0 })
+            return;
+        if (!AttachmentDeliveryEnabled || attachments is null ||
+            !AttachmentIdsMatch(attachments.Select(file => file.Descriptor), ids))
+            throw new ValidationException("確定できる添付原本が準備されていません。");
+        SaveAttachmentList(messageId, attachments, transaction);
     }
 
     private void SaveAttachmentList(string messageId, PreparedAttachment[] attachments, SqliteTransaction transaction)

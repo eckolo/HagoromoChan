@@ -61,7 +61,8 @@ builder.Services.AddSingleton(store);
 if (prepareAttachments)
     builder.Services.AddSingleton<AttachmentPreparation>();
 builder.Services.AddSingleton<WebhookClient>();
-builder.Services.AddSingleton<McpHandler>();
+builder.Services.AddSingleton(service => new McpHandler(store, service.GetRequiredService<WebhookClient>(),
+    service.GetRequiredService<ILogger<McpHandler>>(), prepareAttachments ? service.GetRequiredService<AttachmentPreparation>() : null));
 builder.Services.AddHostedService<EventDispatcher>();
 var app = builder.Build();
 

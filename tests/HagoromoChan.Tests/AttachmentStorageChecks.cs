@@ -223,6 +223,75 @@ internal static class AttachmentStorageChecks
         finally { Directory.Delete(dir, recursive: true); }
     }
 
+    public static void MappedIncomingAttachments()
+    {
+        string dir = Directory.CreateTempSubdirectory("hagoromo-attachment-incoming-").FullName;
+        try
+        {
+            using var store = new ChatStore(Path.Combine(dir, "conversations.db"), attachmentDeliveryEnabled: true);
+            using var preparation = new AttachmentPreparation();
+            using var webhooks = new AcceptCallback();
+            var handler = new McpHandler(store, webhooks, null, preparation);
+            var request = store.AddUserMessage(new(Guid.NewGuid().ToString("D"), "依頼", null));
+            string standalone = Guid.NewGuid().ToString("D");
+            var first = Guid.NewGuid();
+            var second = Guid.NewGuid();
+            var binary = Enumerable.Range(0, 15000).Select(x => (byte)(x * 23)).ToArray();
+            string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(binary));
+
+            System.Text.Json.JsonElement Call(string name, object arguments) =>
+                System.Text.Json.JsonSerializer.SerializeToElement(handler.HandleAsync(
+                    System.Text.Json.JsonSerializer.SerializeToElement(new
+                    {
+                        jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name, arguments }
+                    }), CancellationToken.None).GetAwaiter().GetResult());
+            bool Error(System.Text.Json.JsonElement response) =>
+                response.TryGetProperty("error", out _) ||
+                (response.GetProperty("result").TryGetProperty("isError", out var flag) && flag.GetBoolean());
+            System.Text.Json.JsonElement Put(string kind, string target, Guid id, int offset, int length,
+                string? hash = null)
+            {
+                var encoded = Convert.ToBase64String(binary, offset, length).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                return Call("stage_attachment_chunk", new
+                {
+                    destination_type = kind, destination_id = target, attachment_id = id,
+                    file_name = "拡張子なし", total_bytes = binary.Length, sha256 = hash ?? digest, offset,
+                    data_base64url = encoded
+                });
+            }
+
+            var replyArgs = new { request_id = request.Id, text = "", attachment_ids = new[] { first } };
+            var sendArgs = new { channel_id = "hagoromo-mini", message_id = standalone, text = "資料",
+                attachment_ids = new[] { second } };
+
+            Check(Error(Put("reply", request.Id, first, 9000, 6000)));
+            var part = Put("reply", request.Id, first, 0, 9000);
+            Check(!Error(part) && part.GetRawText() == Put("reply", request.Id, first, 0, 9000).GetRawText());
+            Check(Error(Call("reply", replyArgs)) && store.ReadMessages().Messages.Count == 1);
+            Check(Error(Put("send_message", standalone, first, 9000, 6000)));
+            Check(!Error(Put("reply", request.Id, first, 9000, 6000)));
+            var reply = Call("reply", replyArgs);
+            Check(!Error(reply) && reply.GetRawText() == Call("reply", replyArgs).GetRawText());
+            Check(Error(Call("reply", new { request_id = request.Id, text = "changed" })));
+            Check(!Error(Put("send_message", standalone, second, 0, 9000)));
+            Check(!Error(Put("send_message", standalone, second, 9000, 6000)));
+            var sent = Call("send_message", sendArgs);
+            Check(!Error(sent) && sent.GetRawText() == Call("send_message", sendArgs).GetRawText());
+            Check(store.ReadMessages().Messages.Count == 3);
+            foreach (var (target, id) in new[] { ("reply_" + request.Id, first), ("proactive_" + standalone, second) })
+            {
+                var (metadata, original) = store.OpenMessageAttachment(target, id);
+                using (original)
+                using (var recovered = new MemoryStream())
+                {
+                    original.CopyTo(recovered);
+                    Check(metadata.Sha256 == digest && recovered.ToArray().SequenceEqual(binary));
+                }
+            }
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     private sealed class AcceptCallback : WebhookClient
     {
         public override Task VerifyAsync(Subscription subscription, CancellationToken cancellationToken) => Task.CompletedTask;
