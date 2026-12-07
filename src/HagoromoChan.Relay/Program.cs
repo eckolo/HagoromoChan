@@ -21,7 +21,29 @@ if (args is ["--mcp-stdio"])
     await StdioProxy.RunAsync(settings);
     return;
 }
-if (args.Length != 0)
+var managedSession = Environment.GetEnvironmentVariable(RuntimeControl.SessionVariable);
+bool prepareAttachments;
+if (!string.IsNullOrEmpty(managedSession) &&
+    args is [RuntimeControl.ManagedAttachmentSetting, "on" or "off"])
+{
+    // The Launcher passes its resolved settings, not a second user-facing switch.
+    prepareAttachments = args[1] == "on";
+}
+else if (args.Length == 0 && string.IsNullOrEmpty(managedSession))
+{
+    try
+    {
+        var localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HagoromoChan");
+        prepareAttachments = RuntimeProfile.Resolve(localRoot, null, null).AttachmentsEnabled;
+    }
+    catch (Exception error) when (error is ArgumentException or InvalidDataException)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 2;
+        return;
+    }
+}
+else
 {
     Console.Error.WriteLine("Usage: HagoromoChan.Relay [--mcp-stdio]");
     Environment.ExitCode = 2;
@@ -43,8 +65,6 @@ catch (IOException)
 }
 
 using var relayLock = processLock;
-// The local staging route is opt-in until attachment transport is negotiated.
-var prepareAttachments = Environment.GetEnvironmentVariable("HAGOROMO_ATTACHMENT_PREPARATION") == "1";
 var tokenBytes = Encoding.ASCII.GetBytes(settings.GetOrCreateToken());
 var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>
@@ -114,7 +134,6 @@ app.Use(async (context, next) =>
     }
 });
 
-var managedSession = Environment.GetEnvironmentVariable(RuntimeControl.SessionVariable);
 app.MapGet("/health", () => Results.Json(new { service = "HagoromoChan", status = "ok", managedSession }));
 app.MapGet("/api/status", (ChatStore store) => store.GetStatus());
 app.MapGet("/api/messages", (long? after, int? limit, ChatStore store) =>

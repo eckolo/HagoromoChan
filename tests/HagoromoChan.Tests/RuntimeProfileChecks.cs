@@ -27,6 +27,21 @@ internal static class RuntimeProfileChecks
             Check(RuntimeProfile.Resolve(root, "develop", legacy).Root == Path.Combine(root, "開発 用データ"),
                   "overlaid DataDirectory is relative to settings, not the working directory");
             Check(!Directory.Exists(shared), "resolving settings has no writes to the data directory");
+            Check(!inherited.AttachmentsEnabled, "attachment transport is disabled by default");
+            File.WriteAllText(baseFile, """{"DataDirectory":"../shared data","AttachmentsEnabled":true}""");
+            File.WriteAllText(profileFile, "{}");
+            var enabled = RuntimeProfile.Resolve(root, "develop", legacy);
+            Check(enabled.Root == shared && enabled.AttachmentsEnabled, "omitted attachment option inherits from base");
+            File.WriteAllText(profileFile, """{"AttachmentsEnabled":false}""");
+            var disabled = RuntimeProfile.Resolve(root, "develop", legacy);
+            Check(disabled.Root == shared && !disabled.AttachmentsEnabled, "false overrides only the attachment option");
+            File.WriteAllText(baseFile, """{"AttachmentsEnabled":true}""");
+            Check(RuntimeProfile.Resolve(root, null, null) is { AttachmentsEnabled: true } common &&
+                  common.Root == root, "attachments-only settings keep the normal data directory");
+            File.WriteAllText(profileFile, """{"AttachmentsEnabled":"true"}""");
+            Reject(() => RuntimeProfile.Resolve(root, "develop", null), "attachment option requires a JSON boolean");
+            File.WriteAllText(profileFile, """{"AttachmentsEnabled":false,"attachmentsenabled":true}""");
+            Reject(() => RuntimeProfile.Resolve(root, "develop", null), "duplicate attachment option");
             File.WriteAllText(profileFile, """{"DataDirectory":null}""");
             Reject(() => RuntimeProfile.Resolve(root, "develop", null), "invalid value");
             File.WriteAllText(profileFile, """{"Unknown":true}""");
