@@ -43,6 +43,8 @@ catch (IOException)
 }
 
 using var relayLock = processLock;
+// The local staging route is opt-in until attachment transport is negotiated.
+var prepareAttachments = Environment.GetEnvironmentVariable("HAGOROMO_ATTACHMENT_PREPARATION") == "1";
 var tokenBytes = Encoding.ASCII.GetBytes(settings.GetOrCreateToken());
 var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>
@@ -55,6 +57,8 @@ builder.Logging.AddSimpleConsole(options => options.SingleLine = true);
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId, bodyRetrievalEnabled: true);
 builder.Services.AddSingleton(store);
+if (prepareAttachments)
+    builder.Services.AddSingleton<AttachmentPreparation>();
 builder.Services.AddSingleton<WebhookClient>();
 builder.Services.AddSingleton<McpHandler>();
 builder.Services.AddHostedService<EventDispatcher>();
@@ -87,6 +91,8 @@ app.Use(async (context, next) =>
     try
     {
         MessageSubmission.ApplyBodyLimit(context, store);
+        if (prepareAttachments)
+            AttachmentPreparationRoutes.ApplyBodyLimit(context);
         await next(context);
     }
     catch (ValidationException exception)
@@ -114,6 +120,8 @@ app.MapGet("/api/messages", (long? after, int? limit, ChatStore store) =>
 app.MapGet("/api/thread-changes", (long? after, int? limit, ChatStore store) =>
     store.ReadThreadChanges(after ?? 0, limit ?? 100));
 MessageSubmission.MapRoutes(app);
+if (prepareAttachments)
+    AttachmentPreparationRoutes.MapRoutes(app);
 app.MapPost("/api/retry", (ChatStore store) =>
 {
     store.RetryFailedDeliveries();

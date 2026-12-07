@@ -70,6 +70,46 @@ internal static class AttachmentStorageChecks
         finally { Directory.Delete(folder, recursive: true); }
     }
 
+    public static void ExpiryAndMemoryBudget()
+    {
+        var clock = new ManualTimeProvider();
+        using var stage = new AttachmentPreparation(clock);
+        Guid first = stage.Start().Id, second = stage.Start().Id, third = stage.Start().Id;
+        byte[] sample = new byte[PreparedAttachment.MaximumBytes];
+        StoredAttachment Add(Guid session, int bytes, Guid? id = null)
+        {
+            using var input = new MemoryStream(sample, 0, bytes);
+            return stage.StageAsync(session, id ?? Guid.NewGuid(), "source", input,
+                bytes, CancellationToken.None).GetAwaiter().GetResult();
+        }
+
+        var a = Add(first, sample.Length);
+        Check(stage.Describe(first, Guid.Parse(a.Id)) == a);
+        Throws<KeyNotFoundException>(() => stage.Describe(second, Guid.Parse(a.Id)));
+        Throws<ConflictException>(() => Add(first, 0, Guid.Parse(a.Id)));
+        Add(first, sample.Length);
+        Throws<ValidationException>(() => Add(first, 1));
+        Add(second, sample.Length);
+        Add(second, sample.Length);
+        Throws<ValidationException>(() => Add(third, 1));
+
+        clock.Now += TimeSpan.FromMinutes(6);
+        Throws<KeyNotFoundException>(() => stage.Describe(first, Guid.Parse(a.Id)));
+        var fresh = stage.Start().Id;
+        Add(fresh, sample.Length);
+        using var shortSource = new MemoryStream([2, 3]);
+        var retry = Guid.NewGuid();
+        Throws<ValidationException>(() => stage.StageAsync(fresh, retry, "source", shortSource,
+            3, CancellationToken.None).GetAwaiter().GetResult());
+        Add(fresh, 2, retry);
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     private static void Throws<T>(Action action) where T : Exception
     {
         try { action(); }

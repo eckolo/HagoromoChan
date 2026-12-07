@@ -25,6 +25,12 @@ internal sealed class PreparedAttachment
 
     internal static PreparedAttachment Read(Guid id, string displayName, Stream source, int length)
     {
+        return ReadAsync(id, displayName, source, length, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    internal static async Task<PreparedAttachment> ReadAsync(Guid id, string displayName, Stream source,
+        int length, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(source);
         if (id == Guid.Empty || string.IsNullOrWhiteSpace(displayName) || displayName.Length > 255 ||
             displayName is "." or ".." || displayName.Any(c => char.IsControl(c) || c is '/' or '\\' or ':'))
@@ -32,12 +38,12 @@ internal sealed class PreparedAttachment
         if (length is < 0 or > MaximumBytes)
             throw new ValidationException("添付ファイルの送信上限を超えています。");
         var buffer = new byte[length];
-        try { source.ReadExactly(buffer); }
+        try { await source.ReadExactlyAsync(buffer, cancellationToken); }
         catch (EndOfStreamException)
         {
             throw new ValidationException("添付ファイルのサイズが一致しません。");
         }
-        if (source.ReadByte() != -1)
+        if (await source.ReadAsync(new byte[1], cancellationToken) != 0)
             throw new ValidationException("添付ファイルのサイズが一致しません。");
         return new(new StoredAttachment(id.ToString("D"), displayName, length,
             Convert.ToHexStringLower(SHA256.HashData(buffer))), buffer);
