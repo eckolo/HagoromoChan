@@ -179,6 +179,7 @@ internal static class MessageBodyChecks
         {
             var db = Path.Combine(directory, "test.db");
             using var callback = new SuccessfulVerification();
+            var diagnostics = new RecordingSubscriptionLogger();
             const string endpoint = "https://example.test/chatgpt";
             var expectedId = "";
             var requestId = Guid.NewGuid().ToString("D");
@@ -192,13 +193,22 @@ internal static class MessageBodyChecks
             {
                 if (candidate.CanAcceptExtendedBodies() || candidate.GetSubscription()?.Id != expectedId)
                     throw new Exception("An existing subscription must open unchanged, without capability.");
+                diagnostics.Entries.Clear();
                 var invalid = Subscribe(candidate, new { channel_id = candidate.ChannelId, body_retrieval_version = 2 });
                 if (!invalid.TryGetProperty("error", out _) || candidate.CanAcceptExtendedBodies())
                     throw new Exception("An unsupported protocol must not activate long sends.");
+                if (diagnostics.Entries.Count != 2 || !diagnostics.Entries[0].Contains("received") ||
+                    !diagnostics.Entries[1].Contains("rpc-error") || !diagnostics.Entries[1].Contains("-32602"))
+                    throw new Exception("Rejected subscription parameters must log arrival and RPC status.");
+                diagnostics.Entries.Clear();
                 var updated = Subscribe(candidate, new { channel_id = candidate.ChannelId, body_retrieval_version = 1 });
                 if (!candidate.CanAcceptExtendedBodies() ||
                     updated.GetProperty("result").GetProperty("id").GetString() != expectedId)
                     throw new Exception("An enabled receiver must reuse the exact same subscription identity.");
+                if (diagnostics.Entries.Count != 3 || !diagnostics.Entries[0].Contains("received") ||
+                    !diagnostics.Entries[1].Contains("verifying-callback") || !diagnostics.Entries[2].Contains("saved") ||
+                    diagnostics.Entries.Any(entry => entry.Contains(endpoint) || entry.Contains("whsec_")))
+                    throw new Exception("Subscription diagnostics must show the stages without exposing callback details.");
                 candidate.AddUserMessage(new(requestId, body, null) { Thread = new(true, null) });
             }
 
@@ -244,11 +254,20 @@ internal static class MessageBodyChecks
                         }
                     }
                 });
-                return JsonSerializer.SerializeToElement(new McpHandler(store, callback)
+                return JsonSerializer.SerializeToElement(new McpHandler(store, callback, diagnostics)
                     .HandleAsync(rpc, CancellationToken.None).GetAwaiter().GetResult());
             }
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private sealed class RecordingSubscriptionLogger : ILogger<McpHandler>
+    {
+        public List<string> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add(formatter(state, exception));
     }
 
     private sealed class SuccessfulVerification : WebhookClient

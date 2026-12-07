@@ -2,16 +2,18 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using HagoromoChan.Contracts;
+using Microsoft.Extensions.Logging;
 
 namespace HagoromoChan.Relay;
 
-public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
+public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger = null)
 {
     public const string EventName = "message.created";
     public const string SupportedChannel = "hagoromo-mini";
     private const string LatestProtocol = "2025-11-25";
     private static readonly TimeSpan SubscriptionLifetime = TimeSpan.FromDays(7);
     private readonly SemaphoreSlim subscriptionGate = new(1, 1);
+    private long subscriptionAttempt;
 
     public async Task<object?> HandleAsync(JsonElement request, CancellationToken cancellationToken)
     {
@@ -30,6 +32,9 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
             return Error(id.Clone(), -32600, "Invalid JSON-RPC request.");
         }
 
+        long? attempt = method.GetString() == "events/subscribe"
+            ? Interlocked.Increment(ref subscriptionAttempt) : null;
+        LogSubscription(attempt, "received");
         try
         {
             var parameters = request.TryGetProperty("params", out var supplied) ? supplied : default;
@@ -43,7 +48,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
                 "tools/list" => ListTools(parameters),
                 "tools/call" => CallTool(parameters),
                 "events/list" => ListEvents(parameters),
-                "events/subscribe" => await SubscribeAsync(parameters, cancellationToken),
+                "events/subscribe" => await SubscribeAsync(parameters, attempt, cancellationToken),
                 "events/unsubscribe" => await UnsubscribeAsync(parameters, cancellationToken),
                 _ => throw new RpcException(-32601, "Method not found.")
             };
@@ -51,20 +56,37 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         }
         catch (RpcException exception)
         {
+            LogSubscription(attempt, "rpc-error", exception.Code);
             return Error(id.Clone(), exception.Code, exception.Message, exception.Reason);
         }
         catch (ValidationException)
         {
+            LogSubscription(attempt, "validation-error", -32602);
             return Error(id.Clone(), -32602, "The supplied parameters are invalid.");
         }
         catch (ConflictException)
         {
+            LogSubscription(attempt, "pending-conflict", -32000);
             return Error(id.Clone(), -32000, "The subscription conflicts with pending requests.");
         }
         catch (KeyNotFoundException)
         {
+            LogSubscription(attempt, "not-found", -32602);
             return Error(id.Clone(), -32602, "The requested record was not found.");
         }
+        catch (Exception) when (attempt.HasValue)
+        {
+            LogSubscription(attempt, cancellationToken.IsCancellationRequested ? "cancelled" : "failed");
+            throw;
+        }
+    }
+
+    // Do not put request IDs, callback URLs, tokens, message text or exception details in this log.
+    private void LogSubscription(long? attempt, string phase, int? rpcCode = null)
+    {
+        if (attempt is long number)
+            logger?.LogInformation("MCP events/subscribe {Phase} attempt={Attempt} utc={Utc:O} rpcCode={RpcCode}",
+                phase, number, DateTimeOffset.UtcNow, rpcCode);
     }
 
     private static object Initialize(JsonElement parameters)
@@ -387,7 +409,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
         };
     }
 
-    private async Task<object> SubscribeAsync(JsonElement parameters, CancellationToken cancellationToken)
+    private async Task<object> SubscribeAsync(JsonElement parameters, long? attempt, CancellationToken cancellationToken)
     {
         var callback = ValidateEventParameters(parameters, requireSecret: true);
         ValidateCursor(parameters);
@@ -418,6 +440,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
             var previous = store.GetSubscription();
             try
             {
+                LogSubscription(attempt, "verifying-callback");
                 await webhooks.VerifyAsync(subscription, cancellationToken);
             }
             catch (WebhookDeliveryException exception)
@@ -428,6 +451,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks)
             subscription = subscription with { RefreshBefore = DateTimeOffset.UtcNow.Add(lifetime) };
             store.SaveSubscription(subscription);
             webhooks.RememberSecretRotation(previous, subscription);
+            LogSubscription(attempt, "saved");
             return new { id = subscription.Id, refreshBefore = subscription.RefreshBefore, cursor = (string?)null, truncated = false };
         }
         finally
