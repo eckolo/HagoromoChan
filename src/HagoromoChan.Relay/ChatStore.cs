@@ -371,6 +371,19 @@ public sealed partial class ChatStore : IDisposable
             var hasMore = messages.Count > limit;
             if (hasMore)
                 messages.RemoveAt(messages.Count - 1);
+            reader.Close();
+            if (AttachmentDeliveryEnabled && messages.Count > 0)
+            {
+                using var tx = connection.BeginTransaction();
+                for (int i = 0; i < messages.Count; i++)
+                {
+                    var files = ReadAttachmentList(messages[i].Id, tx);
+                    if (files.Length > 0)
+                        messages[i] = messages[i] with { Attachments = files.Select(file =>
+                            new MessageAttachment(Guid.Parse(file.Id), file.Name, file.Length, file.Sha256)).ToArray() };
+                }
+                tx.Commit();
+            }
             var nextCursor = messages.Count == 0 ? after : messages[^1].Sequence;
             return new MessagePage(messages, nextCursor, hasMore);
         }

@@ -107,7 +107,7 @@ internal sealed class DesktopPanels
         public bool Collapsed { get; set; }
         public bool TriedFormatting { get; set; }
         public RichTextBox? Formatted { get; set; }
-        public TextBoxBase Body => (TextBoxBase)Content.Children[1];
+        public TextBoxBase Body => (TextBoxBase)Content.Children[Content.Children.Count - 1];
     }
 
     public void SetHistoryAutoHideMinutes(int minutes)
@@ -1288,6 +1288,8 @@ internal sealed class DesktopPanels
         return $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
     }
 
+    internal event Action<string, MessageAttachment>? SaveHistoryAttachmentRequested;
+
     private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side)
     {
         var user = message.Role == "user";
@@ -1365,6 +1367,32 @@ internal sealed class DesktopPanels
         DockPanel.SetDock(header, Dock.Top);
         var content = new DockPanel();
         content.Children.Add(header);
+        if (message.Attachments is { Count: > 0 } attachments)
+        {
+            var files = new StackPanel { MaxWidth = bodyWidth };
+            foreach (var attachment in attachments)
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 3, 0, 0) };
+                var size = $"{attachment.Length:N0} B";
+                var save = ActionButton("保存");
+                save.ToolTip = attachment.Name + "（" + size + "）を保存";
+                save.Click += (_, args) =>
+                {
+                    args.Handled = true;
+                    SaveHistoryAttachmentRequested?.Invoke(message.Id, attachment);
+                };
+                DockPanel.SetDock(save, Dock.Right);
+                row.Children.Add(save);
+                var name = Label(attachment.Name + "　" + size, 12);
+                name.TextTrimming = TextTrimming.CharacterEllipsis;
+                name.TextWrapping = TextWrapping.NoWrap;
+                name.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(name);
+                files.Children.Add(row);
+            }
+            DockPanel.SetDock(files, Dock.Bottom);
+            content.Children.Add(files);
+        }
         content.Children.Add(body);
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
@@ -1407,7 +1435,7 @@ internal sealed class DesktopPanels
         }
         if (!ReferenceEquals(card.Body, target))
         {
-            card.Content.Children.RemoveAt(1);
+            card.Content.Children.RemoveAt(card.Content.Children.Count - 1);
             card.Content.Children.Add(target);
             target.ScrollToHome();
         }

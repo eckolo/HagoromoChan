@@ -18,10 +18,15 @@ public sealed record ChatMessage(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ThreadTitle { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<MessageAttachment>? Attachments { get; init; }
+
     // Present after a move, including if the message originally had no thread.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OriginalThreadMembership? OriginalThread { get; init; }
 }
+
+public sealed record MessageAttachment(Guid Id, string Name, int Length, string Sha256);
 
 public sealed record SendMessageRequest(string RequestId, string Text, string? InReplyTo)
 {

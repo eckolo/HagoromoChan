@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -50,6 +51,33 @@ internal sealed class RelayClient : IDisposable
 
     public Task<RelayStatus> RetryDeliveryAsync(CancellationToken cancellationToken) =>
         SendAsync<RelayStatus>(HttpMethod.Post, "/api/retry", null, cancellationToken);
+
+    public async Task<byte[]> ReadAttachmentAsync(string messageId, MessageAttachment file, CancellationToken cancellationToken)
+    {
+        if (file.Length is < 0 or > 10 * 1024 * 1024)
+            throw new InvalidDataException("添付ファイルのサイズが無効です。");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var ct = deadline.Token;
+        var token = (await File.ReadAllTextAsync(_tokenPath, ct).ConfigureAwait(false)).Trim();
+        if (token.Length == 0 || token.Any(char.IsControl))
+            throw new InvalidDataException("中継の認証情報を読み取れません。");
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"/api/messages/{Uri.EscapeDataString(messageId)}/attachments/{file.Id:D}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength is long announced && announced != file.Length)
+            throw new InvalidDataException("添付ファイルのサイズが一致しません。");
+        await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var bytes = new byte[file.Length];
+        await source.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+        if (await source.ReadAsync(new byte[1], ct).ConfigureAwait(false) != 0 ||
+            !Convert.ToHexStringLower(SHA256.HashData(bytes)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("添付ファイルの原本を確認できません。");
+        return bytes;
+    }
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, SendMessageRequest? message,
         CancellationToken cancellationToken)

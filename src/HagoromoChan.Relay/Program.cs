@@ -123,7 +123,14 @@ app.MapGet("/api/thread-changes", (long? after, int? limit, ChatStore store) =>
     store.ReadThreadChanges(after ?? 0, limit ?? 100));
 MessageSubmission.MapRoutes(app);
 if (prepareAttachments)
+{
     AttachmentPreparationRoutes.MapRoutes(app);
+    app.MapGet("/api/messages/{messageId}/attachments/{attachmentId:guid}", (string messageId, Guid attachmentId) =>
+    {
+        var item = store.OpenMessageAttachment(messageId, attachmentId);
+        return Results.Stream(item.Original, "application/octet-stream");
+    });
+}
 app.MapPost("/api/retry", (ChatStore store) =>
 {
     store.RetryFailedDeliveries();

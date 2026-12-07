@@ -116,6 +116,7 @@ public partial class MainWindow : Window
         _panels.RuntimeToggleButton.Click += (_, _) => ToggleConnectionDetails();
         MessageInput.PreviewKeyDown += MessageInput_PreviewKeyDown;
         _panels.DraftChanged += RefreshComposer;
+        _panels.SaveHistoryAttachmentRequested += SaveHistoryAttachment;
         MessageInput.LostKeyboardFocus += MessageInput_LostKeyboardFocus;
         SendButton.Click += SendButton_Click;
         RelayRetryButton.Click += RelayRetryButton_Click;
