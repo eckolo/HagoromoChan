@@ -5,6 +5,8 @@ using Microsoft.Data.Sqlite;
 var tests = new (string Id, string Name, Action Run)[]
 {
     ("Core.Persistence", "Messages and channel binding persist across a restart", Persistence),
+    ("Core.AttachmentStorageChecks.PersistenceAndBinding", "Attachment snapshot stays intact, scoped and idempotent across restart", AttachmentStorageChecks.PersistenceAndBinding),
+    ("Core.AttachmentStorageChecks.InvalidSnapshotsAndRollback", "Attachment rejection preserves the message and delivery transaction boundary", AttachmentStorageChecks.InvalidSnapshotsAndRollback),
     ("Core.Idempotency", "Identical sends and replies are idempotent, conflicting retries fail", Idempotency),
     ("Core.Validation", "Invalid messages and reply destinations are rejected atomically", Validation),
     ("Core.Pagination", "Paged cursors preserve every message without repeating it", Pagination),

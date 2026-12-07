@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace HagoromoChan.Relay;
 
-public sealed class ChatStore : IDisposable
+public sealed partial class ChatStore : IDisposable
 {
     private const int MaximumPageSize = 100;
     private const string DeliveryFailureMessage = "メッセージの配信に失敗しました。再試行を待っています。";
@@ -25,6 +25,7 @@ public sealed class ChatStore : IDisposable
         if (databasePath != ":memory:")
         {
             databasePath = Path.GetFullPath(databasePath);
+            attachmentFolder = databasePath + ".attachments";
             Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
         }
 
@@ -51,7 +52,9 @@ public sealed class ChatStore : IDisposable
         }
     }
 
-    public ChatMessage AddUserMessage(SendMessageRequest request)
+    public ChatMessage AddUserMessage(SendMessageRequest request) => SaveUserMessage(request, []);
+
+    private ChatMessage SaveUserMessage(SendMessageRequest request, PreparedAttachment[] attachments)
     {
         ArgumentNullException.ThrowIfNull(request);
         var requestId = ValidateRequestId(request.RequestId);
@@ -65,7 +68,8 @@ public sealed class ChatStore : IDisposable
             if (existing is not null)
             {
                 if (existing.Role != "user" || existing.Text != request.Text || existing.InReplyTo != request.InReplyTo ||
-                    ReadThreadIntent(requestId, transaction) != threadIntent)
+                    ReadThreadIntent(requestId, transaction) != threadIntent ||
+                    !ReadAttachmentList(requestId, transaction).SequenceEqual(attachments.Select(item => item.Descriptor)))
                     throw new ConflictException("同じ送信IDに異なる内容が指定されています。");
                 transaction.Commit();
                 return existing;
@@ -81,7 +85,7 @@ public sealed class ChatStore : IDisposable
                 if (!ConversationTextLimits.FitsExtendedRequest(request))
                     throw new ValidationException("送信内容のJSONが1 MiBを超えています。原文を残して量を調整してください。");
             }
-            else
+            else if (attachments.Length == 0 || request.Text != "")
             {
                 ValidateText(request.Text);
             }
@@ -97,6 +101,7 @@ public sealed class ChatStore : IDisposable
             var message = InsertMessage(requestId, "user", request.Text, request.InReplyTo,
                 requestId, createdAt, transaction);
             message = AssignThread(message, threadIntent, transaction);
+            SaveAttachmentList(requestId, attachments, transaction);
 
             // Keep the destination after expiration or unsubscribe, so queued messages
             // cannot silently move to a different dot when a connection is replaced.
@@ -768,6 +773,15 @@ public sealed class ChatStore : IDisposable
                 subscription_id TEXT NOT NULL,
                 refresh_before TEXT NOT NULL,
                 protocol INTEGER NOT NULL CHECK (protocol = 1)
+            );
+            CREATE TABLE IF NOT EXISTS message_attachments (
+                id TEXT PRIMARY KEY NOT NULL,
+                message_id TEXT NOT NULL REFERENCES messages(id),
+                position INTEGER NOT NULL CHECK(position >= 0),
+                display_name TEXT NOT NULL,
+                byte_length INTEGER NOT NULL CHECK(byte_length >= 0),
+                sha256 TEXT NOT NULL,
+                UNIQUE(message_id, position)
             );
             CREATE TABLE IF NOT EXISTS extended_message_body (
                 request_id TEXT PRIMARY KEY REFERENCES messages(id)

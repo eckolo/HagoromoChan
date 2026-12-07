@@ -1,0 +1,162 @@
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using HagoromoChan.Contracts;
+using Microsoft.Data.Sqlite;
+
+[assembly: InternalsVisibleTo("HagoromoChan.Tests")]
+
+namespace HagoromoChan.Relay;
+
+internal sealed record StoredAttachment(string Id, string Name, int Length, string Sha256);
+
+// A prepared attachment owns an immutable, bounded snapshot in memory.
+internal sealed class PreparedAttachment
+{
+    internal const int MaximumBytes = 10 * 1024 * 1024;
+    private readonly byte[] bytes;
+
+    internal StoredAttachment Descriptor { get; }
+
+    private PreparedAttachment(StoredAttachment descriptor, byte[] bytes)
+    {
+        Descriptor = descriptor;
+        this.bytes = bytes;
+    }
+
+    internal static PreparedAttachment Read(Guid id, string displayName, Stream source, int length)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (id == Guid.Empty || string.IsNullOrWhiteSpace(displayName) || displayName.Length > 255 ||
+            displayName is "." or ".." || displayName.Any(c => char.IsControl(c) || c is '/' or '\\' or ':'))
+            throw new ValidationException("添付のIDまたは表示名が無効です。");
+        if (length is < 0 or > MaximumBytes)
+            throw new ValidationException("添付ファイルの送信上限を超えています。");
+        var buffer = new byte[length];
+        try { source.ReadExactly(buffer); }
+        catch (EndOfStreamException)
+        {
+            throw new ValidationException("添付ファイルのサイズが一致しません。");
+        }
+        if (source.ReadByte() != -1)
+            throw new ValidationException("添付ファイルのサイズが一致しません。");
+        return new(new StoredAttachment(id.ToString("D"), displayName, length,
+            Convert.ToHexStringLower(SHA256.HashData(buffer))), buffer);
+    }
+
+    internal void MakeDurable(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        string original = Path.Combine(folder, Descriptor.Id);
+        if (File.Exists(original))
+        {
+            using var file = File.OpenRead(original);
+            if (file.Length != Descriptor.Length ||
+                !Convert.ToHexStringLower(SHA256.HashData(file)).Equals(Descriptor.Sha256, StringComparison.Ordinal))
+                throw new ConflictException("同じ添付IDに異なる原本が保存されています。");
+            return;
+        }
+
+        // Rename within the profile. A crash can leave an orphan but never exposes a
+        // partial file through the message index; orphan recovery is a separate step.
+        string pending = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".partial");
+        try
+        {
+            using (var file = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                file.Write(bytes);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(pending, original);
+        }
+        finally
+        {
+            if (File.Exists(pending))
+                File.Delete(pending);
+        }
+    }
+}
+
+public sealed partial class ChatStore
+{
+    private readonly string? attachmentFolder;
+
+    internal ChatMessage AddUserMessageWithAttachments(SendMessageRequest request,
+        IReadOnlyList<PreparedAttachment> attachments)
+    {
+        ArgumentNullException.ThrowIfNull(attachments);
+        var batch = attachments.ToArray();
+        if (batch.Length is < 1 or > 5 || batch.Any(item => item is null) ||
+            batch.Sum(item => (long)item.Descriptor.Length) > 20L * 1024 * 1024 ||
+            batch.Select(item => item.Descriptor.Id).Distinct(StringComparer.Ordinal).Count() != batch.Length)
+            throw new ValidationException("添付ファイルの件数、合計サイズまたはIDが無効です。");
+        if (attachmentFolder is null)
+            throw new ValidationException("添付にはファイルを保存できるプロファイルが必要です。");
+        // This save entry point is not exposed by HTTP, MCP or the desktop until
+        // the caller can verify the target connection's file capability.
+        return SaveUserMessage(request, batch);
+    }
+
+    private StoredAttachment[] ReadAttachmentList(string messageId, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT id, display_name, byte_length, sha256
+            FROM message_attachments WHERE message_id = $message ORDER BY position;
+            """;
+        command.Parameters.AddWithValue("$message", messageId);
+        using var rows = command.ExecuteReader();
+        var result = new List<StoredAttachment>();
+        while (rows.Read())
+            result.Add(new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2), rows.GetString(3)));
+        return result.ToArray();
+    }
+
+    private void SaveAttachmentList(string messageId, PreparedAttachment[] attachments, SqliteTransaction transaction)
+    {
+        if (attachments.Length == 0)
+            return;
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$message", messageId);
+        var id = command.Parameters.Add("$id", SqliteType.Text);
+        var name = command.Parameters.Add("$name", SqliteType.Text);
+        var length = command.Parameters.Add("$length", SqliteType.Integer);
+        var hash = command.Parameters.Add("$hash", SqliteType.Text);
+        var position = command.Parameters.Add("$position", SqliteType.Integer);
+        command.CommandText = """
+            INSERT INTO message_attachments(id, message_id, position, display_name, byte_length, sha256)
+            VALUES ($id, $message, $position, $name, $length, $hash)
+            ON CONFLICT(id) DO NOTHING;
+            """;
+        for (int index = 0; index < attachments.Length; index++)
+        {
+            var item = attachments[index].Descriptor;
+            id.Value = item.Id;
+            name.Value = item.Name;
+            length.Value = item.Length;
+            hash.Value = item.Sha256;
+            position.Value = index;
+            if (command.ExecuteNonQuery() != 1)
+                throw new ConflictException("指定された添付IDは既に別の発言に使われています。");
+        }
+        foreach (var attachment in attachments)
+            attachment.MakeDurable(attachmentFolder!);
+    }
+
+    // Authorization of the requester belongs to the transport. Even an authorized
+    // transport can only resolve an attachment by its owning message and its ID.
+    internal (StoredAttachment Descriptor, Stream Original) OpenMessageAttachment(string messageId, Guid attachmentId)
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var tx = connection.BeginTransaction();
+            var item = ReadAttachmentList(messageId, tx)
+                .SingleOrDefault(x => x.Id == attachmentId.ToString("D"))
+                ?? throw new KeyNotFoundException("発言に指定された添付がありません。");
+            tx.Commit();
+            return (item, File.OpenRead(Path.Combine(attachmentFolder!, item.Id)));
+        }
+    }
+}
