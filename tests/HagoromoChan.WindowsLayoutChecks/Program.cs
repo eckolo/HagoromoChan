@@ -364,6 +364,30 @@ internal static class Program
             RequirePhysicalScrollOwner(editor, "Draft");
             Require(editor.Text == longText && editor.VerticalScrollBarVisibility == ScrollBarVisibility.Hidden,
                 "Composer no longer contains the full original text or gained a width-changing scrollbar.");
+            Phase("Draft: attached file names");
+            var attachmentList = (ScrollViewer)type.GetField("_draftAttachmentList", Flags)!.GetValue(panels)!;
+            var attachmentRows = (StackPanel)attachmentList.Content;
+            Require(attachmentList.Visibility == Visibility.Collapsed, "An empty attachment list occupies composer space.");
+            string[] draftFiles = ["添付テスト.png", new string('長', 100) + ".jpg", "資料.txt", "四つ目.pdf", "最後.zip"];
+            Invoke("SetDraftAttachmentNames", (object)draftFiles);
+            Invoke("RequestArrange");
+            Layout("draft attachments added");
+            Require(attachmentList.IsVisible && attachmentList.ActualHeight > 0 &&
+                attachmentRows.Children.Cast<TextBlock>().Select(label => label.Text).SequenceEqual(draftFiles) &&
+                attachmentRows.Children.Cast<TextBlock>().All(label => Equals(label.ToolTip, label.Text)
+                    && label.TextTrimming == TextTrimming.CharacterEllipsis),
+                "The composer must show the selected file names and preserve long names in tooltips.");
+            InsideClient(attachmentList);
+            Require(editor.IsVisible && editor.ActualHeight >= editor.MinHeight && editor.Text == longText,
+                "Attachments hid, squeezed or changed the draft.");
+            Invoke("SetDraftAttachmentNames", (object)draftFiles[1..]);
+            Require(attachmentRows.Children.Cast<TextBlock>().Select(label => label.Text).SequenceEqual(draftFiles[1..]),
+                "A removed attachment still appears in the composer.");
+            Invoke("SetDraftAttachmentNames", (object)Array.Empty<string>());
+            Invoke("RequestArrange");
+            Layout("draft attachments cleared");
+            Require(attachmentList.Visibility == Visibility.Collapsed && attachmentRows.Children.Count == 0,
+                "The attachment list remained after clearing the draft.");
             Phase("Draft: move the caret and scroll to the end");
             editor.CaretIndex = editor.Text.Length;
             editor.ScrollToEnd();

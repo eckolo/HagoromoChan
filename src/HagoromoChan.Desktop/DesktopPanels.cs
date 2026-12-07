@@ -17,6 +17,7 @@ internal sealed class DesktopPanels
     private const double NavHeight = 44;
     private const double NavWidth = 154;
     private const double Gap = 6;
+    private const double DraftAttachmentRowHeight = 20;
     private const double IdleHistoryOpacity = .78;
     private static readonly Brush Ink = ColorBrush(0x342D2A);
     private static readonly Brush Gold = ColorBrush(0xCFA76A);
@@ -32,6 +33,13 @@ internal sealed class DesktopPanels
     private readonly NativeConversationLayout _conversationRoot = new() { ClipToBounds = true };
     private readonly NativeHistoryStack _historyStack = new();
     private readonly DockPanel _composerBody = new();
+    private readonly StackPanel _draftAttachmentRows = new();
+    private readonly ScrollViewer _draftAttachmentList = new()
+    {
+        Visibility = Visibility.Collapsed,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+    };
     private readonly TextBlock _draftPageLabel = Label("", 12);
     private readonly Button _draftPrevious = ActionButton("↑");
     private readonly Button _draftNext = ActionButton("↓");
@@ -262,6 +270,10 @@ internal sealed class DesktopPanels
         Put(draftFooter, sendActions, 3);
         DockPanel.SetDock(draftFooter, Dock.Bottom);
         _composerBody.Children.Add(draftFooter);
+        _draftAttachmentList.Content = _draftAttachmentRows;
+        System.Windows.Automation.AutomationProperties.SetName(_draftAttachmentList, "送信前の添付ファイル一覧");
+        DockPanel.SetDock(_draftAttachmentList, Dock.Bottom);
+        _composerBody.Children.Add(_draftAttachmentList);
         _composerBody.Children.Add(MessageInput);
         MessageInput.MinHeight = 44;
         MessageInput.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) =>
@@ -353,6 +365,9 @@ internal sealed class DesktopPanels
         {
             if (_composing)
                 return;
+            if (_draftAttachmentList.IsVisible && _draftAttachmentList.ScrollableHeight > 0 &&
+                IsWheelOver(_draftAttachmentList, e))
+                return; // Let the native attachment list scroll, not the history behind it.
             // Let a long draft scroll first, but pass the gesture through
             // to the same history navigation at either edge of the draft.
             if (IsWheelOver(MessageInput, e) && ScrollBody(MessageInput, e.Delta))
@@ -822,6 +837,26 @@ internal sealed class DesktopPanels
         RefreshDraftSurface();
         RequestArrange();
         DraftChanged?.Invoke();
+    }
+
+    internal void SetDraftAttachmentNames(IReadOnlyList<string> names)
+    {
+        if (_draftAttachmentRows.Children.Count == names.Count &&
+            _draftAttachmentRows.Children.Cast<TextBlock>().Select(row => row.Text).SequenceEqual(names))
+            return;
+        _draftAttachmentRows.Children.Clear();
+        foreach (var name in names)
+        {
+            var row = Label(name, 12);
+            row.Height = DraftAttachmentRowHeight;
+            row.Padding = new Thickness(4, 1, 4, 0);
+            row.TextWrapping = TextWrapping.NoWrap;
+            row.TextTrimming = TextTrimming.CharacterEllipsis;
+            row.ToolTip = name;
+            _draftAttachmentRows.Children.Add(row);
+        }
+        _draftAttachmentList.Visibility = names.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        _draftAttachmentList.ScrollToTop();
     }
 
     private void MoveDraft(int direction)
@@ -1620,13 +1655,19 @@ internal sealed class DesktopPanels
                     {
                         try
                         {
+                            var spare = Math.Max(0, available - composerChrome - minimumLine);
+                            var desiredAttachments = _draftAttachmentRows.Children.Count * DraftAttachmentRowHeight;
+                            var firstAttachmentRow = Math.Min(desiredAttachments, DraftAttachmentRowHeight);
                             var feedback = SendFeedbackText.Visibility == Visibility.Visible
-                                ? Math.Min(38.0, Math.Max(0, available - composerChrome - minimumLine)) : 0;
+                                ? Math.Min(38.0, Math.Max(0, spare - firstAttachmentRow)) : 0;
+                            var attachmentsHeight = Math.Min(desiredAttachments, Math.Max(0, spare - feedback));
+                            _draftAttachmentList.Height = attachmentsHeight;
+                            _draftAttachmentList.Width = bodyWidth;
                             SendFeedbackText.MaxHeight = feedback;
                             var historyReserve = HistoryOpen && _history.Length != 0
                                 ? BubbleLayout.HistoryChrome(zone.Side, Gap, scale) + minimumLine + 1 / scale
                                 : 0;
-                            var maxText = BubbleLayout.ComposerBodyBudget(available, composerChrome,
+                            var maxText = BubbleLayout.ComposerBodyBudget(available, composerChrome + attachmentsHeight,
                                 feedback, minimumLine, historyReserve, scale);
                             if (maxText < minimumLine)
                                 throw new InvalidOperationException("The available display area cannot fit the editor.");

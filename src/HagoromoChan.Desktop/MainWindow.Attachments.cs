@@ -134,8 +134,12 @@ public partial class MainWindow
         _panels.AttachButton.Visibility = CanSendAttachments || files.Count > 0 || AttachmentReselectionRequired || _pending?.AttachmentPreparation is not null
             ? Visibility.Visible : Visibility.Collapsed;
         _panels.AttachButton.IsEnabled = CanEditAttachmentDraft;
-        _panels.AttachButton.Content = files.Count > 0 ? $"添{files.Count}" : "添付";
-        var names = _pending?.AttachmentPreparation?.Files.Select(file => file.Name) ?? files.Select(Path.GetFileName);
+        var prepared = _pending is { AttachmentPreparation: { } preparation, Thread: { } destination }
+            && destination == _panels.DraftDestination ? preparation.Files : null;
+        var names = (prepared?.Select(file => file.Name)
+            ?? files.Select(path => Path.GetFileName(path)!)).ToArray();
+        _panels.AttachButton.Content = names.Length > 0 ? $"添{names.Length}" : "添付";
+        _panels.SetDraftAttachmentNames(names);
         _panels.AttachButton.ToolTip = string.Join(Environment.NewLine,
             new[] { "クリックまたはファイルをドロップして添付。右クリックで外す。" }.Concat(names));
     }
