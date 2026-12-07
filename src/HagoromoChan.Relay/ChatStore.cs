@@ -54,7 +54,9 @@ public sealed partial class ChatStore : IDisposable
         }
     }
 
-    public ChatMessage AddUserMessage(SendMessageRequest request) => SaveUserMessage(request, []);
+    public ChatMessage AddUserMessage(SendMessageRequest request) =>
+        request.AttachmentPreparation is null ? SaveUserMessage(request, [])
+            : throw new ValidationException("添付は専用の確定操作が必要です。本文だけでは送信しません。");
 
     private ChatMessage SaveUserMessage(SendMessageRequest request, PreparedAttachment[] attachments, bool requireAttachmentPeer = false)
     {
@@ -464,7 +466,9 @@ public sealed partial class ChatStore : IDisposable
             return new RelayStatus(ChannelId, subscribed, subscription?.Subscription.RefreshBefore,
                 queued, awaitingReply, lastError)
             {
-                BodyRetrievalProtocol = BodyRetrievalEnabled && subscribed ? subscription?.Subscription.BodyRetrievalProtocol : null
+                BodyRetrievalProtocol = BodyRetrievalEnabled && subscribed ? subscription?.Subscription.BodyRetrievalProtocol : null,
+                AttachmentReceiveProtocol = CanDeliverAttachments(subscription, DateTimeOffset.UtcNow)
+                    ? AttachmentProtocolVersion : null
             };
         }
     }

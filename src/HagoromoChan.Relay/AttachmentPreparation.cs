@@ -136,7 +136,9 @@ internal sealed partial class AttachmentPreparation : IDisposable
             // batch, so the same request can be retried after expiry or restart.
             if (store.ReplayAttachedUserMessage(submission.Message, ids) is { } delivered)
                 return delivered;
-            var session = FindActive(sessionId);
+            Session session;
+            try { session = FindActive(sessionId); }
+            catch (KeyNotFoundException) { throw new AttachmentPreparationExpiredException(); }
             var batch = ids.Select(id => session.Files.TryGetValue(id, out var slot) && slot.Attachment is not null
                 ? slot.Attachment
                 : throw new KeyNotFoundException("準備済みの添付がありません。")).ToArray();
@@ -186,6 +188,8 @@ internal sealed partial class AttachmentPreparation : IDisposable
     }
 }
 
+internal sealed class AttachmentPreparationExpiredException : Exception;
+
 internal sealed record PreparedMessageSubmission(SendMessageRequest Message, Guid[]? AttachmentIds);
 
 internal static class AttachmentPreparationRoutes
@@ -215,7 +219,18 @@ internal static class AttachmentPreparationRoutes
         });
         endpoints.MapPost(Root + "/{sessionId:guid}/commit", (Guid sessionId,
             PreparedMessageSubmission submission, AttachmentPreparation preparation, ChatStore store) =>
-            Results.Ok(preparation.Commit(sessionId, submission, store)));
+        {
+            try
+            {
+                var saved = preparation.Commit(sessionId, submission, store);
+                var result = store.ReadMessages(saved.Sequence - 1, 1).Messages.Single();
+                return Results.Ok(result);
+            }
+            catch (AttachmentPreparationExpiredException)
+            {
+                return Results.Json(new ApiError("添付の準備期限が切れました。"), statusCode: StatusCodes.Status410Gone);
+            }
+        });
         var fileRoute = Root + "/{sessionId:guid}/{attachmentId:guid}";
         endpoints.MapPut(fileRoute, async (Guid sessionId, Guid attachmentId, HttpRequest request,
             AttachmentPreparation store, CancellationToken cancellationToken) =>

@@ -65,6 +65,7 @@ internal sealed class DesktopPanels
     private bool _composing;
     private bool _assigningDraft;
     private string _draft = "";
+    private ThreadDestination? _displayedDraftDestination;
     private int _wheelRemainder;
     private ChatMessage[] _allMessages = [];
     private HistoryRow[] _history = [];
@@ -168,6 +169,7 @@ internal sealed class DesktopPanels
 
     public TextBox MessageInput { get; } = BodyBox();
     public Button SendButton { get; } = ActionButton("➤");
+    internal Button AttachButton { get; } = ActionButton("添付");
     public TextBlock SendFeedbackText { get; } = Label("", 12);
     public TextBlock ConnectionText { get; } = Label("接続を確認しています", 12);
     public Ellipse ConnectionIndicator { get; } = new()
@@ -248,7 +250,15 @@ internal sealed class DesktopPanels
         _draftPageLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         _draftPageLabel.ToolTip = "Enterで改行、Ctrl+Enterで送信。長い下書きは入力欄の中で移動できます。";
         Put(draftFooter, _draftPageLabel, 2);
-        Put(draftFooter, SendButton, 3);
+        var sendActions = new DockPanel();
+        DockPanel.SetDock(AttachButton, Dock.Left);
+        AttachButton.MinWidth = 34;
+        AttachButton.Padding = new Thickness(2, 0, 2, 0);
+        AttachButton.Visibility = Visibility.Collapsed;
+        DescribeButton(AttachButton, "添付ファイル");
+        sendActions.Children.Add(AttachButton);
+        sendActions.Children.Add(SendButton);
+        Put(draftFooter, sendActions, 3);
         DockPanel.SetDock(draftFooter, Dock.Bottom);
         _composerBody.Children.Add(draftFooter);
         _composerBody.Children.Add(MessageInput);
@@ -741,6 +751,12 @@ internal sealed class DesktopPanels
         RefreshDraftSurface();
     }
 
+    internal void RestoreDraft(ThreadDestination destination, string text)
+    {
+        _drafts.Restore(destination, text);
+        RefreshDraftSurface();
+    }
+
     private void RefreshThreadChrome()
     {
         var id = _drafts.LabelTarget ?? _openedThread;
@@ -767,7 +783,14 @@ internal sealed class DesktopPanels
     private void RefreshDraftSurface()
     {
         RefreshThreadChrome();
-        if (string.Equals(_draft, _drafts.Text, StringComparison.Ordinal)) return;
+        var destinationChanged = _displayedDraftDestination != _drafts.Destination;
+        _displayedDraftDestination = _drafts.Destination;
+        if (string.Equals(_draft, _drafts.Text, StringComparison.Ordinal))
+        {
+            if (destinationChanged)
+                DraftChanged?.Invoke();
+            return;
+        }
         _draft = _drafts.Text;
         var text = _draft;
         _assigningDraft = true;

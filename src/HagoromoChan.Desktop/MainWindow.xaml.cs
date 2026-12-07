@@ -117,6 +117,7 @@ public partial class MainWindow : Window
         MessageInput.PreviewKeyDown += MessageInput_PreviewKeyDown;
         _panels.DraftChanged += RefreshComposer;
         _panels.SaveHistoryAttachmentRequested += SaveHistoryAttachment;
+        _panels.AttachButton.Click += (_, _) => ShowAttachmentMenu();
         MessageInput.LostKeyboardFocus += MessageInput_LostKeyboardFocus;
         SendButton.Click += SendButton_Click;
         RelayRetryButton.Click += RelayRetryButton_Click;

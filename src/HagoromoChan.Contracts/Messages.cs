@@ -31,10 +31,16 @@ public sealed record MessageAttachment(Guid Id, string Name, int Length, string 
 public sealed record SendMessageRequest(string RequestId, string Text, string? InReplyTo)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AttachmentDraftReceipt? AttachmentPreparation { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ThreadDestination? Thread { get; init; }
 }
 
 // Null destination keeps the established unthreaded wire format.
+public sealed record AttachmentDraftReceipt(Guid SessionId, MessageAttachment[] Files);
+public sealed record AttachmentPreparationReceipt(Guid Id, DateTimeOffset Expires);
+
 public sealed record ThreadDestination(bool StartNew, string? ThreadId);
 public sealed record ThreadMembership(string ThreadId, long Position);
 public sealed record OriginalThreadMembership(ThreadMembership? Membership);
@@ -83,6 +89,10 @@ public sealed record RelayStatus(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? BodyRetrievalProtocol { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AttachmentReceiveProtocol { get; init; }
+
 }
 
 public sealed record ApiError(string Error);

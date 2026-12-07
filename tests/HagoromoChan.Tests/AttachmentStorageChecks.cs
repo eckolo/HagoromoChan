@@ -292,6 +292,31 @@ internal static class AttachmentStorageChecks
         finally { Directory.Delete(dir, recursive: true); }
     }
 
+    public static void AttachmentPendingReplay()
+    {
+        var dir = Directory.CreateTempSubdirectory("hagoromo-attachment-pending-");
+        try
+        {
+            var pending = new HagoromoChan.Desktop.PendingMessageStore(dir.FullName);
+            var receipt = new AttachmentDraftReceipt(Guid.NewGuid(),
+                [new(Guid.NewGuid(), "未知形式", 2, new string('a', 64))]);
+            var request = new SendMessageRequest(Guid.NewGuid().ToString("D"), "", null)
+            {
+                Thread = new(false, Guid.NewGuid().ToString("D")),
+                AttachmentPreparation = receipt
+            };
+            pending.SaveAsync(request, CancellationToken.None).GetAwaiter().GetResult();
+            var loaded = pending.LoadAsync(CancellationToken.None).GetAwaiter().GetResult()!;
+            Check(loaded.RequestId == request.RequestId && loaded.Thread == request.Thread &&
+                loaded.Text.Length == 0 && loaded.AttachmentPreparation?.SessionId == receipt.SessionId &&
+                loaded.AttachmentPreparation.Files.SequenceEqual(receipt.Files));
+            using var legacy = new ChatStore(":memory:");
+            Throws<ValidationException>(() => legacy.AddUserMessage(loaded with { Text = "本文だけ送らない" }));
+            Check(legacy.ReadMessages().Messages.Count == 0);
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
     private sealed class AcceptCallback : WebhookClient
     {
         public override Task VerifyAsync(Subscription subscription, CancellationToken cancellationToken) => Task.CompletedTask;
