@@ -184,6 +184,11 @@ public class WebhookClient : IDisposable
             ["in_reply_to"] = delivery.Message.InReplyTo,
             ["context"] = context
         };
+        if (delivery.AttachmentIds.Count > 0)
+        {
+            data["attachment_version"] = ChatStore.AttachmentProtocolVersion;
+            data["attachment_ids"] = delivery.AttachmentIds;
+        }
         if (delivery.AllowBodyReference)
             data["body_retrieval_version"] = ConversationTextLimits.BodyRetrievalVersion;
         if (bodyReference)

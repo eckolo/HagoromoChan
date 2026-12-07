@@ -122,6 +122,36 @@ internal sealed class AttachmentPreparation : IDisposable
         }
     }
 
+    internal ChatMessage Commit(Guid sessionId, PreparedMessageSubmission submission, ChatStore store)
+    {
+        ArgumentNullException.ThrowIfNull(submission);
+        var ids = submission.AttachmentIds?.ToArray() ?? [];
+        if (ids.Length is < 1 or > MaxFiles || ids.Contains(Guid.Empty) || ids.Distinct().Count() != ids.Length)
+            throw new ValidationException("添付IDの件数または内容が無効です。");
+
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            // Look up an already committed message before touching the ephemeral
+            // batch, so the same request can be retried after expiry or restart.
+            if (store.ReplayAttachedUserMessage(submission.Message, ids) is { } delivered)
+                return delivered;
+            var session = FindActive(sessionId);
+            var batch = ids.Select(id => session.Files.TryGetValue(id, out var slot) && slot.Attachment is not null
+                ? slot.Attachment
+                : throw new KeyNotFoundException("準備済みの添付がありません。")).ToArray();
+            var saved = store.AddUserMessageWithAttachments(submission.Message, batch, requireAttachmentPeer: true);
+            foreach (var id in ids)
+            {
+                var slot = session.Files[id];
+                session.Files.Remove(id);
+                session.Reserved -= slot.Size;
+                reserved -= slot.Size;
+            }
+            return saved;
+        }
+    }
+
     private Session FindActive(Guid id)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -154,17 +184,24 @@ internal sealed class AttachmentPreparation : IDisposable
     }
 }
 
+internal sealed record PreparedMessageSubmission(SendMessageRequest Message, Guid[]? AttachmentIds);
+
 internal static class AttachmentPreparationRoutes
 {
     internal const string Root = "/api/attachments/preparation";
 
     // Called only after the loopback and token checks. Existing message limits
     // and the MCP ingress remain unchanged.
-    internal static void ApplyBodyLimit(HttpContext context)
+    internal static void ApplyBodyLimit(HttpContext context, ChatStore store)
     {
         if (HttpMethods.IsPut(context.Request.Method) && context.Request.Path.StartsWithSegments(Root) &&
             context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
             limit.MaxRequestBodySize = PreparedAttachment.MaximumBytes;
+        else if (HttpMethods.IsPost(context.Request.Method) &&
+            context.Request.Path.StartsWithSegments(Root) && context.Request.Path.Value?.EndsWith("/commit", StringComparison.Ordinal) == true &&
+            store.CanAcceptExtendedBodies() &&
+            context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } commitLimit)
+            commitLimit.MaxRequestBodySize = ConversationTextLimits.ExtendedHttpRequestBytes;
     }
 
     internal static void MapRoutes(IEndpointRouteBuilder endpoints)
@@ -174,6 +211,9 @@ internal static class AttachmentPreparationRoutes
             var session = store.Start();
             return Results.Ok(new { id = session.Id, expires = session.Expires });
         });
+        endpoints.MapPost(Root + "/{sessionId:guid}/commit", (Guid sessionId,
+            PreparedMessageSubmission submission, AttachmentPreparation preparation, ChatStore store) =>
+            Results.Ok(preparation.Commit(sessionId, submission, store)));
         var fileRoute = Root + "/{sessionId:guid}/{attachmentId:guid}";
         endpoints.MapPut(fileRoute, async (Guid sessionId, Guid attachmentId, HttpRequest request,
             AttachmentPreparation store, CancellationToken cancellationToken) =>

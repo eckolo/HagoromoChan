@@ -7,6 +7,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.Persistence", "Messages and channel binding persist across a restart", Persistence),
     ("Core.AttachmentStorageChecks.PersistenceAndBinding", "Attachment snapshot stays intact, scoped and idempotent across restart", AttachmentStorageChecks.PersistenceAndBinding),
     ("Core.AttachmentStorageChecks.ExpiryAndMemoryBudget", "Prepared attachments expire and share a bounded memory budget", AttachmentStorageChecks.ExpiryAndMemoryBudget),
+    ("Core.AttachmentStorageChecks.CommitAndNegotiateDelivery", "Attachment commits are atomic and wait for a capable subscriber", AttachmentStorageChecks.CommitAndNegotiateDelivery),
     ("Core.AttachmentStorageChecks.InvalidSnapshotsAndRollback", "Attachment rejection preserves the message and delivery transaction boundary", AttachmentStorageChecks.InvalidSnapshotsAndRollback),
     ("Core.Idempotency", "Identical sends and replies are idempotent, conflicting retries fail", Idempotency),
     ("Core.Validation", "Invalid messages and reply destinations are rejected atomically", Validation),

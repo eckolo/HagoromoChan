@@ -104,6 +104,55 @@ internal static class AttachmentStorageChecks
         Add(fresh, 2, retry);
     }
 
+    public static void CommitAndNegotiateDelivery()
+    {
+        string folder = Directory.CreateTempSubdirectory("hagoromo-attachment-commit-").FullName;
+        try
+        {
+            var clock = new ManualTimeProvider();
+            using var stage = new AttachmentPreparation(clock);
+            using var store = new ChatStore(Path.Combine(folder, "conversations.db"),
+                bodyRetrievalEnabled: true, attachmentDeliveryEnabled: true);
+            var subscribed = new Subscription("sub", "https://example.test/", "unused",
+                DateTimeOffset.UtcNow.AddHours(1)) { BodyRetrievalProtocol = 1 };
+            store.SaveSubscription(subscribed);
+            var batch = stage.Start().Id;
+            var fileId = Guid.NewGuid();
+            using var data = new MemoryStream([12, 255, 0, 7]);
+            var file = stage.StageAsync(batch, fileId, "raw", data, 4, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            var request = new SendMessageRequest(Guid.NewGuid().ToString("D"), "", null);
+            var submission = new PreparedMessageSubmission(request, [fileId]);
+
+            Throws<ValidationException>(() => stage.Commit(batch, submission, store));
+            Check(stage.Describe(batch, fileId) == file && store.ReadMessages().Messages.Count == 0);
+            store.SaveSubscription(subscribed with { AttachmentReceiveProtocol = 1 });
+            var first = stage.Commit(batch, submission, store);
+            var event1 = store.GetNextDelivery(DateTimeOffset.UtcNow)!;
+            Check(event1.Message.Id == first.Id && event1.AttachmentIds.SequenceEqual([file.Id]));
+            var json = System.Text.Encoding.UTF8.GetString(WebhookClient.CreateEventBody(event1));
+            Check(json.Contains("\"attachment_ids\":[\"" + file.Id + "\"]", StringComparison.Ordinal));
+            Check(!json.Contains("raw", StringComparison.Ordinal));
+            Throws<KeyNotFoundException>(() => stage.Describe(batch, fileId));
+            clock.Now += TimeSpan.FromMinutes(6);
+            Check(stage.Commit(batch, submission, store).Sequence == first.Sequence);
+            Throws<ConflictException>(() => stage.Commit(batch,
+                submission with { Message = request with { Text = "changed" } }, store));
+
+            store.SaveSubscription(subscribed);
+            var plain = store.AddUserMessage(new SendMessageRequest(Guid.NewGuid().ToString("D"), "本文のみ", null));
+            var event2 = store.GetNextDelivery(DateTimeOffset.UtcNow)!;
+            Check(event2.Message.Id == plain.Id && event2.AttachmentIds.Count == 0);
+            var oldJson = System.Text.Encoding.UTF8.GetString(WebhookClient.CreateEventBody(event2));
+            Check(!oldJson.Contains("attachment_", StringComparison.Ordinal));
+            store.MarkDelivered(event2.EventId);
+            Check(store.GetNextDelivery(DateTimeOffset.UtcNow) is null);
+            store.SaveSubscription(subscribed with { AttachmentReceiveProtocol = 1 });
+            Check(store.GetNextDelivery(DateTimeOffset.UtcNow)?.EventId == event1.EventId);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
     private sealed class ManualTimeProvider : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;

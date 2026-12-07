@@ -84,10 +84,35 @@ internal sealed class PreparedAttachment
 
 public sealed partial class ChatStore
 {
+    internal const int AttachmentProtocolVersion = 1;
+    internal bool AttachmentDeliveryEnabled { get; }
     private readonly string? attachmentFolder;
 
+    private bool CanDeliverAttachments(SavedSubscription? saved, DateTimeOffset now) =>
+        AttachmentDeliveryEnabled && saved is { Active: true } && saved.Subscription.RefreshBefore > now &&
+        saved.Subscription.AttachmentReceiveProtocol == AttachmentProtocolVersion;
+
+    internal ChatMessage? ReplayAttachedUserMessage(SendMessageRequest request, Guid[] ids)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var requestId = ValidateRequestId(request.RequestId);
+        var destination = NormalizeThreadDestination(request.Thread);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var tx = connection.BeginTransaction();
+            var message = FindMessage(requestId, tx);
+            if (message is not null && (message.Role != "user" || message.Text != request.Text ||
+                message.InReplyTo != request.InReplyTo || ReadThreadIntent(requestId, tx) != destination ||
+                !ReadAttachmentList(requestId, tx).Select(file => file.Id).SequenceEqual(ids.Select(id => id.ToString("D")))))
+                throw new ConflictException("同じ送信IDに異なる内容が指定されています。");
+            tx.Commit();
+            return message;
+        }
+    }
+
     internal ChatMessage AddUserMessageWithAttachments(SendMessageRequest request,
-        IReadOnlyList<PreparedAttachment> attachments)
+        IReadOnlyList<PreparedAttachment> attachments, bool requireAttachmentPeer = false)
     {
         ArgumentNullException.ThrowIfNull(attachments);
         var batch = attachments.ToArray();
@@ -99,7 +124,7 @@ public sealed partial class ChatStore
             throw new ValidationException("添付にはファイルを保存できるプロファイルが必要です。");
         // This save entry point is not exposed by HTTP, MCP or the desktop until
         // the caller can verify the target connection's file capability.
-        return SaveUserMessage(request, batch);
+        return SaveUserMessage(request, batch, requireAttachmentPeer);
     }
 
     private StoredAttachment[] ReadAttachmentList(string messageId, SqliteTransaction transaction)

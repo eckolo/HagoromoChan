@@ -92,7 +92,7 @@ app.Use(async (context, next) =>
     {
         MessageSubmission.ApplyBodyLimit(context, store);
         if (prepareAttachments)
-            AttachmentPreparationRoutes.ApplyBodyLimit(context);
+            AttachmentPreparationRoutes.ApplyBodyLimit(context, store);
         await next(context);
     }
     catch (ValidationException exception)

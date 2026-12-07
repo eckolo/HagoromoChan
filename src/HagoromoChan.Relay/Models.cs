@@ -5,6 +5,7 @@ namespace HagoromoChan.Relay;
 public sealed record Subscription(string Id, string CallbackUrl, string Secret, DateTimeOffset RefreshBefore)
 {
     public int? BodyRetrievalProtocol { get; init; }
+    public int? AttachmentReceiveProtocol { get; init; }
 }
 
 public sealed record PendingDelivery(
@@ -14,7 +15,10 @@ public sealed record PendingDelivery(
     int Attempts,
     IReadOnlyList<ChatMessage> Context,
     int Generation = 0,
-    bool AllowBodyReference = false);
+    bool AllowBodyReference = false)
+{
+    public IReadOnlyList<string> AttachmentIds { get; init; } = [];
+}
 
 public sealed class ConflictException(string message) : Exception(message);
 

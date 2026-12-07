@@ -15,12 +15,14 @@ public sealed partial class ChatStore : IDisposable
     public string ChannelId { get; }
     public bool BodyRetrievalEnabled { get; }
 
-    public ChatStore(string databasePath, string channelId = "hagoromo-mini", bool bodyRetrievalEnabled = false)
+    public ChatStore(string databasePath, string channelId = "hagoromo-mini", bool bodyRetrievalEnabled = false,
+        bool attachmentDeliveryEnabled = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(channelId);
         ChannelId = channelId;
         BodyRetrievalEnabled = bodyRetrievalEnabled;
+        AttachmentDeliveryEnabled = attachmentDeliveryEnabled;
 
         if (databasePath != ":memory:")
         {
@@ -54,7 +56,7 @@ public sealed partial class ChatStore : IDisposable
 
     public ChatMessage AddUserMessage(SendMessageRequest request) => SaveUserMessage(request, []);
 
-    private ChatMessage SaveUserMessage(SendMessageRequest request, PreparedAttachment[] attachments)
+    private ChatMessage SaveUserMessage(SendMessageRequest request, PreparedAttachment[] attachments, bool requireAttachmentPeer = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         var requestId = ValidateRequestId(request.RequestId);
@@ -76,6 +78,8 @@ public sealed partial class ChatStore : IDisposable
             }
 
             var savedSubscription = ReadSavedSubscription(transaction);
+            if (requireAttachmentPeer && !CanDeliverAttachments(savedSubscription, DateTimeOffset.UtcNow))
+                throw new ValidationException("添付を受け取れる購読が有効ではありません。下書きを残してください。");
             if (BodyRetrievalEnabled && ConversationTextLimits.ExceedsLegacyLimit(request.Text))
             {
                 if (savedSubscription is not { Active: true } ||
@@ -522,6 +526,17 @@ public sealed partial class ChatStore : IDisposable
                 command.ExecuteNonQuery();
             }
 
+            command.CommandText = "DELETE FROM subscription_attachment_protocol;";
+            command.ExecuteNonQuery();
+            if (AttachmentDeliveryEnabled && subscription.AttachmentReceiveProtocol == AttachmentProtocolVersion)
+            {
+                command.CommandText = """
+                    INSERT INTO subscription_attachment_protocol(singleton, subscription_id, refresh_before, protocol)
+                    VALUES (1, $id, $refreshBefore, 1);
+                    """;
+                command.ExecuteNonQuery();
+            }
+
             if (saved is not null && saved.Subscription.Id == subscription.Id &&
                 saved.Subscription.CallbackUrl == subscription.CallbackUrl)
             {
@@ -577,12 +592,16 @@ public sealed partial class ChatStore : IDisposable
                 WHERE o.delivered = 0 AND o.subscription_id = $subscriptionId AND o.next_attempt <= $now
                   AND ($bodyProtocol = 1 OR NOT EXISTS
                     (SELECT 1 FROM extended_message_body body WHERE body.request_id = o.request_id))
+                  AND ($attachmentProtocol = 1 OR NOT EXISTS
+                    (SELECT 1 FROM message_attachments file WHERE file.message_id = o.request_id))
                   AND NOT EXISTS (SELECT 1 FROM messages reply
                     WHERE reply.request_id = o.request_id AND reply.role = 'assistant')
                 ORDER BY m.sequence LIMIT 1;
                 """;
             var bodyProtocol = BodyRetrievalEnabled &&
                 saved.Subscription.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion;
+            var attachmentProtocol = CanDeliverAttachments(saved, now);
+            command.Parameters.AddWithValue("$attachmentProtocol", attachmentProtocol ? 1 : 0);
             command.Parameters.AddWithValue("$bodyProtocol", bodyProtocol ? 1 : 0);
             command.Parameters.AddWithValue("$subscriptionId", saved.Subscription.Id);
             command.Parameters.AddWithValue("$now", Timestamp(now));
@@ -600,7 +619,18 @@ public sealed partial class ChatStore : IDisposable
                 message = ReadMessage(reader, 3);
             }
 
-            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id, withinThread: true), generation, bodyProtocol);
+            string[] attachmentIds = [];
+            if (attachmentProtocol)
+            {
+                using var tx = connection.BeginTransaction();
+                attachmentIds = ReadAttachmentList(message.Id, tx).Select(item => item.Id).ToArray();
+                tx.Commit();
+            }
+            return new PendingDelivery(eventId, message, saved.Subscription, attempts,
+                GetContext(message.Id, withinThread: true), generation, bodyProtocol)
+            {
+                AttachmentIds = attachmentIds
+            };
         }
     }
 
@@ -774,6 +804,12 @@ public sealed partial class ChatStore : IDisposable
                 refresh_before TEXT NOT NULL,
                 protocol INTEGER NOT NULL CHECK (protocol = 1)
             );
+            CREATE TABLE IF NOT EXISTS subscription_attachment_protocol (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                subscription_id TEXT NOT NULL,
+                refresh_before TEXT NOT NULL,
+                protocol INTEGER NOT NULL CHECK (protocol = 1)
+            );
             CREATE TABLE IF NOT EXISTS message_attachments (
                 id TEXT PRIMARY KEY NOT NULL,
                 message_id TEXT NOT NULL REFERENCES messages(id),
@@ -869,9 +905,11 @@ public sealed partial class ChatStore : IDisposable
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            SELECT s.id, s.callback_url, s.secret, s.refresh_before, s.active, b.protocol
+            SELECT s.id, s.callback_url, s.secret, s.refresh_before, s.active, b.protocol, f.protocol
             FROM subscription s LEFT JOIN subscription_body_protocol b ON b.singleton = s.singleton
                 AND b.subscription_id = s.id AND b.refresh_before = s.refresh_before
+            LEFT JOIN subscription_attachment_protocol f ON f.singleton = s.singleton
+                AND f.subscription_id = s.id AND f.refresh_before = s.refresh_before
             WHERE s.singleton = 1;
             """;
         using var reader = command.ExecuteReader();
@@ -880,7 +918,8 @@ public sealed partial class ChatStore : IDisposable
         return new SavedSubscription(new Subscription(reader.GetString(0), reader.GetString(1), reader.GetString(2),
             ParseTimestamp(reader.GetString(3)))
         {
-            BodyRetrievalProtocol = reader.IsDBNull(5) ? null : reader.GetInt32(5)
+            BodyRetrievalProtocol = reader.IsDBNull(5) ? null : reader.GetInt32(5),
+            AttachmentReceiveProtocol = reader.IsDBNull(6) ? null : reader.GetInt32(6)
         }, reader.GetBoolean(4));
     }
 
