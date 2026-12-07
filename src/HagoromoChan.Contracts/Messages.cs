@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace HagoromoChan.Contracts;
@@ -37,6 +38,25 @@ public sealed record ThreadChange(long ChangeSequence, string MessageId, ThreadM
     string Title, OriginalThreadMembership OriginalThread);
 public sealed record ThreadChangePage(IReadOnlyList<ThreadChange> Changes, long NextCursor, bool HasMore);
 
+public static class ConversationTextLimits
+{
+    // Old MCP receivers and the existing send route still use this limit.
+    public const int LegacyCodeUnitLimit = 32_768;
+    public const int LegacyHttpRequestBytes = 256 * 1024;
+    public const int BodyRetrievalVersion = 1;
+    public const int ExtendedHttpRequestBytes = 1024 * 1024;
+
+    public static bool ExceedsLegacyLimit(string text) => text.Length > LegacyCodeUnitLimit;
+
+    public static bool FitsExtendedRequest(SendMessageRequest request) =>
+        request.Text.Length <= ExtendedHttpRequestBytes &&
+        JsonSerializer.SerializeToUtf8Bytes(request, JsonSerializerOptions.Web).Length <= ExtendedHttpRequestBytes;
+
+    public static bool CanSend(SendMessageRequest request, RelayStatus? status) =>
+        !ExceedsLegacyLimit(request.Text) ||
+        (status?.BodyRetrievalProtocol == BodyRetrievalVersion && FitsExtendedRequest(request));
+}
+
 public static class ConversationMessageRoutes
 {
     public const string Legacy = "/api/messages";
@@ -54,6 +74,10 @@ public sealed record RelayStatus(
     DateTimeOffset? SubscriptionExpiresAt,
     int QueuedCount,
     int AwaitingReplyCount,
-    string? LastError);
+    string? LastError)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? BodyRetrievalProtocol { get; init; }
+}
 
 public sealed record ApiError(string Error);

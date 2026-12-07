@@ -6,6 +6,7 @@
 - [会話履歴](conversation-history.md)
 - [会話スレッド](conversation-threads.md)
 - [能動発言](proactive-messages.md)
+- [メッセージの送信と長文取得](message-delivery.md)
 - [起動・終了と実行環境](runtime-management.md)
 - [キャラクターの反応と視線](character-reactions.md)
 - [キャラクター動作の再生](animation-playback.md)

@@ -6,7 +6,6 @@ namespace HagoromoChan.Relay;
 
 public sealed class ChatStore : IDisposable
 {
-    private const int MaximumTextLength = 32768;
     private const int MaximumPageSize = 100;
     private const string DeliveryFailureMessage = "メッセージの配信に失敗しました。再試行を待っています。";
     private readonly object gate = new();
@@ -14,12 +13,14 @@ public sealed class ChatStore : IDisposable
     private bool disposed;
 
     public string ChannelId { get; }
+    public bool BodyRetrievalEnabled { get; }
 
-    public ChatStore(string databasePath, string channelId = "hagoromo-mini")
+    public ChatStore(string databasePath, string channelId = "hagoromo-mini", bool bodyRetrievalEnabled = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(channelId);
         ChannelId = channelId;
+        BodyRetrievalEnabled = bodyRetrievalEnabled;
 
         if (databasePath != ":memory:")
         {
@@ -70,7 +71,20 @@ public sealed class ChatStore : IDisposable
                 return existing;
             }
 
-            ValidateText(request.Text);
+            var savedSubscription = ReadSavedSubscription(transaction);
+            if (BodyRetrievalEnabled && ConversationTextLimits.ExceedsLegacyLimit(request.Text))
+            {
+                if (savedSubscription is not { Active: true } ||
+                    savedSubscription.Subscription.RefreshBefore <= DateTimeOffset.UtcNow ||
+                    savedSubscription.Subscription.BodyRetrievalProtocol != ConversationTextLimits.BodyRetrievalVersion)
+                    throw new ValidationException("長文を受け取れる購読が有効ではありません。下書きを残してください。");
+                if (!ConversationTextLimits.FitsExtendedRequest(request))
+                    throw new ValidationException("送信内容のJSONが1 MiBを超えています。原文を残して量を調整してください。");
+            }
+            else
+            {
+                ValidateText(request.Text);
+            }
 
             if (request.InReplyTo is not null)
             {
@@ -86,7 +100,6 @@ public sealed class ChatStore : IDisposable
 
             // Keep the destination after expiration or unsubscribe, so queued messages
             // cannot silently move to a different dot when a connection is replaced.
-            var savedSubscription = ReadSavedSubscription(transaction);
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
@@ -98,6 +111,11 @@ public sealed class ChatStore : IDisposable
             command.Parameters.AddWithValue("$subscriptionId", (object?)savedSubscription?.Subscription.Id ?? DBNull.Value);
             command.Parameters.AddWithValue("$createdAt", Timestamp(createdAt));
             command.ExecuteNonQuery();
+            if (ConversationTextLimits.ExceedsLegacyLimit(request.Text))
+            {
+                command.CommandText = "INSERT INTO extended_message_body(request_id) VALUES ($requestId);";
+                command.ExecuteNonQuery();
+            }
             transaction.Commit();
             return message;
         }
@@ -414,7 +432,23 @@ public sealed class ChatStore : IDisposable
                 """;
             var lastError = command.ExecuteScalar() as string;
             return new RelayStatus(ChannelId, subscribed, subscription?.Subscription.RefreshBefore,
-                queued, awaitingReply, lastError);
+                queued, awaitingReply, lastError)
+            {
+                BodyRetrievalProtocol = BodyRetrievalEnabled && subscribed ? subscription?.Subscription.BodyRetrievalProtocol : null
+            };
+        }
+    }
+
+    public bool CanAcceptExtendedBodies()
+    {
+        if (!BodyRetrievalEnabled)
+            return false;
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            var saved = ReadSavedSubscription();
+            return saved is { Active: true } && saved.Subscription.RefreshBefore > DateTimeOffset.UtcNow &&
+                saved.Subscription.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion;
         }
     }
 
@@ -470,6 +504,19 @@ public sealed class ChatStore : IDisposable
             command.Parameters.AddWithValue("$refreshBefore", Timestamp(subscription.RefreshBefore));
             command.ExecuteNonQuery();
 
+            // Keep compatibility with older builds by storing optional metadata separately.
+            command.CommandText = "DELETE FROM subscription_body_protocol;";
+            command.ExecuteNonQuery();
+            if (BodyRetrievalEnabled && subscription.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion)
+            {
+                command.CommandText = """
+                    INSERT INTO subscription_body_protocol(singleton, subscription_id, refresh_before, protocol)
+                    VALUES (1, $id, $refreshBefore, $protocol);
+                    """;
+                command.Parameters.AddWithValue("$protocol", ConversationTextLimits.BodyRetrievalVersion);
+                command.ExecuteNonQuery();
+            }
+
             if (saved is not null && saved.Subscription.Id == subscription.Id &&
                 saved.Subscription.CallbackUrl == subscription.CallbackUrl)
             {
@@ -523,10 +570,15 @@ public sealed class ChatStore : IDisposable
                 SELECT o.event_id, o.attempts, o.generation, m.sequence, m.id, m.role, m.text, m.in_reply_to, m.created_at, m.thread_id, m.thread_position, m.thread_title, m.first_move, m.original_thread, m.original_position
                 FROM outbox o JOIN messages_with_threads m ON m.id = o.request_id
                 WHERE o.delivered = 0 AND o.subscription_id = $subscriptionId AND o.next_attempt <= $now
+                  AND ($bodyProtocol = 1 OR NOT EXISTS
+                    (SELECT 1 FROM extended_message_body body WHERE body.request_id = o.request_id))
                   AND NOT EXISTS (SELECT 1 FROM messages reply
                     WHERE reply.request_id = o.request_id AND reply.role = 'assistant')
                 ORDER BY m.sequence LIMIT 1;
                 """;
+            var bodyProtocol = BodyRetrievalEnabled &&
+                saved.Subscription.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion;
+            command.Parameters.AddWithValue("$bodyProtocol", bodyProtocol ? 1 : 0);
             command.Parameters.AddWithValue("$subscriptionId", saved.Subscription.Id);
             command.Parameters.AddWithValue("$now", Timestamp(now));
             string eventId;
@@ -543,7 +595,7 @@ public sealed class ChatStore : IDisposable
                 message = ReadMessage(reader, 3);
             }
 
-            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id, withinThread: true), generation);
+            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id, withinThread: true), generation, bodyProtocol);
         }
     }
 
@@ -711,6 +763,15 @@ public sealed class ChatStore : IDisposable
                 refresh_before TEXT NOT NULL,
                 active INTEGER NOT NULL CHECK (active IN (0, 1))
             );
+            CREATE TABLE IF NOT EXISTS subscription_body_protocol (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                subscription_id TEXT NOT NULL,
+                refresh_before TEXT NOT NULL,
+                protocol INTEGER NOT NULL CHECK (protocol = 1)
+            );
+            CREATE TABLE IF NOT EXISTS extended_message_body (
+                request_id TEXT PRIMARY KEY REFERENCES messages(id)
+            );
             CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(delivered, next_attempt);
             INSERT INTO metadata(singleton, channel_id) VALUES (1, $channelId)
                 ON CONFLICT(singleton) DO NOTHING;
@@ -793,12 +854,20 @@ public sealed class ChatStore : IDisposable
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT id, callback_url, secret, refresh_before, active FROM subscription WHERE singleton = 1;";
+        command.CommandText = """
+            SELECT s.id, s.callback_url, s.secret, s.refresh_before, s.active, b.protocol
+            FROM subscription s LEFT JOIN subscription_body_protocol b ON b.singleton = s.singleton
+                AND b.subscription_id = s.id AND b.refresh_before = s.refresh_before
+            WHERE s.singleton = 1;
+            """;
         using var reader = command.ExecuteReader();
         if (!reader.Read())
             return null;
         return new SavedSubscription(new Subscription(reader.GetString(0), reader.GetString(1), reader.GetString(2),
-            ParseTimestamp(reader.GetString(3))), reader.GetBoolean(4));
+            ParseTimestamp(reader.GetString(3)))
+        {
+            BodyRetrievalProtocol = reader.IsDBNull(5) ? null : reader.GetInt32(5)
+        }, reader.GetBoolean(4));
     }
 
     private static ChatMessage ReadMessage(SqliteDataReader reader, int offset = 0) =>
@@ -908,8 +977,8 @@ public sealed class ChatStore : IDisposable
 
     private static void ValidateText(string text)
     {
-        if (string.IsNullOrWhiteSpace(text) || text.Length > MaximumTextLength)
-            throw new ValidationException($"本文には1文字以上{MaximumTextLength}文字以下のテキストを指定してください。");
+        if (string.IsNullOrWhiteSpace(text) || ConversationTextLimits.ExceedsLegacyLimit(text))
+            throw new ValidationException($"本文には1文字以上{ConversationTextLimits.LegacyCodeUnitLimit} UTF-16単位以下のテキストを指定してください。");
     }
 
     private static void ValidateLimit(int limit)

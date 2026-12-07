@@ -16,6 +16,25 @@ namespace HagoromoChan.Desktop;
 
 public partial class MainWindow : Window
 {
+    private string? _sendFeedback;
+    private string OversizeDraftFeedback(string text) =>
+        _status?.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion
+        ? "未送信：送信内容のJSONが1 MiBを超えています。下書きは全文保持しています。"
+        : $"未送信：現在の接続の上限は {ConversationTextLimits.LegacyCodeUnitLimit:N0} UTF-16単位です。" +
+          $"（下書き: {text.Length:N0}、全文保持）";
+
+    private SendMessageRequest DescribeDraft(string requestId)
+    {
+        var destination = _panels.DraftDestination;
+        var lastAssistant = destination.StartNew ? null : _messages.LastOrDefault(item =>
+            item.Message.Role == "assistant" && item.Message.Thread?.ThreadId == destination.ThreadId);
+        return new SendMessageRequest(requestId, _panels.DraftText, lastAssistant?.Message.Id) { Thread = destination };
+    }
+
+    private bool DraftFitsConnection() => !ConversationTextLimits.ExceedsLegacyLimit(_panels.DraftText) ||
+        (_status?.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion &&
+         ConversationTextLimits.CanSend(DescribeDraft("00000000-0000-0000-0000-000000000001"), _status));
+
     private async Task RestorePendingAsync()
     {
         try
@@ -226,14 +245,15 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_pending is null && _panels.DraftText.Length > 32768)
+        if (_pending is null && !DraftFitsConnection())
         {
-            ShowSendFeedback("送信できる文字数は32768文字までです。下書きを調整してください。");
+            ShowSendFeedback(null);
             return;
         }
 
         _sending = true;
         RefreshComposer();
+        var firstAttempt = false;
         try
         {
             if (_pendingAccepted)
@@ -244,16 +264,13 @@ public partial class MainWindow : Window
 
             if (_pending is null)
             {
-                var destination = _panels.DraftDestination;
-                var lastAssistant = destination.StartNew ? null : _messages.LastOrDefault(item =>
-                    item.Message.Role == "assistant" && item.Message.Thread?.ThreadId == destination.ThreadId);
-                var request = new SendMessageRequest(Guid.NewGuid().ToString("D"), _panels.DraftText,
-                    lastAssistant?.Message.Id) { Thread = destination };
+                var request = DescribeDraft(Guid.NewGuid().ToString("D"));
 
                 // Persist the request ID and exact text before any network side effect.
                 await _pendingStore.SaveAsync(request, _lifetime.Token);
                 _pending = request;
                 _reactionRequestId = request.RequestId;
+                firstAttempt = true;
             }
 
             await _relayGate.WaitAsync(_lifetime.Token);
@@ -285,6 +302,26 @@ public partial class MainWindow : Window
         }
         catch (Exception error) when (IsRecoverable(error))
         {
+            // On the first attempt, these statuses are explicit rejection before
+            // acceptance. Do not unlock an older, possibly accepted pending request.
+            if (firstAttempt && error is HttpRequestException { StatusCode:
+                System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.RequestEntityTooLarge })
+            {
+                try
+                {
+                    _pendingStore.Clear();
+                    _pending = null;
+                    _reactions.Fail(Environment.TickCount64);
+                    ShowSendFeedback("未送信：中継に拒否されました。下書きは全文残っています。" +
+                        Environment.NewLine + DescribeError(error));
+                    return;
+                }
+                catch (Exception clearError) when (clearError is IOException or UnauthorizedAccessException)
+                {
+                    // The pending identity remains authoritative until storage is reconciled.
+                }
+            }
+
             if (_pending is null || error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict })
                 _reactions.Fail(Environment.TickCount64);
             var guidance = _pending is null
@@ -352,7 +389,9 @@ public partial class MainWindow : Window
         SendButton.ToolTip = sendDescription;
         System.Windows.Automation.AutomationProperties.SetName(SendButton, sendDescription);
         SendButton.IsEnabled = !_closing && !_exitRequested && !_controlRequest && !_sending && (_storageBlocked || _pending is not null
-            || (_historyLoaded && !string.IsNullOrWhiteSpace(_panels.DraftText)));
+            || (_historyLoaded && !string.IsNullOrWhiteSpace(_panels.DraftText)
+                && DraftFitsConnection()));
+        RefreshSendFeedback();
         if (_initialized)
         {
             _panels.RequestArrange();
@@ -362,7 +401,10 @@ public partial class MainWindow : Window
 
     private void ShowStatus(RelayStatus status)
     {
+        var capabilityChanged = _status?.BodyRetrievalProtocol != status.BodyRetrievalProtocol;
         _status = status;
+        if (capabilityChanged)
+            RefreshComposer();
         _connectionProblem = false;
         ConnectionText.Text = status.Subscribed ? "購読有効（ローカル中継）" : "羽衣ちゃんの購読待ち";
         ConnectionIndicator.Fill = new SolidColorBrush(status.Subscribed
@@ -388,9 +430,20 @@ public partial class MainWindow : Window
 
     private void ShowSendFeedback(string? message)
     {
-        SendFeedbackText.Text = message;
-        SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+        _sendFeedback = message;
+        RefreshSendFeedback();
         RefreshStatus();
+    }
+
+    private void RefreshSendFeedback()
+    {
+        var draft = _panels.DraftText;
+        var oversize = _pending is null && !DraftFitsConnection()
+            ? OversizeDraftFeedback(draft) : null;
+        var message = oversize ?? _sendFeedback;
+        SendFeedbackText.Text = message;
+        SendFeedbackText.ToolTip = message;
+        SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static bool IsRecoverable(Exception error) =>

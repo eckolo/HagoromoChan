@@ -17,7 +17,6 @@ internal sealed class DesktopPanels
     private const double NavHeight = 44;
     private const double NavWidth = 154;
     private const double Gap = 6;
-    private const int DraftLimit = 32768;
     private const double IdleHistoryOpacity = .78;
     private static readonly Brush Ink = ColorBrush(0x342D2A);
     private static readonly Brush Gold = ColorBrush(0xCFA76A);
@@ -222,7 +221,8 @@ internal sealed class DesktopPanels
         _composerBody.Children.Add(_composerTitleBar);
 
         MessageInput.IsReadOnly = false;
-        MessageInput.MaxLength = DraftLimit;
+        // The editor must keep the whole draft. Validate the chosen transport before sending.
+        MessageInput.MaxLength = 0;
         MessageInput.CaretBrush = Ink;
         System.Windows.Automation.AutomationProperties.SetName(MessageInput, "羽衣ちゃんへのメッセージ");
         MessageInput.TextChanged += EditorChanged;

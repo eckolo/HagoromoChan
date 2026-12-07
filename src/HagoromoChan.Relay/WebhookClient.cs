@@ -1,4 +1,5 @@
 using System.Globalization;
+using HagoromoChan.Contracts;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
@@ -117,14 +118,21 @@ public class WebhookClient : IDisposable
 
     public virtual async Task SendAsync(PendingDelivery delivery, CancellationToken cancellationToken)
     {
+        var body = CreateEventBody(delivery);
+        await PostAsync(delivery.Subscription, delivery.EventId, body, readResponse: false, cancellationToken);
+    }
+
+    public static byte[] CreateEventBody(PendingDelivery delivery)
+    {
         var context = BuildInlineContext(delivery);
         var body = SerializeEvent(delivery, context);
         if (body.Length > MaximumEventBytes)
             body = SerializeEvent(delivery, []);
+        if (body.Length > MaximumEventBytes && delivery.AllowBodyReference)
+            body = SerializeEvent(delivery, [], bodyReference: true);
         if (body.Length > MaximumEventBytes)
             throw new WebhookDeliveryException("payload_too_large", false);
-
-        await PostAsync(delivery.Subscription, delivery.EventId, body, readResponse: false, cancellationToken);
+        return body;
     }
 
     private static object[] BuildInlineContext(PendingDelivery delivery)
@@ -166,22 +174,29 @@ public class WebhookClient : IDisposable
         }
     }
 
-    private static byte[] SerializeEvent(PendingDelivery delivery, object[] context) =>
-        JsonSerializer.SerializeToUtf8Bytes(new
+    private static byte[] SerializeEvent(PendingDelivery delivery, object[] context, bool bodyReference = false)
+    {
+        var data = new Dictionary<string, object?>
+        {
+            ["request_id"] = delivery.Message.Id,
+            ["channel_id"] = McpHandler.SupportedChannel,
+            ["text"] = bodyReference ? "" : delivery.Message.Text,
+            ["in_reply_to"] = delivery.Message.InReplyTo,
+            ["context"] = context
+        };
+        if (delivery.AllowBodyReference)
+            data["body_retrieval_version"] = ConversationTextLimits.BodyRetrievalVersion;
+        if (bodyReference)
+            data["body_total_code_units"] = delivery.Message.Text.Length;
+        return JsonSerializer.SerializeToUtf8Bytes(new
         {
             eventId = delivery.EventId,
             name = McpHandler.EventName,
             timestamp = delivery.Message.CreatedAt,
-            data = new
-            {
-                request_id = delivery.Message.Id,
-                channel_id = McpHandler.SupportedChannel,
-                text = delivery.Message.Text,
-                in_reply_to = delivery.Message.InReplyTo,
-                context
-            },
+            data,
             cursor = (string?)null
         });
+    }
 
     internal static void ValidateSubscription(Subscription subscription)
     {

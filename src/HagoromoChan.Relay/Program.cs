@@ -5,8 +5,15 @@ using System.Text.Json;
 using HagoromoChan.Contracts;
 using HagoromoChan.Relay;
 
-var settings = new RelaySettings();
-if (args.Contains("--mcp-stdio", StringComparer.Ordinal))
+RelaySettings settings;
+try { settings = new RelaySettings(); }
+catch (Exception error) when (error is ArgumentException or InvalidDataException)
+{
+    Console.Error.WriteLine(error.Message);
+    Environment.ExitCode = 2;
+    return;
+}
+if (args is ["--mcp-stdio"])
 {
     // The tunnel runtime key is not needed by the stdio adapter.
     Environment.SetEnvironmentVariable("CONTROL_PLANE_API_KEY", null);
@@ -41,12 +48,12 @@ var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>
 {
     server.Listen(IPAddress.Loopback, RelaySettings.Port);
-    server.Limits.MaxRequestBodySize = 256 * 1024;
+    server.Limits.MaxRequestBodySize = ConversationTextLimits.LegacyHttpRequestBytes;
 });
 builder.Logging.ClearProviders();
 builder.Logging.AddSimpleConsole(options => options.SingleLine = true);
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
-using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId);
+using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId, bodyRetrievalEnabled: true);
 builder.Services.AddSingleton(store);
 builder.Services.AddSingleton<WebhookClient>();
 builder.Services.AddSingleton<McpHandler>();
@@ -79,6 +86,7 @@ app.Use(async (context, next) =>
     context.Response.Headers.CacheControl = "no-store";
     try
     {
+        MessageSubmission.ApplyBodyLimit(context, store);
         await next(context);
     }
     catch (ValidationException exception)
@@ -105,24 +113,7 @@ app.MapGet("/api/messages", (long? after, int? limit, ChatStore store) =>
     store.ReadMessages(after ?? 0, limit ?? 100));
 app.MapGet("/api/thread-changes", (long? after, int? limit, ChatStore store) =>
     store.ReadThreadChanges(after ?? 0, limit ?? 100));
-app.MapPost(ConversationMessageRoutes.Legacy, (SendMessageRequest request, ChatStore store) =>
-    request.Thread is null
-        ? Results.Ok(store.AddUserMessage(request))
-        : Results.BadRequest(new ApiError("スレッド宛ての送信には専用の送信先を使ってください。")));
-app.MapPost(ConversationMessageRoutes.Threaded, (SendMessageRequest request, ChatStore store) =>
-{
-    if (request.Thread is null)
-        return Results.BadRequest(new ApiError("スレッドの宛先を指定してください。"));
-    try
-    {
-        return Results.Ok(store.AddUserMessage(request));
-    }
-    catch (KeyNotFoundException)
-    {
-        // Reserve 404 for a relay that does not implement this route.
-        return Results.BadRequest(new ApiError("指定したスレッドが見つかりません。"));
-    }
-});
+MessageSubmission.MapRoutes(app);
 app.MapPost("/api/retry", (ChatStore store) =>
 {
     store.RetryFailedDeliveries();

@@ -2,7 +2,10 @@ using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Relay;
 
-public sealed record Subscription(string Id, string CallbackUrl, string Secret, DateTimeOffset RefreshBefore);
+public sealed record Subscription(string Id, string CallbackUrl, string Secret, DateTimeOffset RefreshBefore)
+{
+    public int? BodyRetrievalProtocol { get; init; }
+}
 
 public sealed record PendingDelivery(
     string EventId,
@@ -10,7 +13,8 @@ public sealed record PendingDelivery(
     Subscription Subscription,
     int Attempts,
     IReadOnlyList<ChatMessage> Context,
-    int Generation = 0);
+    int Generation = 0,
+    bool AllowBodyReference = false);
 
 public sealed class ConflictException(string message) : Exception(message);
 
