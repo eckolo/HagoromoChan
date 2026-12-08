@@ -1062,6 +1062,42 @@ internal static class Program
             Require(openedThread.GetValue(panels) is null && Equals(modeToggle.Content, "▣") &&
                 OfferedHistory().Contains(threadA.Id) && explicitlyRead.Count == 0,
                 "Unread in another thread must be located in the grouped list without acknowledging it.");
+            Phase("Attachment previews follow history disclosure");
+            Invoke("SetHistoryAutoHideMinutes", 0);
+            var imageFile = new MessageAttachment(Guid.NewGuid(), "preview.png", 400, new string('0', 64));
+            var imageCard = new ChatMessage(400, "attachment-image", "assistant", "一行だけの本文", null, DateTimeOffset.UnixEpoch)
+                { Attachments = [imageFile] };
+            var loads = new List<string>();
+            var bitmap = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 0, 0, 0, 255 }, 4);
+            Func<string, MessageAttachment, Action, Task<BitmapSource?>> fakeLoad = (id, attachment, _) =>
+            {
+                Require(attachment.Id == imageFile.Id, "Wrong attachment selected for preview.");
+                loads.Add(id);
+                return Task.FromResult<BitmapSource?>(bitmap);
+            };
+            var loadEvent = type.GetEvent("LoadAttachmentPreviewRequested", Flags)!;
+            loadEvent.GetAddMethod(true)!.Invoke(panels, [fakeLoad]);
+            Invoke("UpdateHistory", new[] { imageCard }, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("auto preview in an expanded short card");
+            Layout("allow the visible preview worker to settle");
+            var imageEntry = live[imageCard.Id]!;
+            var strip = (UniformGrid)imageEntry.GetType().GetProperty("AttachmentStrip")!.GetValue(imageEntry)!;
+            var disclosure = (Button)imageEntry.GetType().GetProperty("Disclosure")!.GetValue(imageEntry)!;
+            var previewImage = (Image)((Grid)strip.Children[0]).Children[0];
+            Require(disclosure.IsVisible && strip.IsVisible && strip.ActualHeight > 0 &&
+                ReferenceEquals(previewImage.Source, bitmap) && loads.SequenceEqual(new[] { imageCard.Id }),
+                "An expanded short card must load its preview by default and remain collapsible.");
+            var openHeight = ActiveContent().Card.ActualHeight;
+            Click(disclosure);
+            Layout("collapsed card hides its preview");
+            Require(!strip.IsVisible && ActiveContent().Card.ActualHeight < openHeight,
+                "Collapsed cards must stop reserving the preview's vertical space.");
+            Click(disclosure);
+            Layout("reopening the card restores the retained image");
+            Require(strip.IsVisible && ReferenceEquals(previewImage.Source, bitmap) && loads.Count == 1,
+                "Reopening a retained card must show the existing thumbnail without decoding again.");
+            loadEvent.GetRemoveMethod(true)!.Invoke(panels, [fakeLoad]);
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally
