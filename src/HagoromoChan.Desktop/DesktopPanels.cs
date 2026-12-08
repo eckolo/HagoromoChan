@@ -114,7 +114,7 @@ internal sealed class DesktopPanels
         PersistentOnAllCards
     }
 
-    private sealed record HistoryAttachmentPreview(MessageAttachment File, Button Toggle, Image Image, TextBlock Feedback)
+    private sealed record HistoryAttachmentPreview(MessageAttachment File, Image Image, TextBlock Feedback)
     {
         public bool Attempted { get; set; }
     }
@@ -1176,12 +1176,6 @@ internal sealed class DesktopPanels
         panel.MaxWidth = width;
         panel.Height = strip;
         panel.Visibility = strip > 0 && !collapsed ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var preview in card.AttachmentPreviews)
-        {
-            preview.Toggle.IsEnabled = strip > 0;
-            DescribeButton(preview.Toggle, strip == 0 ? "表示できる高さが足りません"
-                : preview.File.Name + (collapsed ? "のプレビューを開く" : "のプレビューとカードを折りたたむ"));
-        }
     }
 
     private HistoryBodyMeasurement MeasureHistory(ChatMessage message, double width, DpiScale dpi)
@@ -1410,7 +1404,9 @@ internal sealed class DesktopPanels
             RenderHistoryAttachmentStrip(card, bodyWidth, strip, card.Collapsed);
             card.Disclosure.Visibility = measure.CanCollapse ? Visibility.Visible : Visibility.Collapsed;
             card.Disclosure.Content = DisclosureStateGlyph(!card.Collapsed);
-            DescribeButton(card.Disclosure, card.Collapsed ? "全文を表示" : "折りたたむ");
+            DescribeButton(card.Disclosure, strip > 0
+                ? card.Collapsed ? "本文と画像を表示" : "本文と画像を折りたたむ"
+                : card.Collapsed ? "全文を表示" : "折りたたむ");
             SetTail(card.Card, message.Role == "user" ? Opposite(side) : side);
             var existing = _historyStack.Children.IndexOf(card.Card);
             if (existing != i)
@@ -1565,15 +1561,6 @@ internal sealed class DesktopPanels
                 row.Children.Add(save);
                 if (CanPreviewAttachment(attachment))
                 {
-                    var previewButton = AttachmentIconButton("\uE8B9", attachment.Name + "のプレビューを開く");
-                    previewButton.Click += (_, args) =>
-                    {
-                        args.Handled = true;
-                        if (_liveHistory.TryGetValue(message.Id, out var card))
-                            SetHistoryCollapsed(message.Id, !card.Collapsed);
-                    };
-                    DockPanel.SetDock(previewButton, Dock.Right);
-                    row.Children.Add(previewButton);
                     var image = new Image { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
                     System.Windows.Automation.AutomationProperties.SetName(image, attachment.Name);
                     var feedback = Label("画像を読み込み中…", 11);
@@ -1582,7 +1569,7 @@ internal sealed class DesktopPanels
                     var cell = new Grid { Margin = new Thickness(2), ClipToBounds = true, ToolTip = attachment.Name };
                     cell.Children.Add(image);
                     cell.Children.Add(feedback);
-                    attachmentPreviews.Add(new(attachment, previewButton, image, feedback));
+                    attachmentPreviews.Add(new(attachment, image, feedback));
                     attachmentStrip ??= new UniformGrid { Rows = 1, Visibility = Visibility.Collapsed };
                     attachmentStrip.Children.Add(cell);
                 }

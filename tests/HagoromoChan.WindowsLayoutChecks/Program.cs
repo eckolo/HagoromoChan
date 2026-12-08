@@ -1088,9 +1088,16 @@ internal static class Program
             Require(disclosure.IsVisible && strip.IsVisible && strip.ActualHeight > 0 &&
                 ReferenceEquals(previewImage.Source, bitmap) && loads.SequenceEqual(new[] { imageCard.Id }),
                 "An expanded short card must load its preview by default and remain collapsible.");
+            var attachmentPanel = (StackPanel)strip.Parent;
+            var attachmentRow = (DockPanel)attachmentPanel.Children[0];
+            Require(attachmentRow.Children.OfType<Button>().Count() == 1 &&
+                Equals(attachmentRow.Children.OfType<Button>().Single().Content, "\uE896"),
+                "Attachment rows must offer download only; opening images is a card action.");
+            RequireDisclosure(disclosure, true, "本文と画像を折りたたむ");
             var openHeight = ActiveContent().Card.ActualHeight;
             Click(disclosure);
             Layout("collapsed card hides its preview");
+            RequireDisclosure(disclosure, false, "本文と画像を表示");
             Require(!strip.IsVisible && ActiveContent().Card.ActualHeight < openHeight,
                 "Collapsed cards must stop reserving the preview's vertical space.");
             Click(disclosure);
