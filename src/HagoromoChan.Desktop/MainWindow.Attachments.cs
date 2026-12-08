@@ -26,6 +26,13 @@ public partial class MainWindow
     private void WireAttachmentInput()
     {
         _panels.AttachButton.Click += (_, _) => PickAttachmentFiles();
+        _panels.DraftAttachmentRemovalRequested += index =>
+        {
+            var destination = _panels.DraftDestination;
+            var files = SelectedAttachments;
+            if (index >= 0 && index < files.Count)
+                RemoveDraftAttachment(destination, files[index]);
+        };
         _panels.AttachButton.PreviewMouseRightButtonUp += (_, e) =>
         {
             e.Handled = true;
@@ -116,16 +123,22 @@ public partial class MainWindow
         foreach (var path in files)
         {
             var remove = new MenuItem { Header = "外す： " + Path.GetFileName(path) };
-            remove.Click += (_, _) =>
-            {
-                files.Remove(path);
-                ShowSendFeedback(null);
-                RefreshComposer();
-            };
+            remove.Click += (_, _) => RemoveDraftAttachment(destination, path);
             menu.Items.Add(remove);
         }
         if (menu.Items.Count > 0)
             menu.IsOpen = true;
+    }
+
+    private void RemoveDraftAttachment(ThreadDestination destination, string path)
+    {
+        if (!CanEditAttachmentDraft || _panels.DraftDestination != destination ||
+            !_attachmentDrafts.TryGetValue(destination, out var files) || !files.Remove(path))
+            return;
+        if (files.Count == 0)
+            _attachmentDrafts.Remove(destination);
+        ShowSendFeedback(null);
+        RefreshComposer();
     }
 
     private void RefreshAttachmentButton()
@@ -138,10 +151,9 @@ public partial class MainWindow
             && destination == _panels.DraftDestination ? preparation.Files : null;
         var names = (prepared?.Select(file => file.Name)
             ?? files.Select(path => Path.GetFileName(path)!)).ToArray();
-        _panels.AttachButton.Content = names.Length > 0 ? $"添{names.Length}" : "添付";
-        _panels.SetDraftAttachmentNames(names);
+        _panels.SetDraftAttachmentNames(names, CanEditAttachmentDraft && prepared is null);
         _panels.AttachButton.ToolTip = string.Join(Environment.NewLine,
-            new[] { "クリックまたはファイルをドロップして添付。右クリックで外す。" }.Concat(names));
+            new[] { "クリックまたはファイルをドロップして添付。一覧の × で個別に外せます。" }.Concat(names));
     }
 
     private async void SaveHistoryAttachment(string messageId, MessageAttachment file)

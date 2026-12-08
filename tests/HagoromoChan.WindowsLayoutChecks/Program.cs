@@ -369,21 +369,39 @@ internal static class Program
             var attachmentRows = (StackPanel)attachmentList.Content;
             Require(attachmentList.Visibility == Visibility.Collapsed, "An empty attachment list occupies composer space.");
             string[] draftFiles = ["添付テスト.png", new string('長', 100) + ".jpg", "資料.txt", "四つ目.pdf", "最後.zip"];
-            Invoke("SetDraftAttachmentNames", (object)draftFiles);
+            Invoke("SetDraftAttachmentNames", draftFiles, true);
             Invoke("RequestArrange");
             Layout("draft attachments added");
             Require(attachmentList.IsVisible && attachmentList.ActualHeight > 0 &&
-                attachmentRows.Children.Cast<TextBlock>().Select(label => label.Text).SequenceEqual(draftFiles) &&
-                attachmentRows.Children.Cast<TextBlock>().All(label => Equals(label.ToolTip, label.Text)
+                DraftLabels().Select(label => label.Text).SequenceEqual(draftFiles) &&
+                DraftLabels().All(label => Equals(label.ToolTip, label.Text)
                     && label.TextTrimming == TextTrimming.CharacterEllipsis),
                 "The composer must show the selected file names and preserve long names in tooltips.");
+            IEnumerable<TextBlock> DraftLabels() =>
+                attachmentRows.Children.Cast<DockPanel>().Select(row => (TextBlock)row.Children[1]);
             InsideClient(attachmentList);
             Require(editor.IsVisible && editor.ActualHeight >= editor.MinHeight && editor.Text == longText,
                 "Attachments hid, squeezed or changed the draft.");
-            Invoke("SetDraftAttachmentNames", (object)draftFiles[1..]);
-            Require(attachmentRows.Children.Cast<TextBlock>().Select(label => label.Text).SequenceEqual(draftFiles[1..]),
+            var firstRemove = (Button)((DockPanel)attachmentRows.Children[0]).Children[0];
+            Require(firstRemove.Content is "×" && firstRemove.IsEnabled && firstRemove.Focusable &&
+                DockPanel.GetDock(firstRemove) == Dock.Right,
+                "Each draft attachment must offer a visible direct removal action.");
+            int? removedIndex = null;
+            Action<int> onRemove = i => removedIndex = i;
+            var removeEvent = type.GetEvent("DraftAttachmentRemovalRequested", Flags)!;
+            removeEvent.GetAddMethod(true)!.Invoke(panels, [onRemove]);
+            firstRemove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(removedIndex == 0, "Clicking the removal button did not target its own row.");
+            Invoke("SetDraftAttachmentNames", draftFiles, false);
+            Require(!firstRemove.IsEnabled, "Attachment removal must be disabled for a locked draft.");
+            removedIndex = null;
+            firstRemove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(removedIndex is null, "A locked draft must not request removal.");
+            removeEvent.GetRemoveMethod(true)!.Invoke(panels, [onRemove]);
+            Invoke("SetDraftAttachmentNames", draftFiles[1..], true);
+            Require(DraftLabels().Select(label => label.Text).SequenceEqual(draftFiles[1..]),
                 "A removed attachment still appears in the composer.");
-            Invoke("SetDraftAttachmentNames", (object)Array.Empty<string>());
+            Invoke("SetDraftAttachmentNames", Array.Empty<string>(), true);
             Invoke("RequestArrange");
             Layout("draft attachments cleared");
             Require(attachmentList.Visibility == Visibility.Collapsed && attachmentRows.Children.Count == 0,

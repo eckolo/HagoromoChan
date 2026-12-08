@@ -17,7 +17,8 @@ internal sealed class DesktopPanels
     private const double NavHeight = 44;
     private const double NavWidth = 154;
     private const double Gap = 6;
-    private const double DraftAttachmentRowHeight = 20;
+    private const double DraftAttachmentRowHeight = 24;
+    private string[] _draftAttachmentNames = [];
     private const double IdleHistoryOpacity = .78;
     private static readonly Brush Ink = ColorBrush(0x342D2A);
     private static readonly Brush Gold = ColorBrush(0xCFA76A);
@@ -178,7 +179,7 @@ internal sealed class DesktopPanels
     public TextBox MessageInput { get; } = BodyBox();
     public Button SendButton { get; } = ActionButton("➤");
     internal UIElement AttachmentDropTarget => _composerBody;
-    internal Button AttachButton { get; } = ActionButton("添付");
+    internal Button AttachButton { get; } = AttachmentIconButton("\uE723", "ファイルを添付");
     public TextBlock SendFeedbackText { get; } = Label("", 12);
     public TextBlock ConnectionText { get; } = Label("接続を確認しています", 12);
     public Ellipse ConnectionIndicator { get; } = new()
@@ -839,24 +840,43 @@ internal sealed class DesktopPanels
         DraftChanged?.Invoke();
     }
 
-    internal void SetDraftAttachmentNames(IReadOnlyList<string> names)
+    internal event Action<int>? DraftAttachmentRemovalRequested;
+
+    internal void SetDraftAttachmentNames(IReadOnlyList<string> names, bool canRemove)
     {
-        if (_draftAttachmentRows.Children.Count == names.Count &&
-            _draftAttachmentRows.Children.Cast<TextBlock>().Select(row => row.Text).SequenceEqual(names))
-            return;
-        _draftAttachmentRows.Children.Clear();
-        foreach (var name in names)
+        if (!_draftAttachmentNames.SequenceEqual(names))
         {
-            var row = Label(name, 12);
-            row.Height = DraftAttachmentRowHeight;
-            row.Padding = new Thickness(4, 1, 4, 0);
-            row.TextWrapping = TextWrapping.NoWrap;
-            row.TextTrimming = TextTrimming.CharacterEllipsis;
-            row.ToolTip = name;
-            _draftAttachmentRows.Children.Add(row);
+            _draftAttachmentNames = names.ToArray();
+            _draftAttachmentRows.Children.Clear();
+            for (var i = 0; i < names.Count; i++)
+            {
+                var index = i;
+                var name = names[i];
+                var row = new DockPanel { Height = DraftAttachmentRowHeight };
+                var remove = SymbolButton("×", name + "を添付から外す");
+                remove.Width = 26;
+                remove.Focusable = true;
+                remove.Click += (_, args) =>
+                {
+                    args.Handled = true;
+                    if (remove.IsEnabled)
+                        DraftAttachmentRemovalRequested?.Invoke(index);
+                };
+                DockPanel.SetDock(remove, Dock.Right);
+                row.Children.Add(remove);
+                var label = Label(name, 12);
+                label.VerticalAlignment = VerticalAlignment.Center;
+                label.Padding = new Thickness(4, 0, 4, 0);
+                label.TextWrapping = TextWrapping.NoWrap;
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                label.ToolTip = name;
+                row.Children.Add(label);
+                _draftAttachmentRows.Children.Add(row);
+            }
+            _draftAttachmentList.Visibility = names.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            _draftAttachmentList.ScrollToTop();
         }
-        _draftAttachmentList.Visibility = names.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        _draftAttachmentList.ScrollToTop();
+        _draftAttachmentList.IsEnabled = canRemove;
     }
 
     private void MoveDraft(int direction)
@@ -1435,8 +1455,7 @@ internal sealed class DesktopPanels
             {
                 var row = new DockPanel { Margin = new Thickness(0, 3, 0, 0) };
                 var size = $"{attachment.Length:N0} B";
-                var save = ActionButton("保存");
-                save.ToolTip = attachment.Name + "（" + size + "）を保存";
+                var save = AttachmentIconButton("\uE896", attachment.Name + "（" + size + "）をダウンロード");
                 save.Click += (_, args) =>
                 {
                     args.Handled = true;
@@ -1448,8 +1467,7 @@ internal sealed class DesktopPanels
                 group.Children.Add(row);
                 if (AttachmentPreviewPolicy.IsCandidate(attachment.Name, attachment.Length))
                 {
-                    var previewButton = ActionButton("画像");
-                    DescribeButton(previewButton, attachment.Name + "のプレビュー");
+                    var previewButton = AttachmentIconButton("\uE8B9", attachment.Name + "のプレビュー");
                     var image = new Image
                     {
                         MaxWidth = bodyWidth, MaxHeight = 150, Stretch = Stretch.Uniform,
@@ -1934,6 +1952,13 @@ internal sealed class DesktopPanels
         button.Width = 32;
         button.Padding = new Thickness(0);
         DescribeButton(button, description);
+        return button;
+    }
+
+    private static Button AttachmentIconButton(string glyph, string description)
+    {
+        var button = SymbolButton(glyph, description);
+        button.FontFamily = new FontFamily("Segoe MDL2 Assets, Segoe UI Symbol");
         return button;
     }
 
