@@ -1100,10 +1100,52 @@ internal static class Program
             RequireDisclosure(disclosure, false, "本文と画像を表示");
             Require(!strip.IsVisible && ActiveContent().Card.ActualHeight < openHeight,
                 "Collapsed cards must stop reserving the preview's vertical space.");
+            var onlyImages = (Button)imageEntry.GetType().GetProperty("AttachmentDisclosure")!.GetValue(imageEntry)!;
+            var collapsedHeight = ActiveContent().Card.ActualHeight;
+            Require(onlyImages.IsVisible && Equals(onlyImages.ToolTip, "画像だけ展開する"),
+                "A collapsed image card offers its own image-only action.");
+            Click(onlyImages);
+            Layout("open only the image strip without expanding the body");
+            RequireDisclosure(disclosure, false, "本文と画像を表示");
+            Require(strip.IsVisible && Equals(onlyImages.ToolTip, "画像だけ閉じる") &&
+                ActiveContent().Card.ActualHeight > collapsedHeight && loads.Count == 1,
+                "Image-only opening changes only the strip and reuses the same thumbnail.");
+            Click(onlyImages);
+            Layout("close only the image strip");
+            Require(!strip.IsVisible && ActiveContent().Card.ActualHeight == collapsedHeight,
+                "Independent close restores the collapsed height.");
+            Click(onlyImages);
+            Layout("reopen only the images");
             Click(disclosure);
             Layout("reopening the card restores the retained image");
             Require(strip.IsVisible && ReferenceEquals(previewImage.Source, bitmap) && loads.Count == 1,
                 "Reopening a retained card must show the existing thumbnail without decoding again.");
+            Click(onlyImages);
+            Layout("an open card can hide only the strip");
+            RequireDisclosure(disclosure, true, "本文と画像を折りたたむ");
+            Require(!strip.IsVisible, "One can hide images while the body stays open.");
+            Click(disclosure);
+            Layout("the combined control resets the image-only override");
+            Click(disclosure);
+            Layout("the combined control restores the default expanded preview");
+            Require(strip.IsVisible && loads.Count == 1, "Combined opening restores all images.");
+            var longImageCard = imageCard with { Id = "attachment-long-body", Text = longText };
+            Invoke("UpdateHistory", new[] { longImageCard }, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("image-only action with a body that has a real excerpt");
+            var longEntry = live[longImageCard.Id]!;
+            var longDisclosure = (Button)longEntry.GetType().GetProperty("Disclosure")!.GetValue(longEntry)!;
+            var longImageButton = (Button)longEntry.GetType().GetProperty("AttachmentDisclosure")!.GetValue(longEntry)!;
+            Click(longDisclosure);
+            Layout("collapse the long body");
+            var excerpt = ((TextBox)longEntry.GetType().GetProperty("Plain")!.GetValue(longEntry)!).Text;
+            Require(excerpt.Length < longText.Length && longImageButton.IsVisible, "The long body starts truncated.");
+            Click(longImageButton);
+            Layout("show images alongside the unchanged excerpt");
+            RequireDisclosure(longDisclosure, false, "本文と画像を表示");
+            Require(((TextBox)longEntry.GetType().GetProperty("Plain")!.GetValue(longEntry)!).Text == excerpt &&
+                Equals(longImageButton.ToolTip, "画像だけ閉じる"),
+                "Opening images must not change the visible excerpt or expand the body.");
             loadEvent.GetRemoveMethod(true)!.Invoke(panels, [fakeLoad]);
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }

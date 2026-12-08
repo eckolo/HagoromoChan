@@ -100,6 +100,7 @@ internal sealed class DesktopPanels
     private HashSet<string> _displayedHistory = new(StringComparer.Ordinal);
     // Raw view is local to one continuous display of a history card. It
     // survives remeasuring/recreating the card, but not leaving history.
+    private readonly HashSet<string> _historyImageOverrides = new(StringComparer.Ordinal);
     private readonly HashSet<string> _historySourceViews = new(StringComparer.Ordinal);
     private (double Width, double X, double Y, int Lines) _measurementKey;
     private (double Available, OverlaySide Side) _protectionBudget;
@@ -123,6 +124,7 @@ internal sealed class DesktopPanels
         Button Disclosure, Button Format, Button Back, TextBlock Metadata, TextBlock Header, Button HeaderAction, string Source)
     {
         public bool Collapsed { get; set; }
+        public Button? AttachmentDisclosure { get; init; }
         public UniformGrid? AttachmentStrip { get; init; }
         public IReadOnlyList<HistoryAttachmentPreview> AttachmentPreviews { get; init; } = [];
         public IReadOnlyList<MessageAttachment> Attachments { get; init; } = [];
@@ -1060,6 +1062,8 @@ internal sealed class DesktopPanels
             RefreshDraftSurface();
         }
         _historySourceViews.Clear();
+        if (_historyImageOverrides.Count > 0) _historyProtectionDirty = true;
+        _historyImageOverrides.Clear();
     }
 
     private string? VisibleThreadCandidate()
@@ -1101,8 +1105,10 @@ internal sealed class DesktopPanels
             }
             _historyPresentation.LeftDisplay(_displayedHistory.Except(next));
             _displayedHistory = next;
-            if (_historySourceViews.RemoveWhere(id => !next.Contains(id)) > 0)
-                RequestArrange();
+            var sourceChanged = _historySourceViews.RemoveWhere(id => !next.Contains(id)) > 0;
+            var imagesChanged = _historyImageOverrides.RemoveWhere(id => !next.Contains(id)) > 0;
+            if (imagesChanged) _historyProtectionDirty = true;
+            if (sourceChanged || imagesChanged) RequestArrange();
             _ = LoadVisibleAttachmentPreviews();
         }));
     }
@@ -1169,14 +1175,43 @@ internal sealed class DesktopPanels
         return new(text.FullHeight + rows + strip, excerpts);
     }
 
-    private static void RenderHistoryAttachmentStrip(HistoryCard card, double width, double strip, bool collapsed)
+    private static double AvailableImageHeight(double strip, double budget, double chrome, HistoryExcerpt? excerpt)
     {
-        if (card.AttachmentStrip is not { } panel)
+        // Do not replace or shorten the displayed body when only images are toggled.
+        var height = excerpt is null ? strip : Math.Min(strip, Math.Floor(budget - chrome - excerpt.Height));
+        return height >= 32 ? height : 0;
+    }
+
+    private double VisibleImageHeight(string id, double availableHeight, bool collapsed)
+    {
+        var showImages = _historyImageOverrides.Contains(id) ? collapsed : !collapsed;
+        return showImages ? availableHeight : 0;
+    }
+
+    private static void RenderHistoryAttachmentStrip(HistoryCard card, double width, double availableHeight, double shownHeight)
+    {
+        if (card.AttachmentStrip is not { } panel || card.AttachmentDisclosure is not { } button)
             return;
         panel.MaxWidth = width;
-        panel.Height = strip;
-        panel.Visibility = strip > 0 && !collapsed ? Visibility.Visible : Visibility.Collapsed;
+        panel.Height = shownHeight;
+        panel.Visibility = shownHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
+        button.Visibility = availableHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
+        button.Opacity = shownHeight > 0 ? 1 : .65;
+        DescribeButton(button, shownHeight > 0 ? "画像だけ閉じる" : "画像だけ展開する");
     }
+
+    private void ToggleHistoryImages(string id)
+    {
+        if (!_liveHistory.TryGetValue(id, out var card) || card.AttachmentDisclosure?.Visibility != Visibility.Visible ||
+            !_historyStack.Offers(card.Card)) return;
+        if (!_historyImageOverrides.Remove(id)) _historyImageOverrides.Add(id);
+        _historyProtectionDirty = true;
+        RequestArrange();
+    }
+
+    private static double HistoryCardMinimum(ChatMessage message, double chrome, HistoryExcerpt? excerpt, double visibleImages) =>
+        excerpt is not null ? chrome + excerpt.Height + visibleImages :
+        visibleImages > 0 ? chrome + AttachmentRowsHeight(message) + visibleImages + 44 : 0;
 
     private HistoryBodyMeasurement MeasureHistory(ChatMessage message, double width, DpiScale dpi)
     {
@@ -1192,6 +1227,7 @@ internal sealed class DesktopPanels
     {
         if (!_liveHistory.TryGetValue(id, out var card) || card.Disclosure.Visibility != Visibility.Visible ||
             !_historyStack.Offers(card.Card) || card.Collapsed == collapsed) return;
+        _historyImageOverrides.Remove(id);
         if (collapsed) _historyPresentation.Collapse(id);
         else
         {
@@ -1248,10 +1284,10 @@ internal sealed class DesktopPanels
                         ? measure.Excerpts.LastOrDefault(x => x.Height + chrome <= available)
                         : null;
                     RenderHistoryBody(card, excerpt, bodyWidth, _historySourceViews.Contains(message.Id));
-                    RenderHistoryAttachmentStrip(card, bodyWidth, strip, excerpt is not null);
-                    probe = (card, Math.Max(minimum, excerpt is null && strip > 0
-                        ? chrome + AttachmentRowsHeight(message) + strip + 44
-                        : excerpt is null ? 0 : excerpt.Height + chrome));
+                    var imageSpace = AvailableImageHeight(strip, available, chrome, excerpt);
+                    var visibleImages = VisibleImageHeight(message.Id, imageSpace, excerpt is not null);
+                    RenderHistoryAttachmentStrip(card, bodyWidth, imageSpace, visibleImages);
+                    probe = (card, Math.Max(minimum, HistoryCardMinimum(message, chrome, excerpt, visibleImages)));
                     probes.Add(message.Id, probe);
                 }
                 if (room < probe.Minimum) break;
@@ -1315,8 +1351,12 @@ internal sealed class DesktopPanels
             _historyPresentation.Recalculate(_history.Reverse().Select(message => message.Id), (id, usePreview) =>
             {
                 if (!_historyById.TryGetValue(id, out var original)) return minimum;
-                var measure = MeasureHistoryCard(original, bodyWidth, dpi, AttachmentStripHeight(original, layoutAvailable, chrome));
-                return chrome + (usePreview && measure.CanCollapse ? measure.Preview.Height : measure.FullHeight);
+                var strip = AttachmentStripHeight(original, layoutAvailable, chrome);
+                var measure = MeasureHistoryCard(original, bodyWidth, dpi, strip);
+                var excerpt = usePreview && measure.CanCollapse ? measure.Preview : null;
+                var imageSpace = AvailableImageHeight(strip, layoutAvailable, chrome, excerpt);
+                return chrome + (excerpt?.Height ?? measure.FullHeight - strip)
+                    + VisibleImageHeight(id, imageSpace, excerpt is not null);
             }, layoutAvailable, _displayedHistory, minimum);
         }
 
@@ -1396,12 +1436,13 @@ internal sealed class DesktopPanels
                 ? measure.Excerpts.LastOrDefault(excerpt => excerpt.Height + chrome <= layoutAvailable)
                 : null;
             card.Collapsed = preview is not null;
-            if (preview is not null)
-                previewMinimums.Add(card.Card, preview.Height + chrome);
-            else if (strip > 0)
-                previewMinimums.Add(card.Card, chrome + AttachmentRowsHeight(message) + strip + 44);
+            var imageSpace = AvailableImageHeight(strip, layoutAvailable, chrome, preview);
+            var visibleImages = VisibleImageHeight(id, imageSpace, card.Collapsed);
+            var cardMinimum = HistoryCardMinimum(message, chrome, preview, visibleImages);
+            if (cardMinimum > 0)
+                previewMinimums.Add(card.Card, cardMinimum);
             RenderHistoryBody(card, preview, bodyWidth, _historySourceViews.Contains(id));
-            RenderHistoryAttachmentStrip(card, bodyWidth, strip, card.Collapsed);
+            RenderHistoryAttachmentStrip(card, bodyWidth, imageSpace, visibleImages);
             card.Disclosure.Visibility = measure.CanCollapse ? Visibility.Visible : Visibility.Collapsed;
             card.Disclosure.Content = DisclosureStateGlyph(!card.Collapsed);
             DescribeButton(card.Disclosure, strip > 0
@@ -1495,6 +1536,14 @@ internal sealed class DesktopPanels
             RequestArrange();
         });
         format.Visibility = Visibility.Collapsed;
+        var imageDisclosure = message.Attachments?.Any(CanPreviewAttachment) == true
+            ? AttachmentIconButton("\uE8B9", "画像だけ展開する")
+            : null;
+        if (imageDisclosure is not null)
+        {
+            imageDisclosure.Visibility = Visibility.Collapsed;
+            imageDisclosure.Click += (_, e) => { e.Handled = true; ToggleHistoryImages(message.Id); };
+        }
         // Keep the established visual order within each group. A right-docked
         // child occupies space from the outer edge inward, so add in reverse.
         (Button Button, HistoryHeaderVisibility Group)[] headerActions =
@@ -1508,6 +1557,11 @@ internal sealed class DesktopPanels
         {
             DockPanel.SetDock(button, Dock.Right);
             header.Children.Add(button);
+            if (button == disclosure && imageDisclosure is not null)
+            {
+                DockPanel.SetDock(imageDisclosure, Dock.Right);
+                header.Children.Add(imageDisclosure);
+            }
         }
         static TextBlock HeaderLabel(string text) => new()
         {
@@ -1591,7 +1645,8 @@ internal sealed class DesktopPanels
         TrackHistoryClick(bubble, header, () => ActivateHistoryCard(message.Id));
         return new(bubble, content, read, body, disclosure, format, back, metadata, label, headerAction, message.Text)
         {
-            AttachmentStrip = attachmentStrip, AttachmentPreviews = attachmentPreviews, Attachments = message.Attachments ?? []
+            AttachmentDisclosure = imageDisclosure, AttachmentStrip = attachmentStrip,
+            AttachmentPreviews = attachmentPreviews, Attachments = message.Attachments ?? []
         };
     }
 
