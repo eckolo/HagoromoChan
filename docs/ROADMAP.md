@@ -36,7 +36,7 @@
 | M27 | 会話履歴窓・入力窓の背景透過 | 優先度は着手時に確認 | M03、M22の表示と整合 | `milestone/M27-conversation-window-opacity` | [M27](milestones/M27.md) |
 
 | M28 | 会話履歴のMarkdown表示 | 優先度は着手時に確認 | M03、M22の改ページと整合 | `milestone/M28-history-markdown` | [M28](milestones/M28.md) |
-| M29 | 画像ファイルの送受信 | 優先度は着手時に確認 | M03、M04の送受信。追加連携は設計時に確認 | `milestone/M29-image-attachments` | [M29](milestones/M29.md) |
+| M29 | 添付ファイルの送受信と画像プレビュー | 優先度は着手時に確認 | M03、M04の送受信。追加連携は設計時に確認 | `milestone/M29-image-attachments` | [M29](milestones/M29.md) |
 
 | MGMT-30 | 継続指示の記録・再確認と動作確認の依頼ルール | 管理 | MGMT-25 | `milestone/MGMT-30-record-standing-verification-rules` | [MGMT-30](milestones/MGMT-30.md) |
 | MGMT-31 | 購読窓の表示調整と履歴ブックマークの登録 | 管理 | MGMT-30、M06 | `milestone/MGMT-31-register-status-and-bookmarks` | [MGMT-31](milestones/MGMT-31.md) |
