@@ -364,6 +364,48 @@ internal static class Program
             RequirePhysicalScrollOwner(editor, "Draft");
             Require(editor.Text == longText && editor.VerticalScrollBarVisibility == ScrollBarVisibility.Hidden,
                 "Composer no longer contains the full original text or gained a width-changing scrollbar.");
+            Phase("Draft: attached file names");
+            var attachmentList = (ScrollViewer)type.GetField("_draftAttachmentList", Flags)!.GetValue(panels)!;
+            var attachmentRows = (StackPanel)attachmentList.Content;
+            Require(attachmentList.Visibility == Visibility.Collapsed, "An empty attachment list occupies composer space.");
+            string[] draftFiles = ["添付テスト.png", new string('長', 100) + ".jpg", "資料.txt", "四つ目.pdf", "最後.zip"];
+            Invoke("SetDraftAttachmentNames", draftFiles, true);
+            Invoke("RequestArrange");
+            Layout("draft attachments added");
+            Require(attachmentList.IsVisible && attachmentList.ActualHeight > 0 &&
+                DraftLabels().Select(label => label.Text).SequenceEqual(draftFiles) &&
+                DraftLabels().All(label => Equals(label.ToolTip, label.Text)
+                    && label.TextTrimming == TextTrimming.CharacterEllipsis),
+                "The composer must show the selected file names and preserve long names in tooltips.");
+            IEnumerable<TextBlock> DraftLabels() =>
+                attachmentRows.Children.Cast<DockPanel>().Select(row => (TextBlock)row.Children[1]);
+            InsideClient(attachmentList);
+            Require(editor.IsVisible && editor.ActualHeight >= editor.MinHeight && editor.Text == longText,
+                "Attachments hid, squeezed or changed the draft.");
+            var firstRemove = (Button)((DockPanel)attachmentRows.Children[0]).Children[0];
+            Require(firstRemove.Content is "×" && firstRemove.IsEnabled && firstRemove.Focusable &&
+                DockPanel.GetDock(firstRemove) == Dock.Right,
+                "Each draft attachment must offer a visible direct removal action.");
+            int? removedIndex = null;
+            Action<int> onRemove = i => removedIndex = i;
+            var removeEvent = type.GetEvent("DraftAttachmentRemovalRequested", Flags)!;
+            removeEvent.GetAddMethod(true)!.Invoke(panels, [onRemove]);
+            firstRemove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(removedIndex == 0, "Clicking the removal button did not target its own row.");
+            Invoke("SetDraftAttachmentNames", draftFiles, false);
+            Require(!firstRemove.IsEnabled, "Attachment removal must be disabled for a locked draft.");
+            removedIndex = null;
+            firstRemove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(removedIndex is null, "A locked draft must not request removal.");
+            removeEvent.GetRemoveMethod(true)!.Invoke(panels, [onRemove]);
+            Invoke("SetDraftAttachmentNames", draftFiles[1..], true);
+            Require(DraftLabels().Select(label => label.Text).SequenceEqual(draftFiles[1..]),
+                "A removed attachment still appears in the composer.");
+            Invoke("SetDraftAttachmentNames", Array.Empty<string>(), true);
+            Invoke("RequestArrange");
+            Layout("draft attachments cleared");
+            Require(attachmentList.Visibility == Visibility.Collapsed && attachmentRows.Children.Count == 0,
+                "The attachment list remained after clearing the draft.");
             Phase("Draft: move the caret and scroll to the end");
             editor.CaretIndex = editor.Text.Length;
             editor.ScrollToEnd();
@@ -1020,6 +1062,91 @@ internal static class Program
             Require(openedThread.GetValue(panels) is null && Equals(modeToggle.Content, "▣") &&
                 OfferedHistory().Contains(threadA.Id) && explicitlyRead.Count == 0,
                 "Unread in another thread must be located in the grouped list without acknowledging it.");
+            Phase("Attachment previews follow history disclosure");
+            Invoke("SetHistoryAutoHideMinutes", 0);
+            var imageFile = new MessageAttachment(Guid.NewGuid(), "preview.png", 400, new string('0', 64));
+            var imageCard = new ChatMessage(400, "attachment-image", "assistant", "一行だけの本文", null, DateTimeOffset.UnixEpoch)
+                { Attachments = [imageFile] };
+            var loads = new List<string>();
+            var bitmap = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 0, 0, 0, 255 }, 4);
+            Func<string, MessageAttachment, Action, Task<BitmapSource?>> fakeLoad = (id, attachment, _) =>
+            {
+                Require(attachment.Id == imageFile.Id, "Wrong attachment selected for preview.");
+                loads.Add(id);
+                return Task.FromResult<BitmapSource?>(bitmap);
+            };
+            var loadEvent = type.GetEvent("LoadAttachmentPreviewRequested", Flags)!;
+            loadEvent.GetAddMethod(true)!.Invoke(panels, [fakeLoad]);
+            Invoke("UpdateHistory", new[] { imageCard }, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("auto preview in an expanded short card");
+            Layout("allow the visible preview worker to settle");
+            var imageEntry = live[imageCard.Id]!;
+            var strip = (UniformGrid)imageEntry.GetType().GetProperty("AttachmentStrip")!.GetValue(imageEntry)!;
+            var disclosure = (Button)imageEntry.GetType().GetProperty("Disclosure")!.GetValue(imageEntry)!;
+            var previewImage = (Image)((Grid)strip.Children[0]).Children[0];
+            Require(disclosure.IsVisible && strip.IsVisible && strip.ActualHeight > 0 &&
+                ReferenceEquals(previewImage.Source, bitmap) && loads.SequenceEqual(new[] { imageCard.Id }),
+                "An expanded short card must load its preview by default and remain collapsible.");
+            var attachmentPanel = (StackPanel)strip.Parent;
+            var attachmentRow = (DockPanel)attachmentPanel.Children[0];
+            Require(attachmentRow.Children.OfType<Button>().Count() == 1 &&
+                Equals(attachmentRow.Children.OfType<Button>().Single().Content, "\uE896"),
+                "Attachment rows must offer download only; opening images is a card action.");
+            RequireDisclosure(disclosure, true, "本文と画像を折りたたむ");
+            var openHeight = ActiveContent().Card.ActualHeight;
+            Click(disclosure);
+            Layout("collapsed card hides its preview");
+            RequireDisclosure(disclosure, false, "本文と画像を表示");
+            Require(!strip.IsVisible && ActiveContent().Card.ActualHeight < openHeight,
+                "Collapsed cards must stop reserving the preview's vertical space.");
+            var onlyImages = (Button)imageEntry.GetType().GetProperty("AttachmentDisclosure")!.GetValue(imageEntry)!;
+            var collapsedHeight = ActiveContent().Card.ActualHeight;
+            Require(onlyImages.IsVisible && Equals(onlyImages.ToolTip, "画像だけ展開する"),
+                "A collapsed image card offers its own image-only action.");
+            Click(onlyImages);
+            Layout("open only the image strip without expanding the body");
+            RequireDisclosure(disclosure, false, "本文と画像を表示");
+            Require(strip.IsVisible && Equals(onlyImages.ToolTip, "画像だけ閉じる") &&
+                ActiveContent().Card.ActualHeight > collapsedHeight && loads.Count == 1,
+                "Image-only opening changes only the strip and reuses the same thumbnail.");
+            Click(onlyImages);
+            Layout("close only the image strip");
+            Require(!strip.IsVisible && ActiveContent().Card.ActualHeight == collapsedHeight,
+                "Independent close restores the collapsed height.");
+            Click(onlyImages);
+            Layout("reopen only the images");
+            Click(disclosure);
+            Layout("reopening the card restores the retained image");
+            Require(strip.IsVisible && ReferenceEquals(previewImage.Source, bitmap) && loads.Count == 1,
+                "Reopening a retained card must show the existing thumbnail without decoding again.");
+            Click(onlyImages);
+            Layout("an open card can hide only the strip");
+            RequireDisclosure(disclosure, true, "本文と画像を折りたたむ");
+            Require(!strip.IsVisible, "One can hide images while the body stays open.");
+            Click(disclosure);
+            Layout("the combined control resets the image-only override");
+            Click(disclosure);
+            Layout("the combined control restores the default expanded preview");
+            Require(strip.IsVisible && loads.Count == 1, "Combined opening restores all images.");
+            var longImageCard = imageCard with { Id = "attachment-long-body", Text = longText };
+            Invoke("UpdateHistory", new[] { longImageCard }, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("image-only action with a body that has a real excerpt");
+            var longEntry = live[longImageCard.Id]!;
+            var longDisclosure = (Button)longEntry.GetType().GetProperty("Disclosure")!.GetValue(longEntry)!;
+            var longImageButton = (Button)longEntry.GetType().GetProperty("AttachmentDisclosure")!.GetValue(longEntry)!;
+            Click(longDisclosure);
+            Layout("collapse the long body");
+            var excerpt = ((TextBox)longEntry.GetType().GetProperty("Plain")!.GetValue(longEntry)!).Text;
+            Require(excerpt.Length < longText.Length && longImageButton.IsVisible, "The long body starts truncated.");
+            Click(longImageButton);
+            Layout("show images alongside the unchanged excerpt");
+            RequireDisclosure(longDisclosure, false, "本文と画像を表示");
+            Require(((TextBox)longEntry.GetType().GetProperty("Plain")!.GetValue(longEntry)!).Text == excerpt &&
+                Equals(longImageButton.ToolTip, "画像だけ閉じる"),
+                "Opening images must not change the visible excerpt or expand the body.");
+            loadEvent.GetRemoveMethod(true)!.Invoke(panels, [fakeLoad]);
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

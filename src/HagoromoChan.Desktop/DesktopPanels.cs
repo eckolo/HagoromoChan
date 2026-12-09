@@ -17,6 +17,11 @@ internal sealed class DesktopPanels
     private const double NavHeight = 44;
     private const double NavWidth = 154;
     private const double Gap = 6;
+    private const double DraftAttachmentRowHeight = 24;
+    private string[] _draftAttachmentNames = [];
+    private const double HistoryAttachmentRowHeight = 26;
+    private const double HistoryAttachmentPreviewHeight = 120;
+    private bool _attachmentPreviewPumpRunning;
     private const double IdleHistoryOpacity = .78;
     private static readonly Brush Ink = ColorBrush(0x342D2A);
     private static readonly Brush Gold = ColorBrush(0xCFA76A);
@@ -32,6 +37,13 @@ internal sealed class DesktopPanels
     private readonly NativeConversationLayout _conversationRoot = new() { ClipToBounds = true };
     private readonly NativeHistoryStack _historyStack = new();
     private readonly DockPanel _composerBody = new();
+    private readonly StackPanel _draftAttachmentRows = new();
+    private readonly ScrollViewer _draftAttachmentList = new()
+    {
+        Visibility = Visibility.Collapsed,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+    };
     private readonly TextBlock _draftPageLabel = Label("", 12);
     private readonly Button _draftPrevious = ActionButton("↑");
     private readonly Button _draftNext = ActionButton("↓");
@@ -65,6 +77,7 @@ internal sealed class DesktopPanels
     private bool _composing;
     private bool _assigningDraft;
     private string _draft = "";
+    private ThreadDestination? _displayedDraftDestination;
     private int _wheelRemainder;
     private ChatMessage[] _allMessages = [];
     private HistoryRow[] _history = [];
@@ -87,6 +100,7 @@ internal sealed class DesktopPanels
     private HashSet<string> _displayedHistory = new(StringComparer.Ordinal);
     // Raw view is local to one continuous display of a history card. It
     // survives remeasuring/recreating the card, but not leaving history.
+    private readonly HashSet<string> _historyImageOverrides = new(StringComparer.Ordinal);
     private readonly HashSet<string> _historySourceViews = new(StringComparer.Ordinal);
     private (double Width, double X, double Y, int Lines) _measurementKey;
     private (double Available, OverlaySide Side) _protectionBudget;
@@ -101,13 +115,22 @@ internal sealed class DesktopPanels
         PersistentOnAllCards
     }
 
+    private sealed record HistoryAttachmentPreview(MessageAttachment File, Image Image, TextBlock Feedback)
+    {
+        public bool Attempted { get; set; }
+    }
+
     private sealed record HistoryCard(DockPanel Card, DockPanel Content, Button Read, TextBox Plain,
         Button Disclosure, Button Format, Button Back, TextBlock Metadata, TextBlock Header, Button HeaderAction, string Source)
     {
         public bool Collapsed { get; set; }
+        public Button? AttachmentDisclosure { get; init; }
+        public UniformGrid? AttachmentStrip { get; init; }
+        public IReadOnlyList<HistoryAttachmentPreview> AttachmentPreviews { get; init; } = [];
+        public IReadOnlyList<MessageAttachment> Attachments { get; init; } = [];
         public bool TriedFormatting { get; set; }
         public RichTextBox? Formatted { get; set; }
-        public TextBoxBase Body => (TextBoxBase)Content.Children[1];
+        public TextBoxBase Body => (TextBoxBase)Content.Children[Content.Children.Count - 1];
     }
 
     public void SetHistoryAutoHideMinutes(int minutes)
@@ -168,6 +191,8 @@ internal sealed class DesktopPanels
 
     public TextBox MessageInput { get; } = BodyBox();
     public Button SendButton { get; } = ActionButton("➤");
+    internal UIElement AttachmentDropTarget => _composerBody;
+    internal Button AttachButton { get; } = AttachmentIconButton("\uE723", "ファイルを添付");
     public TextBlock SendFeedbackText { get; } = Label("", 12);
     public TextBlock ConnectionText { get; } = Label("接続を確認しています", 12);
     public Ellipse ConnectionIndicator { get; } = new()
@@ -248,9 +273,21 @@ internal sealed class DesktopPanels
         _draftPageLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         _draftPageLabel.ToolTip = "Enterで改行、Ctrl+Enterで送信。長い下書きは入力欄の中で移動できます。";
         Put(draftFooter, _draftPageLabel, 2);
-        Put(draftFooter, SendButton, 3);
+        var sendActions = new DockPanel();
+        DockPanel.SetDock(AttachButton, Dock.Left);
+        AttachButton.MinWidth = 34;
+        AttachButton.Padding = new Thickness(2, 0, 2, 0);
+        AttachButton.Visibility = Visibility.Collapsed;
+        DescribeButton(AttachButton, "添付ファイル");
+        sendActions.Children.Add(AttachButton);
+        sendActions.Children.Add(SendButton);
+        Put(draftFooter, sendActions, 3);
         DockPanel.SetDock(draftFooter, Dock.Bottom);
         _composerBody.Children.Add(draftFooter);
+        _draftAttachmentList.Content = _draftAttachmentRows;
+        System.Windows.Automation.AutomationProperties.SetName(_draftAttachmentList, "送信前の添付ファイル一覧");
+        DockPanel.SetDock(_draftAttachmentList, Dock.Bottom);
+        _composerBody.Children.Add(_draftAttachmentList);
         _composerBody.Children.Add(MessageInput);
         MessageInput.MinHeight = 44;
         MessageInput.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) =>
@@ -342,6 +379,9 @@ internal sealed class DesktopPanels
         {
             if (_composing)
                 return;
+            if (_draftAttachmentList.IsVisible && _draftAttachmentList.ScrollableHeight > 0 &&
+                IsWheelOver(_draftAttachmentList, e))
+                return; // Let the native attachment list scroll, not the history behind it.
             // Let a long draft scroll first, but pass the gesture through
             // to the same history navigation at either edge of the draft.
             if (IsWheelOver(MessageInput, e) && ScrollBody(MessageInput, e.Delta))
@@ -741,6 +781,12 @@ internal sealed class DesktopPanels
         RefreshDraftSurface();
     }
 
+    internal void RestoreDraft(ThreadDestination destination, string text)
+    {
+        _drafts.Restore(destination, text);
+        RefreshDraftSurface();
+    }
+
     private void RefreshThreadChrome()
     {
         var id = _drafts.LabelTarget ?? _openedThread;
@@ -767,7 +813,14 @@ internal sealed class DesktopPanels
     private void RefreshDraftSurface()
     {
         RefreshThreadChrome();
-        if (string.Equals(_draft, _drafts.Text, StringComparison.Ordinal)) return;
+        var destinationChanged = _displayedDraftDestination != _drafts.Destination;
+        _displayedDraftDestination = _drafts.Destination;
+        if (string.Equals(_draft, _drafts.Text, StringComparison.Ordinal))
+        {
+            if (destinationChanged)
+                DraftChanged?.Invoke();
+            return;
+        }
         _draft = _drafts.Text;
         var text = _draft;
         _assigningDraft = true;
@@ -798,6 +851,45 @@ internal sealed class DesktopPanels
         RefreshDraftSurface();
         RequestArrange();
         DraftChanged?.Invoke();
+    }
+
+    internal event Action<int>? DraftAttachmentRemovalRequested;
+
+    internal void SetDraftAttachmentNames(IReadOnlyList<string> names, bool canRemove)
+    {
+        if (!_draftAttachmentNames.SequenceEqual(names))
+        {
+            _draftAttachmentNames = names.ToArray();
+            _draftAttachmentRows.Children.Clear();
+            for (var i = 0; i < names.Count; i++)
+            {
+                var index = i;
+                var name = names[i];
+                var row = new DockPanel { Height = DraftAttachmentRowHeight };
+                var remove = SymbolButton("×", name + "を添付から外す");
+                remove.Width = 26;
+                remove.Focusable = true;
+                remove.Click += (_, args) =>
+                {
+                    args.Handled = true;
+                    if (remove.IsEnabled)
+                        DraftAttachmentRemovalRequested?.Invoke(index);
+                };
+                DockPanel.SetDock(remove, Dock.Right);
+                row.Children.Add(remove);
+                var label = Label(name, 12);
+                label.VerticalAlignment = VerticalAlignment.Center;
+                label.Padding = new Thickness(4, 0, 4, 0);
+                label.TextWrapping = TextWrapping.NoWrap;
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                label.ToolTip = name;
+                row.Children.Add(label);
+                _draftAttachmentRows.Children.Add(row);
+            }
+            _draftAttachmentList.Visibility = names.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            _draftAttachmentList.ScrollToTop();
+        }
+        _draftAttachmentList.IsEnabled = canRemove;
     }
 
     private void MoveDraft(int direction)
@@ -970,6 +1062,8 @@ internal sealed class DesktopPanels
             RefreshDraftSurface();
         }
         _historySourceViews.Clear();
+        if (_historyImageOverrides.Count > 0) _historyProtectionDirty = true;
+        _historyImageOverrides.Clear();
     }
 
     private string? VisibleThreadCandidate()
@@ -1011,10 +1105,113 @@ internal sealed class DesktopPanels
             }
             _historyPresentation.LeftDisplay(_displayedHistory.Except(next));
             _displayedHistory = next;
-            if (_historySourceViews.RemoveWhere(id => !next.Contains(id)) > 0)
-                RequestArrange();
+            var sourceChanged = _historySourceViews.RemoveWhere(id => !next.Contains(id)) > 0;
+            var imagesChanged = _historyImageOverrides.RemoveWhere(id => !next.Contains(id)) > 0;
+            if (imagesChanged) _historyProtectionDirty = true;
+            if (sourceChanged || imagesChanged) RequestArrange();
+            _ = LoadVisibleAttachmentPreviews();
         }));
     }
+
+    private async Task LoadVisibleAttachmentPreviews()
+    {
+        var load = LoadAttachmentPreviewRequested;
+        if (_attachmentPreviewPumpRunning || load is null)
+            return;
+        _attachmentPreviewPumpRunning = true;
+        try
+        {
+            while (!_closing && HistoryOpen && Conversation.IsVisible && !_arranging && !_arrangeQueued &&
+                _historyStack.IsMeasureValid && _historyStack.IsArrangeValid)
+            {
+                var next = _renderedKeys.Where(_liveHistory.ContainsKey)
+                    .Select(id => (Id: id, Card: _liveHistory[id]))
+                    .Where(entry => entry.Card.AttachmentStrip?.IsVisible == true && IsLaidOutHistoryCard(entry.Card.Card))
+                    .SelectMany(entry => entry.Card.AttachmentPreviews.Select(preview => (entry.Id, Preview: preview)))
+                    .FirstOrDefault(entry => !entry.Preview.Attempted);
+                if (next.Preview is not { } preview)
+                    break;
+                preview.Attempted = true;
+                preview.Feedback.Text = "画像を読み込み中…";
+                var bitmap = await load(next.Id, preview.File, () => preview.Feedback.Text = "画像を表示できません");
+                preview.Image.Source = bitmap;
+                preview.Image.Visibility = bitmap is null ? Visibility.Collapsed : Visibility.Visible;
+                preview.Feedback.Text = bitmap is null ? "画像を表示できません" : "";
+                preview.Feedback.Visibility = bitmap is null ? Visibility.Visible : Visibility.Collapsed;
+                // Updating the image can invalidate layout; wait for the
+                // next display commit before selecting another visible slot.
+                if (!_closing && HistoryOpen && Conversation.IsVisible)
+                    RequestArrange();
+            }
+        }
+        finally { _attachmentPreviewPumpRunning = false; }
+    }
+
+    private static bool CanPreviewAttachment(MessageAttachment attachment) =>
+        AttachmentPreviewPolicy.IsCandidate(attachment.Name, attachment.Length);
+
+    private static double AttachmentRowsHeight(ChatMessage message) =>
+        (message.Attachments?.Count ?? 0) * HistoryAttachmentRowHeight;
+
+    private static double AttachmentStripHeight(ChatMessage message, double budget, double chrome)
+    {
+        // One bounded strip shares the height of a card regardless of the
+        // number or aspect ratio of its images. Always leave room for text.
+        if (message.Attachments?.Any(CanPreviewAttachment) != true)
+            return 0;
+        var height = Math.Min(HistoryAttachmentPreviewHeight, budget - chrome - AttachmentRowsHeight(message) - 44);
+        return height >= 32 ? Math.Floor(height) : 0;
+    }
+
+    private HistoryBodyMeasurement MeasureHistoryCard(ChatMessage message, double width, DpiScale dpi, double strip)
+    {
+        var text = MeasureHistory(message, width, dpi);
+        var rows = AttachmentRowsHeight(message);
+        if (rows == 0)
+            return text;
+        var excerpts = text.Excerpts.Select(excerpt => excerpt with { Height = excerpt.Height + rows }).ToArray();
+        if (!text.CanCollapse && strip > 0)
+            excerpts = [new(message.Text, text.FullHeight + rows)];
+        return new(text.FullHeight + rows + strip, excerpts);
+    }
+
+    private static double AvailableImageHeight(double strip, double budget, double chrome, HistoryExcerpt? excerpt)
+    {
+        // Do not replace or shorten the displayed body when only images are toggled.
+        var height = excerpt is null ? strip : Math.Min(strip, Math.Floor(budget - chrome - excerpt.Height));
+        return height >= 32 ? height : 0;
+    }
+
+    private double VisibleImageHeight(string id, double availableHeight, bool collapsed)
+    {
+        var showImages = _historyImageOverrides.Contains(id) ? collapsed : !collapsed;
+        return showImages ? availableHeight : 0;
+    }
+
+    private static void RenderHistoryAttachmentStrip(HistoryCard card, double width, double availableHeight, double shownHeight)
+    {
+        if (card.AttachmentStrip is not { } panel || card.AttachmentDisclosure is not { } button)
+            return;
+        panel.MaxWidth = width;
+        panel.Height = shownHeight;
+        panel.Visibility = shownHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
+        button.Visibility = availableHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
+        button.Opacity = shownHeight > 0 ? 1 : .65;
+        DescribeButton(button, shownHeight > 0 ? "画像だけ閉じる" : "画像だけ展開する");
+    }
+
+    private void ToggleHistoryImages(string id)
+    {
+        if (!_liveHistory.TryGetValue(id, out var card) || card.AttachmentDisclosure?.Visibility != Visibility.Visible ||
+            !_historyStack.Offers(card.Card)) return;
+        if (!_historyImageOverrides.Remove(id)) _historyImageOverrides.Add(id);
+        _historyProtectionDirty = true;
+        RequestArrange();
+    }
+
+    private static double HistoryCardMinimum(ChatMessage message, double chrome, HistoryExcerpt? excerpt, double visibleImages) =>
+        excerpt is not null ? chrome + excerpt.Height + visibleImages :
+        visibleImages > 0 ? chrome + AttachmentRowsHeight(message) + visibleImages + 44 : 0;
 
     private HistoryBodyMeasurement MeasureHistory(ChatMessage message, double width, DpiScale dpi)
     {
@@ -1030,6 +1227,7 @@ internal sealed class DesktopPanels
     {
         if (!_liveHistory.TryGetValue(id, out var card) || card.Disclosure.Visibility != Visibility.Visible ||
             !_historyStack.Offers(card.Card) || card.Collapsed == collapsed) return;
+        _historyImageOverrides.Remove(id);
         if (collapsed) _historyPresentation.Collapse(id);
         else
         {
@@ -1080,12 +1278,16 @@ internal sealed class DesktopPanels
                 if (!probes.TryGetValue(message.Id, out var probe))
                 {
                     var card = BuildHistoryCard(message, bodyWidth, side);
-                    var measure = MeasureHistory(message, bodyWidth, dpi);
+                    var strip = AttachmentStripHeight(message, available, chrome);
+                    var measure = MeasureHistoryCard(message, bodyWidth, dpi, strip);
                     var excerpt = measure.CanCollapse && _historyPresentation.IsCollapsed(message.Id)
                         ? measure.Excerpts.LastOrDefault(x => x.Height + chrome <= available)
                         : null;
                     RenderHistoryBody(card, excerpt, bodyWidth, _historySourceViews.Contains(message.Id));
-                    probe = (card, Math.Max(minimum, excerpt is null ? 0 : excerpt.Height + chrome));
+                    var imageSpace = AvailableImageHeight(strip, available, chrome, excerpt);
+                    var visibleImages = VisibleImageHeight(message.Id, imageSpace, excerpt is not null);
+                    RenderHistoryAttachmentStrip(card, bodyWidth, imageSpace, visibleImages);
+                    probe = (card, Math.Max(minimum, HistoryCardMinimum(message, chrome, excerpt, visibleImages)));
                     probes.Add(message.Id, probe);
                 }
                 if (room < probe.Minimum) break;
@@ -1149,8 +1351,12 @@ internal sealed class DesktopPanels
             _historyPresentation.Recalculate(_history.Reverse().Select(message => message.Id), (id, usePreview) =>
             {
                 if (!_historyById.TryGetValue(id, out var original)) return minimum;
-                var measure = MeasureHistory(original, bodyWidth, dpi);
-                return chrome + (usePreview && measure.CanCollapse ? measure.Preview.Height : measure.FullHeight);
+                var strip = AttachmentStripHeight(original, layoutAvailable, chrome);
+                var measure = MeasureHistoryCard(original, bodyWidth, dpi, strip);
+                var excerpt = usePreview && measure.CanCollapse ? measure.Preview : null;
+                var imageSpace = AvailableImageHeight(strip, layoutAvailable, chrome, excerpt);
+                return chrome + (excerpt?.Height ?? measure.FullHeight - strip)
+                    + VisibleImageHeight(id, imageSpace, excerpt is not null);
             }, layoutAvailable, _displayedHistory, minimum);
         }
 
@@ -1210,7 +1416,8 @@ internal sealed class DesktopPanels
                 }
                 continue;
             }
-            if (!_liveHistory.TryGetValue(id, out var card) || card.Source != message.Text)
+            if (!_liveHistory.TryGetValue(id, out var card) || card.Source != message.Text ||
+                !card.Attachments.SequenceEqual(message.Attachments ?? []))
             {
                 if (card is not null) _historyStack.Children.Remove(card.Card);
                 card = BuildHistoryCard(message, bodyWidth, side);
@@ -1223,17 +1430,24 @@ internal sealed class DesktopPanels
             if (row.ShowsThreadTitle)
                 DescribeButton(card.HeaderAction,
                     card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
-            var measure = MeasureHistory(message, bodyWidth, dpi);
+            var strip = AttachmentStripHeight(message, layoutAvailable, chrome);
+            var measure = MeasureHistoryCard(message, bodyWidth, dpi, strip);
             var preview = measure.CanCollapse && _historyPresentation.IsCollapsed(id)
                 ? measure.Excerpts.LastOrDefault(excerpt => excerpt.Height + chrome <= layoutAvailable)
                 : null;
             card.Collapsed = preview is not null;
-            if (preview is not null)
-                previewMinimums.Add(card.Card, preview.Height + chrome);
+            var imageSpace = AvailableImageHeight(strip, layoutAvailable, chrome, preview);
+            var visibleImages = VisibleImageHeight(id, imageSpace, card.Collapsed);
+            var cardMinimum = HistoryCardMinimum(message, chrome, preview, visibleImages);
+            if (cardMinimum > 0)
+                previewMinimums.Add(card.Card, cardMinimum);
             RenderHistoryBody(card, preview, bodyWidth, _historySourceViews.Contains(id));
+            RenderHistoryAttachmentStrip(card, bodyWidth, imageSpace, visibleImages);
             card.Disclosure.Visibility = measure.CanCollapse ? Visibility.Visible : Visibility.Collapsed;
             card.Disclosure.Content = DisclosureStateGlyph(!card.Collapsed);
-            DescribeButton(card.Disclosure, card.Collapsed ? "全文を表示" : "折りたたむ");
+            DescribeButton(card.Disclosure, strip > 0
+                ? card.Collapsed ? "本文と画像を表示" : "本文と画像を折りたたむ"
+                : card.Collapsed ? "全文を表示" : "折りたたむ");
             SetTail(card.Card, message.Role == "user" ? Opposite(side) : side);
             var existing = _historyStack.Children.IndexOf(card.Card);
             if (existing != i)
@@ -1288,6 +1502,10 @@ internal sealed class DesktopPanels
         return $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
     }
 
+    internal event Action<string, MessageAttachment>? SaveHistoryAttachmentRequested;
+
+    internal event Func<string, MessageAttachment, Action, Task<System.Windows.Media.Imaging.BitmapSource?>>? LoadAttachmentPreviewRequested;
+
     private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side)
     {
         var user = message.Role == "user";
@@ -1318,6 +1536,14 @@ internal sealed class DesktopPanels
             RequestArrange();
         });
         format.Visibility = Visibility.Collapsed;
+        var imageDisclosure = message.Attachments?.Any(CanPreviewAttachment) == true
+            ? AttachmentIconButton("\uE8B9", "画像だけ展開する")
+            : null;
+        if (imageDisclosure is not null)
+        {
+            imageDisclosure.Visibility = Visibility.Collapsed;
+            imageDisclosure.Click += (_, e) => { e.Handled = true; ToggleHistoryImages(message.Id); };
+        }
         // Keep the established visual order within each group. A right-docked
         // child occupies space from the outer edge inward, so add in reverse.
         (Button Button, HistoryHeaderVisibility Group)[] headerActions =
@@ -1331,6 +1557,11 @@ internal sealed class DesktopPanels
         {
             DockPanel.SetDock(button, Dock.Right);
             header.Children.Add(button);
+            if (button == disclosure && imageDisclosure is not null)
+            {
+                DockPanel.SetDock(imageDisclosure, Dock.Right);
+                header.Children.Add(imageDisclosure);
+            }
         }
         static TextBlock HeaderLabel(string text) => new()
         {
@@ -1365,11 +1596,58 @@ internal sealed class DesktopPanels
         DockPanel.SetDock(header, Dock.Top);
         var content = new DockPanel();
         content.Children.Add(header);
+        UniformGrid? attachmentStrip = null;
+        var attachmentPreviews = new List<HistoryAttachmentPreview>();
+        if (message.Attachments is { Count: > 0 } attachments)
+        {
+            var files = new StackPanel();
+            foreach (var attachment in attachments)
+            {
+                var row = new DockPanel { Height = HistoryAttachmentRowHeight - 3, Margin = new Thickness(0, 3, 0, 0) };
+                var size = $"{attachment.Length:N0} B";
+                var save = AttachmentIconButton("\uE896", attachment.Name + "（" + size + "）をダウンロード");
+                save.Click += (_, args) =>
+                {
+                    args.Handled = true;
+                    SaveHistoryAttachmentRequested?.Invoke(message.Id, attachment);
+                };
+                DockPanel.SetDock(save, Dock.Right);
+                row.Children.Add(save);
+                if (CanPreviewAttachment(attachment))
+                {
+                    var image = new Image { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+                    System.Windows.Automation.AutomationProperties.SetName(image, attachment.Name);
+                    var feedback = Label("画像を読み込み中…", 11);
+                    feedback.VerticalAlignment = VerticalAlignment.Center;
+                    feedback.TextAlignment = TextAlignment.Center;
+                    var cell = new Grid { Margin = new Thickness(2), ClipToBounds = true, ToolTip = attachment.Name };
+                    cell.Children.Add(image);
+                    cell.Children.Add(feedback);
+                    attachmentPreviews.Add(new(attachment, image, feedback));
+                    attachmentStrip ??= new UniformGrid { Rows = 1, Visibility = Visibility.Collapsed };
+                    attachmentStrip.Children.Add(cell);
+                }
+                var name = Label(attachment.Name + "　" + size, 12);
+                name.TextTrimming = TextTrimming.CharacterEllipsis;
+                name.TextWrapping = TextWrapping.NoWrap;
+                name.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(name);
+                files.Children.Add(row);
+            }
+            if (attachmentStrip is not null)
+                files.Children.Add(attachmentStrip);
+            DockPanel.SetDock(files, Dock.Bottom);
+            content.Children.Add(files);
+        }
         content.Children.Add(body);
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
         TrackHistoryClick(bubble, header, () => ActivateHistoryCard(message.Id));
-        return new(bubble, content, read, body, disclosure, format, back, metadata, label, headerAction, message.Text);
+        return new(bubble, content, read, body, disclosure, format, back, metadata, label, headerAction, message.Text)
+        {
+            AttachmentDisclosure = imageDisclosure, AttachmentStrip = attachmentStrip,
+            AttachmentPreviews = attachmentPreviews, Attachments = message.Attachments ?? []
+        };
     }
 
     private static void RenderHistoryBody(HistoryCard card, HistoryExcerpt? preview, double width, bool showSource)
@@ -1407,7 +1685,7 @@ internal sealed class DesktopPanels
         }
         if (!ReferenceEquals(card.Body, target))
         {
-            card.Content.Children.RemoveAt(1);
+            card.Content.Children.RemoveAt(card.Content.Children.Count - 1);
             card.Content.Children.Add(target);
             target.ScrollToHome();
         }
@@ -1543,13 +1821,19 @@ internal sealed class DesktopPanels
                     {
                         try
                         {
+                            var spare = Math.Max(0, available - composerChrome - minimumLine);
+                            var desiredAttachments = _draftAttachmentRows.Children.Count * DraftAttachmentRowHeight;
+                            var firstAttachmentRow = Math.Min(desiredAttachments, DraftAttachmentRowHeight);
                             var feedback = SendFeedbackText.Visibility == Visibility.Visible
-                                ? Math.Min(38.0, Math.Max(0, available - composerChrome - minimumLine)) : 0;
+                                ? Math.Min(38.0, Math.Max(0, spare - firstAttachmentRow)) : 0;
+                            var attachmentsHeight = Math.Min(desiredAttachments, Math.Max(0, spare - feedback));
+                            _draftAttachmentList.Height = attachmentsHeight;
+                            _draftAttachmentList.Width = bodyWidth;
                             SendFeedbackText.MaxHeight = feedback;
                             var historyReserve = HistoryOpen && _history.Length != 0
                                 ? BubbleLayout.HistoryChrome(zone.Side, Gap, scale) + minimumLine + 1 / scale
                                 : 0;
-                            var maxText = BubbleLayout.ComposerBodyBudget(available, composerChrome,
+                            var maxText = BubbleLayout.ComposerBodyBudget(available, composerChrome + attachmentsHeight,
                                 feedback, minimumLine, historyReserve, scale);
                             if (maxText < minimumLine)
                                 throw new InvalidOperationException("The available display area cannot fit the editor.");
@@ -1816,6 +2100,13 @@ internal sealed class DesktopPanels
         button.Width = 32;
         button.Padding = new Thickness(0);
         DescribeButton(button, description);
+        return button;
+    }
+
+    private static Button AttachmentIconButton(string glyph, string description)
+    {
+        var button = SymbolButton(glyph, description);
+        button.FontFamily = new FontFamily("Segoe MDL2 Assets, Segoe UI Symbol");
         return button;
     }
 

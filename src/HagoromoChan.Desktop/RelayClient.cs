@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -46,12 +47,84 @@ internal sealed class RelayClient : IDisposable
     }
 
     public Task<ChatMessage> SendMessageAsync(SendMessageRequest message, CancellationToken cancellationToken) =>
-        SendAsync<ChatMessage>(HttpMethod.Post, ConversationMessageRoutes.ForSend(message), message, cancellationToken);
+        message.AttachmentPreparation is { } prepared
+            ? SendAsync<ChatMessage>(HttpMethod.Post,
+                $"/api/attachments/preparation/{prepared.SessionId:D}/commit",
+                new { message = message with { AttachmentPreparation = null }, attachmentIds = prepared.Files.Select(file => file.Id) },
+                cancellationToken)
+            : SendAsync<ChatMessage>(HttpMethod.Post, ConversationMessageRoutes.ForSend(message), message, cancellationToken);
 
     public Task<RelayStatus> RetryDeliveryAsync(CancellationToken cancellationToken) =>
         SendAsync<RelayStatus>(HttpMethod.Post, "/api/retry", null, cancellationToken);
 
-    private async Task<T> SendAsync<T>(HttpMethod method, string path, SendMessageRequest? message,
+    internal async Task<AttachmentDraftReceipt> PrepareAttachmentsAsync(IReadOnlyList<string> paths, CancellationToken token)
+    {
+        var session = await SendAsync<AttachmentPreparationReceipt>(HttpMethod.Post,
+            "/api/attachments/preparation", null, token).ConfigureAwait(false);
+        var files = new List<MessageAttachment>(paths.Count);
+        long total = 0;
+        foreach (string path in paths)
+        {
+            await using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            long size = source.Length;
+            total += size;
+            if (size > 10 * 1024 * 1024 || total > 20 * 1024 * 1024)
+                throw new InvalidDataException("添付は1件10 MiB・合計20 MiBまでです。");
+            string secret = await ReadTokenAsync(token).ConfigureAwait(false);
+            var id = Guid.NewGuid();
+            using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/attachments/preparation/{session.Id:D}/{id:D}");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+            request.Headers.Add("X-Attachment-Name", Uri.EscapeDataString(Path.GetFileName(path)));
+            request.Content = new StreamContent(source);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            request.Content.Headers.ContentLength = size;
+            using var response = await _httpClient.SendAsync(request, token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var file = await response.Content.ReadFromJsonAsync<MessageAttachment>(token).ConfigureAwait(false);
+            if (file is null || file.Id != id || file.Length != size)
+                throw new InvalidDataException("中継の添付受付結果が一致しません。");
+            files.Add(file);
+        }
+        return new(session.Id, files.ToArray());
+    }
+
+    private async Task<string> ReadTokenAsync(CancellationToken token)
+    {
+        var value = (await File.ReadAllTextAsync(_tokenPath, token).ConfigureAwait(false)).Trim();
+        if (value.Length == 0 || value.Any(char.IsControl))
+            throw new InvalidDataException("中継の認証情報を読み取れません。起動スクリプトを再実行してください。");
+        return value;
+    }
+
+    public async Task<byte[]> ReadAttachmentAsync(string messageId, MessageAttachment file, CancellationToken cancellationToken)
+    {
+        if (file.Length is < 0 or > 10 * 1024 * 1024)
+            throw new InvalidDataException("添付ファイルのサイズが無効です。");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var ct = deadline.Token;
+        var token = (await File.ReadAllTextAsync(_tokenPath, ct).ConfigureAwait(false)).Trim();
+        if (token.Length == 0 || token.Any(char.IsControl))
+            throw new InvalidDataException("中継の認証情報を読み取れません。");
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"/api/messages/{Uri.EscapeDataString(messageId)}/attachments/{file.Id:D}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength is long announced && announced != file.Length)
+            throw new InvalidDataException("添付ファイルのサイズが一致しません。");
+        await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var bytes = new byte[file.Length];
+        await source.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+        if (await source.ReadAsync(new byte[1], ct).ConfigureAwait(false) != 0 ||
+            !Convert.ToHexStringLower(SHA256.HashData(bytes)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("添付ファイルの原本を確認できません。");
+        return bytes;
+    }
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? message,
         CancellationToken cancellationToken)
     {
         var token = (await File.ReadAllTextAsync(_tokenPath, cancellationToken).ConfigureAwait(false)).Trim();

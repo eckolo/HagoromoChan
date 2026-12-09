@@ -199,6 +199,14 @@ internal sealed class ConversationDrafts
         else _buffers[key] = text;
     }
 
+    public void Restore(HagoromoChan.Contracts.ThreadDestination destination, string text)
+    {
+        Target = destination.StartNew ? null : destination.ThreadId;
+        Candidate = Target;
+        ReplyEnabled = Target is not null;
+        Write(text);
+    }
+
     public void Observe(string? candidate, bool explicitOpen = false)
     {
         Candidate = candidate;

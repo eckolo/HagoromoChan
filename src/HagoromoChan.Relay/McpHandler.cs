@@ -6,8 +6,25 @@ using Microsoft.Extensions.Logging;
 
 namespace HagoromoChan.Relay;
 
-public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger = null)
+public sealed class McpHandler
 {
+    private readonly ChatStore store;
+    private readonly WebhookClient webhooks;
+    private readonly ILogger<McpHandler>? logger;
+    private readonly AttachmentPreparation? attachmentPreparation;
+
+    public McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger = null)
+        : this(store, webhooks, logger, null) { }
+
+    internal McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger,
+        AttachmentPreparation? attachmentPreparation)
+    {
+        this.store = store;
+        this.webhooks = webhooks;
+        this.logger = logger;
+        this.attachmentPreparation = attachmentPreparation;
+    }
+
     public const string EventName = "message.created";
     public const string SupportedChannel = "hagoromo-mini";
     private const string LatestProtocol = "2025-11-25";
@@ -134,17 +151,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                     name = "reply",
                     description = "Deliver the final plain-text answer to the owner's desktop request. " +
                         "Use the same request_id. Repeating the same answer is safe. A different second final answer is rejected.",
-                    inputSchema = new
-                    {
-                        type = "object",
-                        properties = new
-                        {
-                            request_id = new { type = "string", description = "The request_id being answered." },
-                            text = new { type = "string", minLength = 1, maxLength = ConversationTextLimits.LegacyCodeUnitLimit, description = "The complete final answer for the desktop app." }
-                        },
-                        required = new[] { "request_id", "text" },
-                        additionalProperties = false
-                    },
+                    inputSchema = DescribeSendSchema(true),
                     annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
                 },
                 new
@@ -154,18 +161,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                         "not a reply to a desktop request. Use for an authorized proactive update or explicit request to notify the desktop. " +
                         "Generate one nonzero UUID in standard hyphenated form for each intended message and reuse the same ID and exact text on retry. " +
                         "Success means stored by the relay, not read by the owner. Do not duplicate a final reply with this tool.",
-                    inputSchema = new
-                    {
-                        type = "object",
-                        properties = new
-                        {
-                            channel_id = new { type = "string", @enum = new[] { store.ChannelId }, description = "The owner's desktop channel." },
-                            message_id = new { type = "string", description = "A caller-chosen stable UUID in D format for this standalone message; reuse on retries." },
-                            text = new { type = "string", minLength = 1, maxLength = ConversationTextLimits.LegacyCodeUnitLimit, description = "The complete standalone plain-text message for the desktop." }
-                        },
-                        required = new[] { "channel_id", "message_id", "text" },
-                        additionalProperties = false
-                    },
+                    inputSchema = DescribeSendSchema(false),
                     annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
                 },
                 new
@@ -189,8 +185,135 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                     },
                     annotations = new { readOnlyHint = false, destructiveHint = true, idempotentHint = true, openWorldHint = false }
                 }
-            }.Concat(store.BodyRetrievalEnabled ? [DescribeBodyTool()] : []).ToArray()
+            }.Concat(store.BodyRetrievalEnabled ? [DescribeBodyTool()] : [])
+                .Concat(store.AttachmentDeliveryEnabled ? [DescribeAttachmentTool()] : [])
+                .Concat(CanStageIncoming ? [DescribeAttachmentWriteTool()] : []).ToArray()
         };
+    }
+
+    private bool CanStageIncoming => store.AttachmentDeliveryEnabled && attachmentPreparation is not null;
+
+    private object DescribeSendSchema(bool reply)
+    {
+        var properties = new Dictionary<string, object>
+        {
+            ["text"] = new { type = "string", minLength = CanStageIncoming ? 0 : 1,
+                maxLength = ConversationTextLimits.LegacyCodeUnitLimit, description = "Plain message text." }
+        };
+        if (reply)
+            properties["request_id"] = new { type = "string", format = "uuid" };
+        else
+        {
+            properties["channel_id"] = new { type = "string", @enum = new[] { store.ChannelId } };
+            properties["message_id"] = new { type = "string", format = "uuid" };
+        }
+        var required = properties.Keys.ToArray();
+        if (CanStageIncoming)
+            properties["attachment_ids"] = new { type = "array", maxItems = 5, minItems = 1, uniqueItems = true,
+                items = new { type = "string", format = "uuid" } };
+        return new { type = "object", properties, required, additionalProperties = false };
+    }
+
+    private static object DescribeAttachmentWriteTool() => new
+    {
+        name = "stage_attachment_chunk",
+        description = "Stage bytes for one owner-authorized desktop attachment. " +
+            "Use the exact request ID for reply or the standalone message ID, and upload unpadded base64url pages in order. " +
+            "No message is sent until reply or send_message references the completed attachment ID.",
+        inputSchema = new
+        {
+            type = "object",
+            properties = new
+            {
+                destination_type = new { type = "string", @enum = new[] { "reply", "send_message" } },
+                destination_id = new { type = "string", format = "uuid" },
+                attachment_id = new { type = "string", format = "uuid" },
+                file_name = new { type = "string", maxLength = 255 },
+                total_bytes = new { type = "integer", minimum = 0, maximum = PreparedAttachment.MaximumBytes },
+                offset = new { type = "integer", minimum = 0 },
+                sha256 = new { type = "string", minLength = 64, maxLength = 64 },
+                data_base64url = new { type = "string", maxLength = ChatStore.AttachmentPageBytes / 3 * 4 }
+            },
+            required = new[] { "destination_type", "destination_id", "attachment_id", "file_name",
+                "total_bytes", "offset", "sha256", "data_base64url" },
+            additionalProperties = false
+        },
+        annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+    };
+
+    private object StageAttachmentChunk(JsonElement arguments)
+    {
+        ValidateProperties(arguments, ["destination_type", "destination_id", "attachment_id", "file_name",
+            "total_bytes", "offset", "sha256", "data_base64url"]);
+        var kind = RequiredString(arguments, "destination_type");
+        var destination = RequiredGuid(arguments, "destination_id");
+        var attachment = RequiredGuid(arguments, "attachment_id");
+        var target = kind switch
+        {
+            "reply" => "reply_" + destination.ToString("D"),
+            "send_message" => "proactive_" + destination.ToString("D"),
+            _ => throw InvalidParams("Unknown attachment destination.")
+        };
+        var data = RequiredText(arguments, "data_base64url");
+        if (data.Length > ChatStore.AttachmentPageBytes / 3 * 4 || data.Length % 4 == 1 ||
+            data.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
+            throw InvalidParams("A bounded, unpadded base64url page is required.");
+        var encoded = data.Replace('-', '+').Replace('_', '/');
+        var bytes = Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
+        try
+        {
+            if (kind == "reply")
+                _ = store.GetRequest(destination.ToString("D"));
+            var page = attachmentPreparation!.StageIncomingPage(target, attachment,
+                RequiredString(arguments, "file_name"), RequiredInt(arguments, "total_bytes"),
+                RequiredString(arguments, "sha256"), RequiredInt(arguments, "offset"), bytes);
+            return ToolResult(new { attachment_id = attachment, next_offset = page.NextOffset, complete = page.Complete });
+        }
+        catch (KeyNotFoundException) { return ToolError("request_not_found"); }
+        catch (ValidationException) { return ToolError("invalid_attachment_page_or_capacity"); }
+        catch (ConflictException) { return ToolError("attachment_content_conflict"); }
+    }
+
+    private ChatMessage SaveWithOptionalAttachments(string target, Guid[] ids, Func<PreparedAttachment[]?, ChatMessage> save) =>
+        ids.Length == 0 ? save(null) : attachmentPreparation!.CommitIncoming(target, ids, files => save(files));
+
+    private static string RequiredText(JsonElement arguments, string name)
+    {
+        if (!arguments.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
+            throw InvalidParams(name + " must be a string.");
+        return value.GetString()!;
+    }
+
+    private static Guid RequiredGuid(JsonElement arguments, string name)
+    {
+        if (!Guid.TryParseExact(RequiredString(arguments, name), "D", out var id) || id == Guid.Empty)
+            throw InvalidParams(name + " must be a nonzero UUID.");
+        return id;
+    }
+
+    private static int RequiredInt(JsonElement arguments, string name)
+    {
+        if (!arguments.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetInt32(out var number))
+            throw InvalidParams(name + " must be an integer.");
+        return number;
+    }
+
+    private Guid[] OptionalAttachmentIds(JsonElement arguments)
+    {
+        if (!arguments.TryGetProperty("attachment_ids", out var ids))
+            return [];
+        if (!CanStageIncoming || ids.ValueKind != JsonValueKind.Array || ids.GetArrayLength() is < 1 or > 5)
+            throw InvalidParams("Attachments are unavailable or the attachment ID list is invalid.");
+        var result = new List<Guid>();
+        foreach (var value in ids.EnumerateArray())
+        {
+            if (value.ValueKind != JsonValueKind.String || !Guid.TryParseExact(value.GetString(), "D", out var id) ||
+                id == Guid.Empty || result.Contains(id))
+                throw InvalidParams("Invalid or repeated attachment ID.");
+            result.Add(id);
+        }
+        return result.ToArray();
     }
 
     private static object DescribeBodyTool() => new
@@ -240,9 +363,61 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
         }
     }
 
+    private static object DescribeAttachmentTool() => new
+    {
+        name = "get_attachment_chunk",
+        description = "Read one bounded page of a committed file attached to this exact desktop request. " +
+            "Start at byte offset 0 and follow next_offset; returned data uses unpadded base64url.",
+        inputSchema = new
+        {
+            type = "object",
+            properties = new
+            {
+                request_id = new { type = "string", format = "uuid" },
+                attachment_id = new { type = "string", format = "uuid" },
+                offset = new { type = "integer", minimum = 0 }
+            },
+            required = new[] { "request_id", "attachment_id", "offset" },
+            additionalProperties = false
+        },
+        annotations = new { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+    };
+
+    private object ReadAttachmentChunk(JsonElement arguments)
+    {
+        ValidateProperties(arguments, ["request_id", "attachment_id", "offset"]);
+        var requestId = RequiredString(arguments, "request_id");
+        if (!Guid.TryParseExact(RequiredString(arguments, "attachment_id"), "D", out var id) ||
+            !arguments.TryGetProperty("offset", out var position) || position.ValueKind != JsonValueKind.Number ||
+            !position.TryGetInt32(out var offset))
+            throw InvalidParams("A valid attachment ID and byte offset are required.");
+        try
+        {
+            var (file, bytes, next) = store.ReadAttachmentPage(requestId, id, offset);
+            return ToolResult(new
+            {
+                request_id = requestId,
+                attachment_id = file.Id,
+                file_name = file.Name,
+                total_bytes = file.Length,
+                sha256 = file.Sha256,
+                offset,
+                next_offset = next,
+                data_base64url = Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+            });
+        }
+        catch (KeyNotFoundException) { return ToolError("attachment_not_in_request_context"); }
+        catch (ValidationException) { return ToolError("attachment_read_not_available"); }
+        catch (IOException) { return ToolError("attachment_original_unavailable"); }
+    }
+
     private object CallTool(JsonElement parameters)
     {
         var name = RequiredString(parameters, "name");
+        if (CanStageIncoming && name == "stage_attachment_chunk")
+            return StageAttachmentChunk(RequiredObject(parameters, "arguments"));
+        if (store.AttachmentDeliveryEnabled && name == "get_attachment_chunk")
+            return ReadAttachmentChunk(RequiredObject(parameters, "arguments"));
         if (store.BodyRetrievalEnabled && name == "get_message_chunk")
             return ReadMessageChunk(RequiredObject(parameters, "arguments"));
         if (name is not ("get_context" or "reply" or "send_message" or "move_message_to_thread"))
@@ -252,9 +427,10 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
             return SendStandaloneMessage(arguments);
         if (name == "move_message_to_thread")
             return MoveMessageToThread(arguments);
-        ValidateProperties(arguments, name == "reply" ? ["request_id", "text"] : ["request_id"]);
+        ValidateProperties(arguments, name == "reply" ? ["request_id", "text", "attachment_ids"] : ["request_id"]);
+        var ids = OptionalAttachmentIds(arguments);
         var requestId = RequiredString(arguments, "request_id");
-        var text = name == "reply" ? RequiredString(arguments, "text") : null;
+        var text = name == "reply" ? (ids.Length == 0 ? RequiredString(arguments, "text") : RequiredText(arguments, "text")) : null;
         try
         {
             if (name == "get_context")
@@ -262,7 +438,9 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                 return BuildContextResult(requestId, store.GetContext(requestId, 12, withinThread: true));
             }
 
-            var reply = store.AddReceivedReply(requestId, IncomingConversationText.Parse(text!));
+            var incoming = IncomingConversationText.Parse(text!);
+            var target = ids.Length == 0 ? "" : "reply_" + RequiredGuid(arguments, "request_id").ToString("D");
+            var reply = SaveWithOptionalAttachments(target, ids, files => store.AddReceivedReply(requestId, incoming, ids, files));
             return ToolResult(new { request_id = requestId, reply_id = reply.Id, sequence = reply.Sequence,
                 thread = reply.Thread is { } member ? DescribeMembership(member, reply.ThreadTitle) : null });
         }
@@ -282,14 +460,17 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
 
     private object SendStandaloneMessage(JsonElement arguments)
     {
-        ValidateProperties(arguments, ["channel_id", "message_id", "text"]);
+        ValidateProperties(arguments, ["channel_id", "message_id", "text", "attachment_ids"]);
+        var ids = OptionalAttachmentIds(arguments);
         if (RequiredString(arguments, "channel_id") != store.ChannelId)
             throw InvalidParams("Unknown channel.");
         var messageId = RequiredString(arguments, "message_id");
-        var text = RequiredString(arguments, "text");
+        var text = ids.Length == 0 ? RequiredString(arguments, "text") : RequiredText(arguments, "text");
         try
         {
-            var message = store.AddReceivedProactiveMessage(messageId, IncomingConversationText.Parse(text));
+            var incoming = IncomingConversationText.Parse(text);
+            var target = ids.Length == 0 ? "" : "proactive_" + RequiredGuid(arguments, "message_id").ToString("D");
+            var message = SaveWithOptionalAttachments(target, ids, files => store.AddReceivedProactiveMessage(messageId, incoming, ids, files));
             var result = new Dictionary<string, object>
             {
                 ["channel_id"] = store.ChannelId,
@@ -364,7 +545,9 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                         {
                             channel_id = new { type = "string", @enum = new[] { store.ChannelId }, description = "The owner's desktop conversation channel." },
                             body_retrieval_version = new { type = "integer", @const = ConversationTextLimits.BodyRetrievalVersion,
-                                description = "Optional, enable only after testing message body retrieval in the consumer." }
+                                description = "Optional, enable only after testing message body retrieval in the consumer." },
+                            attachment_receive_version = new { type = "integer", @const = ChatStore.AttachmentProtocolVersion,
+                                description = "Optional, enable only after verifying attachment retrieval in the consumer." }
                         },
                         required = new[] { "channel_id" },
                         additionalProperties = false
@@ -380,6 +563,8 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                             in_reply_to = new { type = new[] { "string", "null" } },
                             body_retrieval_version = new { type = "integer", @const = 1 },
                             body_total_code_units = new { type = "integer", minimum = 1 },
+                            attachment_version = new { type = "integer", @const = ChatStore.AttachmentProtocolVersion },
+                            attachment_ids = new { type = "array", maxItems = 5, items = new { type = "string", format = "uuid" } },
                             context = new
                             {
                                 type = "array",
@@ -423,7 +608,8 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
 
         var subscription = new Subscription(SubscriptionId(callback.Url), callback.Url, callback.Secret!, DateTimeOffset.UtcNow.Add(lifetime))
         {
-            BodyRetrievalProtocol = callback.BodyRetrievalProtocol
+            BodyRetrievalProtocol = callback.BodyRetrievalProtocol,
+            AttachmentReceiveProtocol = callback.AttachmentReceiveProtocol
         };
         try
         {
@@ -475,12 +661,12 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
         }
     }
 
-    private (string Url, string? Secret, int? BodyRetrievalProtocol) ValidateEventParameters(JsonElement parameters, bool requireSecret)
+    private (string Url, string? Secret, int? BodyRetrievalProtocol, int? AttachmentReceiveProtocol) ValidateEventParameters(JsonElement parameters, bool requireSecret)
     {
         if (RequiredString(parameters, "name") != EventName)
             throw InvalidParams("Unknown event.");
         var arguments = RequiredObject(parameters, "arguments");
-        ValidateProperties(arguments, ["channel_id", "body_retrieval_version"]);
+        ValidateProperties(arguments, ["channel_id", "body_retrieval_version", "attachment_receive_version"]);
         int? protocol = null;
         if (arguments.TryGetProperty("body_retrieval_version", out var bodyVersion))
         {
@@ -488,6 +674,14 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
                 !bodyVersion.TryGetInt32(out var version) || version != ConversationTextLimits.BodyRetrievalVersion)
                 throw InvalidParams("Unsupported message body retrieval protocol.");
             protocol = version;
+        }
+        int? attachmentProtocol = null;
+        if (arguments.TryGetProperty("attachment_receive_version", out var attachmentVersion))
+        {
+            if ((requireSecret && !store.AttachmentDeliveryEnabled) || attachmentVersion.ValueKind != JsonValueKind.Number ||
+                !attachmentVersion.TryGetInt32(out var version) || version != ChatStore.AttachmentProtocolVersion)
+                throw InvalidParams("Unsupported attachment receive protocol.");
+            attachmentProtocol = version;
         }
         if (RequiredString(arguments, "channel_id") != store.ChannelId)
             throw InvalidParams("Unknown channel.");
@@ -504,7 +698,7 @@ public sealed class McpHandler(ChatStore store, WebhookClient webhooks, ILogger<
         {
             throw InvalidParams("The callback URL is invalid.");
         }
-        return (url, secret, protocol);
+        return (url, secret, protocol, attachmentProtocol);
     }
 
     private string SubscriptionId(string callbackUrl)

@@ -43,7 +43,10 @@ public partial class MainWindow : Window
             _storageBlocked = false;
             if (_pending is not null)
             {
-                _panels.SetDraftText(_pending.Text);
+                if (_pending.AttachmentPreparation is not null && _pending.Thread is { } destination)
+                    _panels.RestoreDraft(destination, _pending.Text);
+                else
+                    _panels.SetDraftText(_pending.Text);
                 ShowSendFeedback("前回の送信結果を確認しています。未受理の場合は再試行できます。");
             }
             else
@@ -201,6 +204,7 @@ public partial class MainWindow : Window
         _pending is not null && message.Role == "user"
         && string.Equals(message.Id, _pending.RequestId, StringComparison.OrdinalIgnoreCase)
         && message.Text == _pending.Text && message.InReplyTo == _pending.InReplyTo
+        && (message.Attachments ?? []).SequenceEqual(_pending.AttachmentPreparation?.Files ?? [])
         && MatchesSendDestination(_pending.Thread,
             message.OriginalThread is { } original ? original.Membership : message.Thread);
 
@@ -240,12 +244,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_pending is null && (!_historyLoaded || string.IsNullOrWhiteSpace(_panels.DraftText)))
+        if (_pending is null && (!_historyLoaded ||
+            (string.IsNullOrWhiteSpace(_panels.DraftText) && SelectedAttachments.Count == 0)))
         {
             return;
         }
 
-        if (_pending is null && !DraftFitsConnection())
+        if (_pending is null && (AttachmentReselectionRequired || !DraftFitsConnection() ||
+            (SelectedAttachments.Count > 0 && !CanSendAttachments)))
         {
             ShowSendFeedback(null);
             return;
@@ -265,6 +271,14 @@ public partial class MainWindow : Window
             if (_pending is null)
             {
                 var request = DescribeDraft(Guid.NewGuid().ToString("D"));
+                var selected = SelectedAttachments.ToArray();
+                if (selected.Length != 0)
+                {
+                    // This staging operation does not send a message. Persist
+                    // exact attachment IDs and the request before committing.
+                    var prepared = await _relay.PrepareAttachmentsAsync(selected, _lifetime.Token);
+                    request = request with { AttachmentPreparation = prepared };
+                }
 
                 // Persist the request ID and exact text before any network side effect.
                 await _pendingStore.SaveAsync(request, _lifetime.Token);
@@ -304,15 +318,21 @@ public partial class MainWindow : Window
         {
             // On the first attempt, these statuses are explicit rejection before
             // acceptance. Do not unlock an older, possibly accepted pending request.
-            if (firstAttempt && error is HttpRequestException { StatusCode:
-                System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.RequestEntityTooLarge })
+            var expiredAttachment = _pending?.AttachmentPreparation is not null &&
+                error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Gone };
+            if (expiredAttachment || (firstAttempt && error is HttpRequestException { StatusCode:
+                System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.RequestEntityTooLarge }))
             {
                 try
                 {
                     _pendingStore.Clear();
+                    if (expiredAttachment && _pending?.Thread is { } destination && SelectedAttachments.Count == 0)
+                        _attachmentReselect.Add(destination);
                     _pending = null;
                     _reactions.Fail(Environment.TickCount64);
-                    ShowSendFeedback("未送信：中継に拒否されました。下書きは全文残っています。" +
+                    ShowSendFeedback((expiredAttachment
+                        ? "未送信：添付の準備期限が切れました。添付メニューから選び直すか、添付なしにしてください。"
+                        : "未送信：中継に拒否されました。下書きは全文残っています。") +
                         Environment.NewLine + DescribeError(error));
                     return;
                 }
@@ -339,11 +359,15 @@ public partial class MainWindow : Window
     private void FinishAcceptedMessage()
     {
         var id = _pending?.RequestId;
+        var sentDestination = _pending?.Thread;
+        var hadAttachments = _pending?.AttachmentPreparation is not null;
         try
         {
             _pendingStore.Clear();
             _pending = null;
             _pendingAccepted = false;
+            if (hadAttachments && sentDestination is not null)
+                _attachmentDrafts.Remove(sentDestination);
             _panels.SetDraftText("");
             ShowSendFeedback(null);
         }
@@ -389,8 +413,9 @@ public partial class MainWindow : Window
         SendButton.ToolTip = sendDescription;
         System.Windows.Automation.AutomationProperties.SetName(SendButton, sendDescription);
         SendButton.IsEnabled = !_closing && !_exitRequested && !_controlRequest && !_sending && (_storageBlocked || _pending is not null
-            || (_historyLoaded && !string.IsNullOrWhiteSpace(_panels.DraftText)
-                && DraftFitsConnection()));
+            || (_historyLoaded && (!string.IsNullOrWhiteSpace(_panels.DraftText) || SelectedAttachments.Count > 0)
+                && DraftFitsConnection() && !AttachmentReselectionRequired && (SelectedAttachments.Count == 0 || CanSendAttachments)));
+        RefreshAttachmentButton();
         RefreshSendFeedback();
         if (_initialized)
         {
@@ -401,7 +426,8 @@ public partial class MainWindow : Window
 
     private void ShowStatus(RelayStatus status)
     {
-        var capabilityChanged = _status?.BodyRetrievalProtocol != status.BodyRetrievalProtocol;
+        var capabilityChanged = _status?.BodyRetrievalProtocol != status.BodyRetrievalProtocol ||
+            _status?.AttachmentReceiveProtocol != status.AttachmentReceiveProtocol;
         _status = status;
         if (capabilityChanged)
             RefreshComposer();
@@ -440,7 +466,11 @@ public partial class MainWindow : Window
         var draft = _panels.DraftText;
         var oversize = _pending is null && !DraftFitsConnection()
             ? OversizeDraftFeedback(draft) : null;
-        var message = oversize ?? _sendFeedback;
+        var unavailableAttachment = _pending is null && SelectedAttachments.Count > 0 && !CanSendAttachments
+            ? "未送信：現在の購読は添付に対応していません。本文と添付の下書きは残っています。" : null;
+        var needsReselect = AttachmentReselectionRequired
+            ? "未送信：添付メニューでファイルを選び直すか、添付なしにしてください。" : null;
+        var message = oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
         SendFeedbackText.Text = message;
         SendFeedbackText.ToolTip = message;
         SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
@@ -448,7 +478,7 @@ public partial class MainWindow : Window
 
     private static bool IsRecoverable(Exception error) =>
         error is HttpRequestException or IOException or UnauthorizedAccessException
-            or JsonException or OperationCanceledException;
+            or InvalidDataException or JsonException or OperationCanceledException;
 
     private static string DescribeError(Exception error) => error switch
     {

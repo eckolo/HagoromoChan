@@ -133,7 +133,8 @@ internal sealed class Supervisor : IDisposable
             Preflight();
             Log("Starting Relay.");
             _relayStop = CreateStopEvent("relay", out var relayEvent);
-            _relay = ChildProcess.Start(Path.Combine(_app, "Relay", "HagoromoChan.Relay.exe"), [],
+            _relay = ChildProcess.Start(Path.Combine(_app, "Relay", "HagoromoChan.Relay.exe"),
+                [RuntimeControl.ManagedAttachmentSetting, _settings.AttachmentsEnabled ? "on" : "off"],
                 Path.Combine(_app, "Relay"), ChildEnvironment(relayEvent), Path.Combine(_logs, "relay.log"));
             var timer = Stopwatch.StartNew();
             do
