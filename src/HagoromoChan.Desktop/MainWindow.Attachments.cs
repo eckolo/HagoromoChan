@@ -1,8 +1,10 @@
 using System.IO;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using HagoromoChan.Contracts;
 using Microsoft.Win32;
 
@@ -11,6 +13,8 @@ namespace HagoromoChan.Desktop;
 public partial class MainWindow
 {
     private bool _savingHistoryAttachment;
+    private string? _clipboardDraftDirectory;
+    private const int MaxClipboardPixels = 16_000_000;
 
     private readonly Dictionary<ThreadDestination, List<string>> _attachmentDrafts = new();
     private IReadOnlyList<string> SelectedAttachments =>
@@ -25,6 +29,8 @@ public partial class MainWindow
 
     private void WireAttachmentInput()
     {
+        ComposerClipboardPaste.Bind(MessageInput, PasteDraftAttachment,
+            () => ShowSendFeedback("クリップボードを読み取れません。もう一度貼り付けてください。"));
         _panels.AttachButton.Click += (_, _) => PickAttachmentFiles();
         _panels.DraftAttachmentRemovalRequested += index =>
         {
@@ -84,6 +90,105 @@ public partial class MainWindow
             AddAttachmentFiles(_panels.DraftDestination, files);
     }
 
+    private void PasteDraftAttachment(IDataObject data, ComposerPasteKind kind)
+    {
+        if (!CanEditAttachmentDraft)
+            return;
+        if (!CanSendAttachments)
+        {
+            ShowSendFeedback("現在の接続では添付できません。");
+            return;
+        }
+        var destination = _panels.DraftDestination;
+        string? created = null;
+        try
+        {
+            if (kind == ComposerPasteKind.Files)
+            {
+                if (data.GetData(DataFormats.FileDrop, autoConvert: false) is not string[] files)
+                    throw new InvalidDataException();
+                // Match the picker: only actual files, never directories or path text.
+                var valid = files.Where(path => Path.IsPathFullyQualified(path) && File.Exists(path)).ToArray();
+                if (valid.Length == 0)
+                    ShowSendFeedback("貼り付けられるファイルがありません。フォルダーは添付できません。");
+                else
+                    AddAttachmentFiles(destination, valid);
+                return;
+            }
+
+            if (SelectedAttachments.Count >= MaxDraftAttachments)
+            {
+                ShowSendFeedback("添付は1発言につき5件までです。選択は変更していません。");
+                return;
+            }
+            if (data.GetData(DataFormats.Bitmap, autoConvert: true) is not BitmapSource bitmap
+                || bitmap.PixelWidth < 1 || bitmap.PixelHeight < 1)
+                throw new InvalidDataException();
+            if ((long)bitmap.PixelWidth * bitmap.PixelHeight > MaxClipboardPixels)
+            {
+                ShowSendFeedback("貼り付ける画像は1,600万画素までです。大きい画像はファイルとして添付してください。");
+                return;
+            }
+
+            var folder = _clipboardDraftDirectory ??=
+                Directory.CreateTempSubdirectory("HagoromoChan-clipboard-").FullName;
+            var name = $"クリップボード画像-{Guid.NewGuid():N}.png";
+            var path = Path.Combine(folder, name);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = path;
+                encoder.Save(output);
+                if (output.Length > RelayClient.MaxAttachmentFileBytes)
+                {
+                    ShowSendFeedback("添付は1件10 MiBまでです。");
+                    return;
+                }
+            }
+
+            AddAttachmentFiles(destination, [path]);
+            if (SelectedAttachments.Contains(path))
+                created = null; // Owned by the draft until removal, send or close.
+        }
+        catch (Exception error) when (error is ExternalException or IOException or InvalidDataException or UnauthorizedAccessException
+            or NotSupportedException or InvalidOperationException or ArgumentException)
+        {
+            ShowSendFeedback("クリップボードの添付を追加できませんでした。");
+        }
+        finally
+        {
+            if (created is not null)
+                DeleteClipboardDraftFile(created);
+        }
+    }
+
+    private void DeleteClipboardDraftFile(string path)
+    {
+        if (_clipboardDraftDirectory is null ||
+            !string.Equals(Path.GetDirectoryName(path), _clipboardDraftDirectory, StringComparison.OrdinalIgnoreCase))
+            return; // Never delete a file selected by the user.
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void ClearClipboardDraftFiles()
+    {
+        if (_clipboardDraftDirectory is null)
+            return;
+        try { Directory.Delete(_clipboardDraftDirectory, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void DiscardDraftAttachments(ThreadDestination destination)
+    {
+        if (_attachmentDrafts.Remove(destination, out var removed))
+            foreach (var path in removed)
+                DeleteClipboardDraftFile(path);
+    }
+
     private void AddAttachmentFiles(ThreadDestination destination, IReadOnlyList<string> added)
     {
         if (!CanAddAttachment || _panels.DraftDestination != destination)
@@ -135,6 +240,7 @@ public partial class MainWindow
         if (!CanEditAttachmentDraft || _panels.DraftDestination != destination ||
             !_attachmentDrafts.TryGetValue(destination, out var files) || !files.Remove(path))
             return;
+        DeleteClipboardDraftFile(path);
         if (files.Count == 0)
             _attachmentDrafts.Remove(destination);
         ShowSendFeedback(null);
@@ -153,7 +259,7 @@ public partial class MainWindow
             ?? files.Select(path => Path.GetFileName(path)!)).ToArray();
         _panels.SetDraftAttachmentNames(names, CanEditAttachmentDraft && prepared is null);
         _panels.AttachButton.ToolTip = string.Join(Environment.NewLine,
-            new[] { "クリックまたはファイルをドロップして添付。一覧の × で個別に外せます。" }.Concat(names));
+            new[] { "クリック、ファイルのドロップ、入力欄へのファイル・画像の貼り付けで添付。一覧の × で個別に外せます。" }.Concat(names));
     }
 
     private async void SaveHistoryAttachment(string messageId, MessageAttachment file)
