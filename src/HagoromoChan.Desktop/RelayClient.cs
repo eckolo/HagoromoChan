@@ -57,6 +57,8 @@ internal sealed class RelayClient : IDisposable
     public Task<RelayStatus> RetryDeliveryAsync(CancellationToken cancellationToken) =>
         SendAsync<RelayStatus>(HttpMethod.Post, "/api/retry", null, cancellationToken);
 
+    internal const int MaxAttachmentFileBytes = 10 * 1024 * 1024;
+
     internal async Task<AttachmentDraftReceipt> PrepareAttachmentsAsync(IReadOnlyList<string> paths, CancellationToken token)
     {
         var session = await SendAsync<AttachmentPreparationReceipt>(HttpMethod.Post,
@@ -69,7 +71,7 @@ internal sealed class RelayClient : IDisposable
                 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
             long size = source.Length;
             total += size;
-            if (size > 10 * 1024 * 1024 || total > 20 * 1024 * 1024)
+            if (size > MaxAttachmentFileBytes || total > 20 * 1024 * 1024)
                 throw new InvalidDataException("添付は1件10 MiB・合計20 MiBまでです。");
             string secret = await ReadTokenAsync(token).ConfigureAwait(false);
             var id = Guid.NewGuid();
@@ -99,7 +101,7 @@ internal sealed class RelayClient : IDisposable
 
     public async Task<byte[]> ReadAttachmentAsync(string messageId, MessageAttachment file, CancellationToken cancellationToken)
     {
-        if (file.Length is < 0 or > 10 * 1024 * 1024)
+        if (file.Length is < 0 or > MaxAttachmentFileBytes)
             throw new InvalidDataException("添付ファイルのサイズが無効です。");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));

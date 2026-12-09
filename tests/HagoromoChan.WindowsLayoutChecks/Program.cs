@@ -30,6 +30,7 @@ internal static class Program
             Source = new Uri("/HagoromoChan.Desktop;component/DesktopResources.xaml", UriKind.Relative)
         });
         CheckLocalMotionResources();
+        CheckComposerClipboardPaste();
         var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
         object? panelTarget = null;
@@ -1354,6 +1355,45 @@ internal static class Program
             editor.VerticalOffset > 0 && !end.IsEmpty && end.Top >= view.Top - pixel &&
             end.Bottom <= view.Bottom + pixel,
             $"The final draft caret is not visible: caret={end}, viewport={view}, offset={editor.VerticalOffset}.");
+    }
+
+    private static void CheckComposerClipboardPaste()
+    {
+        Phase("Composer paste text and attachment routing");
+        var editor = new TextBox { Text = "既存テキスト" };
+        IDataObject current = new DataObject(DataFormats.UnicodeText, @"C:\Fixtures\image.jpg");
+        var attached = new List<ComposerPasteKind>();
+        int unavailable = 0;
+        ComposerClipboardPaste.Bind(editor, (_, kind) => attached.Add(kind), () => unavailable++, () => current);
+        Require(ComposerClipboardPaste.Kind(current) == ComposerPasteKind.NativeText,
+            "A file path copied as plain text must remain plain text.");
+
+        var pixel = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 0, 0, 0, 255 }, 4);
+        var bitmap = new DataObject(DataFormats.Bitmap, pixel);
+        var mixed = new DataObject(DataFormats.UnicodeText, "説明文");
+        mixed.SetData(DataFormats.Bitmap, pixel);
+        Require(ComposerClipboardPaste.Kind(mixed) == ComposerPasteKind.NativeText,
+            "Mixed rich content must keep the ordinary text path.");
+        var html = new DataObject(DataFormats.Html, "<p>説明文<img></p>");
+        html.SetData(DataFormats.Bitmap, pixel);
+        Require(ComposerClipboardPaste.Kind(html) == ComposerPasteKind.NativeText,
+            "Rich text must never be pasted as an attachment.");
+        var realFiles = new DataObject(DataFormats.FileDrop, new[] { @"C:\Fixtures\note.txt", @"C:\Fixtures\image.jpg" });
+        realFiles.SetData(DataFormats.UnicodeText, "説明文");
+        realFiles.SetData(DataFormats.Bitmap, pixel);
+        Require(ComposerClipboardPaste.Kind(realFiles) == ComposerPasteKind.Files,
+            "Actual files must win over secondary text and bitmap formats.");
+
+        foreach (var data in new IDataObject[] { realFiles, bitmap })
+        {
+            current = data;
+            Require(ApplicationCommands.Paste.CanExecute(null, editor),
+                "The built-in Paste command must be enabled for file and image data.");
+            ApplicationCommands.Paste.Execute(null, editor);
+        }
+        Require(attached.SequenceEqual(new[] { ComposerPasteKind.Files, ComposerPasteKind.Image })
+            && editor.Text == "既存テキスト" && unavailable == 0,
+            "Routing Paste must call the attachment handler once without mutating the text.");
     }
 
     private static void Phase(string phase)

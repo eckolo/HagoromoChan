@@ -11,6 +11,7 @@
     <RootNamespace>HagoromoChan.Desktop</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="HagoromoChan.WindowsLayoutChecks" />
     <PackageReference Include="Markdig" Version="[1.6.0]" />
     <None Update="licenses/Markdig.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../HagoromoChan.Contracts/HagoromoChan.Contracts.csproj" />

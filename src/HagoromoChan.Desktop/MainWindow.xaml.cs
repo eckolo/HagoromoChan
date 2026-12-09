@@ -299,6 +299,10 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         try { _relay.Dispose(); }
-        finally { base.OnClosed(e); }
+        finally
+        {
+            ClearClipboardDraftFiles();
+            base.OnClosed(e);
+        }
     }
 }

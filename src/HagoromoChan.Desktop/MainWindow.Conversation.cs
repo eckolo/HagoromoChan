@@ -367,7 +367,7 @@ public partial class MainWindow : Window
             _pending = null;
             _pendingAccepted = false;
             if (hadAttachments && sentDestination is not null)
-                _attachmentDrafts.Remove(sentDestination);
+                DiscardDraftAttachments(sentDestination);
             _panels.SetDraftText("");
             ShowSendFeedback(null);
         }
