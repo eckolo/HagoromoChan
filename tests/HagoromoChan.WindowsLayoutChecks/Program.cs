@@ -790,7 +790,7 @@ internal static class Program
                 ReferenceEquals(leadingAction.Parent, composerTitle.Parent) &&
                 leadingAction.TranslatePoint(new Point(), root).X < composerTitle.TranslatePoint(new Point(), root).X,
                 "Reply was not routed to A or its detail close control was not left of the title.");
-            var incoming = new ChatMessage(102, "incoming-b", "assistant", "Bへの新着", null, DateTimeOffset.UnixEpoch)
+            var incoming = new ChatMessage(102, "incoming-b", "assistant", "Bへの新着", "request-b", DateTimeOffset.UnixEpoch)
                 { Thread = new ThreadMembership(topicB, 2), ThreadTitle = "話題B" };
             Invoke("UpdateHistory", new[] { threadA, threadB, companionA, incoming }, new[] { incoming.Id });
             Invoke("ShowMessage", incoming.Id);
@@ -872,8 +872,15 @@ internal static class Program
             Layout("thread metadata in chronological history");
             var (chronologicalMetadata, _) = RequireHistoryHeaderTargets(
                 (DockPanel)ActiveContent().Content.Children[0], "話題B", null);
-            Require(chronologicalMetadata.Text.StartsWith("羽衣ちゃん・自発", StringComparison.Ordinal),
+            Require(chronologicalMetadata.Text.StartsWith("羽衣ちゃん　", StringComparison.Ordinal),
                 "History metadata must put the speaker first, separately from the topic.");
+            anchor.SetValue(panels, incoming.Id);
+            Invoke("Arrange");
+            Layout("same speaker for a linked reply");
+            var (replyMetadata, _) = RequireHistoryHeaderTargets(
+                (DockPanel)ActiveContent().Content.Children[0], "話題B", null);
+            Require(replyMetadata.Text.StartsWith("羽衣ちゃん　", StringComparison.Ordinal),
+                "An assistant reply must use the same speaker label as a standalone message.");
             Click(modeToggle);
             Layout("return to grouped history before clicking a preview");
             Invoke("CloseComposer");

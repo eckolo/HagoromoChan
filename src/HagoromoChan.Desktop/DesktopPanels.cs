@@ -1497,8 +1497,7 @@ internal sealed class DesktopPanels
     private static string HistoryMetadata(ChatMessage message)
     {
         var role = message.Role == "user" ? "あなた" : message.Role == "assistant"
-            ? message.InReplyTo is null ? "羽衣ちゃん・自発" : "羽衣ちゃん"
-            : "お知らせ";
+            ? "羽衣ちゃん" : "お知らせ";
         return $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
     }
 

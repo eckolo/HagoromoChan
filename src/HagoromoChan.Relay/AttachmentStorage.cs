@@ -172,7 +172,7 @@ public sealed partial class ChatStore
             return;
         if (!AttachmentDeliveryEnabled || attachments is null ||
             !AttachmentIdsMatch(attachments.Select(file => file.Descriptor), ids))
-            throw new ValidationException("確定できる添付原本が準備されていません。");
+            throw new ValidationException("確定できる添付原本が準備されていません。", "attachment_not_prepared");
         SaveAttachmentList(messageId, attachments, transaction);
     }
 

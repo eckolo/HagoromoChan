@@ -133,131 +133,114 @@ public sealed partial class ChatStore : IDisposable
     }
 
     public ChatMessage AddReply(string requestId, string text, string? threadTitle = null) =>
-        SaveReply(requestId, text, threadTitle);
+        SaveAssistantMessage(new AssistantMessageTarget(ValidateRequestId(requestId), true), text,
+            threadTitle: threadTitle);
 
-    internal ChatMessage AddReceivedReply(string requestId, IncomingConversationText text,
-        Guid[]? ids = null, PreparedAttachment[]? attachments = null) =>
-        SaveReply(requestId, text.Body, text.Title, text, ids, attachments);
+    public ChatMessage AddProactiveMessage(string messageId, string text, ThreadDestination? thread = null) =>
+        SaveAssistantMessage(new AssistantMessageTarget(ValidateProactiveId(messageId), false), text,
+            destination: thread);
 
-    private ChatMessage SaveReply(string requestId, string text, string? threadTitle,
+    internal ChatMessage AddReceivedAssistantMessage(string id, bool completesRequest, IncomingConversationText text,
+        Guid[] ids, PreparedAttachment[]? attachments) =>
+        SaveAssistantMessage(new AssistantMessageTarget(
+            completesRequest ? ValidateRequestId(id) : ValidateProactiveId(id), completesRequest),
+            text.Body, text.Destination, text.Title, text, ids, attachments);
+
+    private readonly record struct AssistantMessageTarget(string Id, bool CompletesRequest)
+    {
+        public string MessageId => (CompletesRequest ? "reply_" : "proactive_") + Id;
+        public string? ParentId => CompletesRequest ? Id : null;
+        public string CorrelationId => ParentId ?? MessageId;
+    }
+
+    private ChatMessage SaveAssistantMessage(AssistantMessageTarget target, string text,
+        ThreadDestination? destination = null, string? threadTitle = null,
         IncomingConversationText? incoming = null, Guid[]? ids = null, PreparedAttachment[]? attachments = null)
     {
-        requestId = ValidateRequestId(requestId);
-        var wireIntent = incoming is null ? null : NormalizeThreadDestination(incoming.Destination);
+        var intent = NormalizeThreadDestination(destination);
         if (threadTitle is not null &&
             (threadTitle.Length > 256 || string.IsNullOrWhiteSpace(threadTitle) ||
              threadTitle.Any(IsTitleControl) || new StringInfo(threadTitle).LengthInTextElements > 40))
-            throw new ValidationException("スレッド名は制御文字を含まない、1行40文字以内で指定してください。");
+            throw new ValidationException("スレッド名は制御文字を含まない、1行40文字以内で指定してください。",
+                "invalid_thread_title");
 
         lock (gate)
         {
             ThrowIfDisposed();
             using var transaction = connection.BeginTransaction();
-            var request = FindMessage(requestId, transaction);
-            if (request?.Role != "user")
+            var request = target.ParentId is { } requestId ? FindMessage(requestId, transaction) : null;
+            if (target.CompletesRequest && request?.Role != "user")
                 throw new KeyNotFoundException("指定された送信メッセージが見つかりません。");
 
-            var replyId = "reply_" + requestId;
-            var existing = FindMessage(replyId, transaction);
+            var messageId = target.MessageId;
+            var existing = FindMessage(messageId, transaction);
             if (existing is not null)
             {
-                if (existing.Text != text || ReadReplyTitle(replyId, transaction) != threadTitle ||
-                    (incoming is not null && !MatchesReceivedIntent(replyId, wireIntent!, incoming.IsEnvelope, transaction)) ||
-                    !IncomingAttachmentRetryMatches(replyId, ids, attachments, transaction))
-                    throw new ConflictException("このメッセージには既に別の回答が届いています。");
+                // Legacy local replies inherited their parent before wire intents were introduced.
+                var matchesIntent = incoming is not null
+                    ? MatchesReceivedIntent(messageId, intent!, incoming.IsEnvelope, transaction)
+                    : target.CompletesRequest || ReadThreadIntent(messageId, transaction) == intent;
+                if (existing.Role != "assistant" || existing.InReplyTo != target.ParentId ||
+                    existing.Text != text || ReadRequestedTitle(messageId, transaction) != threadTitle ||
+                    !matchesIntent || !IncomingAttachmentRetryMatches(messageId, ids, attachments, transaction))
+                    throw new ConflictException(target.CompletesRequest
+                        ? "このメッセージには既に別の回答が届いています。"
+                        : "同じ発言IDに異なる内容が指定されています。");
                 transaction.Commit();
                 return existing;
             }
 
             if (text != "" || ids is not { Length: > 0 })
                 ValidateText(text);
-            if (threadTitle is not null && incoming is null && request.Thread is null)
-                throw new ValidationException("無所属の発言への回答では題名を設定できません。");
+            // Only the old local reply endpoint may infer a thread from the parent.
+            var effectiveIntent = incoming is null && target.CompletesRequest
+                ? request?.Thread?.ThreadId : intent;
+            if (threadTitle is not null && effectiveIntent is null)
+                throw new ValidationException("無所属の発言への回答では題名を設定できません。", "invalid_thread_title");
 
-            var reply = InsertMessage(replyId, "assistant", text, requestId, requestId,
+            var message = InsertMessage(messageId, "assistant", text, target.ParentId, target.CorrelationId,
                 DateTimeOffset.UtcNow, transaction);
-            reply = AssignThread(reply, incoming is null ? request.Thread?.ThreadId : wireIntent,
-                transaction, receivedFromMcp: incoming is not null);
-            SaveIncomingAttachmentList(replyId, ids, attachments, transaction);
+            message = AssignThread(message, effectiveIntent, transaction, receivedFromMcp: incoming is not null);
+            SaveIncomingAttachmentList(messageId, ids, attachments, transaction);
             if (threadTitle is not null)
-            {
-                using var rename = connection.CreateCommand();
-                rename.Transaction = transaction;
-                rename.CommandText = """
-                    INSERT INTO message_reply_titles(reply_id, title) VALUES ($reply, $title);
-                    UPDATE message_threads SET title = $title WHERE id = $thread;
-                    """;
-                rename.Parameters.AddWithValue("$reply", reply.Id);
-                rename.Parameters.AddWithValue("$title", threadTitle);
-                rename.Parameters.AddWithValue("$thread", reply.Thread!.ThreadId);
-                rename.ExecuteNonQuery();
-                reply = reply with { ThreadTitle = threadTitle };
-            }
+                message = SaveRequestedTitle(message, threadTitle, transaction);
             transaction.Commit();
-            return reply;
+            return message;
         }
     }
 
     private static bool IsTitleControl(char c) => char.IsControl(c) || c is '\u2028' or '\u2029';
 
-    private string? ReadReplyTitle(string replyId, SqliteTransaction transaction)
+    // Preserve the on-disk table and existing retry records. Its historical key name holds
+    // any assistant message ID; no old reply records or schema versions need rewriting.
+    private ChatMessage SaveRequestedTitle(ChatMessage message, string title, SqliteTransaction transaction)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT title FROM message_reply_titles WHERE reply_id = $reply;";
-        command.Parameters.AddWithValue("$reply", replyId);
+        command.CommandText = """
+            INSERT INTO message_reply_titles(reply_id, title) VALUES ($message, $title);
+            UPDATE message_threads SET title = $title WHERE id = $thread;
+            """;
+        command.Parameters.AddWithValue("$message", message.Id);
+        command.Parameters.AddWithValue("$title", title);
+        command.Parameters.AddWithValue("$thread", message.Thread!.ThreadId);
+        command.ExecuteNonQuery();
+        return message with { ThreadTitle = title };
+    }
+
+    private string? ReadRequestedTitle(string messageId, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT title FROM message_reply_titles WHERE reply_id = $message;";
+        command.Parameters.AddWithValue("$message", messageId);
         return (string?)command.ExecuteScalar();
     }
 
-    // A proactive assistant message has no corresponding user request. Its
-    // internal correlation key is its own namespaced ID, never a user GUID.
-    // Keep the existing reply/outbox invariants intact.
-    public ChatMessage AddProactiveMessage(string messageId, string text, ThreadDestination? thread = null) =>
-        SaveProactiveMessage(messageId, text, thread);
-
-    internal ChatMessage AddReceivedProactiveMessage(string messageId, IncomingConversationText text,
-        Guid[]? ids = null, PreparedAttachment[]? attachments = null)
-    {
-        if (text.Title is not null)
-            throw new ValidationException("スレッド名の更新は回答で指定してください。");
-        return SaveProactiveMessage(messageId, text.Body, text.Destination, text, ids, attachments);
-    }
-
-    private ChatMessage SaveProactiveMessage(string messageId, string text, ThreadDestination? thread,
-        IncomingConversationText? incoming = null, Guid[]? ids = null, PreparedAttachment[]? attachments = null)
-    {
-        if (!Guid.TryParseExact(messageId, "D", out var parsed) || parsed == Guid.Empty)
-            throw new ValidationException("発言IDには有効なGUIDを指定してください。");
-        if (text != "" || ids is not { Length: > 0 })
-            ValidateText(text);
-        var id = "proactive_" + parsed.ToString("D");
-        var threadIntent = NormalizeThreadDestination(thread);
-
-        lock (gate)
-        {
-            ThrowIfDisposed();
-            using var transaction = connection.BeginTransaction();
-            var existing = FindMessage(id, transaction);
-            if (existing is not null)
-            {
-                if (existing.Role != "assistant" || existing.InReplyTo is not null ||
-                    existing.Text != text || (incoming is null ? ReadThreadIntent(id, transaction) != threadIntent
-                        : !MatchesReceivedIntent(id, threadIntent!, incoming.IsEnvelope, transaction)) ||
-                    !IncomingAttachmentRetryMatches(id, ids, attachments, transaction))
-                    throw new ConflictException("同じ発言IDに異なる内容が指定されています。");
-                transaction.Commit();
-                return existing;
-            }
-
-            // Do not insert an outbox entry or synthesize a user request.
-            var message = InsertMessage(id, "assistant", text, null, id,
-                DateTimeOffset.UtcNow, transaction);
-            message = AssignThread(message, threadIntent, transaction, receivedFromMcp: incoming is not null);
-            SaveIncomingAttachmentList(id, ids, attachments, transaction);
-            transaction.Commit();
-            return message;
-        }
-    }
+    private static string ValidateProactiveId(string messageId) =>
+        Guid.TryParseExact(messageId, "D", out var id) && id != Guid.Empty
+            ? id.ToString("D")
+            : throw new ValidationException("発言IDには有効なGUIDを指定してください。");
 
     public ThreadMoveReceipt MoveMessageToThread(string operationId, string messageId, string threadId)
     {
@@ -969,7 +952,7 @@ public sealed partial class ChatStore : IDisposable
         if (destination.StartNew && destination.ThreadId is null) return NewThreadIntent;
         if (!destination.StartNew && Guid.TryParseExact(destination.ThreadId, "D", out var id) && id != Guid.Empty)
             return id.ToString("D");
-        throw new ValidationException("新しいスレッドか、有効な宛先IDを一つ指定してください。");
+        throw new ValidationException("新しいスレッドか、有効な宛先IDを一つ指定してください。", "invalid_thread_id");
     }
 
     private string? ReadThreadIntent(string messageId, SqliteTransaction transaction)
@@ -1043,7 +1026,7 @@ public sealed partial class ChatStore : IDisposable
             RETURNING last_position;
             """;
         return command.ExecuteScalar() is long position ? position :
-            throw new ValidationException("指定されたスレッドは見つかりません。");
+            throw new ValidationException("指定されたスレッドは見つかりません。", "thread_not_found");
     }
 
     private static string ValidateRequestId(string requestId)
@@ -1056,7 +1039,7 @@ public sealed partial class ChatStore : IDisposable
     private static void ValidateText(string text)
     {
         if (string.IsNullOrWhiteSpace(text) || ConversationTextLimits.ExceedsLegacyLimit(text))
-            throw new ValidationException($"本文には1文字以上{ConversationTextLimits.LegacyCodeUnitLimit} UTF-16単位以下のテキストを指定してください。");
+            throw new ValidationException($"本文には1文字以上{ConversationTextLimits.LegacyCodeUnitLimit} UTF-16単位以下のテキストを指定してください。", "invalid_body");
     }
 
     private static void ValidateLimit(int limit)
