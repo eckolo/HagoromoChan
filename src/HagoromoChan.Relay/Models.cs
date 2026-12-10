@@ -22,4 +22,7 @@ public sealed record PendingDelivery(
 
 public sealed class ConflictException(string message) : Exception(message);
 
-public sealed class ValidationException(string message) : Exception(message);
+public sealed class ValidationException(string message, string? reason = null) : Exception(message)
+{
+    public string? Reason { get; } = reason;
+}

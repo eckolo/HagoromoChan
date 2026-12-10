@@ -49,5 +49,5 @@ internal sealed record IncomingConversationText(string Body, ThreadDestination D
     }
 
     private static ValidationException BadEnvelope() =>
-        new("メッセージの専用JSON形式または版番号が正しくありません。");
+        new("メッセージの専用JSON形式または版番号が正しくありません。", "invalid_text_format");
 }

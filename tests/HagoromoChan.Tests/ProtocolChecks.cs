@@ -18,6 +18,96 @@ public static class ProtocolChecks
         TwoConversationRoundsAndUnsubscribeAsync().GetAwaiter().GetResult();
         InvalidProtocolRequestsHaveExpectedErrorsAsync().GetAwaiter().GetResult();
         ThreadRoutingAsync().GetAwaiter().GetResult();
+        AssistantMessageParityAsync().GetAwaiter().GetResult();
+    }
+
+    private static async Task AssistantMessageParityAsync()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "hagoromo-parity-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var database = Path.Combine(directory, "conversations.db");
+        try
+        {
+            using var webhooks = new TestWebhookClient();
+            string threadId, rootId, requestId, noticeId;
+            long noticeSequence;
+            static string Body(string body, string? threadId, string? title) =>
+                "HAGOROMO-MESSAGE\n" + JsonSerializer.Serialize(new { version = 1, text = body,
+                    thread_id = threadId, thread_title = title });
+            static object Call(bool reply, string channel, string id, string text) => reply
+                ? new { name = "reply", arguments = new { request_id = id, text } }
+                : new { name = "send_message", arguments = new { channel_id = channel, message_id = id, text } };
+            async Task AssertReason(McpHandler handler, bool reply, string channel, string id, string text, string reason)
+            {
+                var error = Result(await CallAsync(handler, "tools/call", Call(reply, channel, id, text)));
+                True(error.GetProperty("isError").GetBoolean(), "Invalid assistant message must be rejected.");
+                Equal(reason, error.GetProperty("structuredContent").GetProperty("reason").GetString());
+            }
+
+            using (var store = new ChatStore(database))
+            {
+                var handler = new McpHandler(store, webhooks);
+                var root = store.AddUserMessage(NewMessage("original") with { Thread = new ThreadDestination(true, null) });
+                rootId = root.Id;
+                threadId = root.Thread!.ThreadId;
+                var request = store.AddUserMessage(NewMessage("reply here") with
+                    { Thread = new ThreadDestination(false, threadId) });
+                requestId = request.Id;
+                var context = ToolPayload(await CallAsync(handler, "tools/call",
+                    new { name = "get_context", arguments = new { request_id = requestId } }));
+                True(context.GetProperty("assistant_message_title_supported").GetBoolean(), "Read-only title capability missing.");
+
+                var missingThread = Guid.NewGuid().ToString("D");
+                foreach (var reply in new[] { false, true })
+                {
+                    var id = reply ? requestId : Guid.NewGuid().ToString("D");
+                    await AssertReason(handler, reply, store.ChannelId, id, "HAGOROMO-MESSAGE\n{}", "invalid_text_format");
+                    await AssertReason(handler, reply, store.ChannelId, id, Body("", threadId, "not saved"), "invalid_body");
+                    await AssertReason(handler, reply, store.ChannelId, id, Body("text", "not-an-id", "ignored"), "invalid_thread_id");
+                    await AssertReason(handler, reply, store.ChannelId, id, Body("text", missingThread, "ignored"), "thread_not_found");
+                    await AssertReason(handler, reply, store.ChannelId, id, Body("text", threadId, "a\nb"), "invalid_thread_title");
+                    await AssertReason(handler, reply, store.ChannelId, id, Body("text", threadId, new string('a', 41)), "invalid_thread_title");
+                    Equal(2, store.ReadMessages().Messages.Count);
+                    Equal("original", store.GetRequest(rootId).ThreadTitle);
+                    True(!store.ReadMessages().Messages.Any(m => m.InReplyTo == requestId), "Rejected calls cannot complete a request.");
+                }
+
+                noticeId = Guid.NewGuid().ToString("D");
+                var notice = ToolPayload(await CallAsync(handler, "tools/call",
+                    Call(false, store.ChannelId, noticeId, Body("notice", threadId, "new title"))));
+                noticeSequence = notice.GetProperty("sequence").GetInt64();
+                Equal("new title", store.GetRequest(rootId).ThreadTitle);
+                True(store.ReadMessages().Messages.Last().InReplyTo is null, "Standalone message cannot complete a request.");
+                var final = ToolPayload(await CallAsync(handler, "tools/call",
+                    Call(true, store.ChannelId, requestId, Body("answer", threadId, "latest title"))));
+                Equal("latest title", store.GetRequest(rootId).ThreadTitle);
+                Equal(requestId, store.ReadMessages().Messages.Last().InReplyTo);
+                Equal(4L, final.GetProperty("thread").GetProperty("position").GetInt64());
+
+                foreach (var reply in new[] { false, true })
+                {
+                    var id = reply ? rootId : Guid.NewGuid().ToString("D");
+                    var named = ToolPayload(await CallAsync(handler, "tools/call",
+                        Call(reply, store.ChannelId, id, Body("new content", null, "initial title"))));
+                    var thread = named.GetProperty("thread");
+                    Equal("initial title", thread.GetProperty("title").GetString());
+                    Equal(1L, thread.GetProperty("position").GetInt64());
+                    True(thread.GetProperty("thread_id").GetString() != threadId, "No thread may be inferred from a request.");
+                }
+            }
+
+            using var reopened = new ChatStore(database);
+            var reader = new McpHandler(reopened, webhooks);
+            var replay = ToolPayload(await CallAsync(reader, "tools/call",
+                Call(false, reopened.ChannelId, noticeId, Body("notice", threadId, "new title"))));
+            Equal(noticeSequence, replay.GetProperty("sequence").GetInt64());
+            Equal("latest title", reopened.GetRequest(rootId).ThreadTitle);
+            await AssertReason(reader, false, reopened.ChannelId, noticeId,
+                Body("notice", threadId, "conflicting title"), "message_conflict");
+            Equal("latest title", reopened.GetRequest(rootId).ThreadTitle);
+            Equal(6, reopened.ReadMessages().Messages.Count);
+        }
+        finally { Directory.Delete(directory, true); }
     }
 
     private static async Task ThreadRoutingAsync()

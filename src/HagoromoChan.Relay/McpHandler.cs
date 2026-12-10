@@ -149,7 +149,7 @@ public sealed class McpHandler
                 new
                 {
                     name = "reply",
-                    description = "Deliver the final plain-text answer to the owner's desktop request. " +
+                    description = "Deliver the final answer to the owner's desktop request. " +
                         "Use the same request_id. Repeating the same answer is safe. A different second final answer is rejected.",
                     inputSchema = DescribeSendSchema(true),
                     annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
@@ -198,7 +198,7 @@ public sealed class McpHandler
         var properties = new Dictionary<string, object>
         {
             ["text"] = new { type = "string", minLength = CanStageIncoming ? 0 : 1,
-                maxLength = ConversationTextLimits.LegacyCodeUnitLimit, description = "Plain message text." }
+                maxLength = ConversationTextLimits.LegacyCodeUnitLimit, description = "Plain text or HAGOROMO-MESSAGE v1; both reply and send_message support thread_id and thread_title." }
         };
         if (reply)
             properties["request_id"] = new { type = "string", format = "uuid" };
@@ -423,26 +423,15 @@ public sealed class McpHandler
         if (name is not ("get_context" or "reply" or "send_message" or "move_message_to_thread"))
             throw InvalidParams("Unknown tool.");
         var arguments = RequiredObject(parameters, "arguments");
-        if (name == "send_message")
-            return SendStandaloneMessage(arguments);
+        if (name is "reply" or "send_message")
+            return ReceiveAssistantMessage(arguments, completesRequest: name == "reply");
         if (name == "move_message_to_thread")
             return MoveMessageToThread(arguments);
-        ValidateProperties(arguments, name == "reply" ? ["request_id", "text", "attachment_ids"] : ["request_id"]);
-        var ids = OptionalAttachmentIds(arguments);
+        ValidateProperties(arguments, ["request_id"]);
         var requestId = RequiredString(arguments, "request_id");
-        var text = name == "reply" ? (ids.Length == 0 ? RequiredString(arguments, "text") : RequiredText(arguments, "text")) : null;
         try
         {
-            if (name == "get_context")
-            {
-                return BuildContextResult(requestId, store.GetContext(requestId, 12, withinThread: true));
-            }
-
-            var incoming = IncomingConversationText.Parse(text!);
-            var target = ids.Length == 0 ? "" : "reply_" + RequiredGuid(arguments, "request_id").ToString("D");
-            var reply = SaveWithOptionalAttachments(target, ids, files => store.AddReceivedReply(requestId, incoming, ids, files));
-            return ToolResult(new { request_id = requestId, reply_id = reply.Id, sequence = reply.Sequence,
-                thread = reply.Thread is { } member ? DescribeMembership(member, reply.ThreadTitle) : null });
+            return BuildContextResult(requestId, store.GetContext(requestId, 12, withinThread: true));
         }
         catch (KeyNotFoundException)
         {
@@ -452,29 +441,33 @@ public sealed class McpHandler
         {
             return ToolError("invalid_request_or_reply");
         }
-        catch (ConflictException)
-        {
-            return ToolError("a_different_final_reply_already_exists");
-        }
     }
 
-    private object SendStandaloneMessage(JsonElement arguments)
+    private object ReceiveAssistantMessage(JsonElement arguments, bool completesRequest)
     {
-        ValidateProperties(arguments, ["channel_id", "message_id", "text", "attachment_ids"]);
+        ValidateProperties(arguments, completesRequest ? ["request_id", "text", "attachment_ids"]
+            : ["channel_id", "message_id", "text", "attachment_ids"]);
         var ids = OptionalAttachmentIds(arguments);
-        if (RequiredString(arguments, "channel_id") != store.ChannelId)
+        if (!completesRequest && RequiredString(arguments, "channel_id") != store.ChannelId)
             throw InvalidParams("Unknown channel.");
-        var messageId = RequiredString(arguments, "message_id");
+        var idKey = completesRequest ? "request_id" : "message_id";
+        var id = RequiredString(arguments, idKey);
         var text = ids.Length == 0 ? RequiredString(arguments, "text") : RequiredText(arguments, "text");
         try
         {
             var incoming = IncomingConversationText.Parse(text);
-            var target = ids.Length == 0 ? "" : "proactive_" + RequiredGuid(arguments, "message_id").ToString("D");
-            var message = SaveWithOptionalAttachments(target, ids, files => store.AddReceivedProactiveMessage(messageId, incoming, ids, files));
+            var target = ids.Length == 0 ? "" :
+                (completesRequest ? "reply_" : "proactive_") + RequiredGuid(arguments, idKey).ToString("D");
+            var message = SaveWithOptionalAttachments(target, ids,
+                files => store.AddReceivedAssistantMessage(id, completesRequest, incoming, ids, files));
+            if (completesRequest)
+                return ToolResult(new { request_id = id, reply_id = message.Id, sequence = message.Sequence,
+                    thread = message.Thread is { } member ? DescribeMembership(member, message.ThreadTitle) : null });
+
             var result = new Dictionary<string, object>
             {
                 ["channel_id"] = store.ChannelId,
-                ["message_id"] = Guid.Parse(messageId).ToString("D"),
+                ["message_id"] = Guid.Parse(id).ToString("D"),
                 ["stored_message_id"] = message.Id,
                 ["sequence"] = message.Sequence,
                 ["stored"] = true
@@ -483,17 +476,18 @@ public sealed class McpHandler
                 result["thread"] = DescribeMembership(membership, message.ThreadTitle);
             return ToolResult(result);
         }
-        catch (ValidationException)
+        catch (KeyNotFoundException) when (completesRequest)
         {
-            return ToolError("invalid_message_id_or_text");
+            return ToolError("request_not_found");
+        }
+        catch (ValidationException error)
+        {
+            return ToolError(completesRequest ? "invalid_request_or_reply" : "invalid_message_id_or_text", error.Reason);
         }
         catch (ConflictException)
         {
-            return ToolError("a_different_message_already_exists");
-        }
-        catch (KeyNotFoundException)
-        {
-            return ToolError("thread_not_found");
+            return ToolError(completesRequest ? "a_different_final_reply_already_exists"
+                : "a_different_message_already_exists", "message_conflict");
         }
     }
 
@@ -739,6 +733,7 @@ public sealed class McpHandler
             request_id = requestId,
             channel_id = store.ChannelId,
             text_envelope_version = IncomingConversationText.Version,
+            assistant_message_title_supported = true,
             messages
         });
     }
@@ -774,11 +769,13 @@ public sealed class McpHandler
         isError = false
     };
 
-    private static object ToolError(string error) => new
+    private static object ToolError(string error, string? reason = null)
     {
-        content = new[] { new { type = "text", text = error } },
-        isError = true
-    };
+        var content = new[] { new { type = "text", text = error } };
+        return reason is null
+            ? new { content, isError = true }
+            : new { content, isError = true, structuredContent = new { reason } };
+    }
 
     private static object Error(object? id, int code, string message, string? reason = null)
     {

@@ -95,7 +95,7 @@ internal sealed partial class AttachmentPreparation
                 if (!incomingFiles.TryGetValue(id, out var slot))
                     continue; // The durable store can still settle an identical retry.
                 if (slot.Target != target || slot.Prepared is null)
-                    throw new ValidationException("この発言に利用できる添付が用意されていません。");
+                    throw new ValidationException("この発言に利用できる添付が用意されていません。", "attachment_not_prepared");
                 files.Add(slot.Prepared);
             }
             var saved = save(files.ToArray());

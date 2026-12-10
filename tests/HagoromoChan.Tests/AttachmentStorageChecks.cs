@@ -232,7 +232,11 @@ internal static class AttachmentStorageChecks
             using var preparation = new AttachmentPreparation();
             using var webhooks = new AcceptCallback();
             var handler = new McpHandler(store, webhooks, null, preparation);
-            var request = store.AddUserMessage(new(Guid.NewGuid().ToString("D"), "依頼", null));
+            var request = store.AddUserMessage(new SendMessageRequest(Guid.NewGuid().ToString("D"), "依頼", null)
+                { Thread = new ThreadDestination(true, null) });
+            var threadId = request.Thread!.ThreadId;
+            string Envelope(string title) => "HAGOROMO-MESSAGE\n" +
+                System.Text.Json.JsonSerializer.Serialize(new { version = 1, text = "", thread_id = threadId, thread_title = title });
             string standalone = Guid.NewGuid().ToString("D");
             var first = Guid.NewGuid();
             var second = Guid.NewGuid();
@@ -260,23 +264,33 @@ internal static class AttachmentStorageChecks
                 });
             }
 
-            var replyArgs = new { request_id = request.Id, text = "", attachment_ids = new[] { first } };
-            var sendArgs = new { channel_id = "hagoromo-mini", message_id = standalone, text = "資料",
+            var replyArgs = new { request_id = request.Id, text = Envelope("回答の題名"), attachment_ids = new[] { first } };
+            var sendArgs = new { channel_id = "hagoromo-mini", message_id = standalone, text = Envelope("能動発言の題名"),
                 attachment_ids = new[] { second } };
 
             Check(Error(Put("reply", request.Id, first, 9000, 6000)));
             var part = Put("reply", request.Id, first, 0, 9000);
             Check(!Error(part) && part.GetRawText() == Put("reply", request.Id, first, 0, 9000).GetRawText());
-            Check(Error(Call("reply", replyArgs)) && store.ReadMessages().Messages.Count == 1);
+            var missingReply = Call("reply", replyArgs);
+            var missingSend = Call("send_message", sendArgs);
+            foreach (var failure in new[] { missingReply, missingSend })
+            {
+                Check(Error(failure) && failure.GetProperty("result").GetProperty("structuredContent")
+                    .GetProperty("reason").GetString() == "attachment_not_prepared");
+            }
+            Check(store.GetRequest(request.Id).ThreadTitle == "依頼" && store.ReadMessages().Messages.Count == 1);
             Check(Error(Put("send_message", standalone, first, 9000, 6000)));
             Check(!Error(Put("reply", request.Id, first, 9000, 6000)));
             var reply = Call("reply", replyArgs);
             Check(!Error(reply) && reply.GetRawText() == Call("reply", replyArgs).GetRawText());
+            Check(store.GetRequest(request.Id).ThreadTitle == "回答の題名");
             Check(Error(Call("reply", new { request_id = request.Id, text = "changed" })));
             Check(!Error(Put("send_message", standalone, second, 0, 9000)));
             Check(!Error(Put("send_message", standalone, second, 9000, 6000)));
             var sent = Call("send_message", sendArgs);
             Check(!Error(sent) && sent.GetRawText() == Call("send_message", sendArgs).GetRawText());
+            Check(store.GetRequest(request.Id).ThreadTitle == "能動発言の題名");
+            Check(!Error(Call("reply", replyArgs)) && store.GetRequest(request.Id).ThreadTitle == "能動発言の題名");
             Check(store.ReadMessages().Messages.Count == 3);
             foreach (var (target, id) in new[] { ("reply_" + request.Id, first), ("proactive_" + standalone, second) })
             {
