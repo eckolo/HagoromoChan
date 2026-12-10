@@ -78,6 +78,8 @@
 | MGMT-67 | メッセージ文字数制限見直しの登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-67-register-message-length-policy` | [MGMT-67](milestones/MGMT-67.md) |
 | M71 | クリップボードからの添付 | 着手承認済み | M29 | `milestone/M71-clipboard-attachments` | [M71](milestones/M71.md) |
 | MGMT-72 | クリップボードからの添付の登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-72-register-clipboard-attachments` | [MGMT-72](milestones/MGMT-72.md) |
+| M73 | 羽衣ちゃんの発言の扱いを統一 | 設計着手承認済み | M04・M58・M29 | `milestone/M73-assistant-message-parity` | [M73](milestones/M73.md) |
+| MGMT-74 | 羽衣ちゃんの発言の扱いの統一を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-74-register-assistant-message-parity` | [MGMT-74](milestones/MGMT-74.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
