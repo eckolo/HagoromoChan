@@ -202,6 +202,24 @@ internal static class HistoryPresentationChecks
             timer.Restart();
             Require(timer.Stage == HistoryIdleStage.Normal, "An explicit navigation restores normal presentation.");
         }
+        timer.Configure(3);
+        timer.Advance(TimeSpan.FromMinutes(2));
+        var dimmed = timer.RowStage(0, 1);
+        var normal = timer.RowStage(1, 1);
+        Require(timer.ComposerStage(false, true, [dimmed, normal]) == HistoryIdleStage.Normal &&
+            timer.ComposerStage(false, true, [dimmed]) == HistoryIdleStage.Dimmed &&
+            timer.ComposerStage(false, false, []) == HistoryIdleStage.Dimmed,
+            "Use the highest offered row, with the same timer when history is closed or empty.");
+        timer.Advance(TimeSpan.FromMinutes(3));
+        Require(timer.ComposerStage(true, true, []) == HistoryIdleStage.Normal &&
+            timer.ComposerStage(false, true, []) == HistoryIdleStage.Hidden &&
+            timer.ComposerStage(false, true, [timer.RowStage(1, 1)]) == HistoryIdleStage.Normal &&
+            timer.ComposerStage(false, false, []) == HistoryIdleStage.Hidden,
+            "Draft/activity protection precedes visible history, and only an offered protected row outranks expiry.");
+        timer.Interact();
+        Require(timer.ComposerStage(false, false, []) == HistoryIdleStage.Normal &&
+            timer.ComposerStage(false, true, []) == HistoryIdleStage.Hidden,
+            "The timer can rearm for input alone without revealing expired history.");
         timer.Configure(0);
         Require(!timer.Advance(TimeSpan.FromHours(1)) && timer.Stage == HistoryIdleStage.Normal,
             "The off setting must prevent both stages.");

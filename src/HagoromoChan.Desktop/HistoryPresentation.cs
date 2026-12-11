@@ -79,6 +79,7 @@ internal sealed class HistoryIdlePresentation
     public static IReadOnlyList<int> Choices { get; } = Array.AsReadOnly(new[] { 2, DefaultMinutes, 5, 0 });
     public int Minutes { get; private set; } = DefaultMinutes;
     public HistoryIdleStage Stage { get; private set; }
+    private HistoryIdleStage _elapsedStage;
 
     public static int NormalizeMinutes(int minutes) => Choices.Contains(minutes) ? minutes : DefaultMinutes;
 
@@ -88,22 +89,36 @@ internal sealed class HistoryIdlePresentation
         Restart();
     }
 
-    public void Restart() => Stage = HistoryIdleStage.Normal;
+    public void Restart() => Stage = _elapsedStage = HistoryIdleStage.Normal;
 
     public void Interact()
     {
         // Pausing the countdown does not fetch old pages. Navigation does.
+        _elapsedStage = HistoryIdleStage.Normal;
         if (Stage == HistoryIdleStage.Dimmed) Restart();
     }
 
     public bool Advance(TimeSpan idle)
     {
-        if (Minutes == 0 || Stage == HistoryIdleStage.Hidden) return false;
+        if (Minutes == 0) return false;
         var next = idle >= TimeSpan.FromMinutes(Minutes) ? HistoryIdleStage.Hidden :
             idle >= TimeSpan.FromMinutes(Minutes - 1) ? HistoryIdleStage.Dimmed : HistoryIdleStage.Normal;
-        if (next == Stage) return false;
-        Stage = next;
-        return true;
+        var changed = next != _elapsedStage || (Stage != HistoryIdleStage.Hidden && Stage != next);
+        _elapsedStage = next;
+        if (Stage != HistoryIdleStage.Hidden) Stage = next;
+        return changed;
+    }
+
+    public HistoryIdleStage RowStage(int index, int protectedStart) =>
+        index >= protectedStart ? HistoryIdleStage.Normal : Stage;
+
+    public HistoryIdleStage ComposerStage(bool protectInput, bool hasHistoryScope, IEnumerable<HistoryIdleStage> offered)
+    {
+        if (protectInput || Minutes == 0) return HistoryIdleStage.Normal;
+        // Lower enum values have higher display priority. Ignore rows not
+        // offered by the current layout, including unread in other views.
+        return offered.DefaultIfEmpty(hasHistoryScope && Stage == HistoryIdleStage.Hidden
+            ? HistoryIdleStage.Hidden : _elapsedStage).Min();
     }
 
     public static int ProtectedStart(IReadOnlyList<HistoryRow> view, IReadOnlySet<string> unread)

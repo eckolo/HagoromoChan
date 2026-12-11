@@ -68,8 +68,13 @@ public partial class MainWindow
             Title = "添付ファイルを選ぶ", Multiselect = true, CheckFileExists = true,
             DereferenceLinks = false, Filter = "すべてのファイル|*.*"
         };
-        if (dialog.ShowDialog(this) == true)
-            AddAttachmentFiles(destination, dialog.FileNames);
+        _panels.HoldComposerIdle(true);
+        try
+        {
+            if (dialog.ShowDialog(this) == true)
+                AddAttachmentFiles(destination, dialog.FileNames);
+        }
+        finally { _panels.HoldComposerIdle(false); }
     }
 
     private void EvaluateAttachmentDrop(object sender, DragEventArgs e)
@@ -232,7 +237,11 @@ public partial class MainWindow
             menu.Items.Add(remove);
         }
         if (menu.Items.Count > 0)
+        {
+            _panels.HoldComposerIdle(true);
+            menu.Closed += (_, _) => _panels.HoldComposerIdle(false);
             menu.IsOpen = true;
+        }
     }
 
     private void RemoveDraftAttachment(ThreadDestination destination, string path)

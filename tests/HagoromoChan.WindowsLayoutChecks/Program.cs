@@ -1018,6 +1018,7 @@ internal static class Program
             Invoke("FocusInput");
             editor.Text = "";
             Layout("composer open before auto-hide");
+            Invoke("HoldComposerIdle", true);
             Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
             Layout("history hidden while the composer is available");
             Require(OfferedHistory().Length == 0, "The composer wheel fixture must begin with hidden history.");
@@ -1028,6 +1029,7 @@ internal static class Program
             Require(composerWheel.Handled && OfferedHistory().Contains(recentSend.Id) &&
                 ActiveContent().Card.Opacity == 1,
                 "A non-scrolling composer must forward the first wheel-up to history.");
+            Invoke("HoldComposerIdle", false);
             editor.Text = longText;
             editor.ScrollToHome();
             Layout("long draft can scroll down");
@@ -1070,6 +1072,55 @@ internal static class Program
             Require(openedThread.GetValue(panels) is null && Equals(modeToggle.Content, "▣") &&
                 OfferedHistory().Contains(threadA.Id) && explicitlyRead.Count == 0,
                 "Unread in another thread must be located in the grouped list without acknowledging it.");
+            Phase("Composer follows the visible history and uses the ordinary closed state");
+            bool ComposerIsOpen() => (bool)type.GetProperty("ComposerOpen")!.GetValue(panels)!;
+            FrameworkElement ComposerSurface() => (FrameworkElement)type.GetField("_composerBubble", Flags)!.GetValue(panels)!;
+            void MoveFocusAway()
+            {
+                owner.Activate();
+                Layout("move focus away from editor");
+            }
+
+            Invoke("UpdateHistory", new[] { recentSend }, new[] { recentSend.Id });
+            Invoke("ShowMessage", recentSend.Id);
+            Invoke("FocusInput");
+            editor.Text = "";
+            MoveFocusAway();
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+            Layout("one offered unread row keeps an empty composer opaque");
+            Require(ComposerIsOpen() && ComposerSurface().Opacity == 1 && OfferedHistory().Contains(recentSend.Id),
+                "Protected unread history must keep the open composer at full opacity.");
+
+            editor.Text = "保存する下書き";
+            MoveFocusAway();
+            Invoke("UpdateHistory", new[] { recentSend }, Array.Empty<string>());
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+            Layout("a draft independently keeps the composer visible");
+            Require(ComposerIsOpen() && ComposerSurface().Opacity == 1 && editor.Text == "保存する下書き",
+                "A draft must stay visible and unchanged without unread history.");
+
+            Invoke("ToggleHistory");
+            Invoke("SetDraftAttachmentNames", new[] { "draft.txt" }, true);
+            editor.Text = "";
+            MoveFocusAway();
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+            Layout("attachment alone keeps the composer visible");
+            Require(ComposerIsOpen() && ComposerSurface().Opacity == 1,
+                "A draft consisting only of attachments must keep the composer visible.");
+            Invoke("SetDraftAttachmentNames", Array.Empty<string>(), true);
+            Invoke("SetHistoryAutoHideMinutes", 5);
+            Invoke("SetHistoryAutoHideMinutes", 3);
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(2));
+            Layout("empty composer alone dims without moving its state");
+            Require(ComposerIsOpen() && ComposerSurface().Opacity < 1, "An unprotected composer must dim before expiry.");
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+            Layout("empty composer alone closes as if closed manually");
+            Require(!ComposerIsOpen() && !window.IsVisible,
+                "Auto-hide must enter the ordinary closed state rather than retain a hidden open composer.");
+            Invoke("UpdateHistory", new[] { recentSend }, new[] { recentSend.Id });
+            Invoke("ShowMessage", recentSend.Id);
+            Layout("new history does not reopen the closed composer");
+            Require(!ComposerIsOpen(), "Receiving after automatic closure must not reopen input.");
             Phase("Attachment previews follow history disclosure");
             Invoke("SetHistoryAutoHideMinutes", 0);
             var imageFile = new MessageAttachment(Guid.NewGuid(), "preview.png", 400, new string('0', 64));
