@@ -86,6 +86,8 @@
 | MGMT-78 | 履歴の下端優先表示を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-78-register-history-bottom-fit` | [MGMT-78](milestones/MGMT-78.md) |
 | M79 | 各画面の表示計画と描画の分離 | 設計着手承認済み | M77（先行実装・確認） | `milestone/M79-ui-render-planning` | [M79](milestones/M79.md) |
 | MGMT-80 | 表示計画と描画の分離を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-80-register-ui-render-planning` | [MGMT-80](milestones/MGMT-80.md) |
+| M81 | X・SNSの公開情報収集 | 設計着手承認済み | M04（既存の会話・通知経路） | `milestone/M81-social-information-search` | [M81](milestones/M81.md) |
+| MGMT-82 | X・SNSの公開情報収集を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-82-register-social-information-search` | [MGMT-82](milestones/MGMT-82.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
