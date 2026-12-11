@@ -11,3 +11,4 @@
 - [起動・終了と実行環境](runtime-management.md)
 - [キャラクターの反応と視線](character-reactions.md)
 - [キャラクター動作の再生](animation-playback.md)
+- [SNSの公開情報収集](social-information-search.md)
