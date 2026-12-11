@@ -67,6 +67,35 @@ internal static class Program
         Require(preview == "一行目\r\n二行目\r\n三行目" && previewHeight > 0 && previewHeight < full,
             "Pre-template formatting miscounted explicit line breaks or the expanded/preview heights.");
 
+        // The panel's final offers must reflect the native height budget,
+        // not just which cards were supplied by the history projection.
+        var nativeStackType = type.Assembly.GetType("HagoromoChan.Desktop.NativeHistoryStack", throwOnError: true)!;
+        var fitStack = (Panel)Activator.CreateInstance(nativeStackType)!;
+        nativeStackType.GetMethod("SetMinimumCardHeight")!.Invoke(fitStack, [20d]);
+        var olderFitCard = new Border { Height = 70 };
+        var latestFitCard = new Border { Height = 85 };
+        fitStack.Children.Add(olderFitCard);
+        fitStack.Children.Add(latestFitCard);
+        void FitLayout()
+        {
+            fitStack.Measure(new Size(300d, 110d));
+            fitStack.Arrange(new Rect(0, 0, 300d, 110d));
+        }
+        bool IsOffered(UIElement element) => (bool)nativeStackType.GetMethod("Offers")!.Invoke(fitStack, [element])!;
+        FitLayout();
+        Require(!IsOffered(olderFitCard) && IsOffered(latestFitCard) && Math.Abs(latestFitCard.ActualHeight - 85d) < .01,
+            "A fitting bottom card must not inherit the top card's leftover height.");
+        nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [true]);
+        FitLayout();
+        Require(IsOffered(olderFitCard), "Explicit navigation must retain its leading anchor.");
+        nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [false]);
+        nativeStackType.GetMethod("SetExpandedCardIndex")!.Invoke(fitStack, [0]);
+        olderFitCard.Height = 90d;
+        FitLayout();
+        Require(IsOffered(olderFitCard) && !IsOffered(latestFitCard) &&
+            Math.Abs(olderFitCard.ActualHeight - 90d) < .01,
+            "Expanding an older card must retain the clicked card instead of losing its open state to a newer row.");
+
         Phase("owner.Show");
         owner.Show();
         Phase("owner.Show completed");

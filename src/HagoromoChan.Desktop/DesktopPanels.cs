@@ -62,6 +62,8 @@ internal sealed class DesktopPanels
     private string? _openedThread;
     private string? _returnAnchor;
     private bool _openAtProtectedRange;
+    private string? _pinnedHistoryAnchor;
+    private string? _expandedHistoryCard;
     private string? _lastPresentedAcceptance;
     private HistoryRow[] _renderedRows = [];
     private readonly TextBlock _historyUnavailable = Label("入力を閉じると履歴を表示できます。", 12);
@@ -554,7 +556,11 @@ internal sealed class DesktopPanels
         else if (visibility.Input && !ComposerOpen)
             TouchHistory();
         if (messageId is not null)
+        {
+            _expandedHistoryCard = null;
             _anchorId = messageId;
+            _pinnedHistoryAnchor = _unreadPlacement is not null ? messageId : null;
+        }
         else if (visibility.History && (!wasOpen || _anchorId is null))
             SelectLatest();
 
@@ -748,6 +754,8 @@ internal sealed class DesktopPanels
 
     private void ArrangeHistoryAtRecentRange(bool showHistory)
     {
+        _pinnedHistoryAnchor = null;
+        _expandedHistoryCard = null;
         _openAtProtectedRange = true;
         try
         {
@@ -821,6 +829,8 @@ internal sealed class DesktopPanels
 
     public void SelectLatest()
     {
+        _pinnedHistoryAnchor = null;
+        _expandedHistoryCard = null;
         TouchHistory(restart: true);
         _anchorId = _history.LastOrDefault()?.Id;
         RequestArrange();
@@ -965,18 +975,25 @@ internal sealed class DesktopPanels
         return _historyIdle.Stage == HistoryIdleStage.Hidden ? Math.Max(normal, _historyProtectedStart) : normal;
     }
 
+    private int HistoryNavigationPosition()
+    {
+        for (var i = 0; i < _historyStack.Children.Count && i < _renderedRows.Length; i++)
+        {
+            var position = _renderedHistoryStart + i;
+            if (_historyStack.Offers(_historyStack.Children[i]) && position < _history.Length &&
+                _history[position].Id == _renderedRows[i].Id)
+                return position;
+        }
+        return AnchorPosition();
+    }
+
     private HistoryCard? SoleScrollableHistoryCard()
     {
-        var index = AnchorPosition();
-        if (index < 0 || index >= _history.Length ||
-            _history[index].Id is not { } anchor ||
-            !_liveHistory.TryGetValue(anchor, out var card) ||
-            card.Collapsed || !_historyStack.Offers(card.Card) ||
-            _historyStack.Children.Cast<UIElement>().Count(_historyStack.Offers) != 1)
-            return null;
-        // A single card may own its native overflow. With more than one card
-        // on screen the gesture always moves the contiguous history slice.
-        return card;
+        // The bottom-priority layout may offer a different single card
+        // from the leading navigation anchor.
+        var offered = _historyStack.Children.Cast<UIElement>().Where(_historyStack.Offers).Take(2).ToArray();
+        if (offered.Length != 1) return null;
+        return _liveHistory.Values.FirstOrDefault(card => ReferenceEquals(card.Card, offered[0]) && !card.Collapsed);
     }
 
     private void ScrollHistoryWheel(int delta)
@@ -1001,7 +1018,7 @@ internal sealed class DesktopPanels
     private void MoveHistory(int direction)
     {
         if (_composing || _history.Length == 0 || !HistoryOpen || _historyMaximum <= 0) return;
-        var current = AnchorPosition();
+        var current = HistoryNavigationPosition();
         TouchHistory();
         if (SoleScrollableHistoryCard() is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
@@ -1009,6 +1026,8 @@ internal sealed class DesktopPanels
         var before = VisibleHistoryPages();
         TouchHistory(restart: true);
         var selected = _anchorId = _history[target].Id;
+        _expandedHistoryCard = null;
+        _pinnedHistoryAnchor = selected;
         _historyProtectionDirty = true;
         Arrange();
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
@@ -1039,7 +1058,7 @@ internal sealed class DesktopPanels
 
     private void UpdateHistoryArrows()
     {
-        var index = AnchorPosition();
+        var index = HistoryNavigationPosition();
         if (HistoryOpen && _historyMaximum > 0 && index == _history.Length && _history.Length > 0)
         {
             // Virtual cursor just after the latest row: the existing up
@@ -1103,6 +1122,7 @@ internal sealed class DesktopPanels
 
     private void LeaveHistoryDisplay()
     {
+        _expandedHistoryCard = null;
         _historyIdleTimer.Stop();
         TouchHistory(restart: true);
         _historyPresentation.LeftDisplay(_displayedHistory);
@@ -1285,10 +1305,16 @@ internal sealed class DesktopPanels
         if (!_liveHistory.TryGetValue(id, out var card) || card.Disclosure.Visibility != Visibility.Visible ||
             !_historyStack.Offers(card.Card) || card.Collapsed == collapsed) return;
         _historyImageOverrides.Remove(id);
-        if (collapsed) _historyPresentation.Collapse(id);
+        if (collapsed)
+        {
+            if (_expandedHistoryCard == id) _expandedHistoryCard = null;
+            _historyPresentation.Collapse(id);
+        }
         else
         {
             _historyPresentation.Expand(id);
+            _expandedHistoryCard = id;
+            TouchHistory();
             // A disclosure can be operated only on an offered card. Mark it
             // even if the next stable display commit has not run yet.
             _displayedHistory.Add(id);
@@ -1368,7 +1394,7 @@ internal sealed class DesktopPanels
         return oldest;
     }
 
-    private void RenderHistory(double bodyWidth, double available, OverlaySide side, double scale)
+    private void RenderHistory(double bodyWidth, double available, OverlaySide side, double scale, DpiScale dpi)
     {
         var minimum = BubbleLayout.HistoryChrome(side, Gap, scale) + 44;
         _side = side;
@@ -1385,7 +1411,6 @@ internal sealed class DesktopPanels
         }
 
         _historyUnavailable.Visibility = Visibility.Visible; // parent hides it when a card fits
-        var dpi = VisualTreeHelper.GetDpi(Conversation);
         var key = (bodyWidth, dpi.DpiScaleX, dpi.DpiScaleY, _historyPreviewLines);
         if (_measurementKey != key)
         {
@@ -1439,7 +1464,17 @@ internal sealed class DesktopPanels
             first = ChooseUnreadAnchor(request, first, count, bodyWidth, layoutAvailable, minimum, chrome, side, scale, dpi);
             _anchorId = _history[first].Id;
         }
+        var openIndex = _expandedHistoryCard is { } openId ? Array.FindIndex(_history, row => row.Id == openId) : -1;
+        if (openIndex >= 0 && (_historyIdle.Stage != HistoryIdleStage.Hidden || openIndex >= _historyProtectedStart))
+        {
+            // When the screen shrinks, keep the target inside the bounded
+            // candidate range instead of dropping the manual disclosure.
+            first = Math.Clamp(first, Math.Max(0, openIndex - count + 1), openIndex);
+            _historyStack.SetExpandedCardIndex(openIndex - first);
+        }
+        else _historyStack.SetExpandedCardIndex(-1);
         _renderedHistoryStart = first;
+        _historyStack.SetPinFirst(_unreadPlacement is not null || _pinnedHistoryAnchor == _history[first].Id);
         var wanted = _renderedRows = _history.Skip(first).Take(count).ToArray();
         var previewMinimums = new Dictionary<UIElement, double>();
         var byId = wanted.ToDictionary(row => row.Id, StringComparer.Ordinal);
@@ -1853,90 +1888,41 @@ internal sealed class DesktopPanels
             int Px(double dip) => Math.Max(1, (int)Math.Ceiling(dip * ownerScale));
             var gap = Px(8);
             var zone = OverlayLayout.ConversationZone(area, anchor, ownerScale);
+            var margin = Math.Max(1, (int)Math.Floor(10 * ownerScale));
+            var fullHeight = Math.Max(1, area.Height - 2 * margin);
             if (ConversationOpen)
             {
-                // Establish the destination HWND/DPI first. The owner may still
-                // be on another display, and its DIP is not the text viewport's.
-                ShowAt(Conversation, zone.Bounds);
-                var scale = NativeDesktop.Scale(Conversation);
-                var (clientWidth, clientHeight) = NativeDesktop.ClientSize(Conversation);
-                var width = BubbleLayout.ClientDip(zone.Bounds.Width, clientWidth, scale);
-                var maxHeight = BubbleLayout.ClientDip(zone.Bounds.Height, clientHeight, scale);
-                var bodyWidth = BubbleLayout.BodyWidth(width, scale);
-                var vertical = zone.Side is OverlaySide.Above or OverlaySide.Below;
-                var composerChrome = (vertical ? 84.0 : 72.0) + _composerTitleBar.Height + _composerTitleBar.Margin.Bottom;
-                var available = BubbleLayout.ConversationBodyBudget(maxHeight, NavHeight, scale);
-                if (ComposerOpen)
-                {
-                    var minimumLine = bodyWidth >= BubbleLayout.MinimumBodyWidth ? 44 : double.PositiveInfinity;
-                    if (available < composerChrome + minimumLine)
-                    {
-                        if (_composerBubble is not null)
-                            _composerBubble.Visibility = Visibility.Collapsed;
-                    }
-                    else
-                    {
-                        try
-                        {
-                            var spare = Math.Max(0, available - composerChrome - minimumLine);
-                            var desiredAttachments = _draftAttachmentRows.Children.Count * DraftAttachmentRowHeight;
-                            var firstAttachmentRow = Math.Min(desiredAttachments, DraftAttachmentRowHeight);
-                            var feedback = SendFeedbackText.Visibility == Visibility.Visible
-                                ? Math.Min(38.0, Math.Max(0, spare - firstAttachmentRow)) : 0;
-                            var attachmentsHeight = Math.Min(desiredAttachments, Math.Max(0, spare - feedback));
-                            _draftAttachmentList.Height = attachmentsHeight;
-                            _draftAttachmentList.Width = bodyWidth;
-                            SendFeedbackText.MaxHeight = feedback;
-                            var historyReserve = HistoryOpen && _history.Length != 0
-                                ? BubbleLayout.HistoryChrome(zone.Side, Gap, scale) + minimumLine + 1 / scale
-                                : 0;
-                            var maxText = BubbleLayout.ComposerBodyBudget(available, composerChrome + attachmentsHeight,
-                                feedback, minimumLine, historyReserve, scale);
-                            if (maxText < minimumLine)
-                                throw new InvalidOperationException("The available display area cannot fit the editor.");
-                            MessageInput.Width = MessageInput.MaxWidth = bodyWidth;
-                            MessageInput.MaxHeight = maxText;
-                            SendFeedbackText.ToolTip = SendFeedbackText.Text;
-                            if (_composerBubble is null)
-                            {
-                                _composerBubble = Bubble(_composerBody, UserPaper, Opposite(zone.Side));
-                                _composerBubble.MouseEnter += (_, _) => TouchHistory();
-                                _composerBubble.MouseLeave += (_, _) => TouchHistory();
-                                _conversationRoot.Children.Insert(_conversationRoot.Children.Count - 1, _composerBubble);
-                                _conversationRoot.Composer = _composerBubble;
-                            }
-                            else
-                                SetTail(_composerBubble, Opposite(zone.Side));
-                            _composerBubble.Visibility = Visibility.Visible;
-                            _composerBubble.Margin = new Thickness(0, 0, 0, Gap);
-                        }
-                        catch (InvalidOperationException)
-                        {
-                            // Never discard or clip a draft that cannot fit this monitor.
-                            // The full buffer is kept; the user can reopen it in a larger area.
-                            if (_composerBubble is not null)
-                                _composerBubble.Visibility = Visibility.Collapsed;
-                            SendFeedbackText.Text = "入力を表示できる領域を確保してから開き直してください。下書きは保持しています。";
-                            SendFeedbackText.Visibility = Visibility.Visible;
-                        }
-                    }
-                }
-                else if (_composerBubble is not null)
-                    _composerBubble.Visibility = Visibility.Collapsed;
+                var expanded = HistoryOpen && BubbleLayout.Vertical(zone.Side) && zone.Bounds.Height < fullHeight
+                    ? zone with { Bounds = zone.Bounds with { Y = area.Y + margin, Height = fullHeight } }
+                    : (OverlayPlacement?)null;
+                var snapshot = expanded is not null ? _historyPresentation.CaptureLayout() : null;
+                var originalAnchor = _anchorId;
+                var plannedScale = ownerScale;
 
-                _historyUnavailable.Text = "右クリックで入力を閉じると履歴を表示できます。";
-                RenderHistory(bodyWidth, available, zone.Side, scale);
-                UpdateHistoryComposerShortcut();
-                _navFrame.Width = Math.Min(width, NavWidth);
-                _navFrame.HorizontalAlignment = _side == OverlaySide.Left ? HorizontalAlignment.Right
-                    : _side == OverlaySide.Right ? HorizontalAlignment.Left : HorizontalAlignment.Center;
-                _conversationRoot.SetClientBudget(width, maxHeight);
-                // Keep the transparent window's established anchor, but only
-                // lay out content in its measured in-bounds client rectangle.
+                bool Prepare(OverlayPlacement candidate)
+                {
+                    PrepareConversation(candidate, fullHeight, plannedScale,
+                        candidate.Bounds.Width, candidate.Bounds.Height, VisualTreeHelper.GetDpi(_owner));
+                    return HistoryOpen && _historyStack.BottomShortage > 1;
+                }
+
+                zone = OverlayLayout.PrepareFinalConversation(zone, expanded, Prepare, () =>
+                {
+                    if (snapshot is not null) _historyPresentation.RestoreLayout(snapshot);
+                    _anchorId = originalAnchor;
+                    _historyProtectionDirty = true;
+                });
+                // Commit the chosen HWND bounds only after sizing is settled.
                 ShowAt(Conversation, zone.Bounds);
-                if (NativeDesktop.Scale(Conversation) != scale ||
-                    NativeDesktop.ClientSize(Conversation) != (clientWidth, clientHeight))
-                    RequestArrange();
+                var nativeScale = NativeDesktop.Scale(Conversation);
+                var nativeSize = NativeDesktop.ClientSize(Conversation);
+                if (nativeScale != plannedScale || nativeSize != (zone.Bounds.Width, zone.Bounds.Height))
+                {
+                    // Initial realization or a monitor transition may report
+                    // slightly different actual metrics. Correct in this tick.
+                    PrepareConversation(zone, fullHeight, nativeScale, nativeSize.Width,
+                        nativeSize.Height, VisualTreeHelper.GetDpi(Conversation));
+                }
             }
             else HideIfVisible(Conversation);
 
@@ -1958,6 +1944,90 @@ internal sealed class DesktopPanels
         }
         finally { _arranging = false; }
         QueueHistoryDisplayCommit();
+    }
+
+    private void PrepareConversation(OverlayPlacement zone, int fullHeight, double scale,
+        int clientWidth, int clientHeight, DpiScale dpi)
+    {
+        var width = BubbleLayout.ClientDip(zone.Bounds.Width, clientWidth, scale);
+        var maxHeight = BubbleLayout.ClientDip(zone.Bounds.Height, clientHeight, scale);
+        var bodyWidth = BubbleLayout.BodyWidth(width, scale);
+        var vertical = zone.Side is OverlaySide.Above or OverlaySide.Below;
+        var composerChrome = (vertical ? 84.0 : 72.0) + _composerTitleBar.Height + _composerTitleBar.Margin.Bottom;
+        var available = BubbleLayout.ConversationBodyBudget(maxHeight, NavHeight, scale);
+        _conversationRoot.SetWorkAreaHistoryBudget(
+            BubbleLayout.ConversationBodyBudget(fullHeight / scale, NavHeight, scale));
+        _conversationRoot.SetMinimumComposerHeight(composerChrome + 44 +
+            Math.Min(_draftAttachmentRows.Children.Count * DraftAttachmentRowHeight, DraftAttachmentRowHeight) +
+            (SendFeedbackText.Visibility == Visibility.Visible ? 38 : 0) + Gap);
+        if (ComposerOpen)
+        {
+            var minimumLine = bodyWidth >= BubbleLayout.MinimumBodyWidth ? 44 : double.PositiveInfinity;
+            if (available < composerChrome + minimumLine)
+            {
+                if (_composerBubble is not null)
+                    _composerBubble.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                try
+                {
+                    var spare = Math.Max(0, available - composerChrome - minimumLine);
+                    var desiredAttachments = _draftAttachmentRows.Children.Count * DraftAttachmentRowHeight;
+                    var firstAttachmentRow = Math.Min(desiredAttachments, DraftAttachmentRowHeight);
+                    var feedback = SendFeedbackText.Visibility == Visibility.Visible
+                        ? Math.Min(38.0, Math.Max(0, spare - firstAttachmentRow)) : 0;
+                    var attachmentsHeight = Math.Min(desiredAttachments, Math.Max(0, spare - feedback));
+                    _draftAttachmentList.Height = attachmentsHeight;
+                    _draftAttachmentList.Width = bodyWidth;
+                    SendFeedbackText.MaxHeight = feedback;
+                    var historyReserve = HistoryOpen && _history.Length != 0
+                        ? BubbleLayout.HistoryChrome(zone.Side, Gap, scale) + minimumLine + 1 / scale
+                        : 0;
+                    var maxText = BubbleLayout.ComposerBodyBudget(available, composerChrome + attachmentsHeight,
+                        feedback, minimumLine, historyReserve, scale);
+                    if (maxText < minimumLine)
+                        throw new InvalidOperationException("The available display area cannot fit the editor.");
+                    MessageInput.Width = MessageInput.MaxWidth = bodyWidth;
+                    MessageInput.MaxHeight = maxText;
+                    SendFeedbackText.ToolTip = SendFeedbackText.Text;
+                    if (_composerBubble is null)
+                    {
+                        _composerBubble = Bubble(_composerBody, UserPaper, Opposite(zone.Side));
+                        _composerBubble.MouseEnter += (_, _) => TouchHistory();
+                        _composerBubble.MouseLeave += (_, _) => TouchHistory();
+                        _conversationRoot.Children.Insert(_conversationRoot.Children.Count - 1, _composerBubble);
+                        _conversationRoot.Composer = _composerBubble;
+                    }
+                    else
+                        SetTail(_composerBubble, Opposite(zone.Side));
+                    _composerBubble.Visibility = Visibility.Visible;
+                    _composerBubble.Margin = new Thickness(0, 0, 0, Gap);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Never discard or clip a draft that cannot fit this monitor.
+                    // The full buffer is kept; the user can reopen it in a larger area.
+                    if (_composerBubble is not null)
+                        _composerBubble.Visibility = Visibility.Collapsed;
+                    SendFeedbackText.Text = "入力を表示できる領域を確保してから開き直してください。下書きは保持しています。";
+                    SendFeedbackText.Visibility = Visibility.Visible;
+                }
+            }
+        }
+        else if (_composerBubble is not null)
+            _composerBubble.Visibility = Visibility.Collapsed;
+
+        _historyUnavailable.Text = "右クリックで入力を閉じると履歴を表示できます。";
+        RenderHistory(bodyWidth, available, zone.Side, scale, dpi);
+        UpdateHistoryComposerShortcut();
+        _navFrame.Width = Math.Min(width, NavWidth);
+        _navFrame.HorizontalAlignment = _side == OverlaySide.Left ? HorizontalAlignment.Right
+            : _side == OverlaySide.Right ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        _conversationRoot.SetClientBudget(width, maxHeight);
+        // Measure only. Do not dispatch input, arrange the HWND or publish
+        // read receipts for a provisional choice.
+        _conversationRoot.Measure(new Size(width, maxHeight));
     }
 
     public void SetTopmost(bool enabled)
