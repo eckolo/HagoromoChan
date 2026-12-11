@@ -62,6 +62,9 @@ internal sealed class DesktopPanels
     private string? _openedThread;
     private string? _returnAnchor;
     private bool _openAtProtectedRange;
+    private string? _pinnedHistoryAnchor;
+    private (string Anchor, ScreenRect WorkArea, ScreenRect Mascot)? _expandedHistoryZone;
+    private (ScreenRect WorkArea, ScreenRect Mascot, bool CanExpand) _historyZone;
     private string? _lastPresentedAcceptance;
     private HistoryRow[] _renderedRows = [];
     private readonly TextBlock _historyUnavailable = Label("入力を閉じると履歴を表示できます。", 12);
@@ -554,7 +557,10 @@ internal sealed class DesktopPanels
         else if (visibility.Input && !ComposerOpen)
             TouchHistory();
         if (messageId is not null)
+        {
             _anchorId = messageId;
+            _pinnedHistoryAnchor = _unreadPlacement is not null ? messageId : null;
+        }
         else if (visibility.History && (!wasOpen || _anchorId is null))
             SelectLatest();
 
@@ -748,6 +754,7 @@ internal sealed class DesktopPanels
 
     private void ArrangeHistoryAtRecentRange(bool showHistory)
     {
+        _pinnedHistoryAnchor = null;
         _openAtProtectedRange = true;
         try
         {
@@ -821,6 +828,7 @@ internal sealed class DesktopPanels
 
     public void SelectLatest()
     {
+        _pinnedHistoryAnchor = null;
         TouchHistory(restart: true);
         _anchorId = _history.LastOrDefault()?.Id;
         RequestArrange();
@@ -965,18 +973,25 @@ internal sealed class DesktopPanels
         return _historyIdle.Stage == HistoryIdleStage.Hidden ? Math.Max(normal, _historyProtectedStart) : normal;
     }
 
+    private int HistoryNavigationPosition()
+    {
+        for (var i = 0; i < _historyStack.Children.Count && i < _renderedRows.Length; i++)
+        {
+            var position = _renderedHistoryStart + i;
+            if (_historyStack.Offers(_historyStack.Children[i]) && position < _history.Length &&
+                _history[position].Id == _renderedRows[i].Id)
+                return position;
+        }
+        return AnchorPosition();
+    }
+
     private HistoryCard? SoleScrollableHistoryCard()
     {
-        var index = AnchorPosition();
-        if (index < 0 || index >= _history.Length ||
-            _history[index].Id is not { } anchor ||
-            !_liveHistory.TryGetValue(anchor, out var card) ||
-            card.Collapsed || !_historyStack.Offers(card.Card) ||
-            _historyStack.Children.Cast<UIElement>().Count(_historyStack.Offers) != 1)
-            return null;
-        // A single card may own its native overflow. With more than one card
-        // on screen the gesture always moves the contiguous history slice.
-        return card;
+        // The bottom-priority layout may offer a different single card
+        // from the leading navigation anchor.
+        var offered = _historyStack.Children.Cast<UIElement>().Where(_historyStack.Offers).Take(2).ToArray();
+        if (offered.Length != 1) return null;
+        return _liveHistory.Values.FirstOrDefault(card => ReferenceEquals(card.Card, offered[0]) && !card.Collapsed);
     }
 
     private void ScrollHistoryWheel(int delta)
@@ -1001,7 +1016,7 @@ internal sealed class DesktopPanels
     private void MoveHistory(int direction)
     {
         if (_composing || _history.Length == 0 || !HistoryOpen || _historyMaximum <= 0) return;
-        var current = AnchorPosition();
+        var current = HistoryNavigationPosition();
         TouchHistory();
         if (SoleScrollableHistoryCard() is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
@@ -1009,6 +1024,7 @@ internal sealed class DesktopPanels
         var before = VisibleHistoryPages();
         TouchHistory(restart: true);
         var selected = _anchorId = _history[target].Id;
+        _pinnedHistoryAnchor = selected;
         _historyProtectionDirty = true;
         Arrange();
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
@@ -1039,7 +1055,7 @@ internal sealed class DesktopPanels
 
     private void UpdateHistoryArrows()
     {
-        var index = AnchorPosition();
+        var index = HistoryNavigationPosition();
         if (HistoryOpen && _historyMaximum > 0 && index == _history.Length && _history.Length > 0)
         {
             // Virtual cursor just after the latest row: the existing up
@@ -1166,6 +1182,11 @@ internal sealed class DesktopPanels
             if (imagesChanged) _historyProtectionDirty = true;
             if (sourceChanged || imagesChanged) RequestArrange();
             UpdateComposerIdleDisplay();
+            if (HistoryOpen && _historyZone.CanExpand && _historyStack.BottomShortage > 1 && _anchorId is { } anchor)
+            {
+                _expandedHistoryZone = (anchor, _historyZone.WorkArea, _historyZone.Mascot);
+                RequestArrange();
+            }
             _ = LoadVisibleAttachmentPreviews();
         }));
     }
@@ -1440,6 +1461,7 @@ internal sealed class DesktopPanels
             _anchorId = _history[first].Id;
         }
         _renderedHistoryStart = first;
+        _historyStack.SetPinFirst(_unreadPlacement is not null || _pinnedHistoryAnchor == _history[first].Id);
         var wanted = _renderedRows = _history.Skip(first).Take(count).ToArray();
         var previewMinimums = new Dictionary<UIElement, double>();
         var byId = wanted.ToDictionary(row => row.Id, StringComparer.Ordinal);
@@ -1853,6 +1875,16 @@ internal sealed class DesktopPanels
             int Px(double dip) => Math.Max(1, (int)Math.Ceiling(dip * ownerScale));
             var gap = Px(8);
             var zone = OverlayLayout.ConversationZone(area, anchor, ownerScale);
+            var margin = Math.Max(1, (int)Math.Floor(10 * ownerScale));
+            var fullHeight = Math.Max(1, area.Height - 2 * margin);
+            var canExpand = HistoryOpen && BubbleLayout.Vertical(zone.Side) && zone.Bounds.Height < fullHeight;
+            if (canExpand && _anchorId is { } current && _expandedHistoryZone == (current, area, anchor))
+            {
+                zone = zone with { Bounds = zone.Bounds with { Y = area.Y + margin, Height = fullHeight } };
+                canExpand = false;
+            }
+            else _expandedHistoryZone = null;
+            _historyZone = (area, anchor, canExpand);
             if (ConversationOpen)
             {
                 // Establish the destination HWND/DPI first. The owner may still
@@ -1866,6 +1898,11 @@ internal sealed class DesktopPanels
                 var vertical = zone.Side is OverlaySide.Above or OverlaySide.Below;
                 var composerChrome = (vertical ? 84.0 : 72.0) + _composerTitleBar.Height + _composerTitleBar.Margin.Bottom;
                 var available = BubbleLayout.ConversationBodyBudget(maxHeight, NavHeight, scale);
+                _conversationRoot.SetWorkAreaHistoryBudget(
+                    BubbleLayout.ConversationBodyBudget(fullHeight / scale, NavHeight, scale));
+                _conversationRoot.SetMinimumComposerHeight(composerChrome + 44 +
+                    Math.Min(_draftAttachmentRows.Children.Count * DraftAttachmentRowHeight, DraftAttachmentRowHeight) +
+                    (SendFeedbackText.Visibility == Visibility.Visible ? 38 : 0) + Gap);
                 if (ComposerOpen)
                 {
                     var minimumLine = bodyWidth >= BubbleLayout.MinimumBodyWidth ? 44 : double.PositiveInfinity;

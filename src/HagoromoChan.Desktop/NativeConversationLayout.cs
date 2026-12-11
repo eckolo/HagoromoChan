@@ -18,6 +18,22 @@ internal sealed class NativeConversationLayout : Panel
     public FrameworkElement? Hint { get; set; }
     public FrameworkElement? Navigation { get; set; }
     public FrameworkElement? Composer { get; set; }
+    private double _minimumComposerHeight;
+    private double _workAreaHistoryBudget;
+
+    public void SetWorkAreaHistoryBudget(double budget)
+    {
+        if (_workAreaHistoryBudget == budget) return;
+        _workAreaHistoryBudget = budget;
+        InvalidateMeasure();
+    }
+
+    public void SetMinimumComposerHeight(double height)
+    {
+        if (_minimumComposerHeight == height) return;
+        _minimumComposerHeight = height;
+        InvalidateMeasure();
+    }
 
     public void SetClientBudget(double width, double height)
     {
@@ -45,7 +61,18 @@ internal sealed class NativeConversationLayout : Panel
         _navigationHeight = Measure(Navigation, width, budget);
         _composerHeight = Measure(Composer, width, budget - _navigationHeight);
         var historyBudget = budget - _navigationHeight - _composerHeight;
+        History?.SetHeightProbeLimit(Math.Max(budget - _navigationHeight, _workAreaHistoryBudget));
         _historyHeight = Measure(History, width, historyBudget);
+        // Keep the editor usable, but give its extra room to the last card
+        // when the card would otherwise scroll despite fitting alongside it.
+        if (History is { } stack && stack.BottomShortage > 0 &&
+            _composerHeight > _minimumComposerHeight && _minimumComposerHeight > 0)
+        {
+            var amount = Math.Min(stack.BottomShortage, _composerHeight - _minimumComposerHeight);
+            _composerHeight = Measure(Composer, width, _composerHeight - amount);
+            historyBudget = budget - _navigationHeight - _composerHeight;
+            _historyHeight = Measure(History, width, historyBudget);
+        }
         _hintHeight = _historyHeight == 0 ? Measure(Hint, width, historyBudget) : 0;
         return new Size(width, _historyHeight + _hintHeight + _composerHeight + _navigationHeight);
     }
@@ -75,6 +102,23 @@ internal sealed class NativeHistoryStack : Panel
     private readonly List<(UIElement Card, double Height)> _slots = [];
     private readonly HashSet<UIElement> _offered = [];
     private double _minimumCardHeight;
+    private bool _pinFirst;
+    public double BottomShortage { get; private set; }
+    private double _heightProbeLimit;
+
+    public void SetHeightProbeLimit(double height)
+    {
+        if (_heightProbeLimit == height) return;
+        _heightProbeLimit = height;
+        InvalidateMeasure();
+    }
+
+    public void SetPinFirst(bool pinFirst)
+    {
+        if (_pinFirst == pinFirst) return;
+        _pinFirst = pinFirst;
+        InvalidateMeasure();
+    }
     private readonly Dictionary<UIElement, double> _previewMinimums = [];
     public void SetPreviewMinimums(Dictionary<UIElement, double> previewMinimums)
     {
@@ -98,19 +142,39 @@ internal sealed class NativeHistoryStack : Panel
     protected override Size MeasureOverride(Size availableSize)
     {
         _slots.Clear();
+        BottomShortage = 0;
         if (!double.IsFinite(availableSize.Width) || !double.IsFinite(availableSize.Height)) return default;
-        double used = 0;
-        foreach (UIElement card in InternalChildren)
+        var budget = availableSize.Height;
+        var remaining = budget;
+        // The projection selects the contiguous candidate range; the
+        // live layout alone decides which full cards fit and get offered.
+        // An explicit reveal/navigation anchor is the sole leading exception.
+        var count = InternalChildren.Count;
+        var measureHeight = Math.Max(budget, _heightProbeLimit);
+        for (var offset = 0; offset < count; offset++)
         {
-            var remaining = availableSize.Height - used;
-            if (remaining < Math.Max(_minimumCardHeight, _previewMinimums.GetValueOrDefault(card))) break;
-            card.Measure(new Size(availableSize.Width, remaining));
-            var height = Math.Min(remaining, card.DesiredSize.Height);
-            if (height <= 0) break;
-            _slots.Add((card, height));
-            used += height;
+            var card = InternalChildren[_pinFirst ? offset : count - 1 - offset];
+            var minimum = Math.Max(_minimumCardHeight, _previewMinimums.GetValueOrDefault(card));
+            if (remaining < minimum && _slots.Count > 0) break;
+            if (measureHeight < minimum) break;
+
+            // Probe the actual rich/plain WPF element at a finite work-area
+            // height, including header and attachments. Never use the
+            // already clipped remainder to estimate its natural height.
+            card.Measure(new Size(availableSize.Width, measureHeight));
+            var full = card.DesiredSize.Height;
+            if (_slots.Count == 0)
+                BottomShortage = Math.Max(0, Math.Max(full, minimum) - budget);
+            if (remaining < minimum || (full > remaining && _slots.Count > 0)) break;
+
+            var slot = Math.Min(full, remaining);
+            if (slot <= 0) break;
+            card.Measure(new Size(availableSize.Width, slot));
+            _slots.Add((card, slot));
+            remaining -= slot;
         }
-        return new Size(availableSize.Width, used);
+        if (!_pinFirst) _slots.Reverse();
+        return new Size(availableSize.Width, budget - remaining);
     }
 
     protected override Size ArrangeOverride(Size finalSize)

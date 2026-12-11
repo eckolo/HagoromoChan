@@ -41,7 +41,7 @@ internal sealed class HistoryPresentation
         OldestProtectedId = null;
         foreach (var id in newestFirst)
         {
-            var size = height(id, previous.Contains(id) && _manual.Contains(id));
+            var size = height(id, _manual.Contains(id));
             if (next.Count > 0 && Math.Max(size, minimumCard) > budget) break;
             next.Add(id); // the latest always remains readable through native scroll
             OldestProtectedId = id;
