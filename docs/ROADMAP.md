@@ -84,6 +84,8 @@
 | MGMT-76 | 話しかけ窓の自動非表示を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-76-register-composer-idle-visibility` | [MGMT-76](milestones/MGMT-76.md) |
 | M77 | 履歴の下端カードの表示領域を優先 | 着手承認済み | M22・M75（完了） | `milestone/M77-history-bottom-fit` | [M77](milestones/M77.md) |
 | MGMT-78 | 履歴の下端優先表示を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-78-register-history-bottom-fit` | [MGMT-78](milestones/MGMT-78.md) |
+| M79 | 各画面の表示計画と描画の分離 | 設計着手承認済み | M77（先行実装・確認） | `milestone/M79-ui-render-planning` | [M79](milestones/M79.md) |
+| MGMT-80 | 表示計画と描画の分離を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-80-register-ui-render-planning` | [MGMT-80](milestones/MGMT-80.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
