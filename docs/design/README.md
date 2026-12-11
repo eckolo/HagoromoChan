@@ -3,6 +3,7 @@
 画面・機能・通信の持続する仕様を、作業マイルストーンとは別に管理する。作業履歴、検証結果、統合判断は[マイルストーン記録](../milestones/README.md)に残す。
 
 - [デスクトップ画面と操作](desktop-windows.md)
+- [表示計画と画面への反映](ui-render-planning.md)
 - [会話履歴](conversation-history.md)
 - [会話スレッド](conversation-threads.md)
 - [能動発言](proactive-messages.md)
