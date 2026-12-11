@@ -327,7 +327,7 @@ public partial class MainWindow : Window
             }));
         }
         menu.Items.Add(historyLines);
-        var historyTimeout = new MenuItem { Header = "履歴の自動非表示" };
+        var historyTimeout = new MenuItem { Header = "会話窓の自動非表示" };
         foreach (var minutes in HistoryIdlePresentation.Choices)
         {
             historyTimeout.Items.Add(ToggleMenuCommand(minutes == 0 ? "消えない" : $"{minutes}分",
