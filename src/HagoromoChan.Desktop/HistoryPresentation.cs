@@ -12,6 +12,18 @@ internal sealed class HistoryPresentation
     private readonly HashSet<string> _manual = new(StringComparer.Ordinal);
     private readonly HashSet<string> _open = new(StringComparer.Ordinal);
 
+    internal sealed record LayoutSnapshot(HashSet<string> Protected, HashSet<string> Open, string? Oldest);
+
+    internal LayoutSnapshot CaptureLayout() => new(_protected, new(_open, StringComparer.Ordinal), OldestProtectedId);
+
+    internal void RestoreLayout(LayoutSnapshot snapshot)
+    {
+        _protected = snapshot.Protected;
+        _open.Clear();
+        _open.UnionWith(snapshot.Open);
+        OldestProtectedId = snapshot.Oldest;
+    }
+
     public static int NormalizePreviewLines(int value) =>
         value is >= MinimumPreviewLines and <= MaximumPreviewLines ? value : DefaultPreviewLines;
 
