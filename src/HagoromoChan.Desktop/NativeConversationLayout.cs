@@ -103,6 +103,7 @@ internal sealed class NativeHistoryStack : Panel
     private readonly HashSet<UIElement> _offered = [];
     private double _minimumCardHeight;
     private bool _pinFirst;
+    private int _expandedCardIndex = -1;
     public double BottomShortage { get; private set; }
     private double _heightProbeLimit;
 
@@ -130,6 +131,13 @@ internal sealed class NativeHistoryStack : Panel
         InvalidateMeasure();
     }
 
+    public void SetExpandedCardIndex(int index)
+    {
+        if (_expandedCardIndex == index) return;
+        _expandedCardIndex = index;
+        InvalidateMeasure();
+    }
+
     public bool Offers(UIElement element) => _offered.Contains(element);
 
     public void SetMinimumCardHeight(double height)
@@ -151,29 +159,46 @@ internal sealed class NativeHistoryStack : Panel
         // An explicit reveal/navigation anchor is the sole leading exception.
         var count = InternalChildren.Count;
         var measureHeight = Math.Max(budget, _heightProbeLimit);
-        for (var offset = 0; offset < count; offset++)
+        bool AddCard(int index)
         {
-            var card = InternalChildren[_pinFirst ? offset : count - 1 - offset];
+            var card = InternalChildren[index];
             var minimum = Math.Max(_minimumCardHeight, _previewMinimums.GetValueOrDefault(card));
-            if (remaining < minimum && _slots.Count > 0) break;
-            if (measureHeight < minimum) break;
+            if (remaining < minimum && _slots.Count > 0) return false;
+            if (measureHeight < minimum) return false;
 
-            // Probe the actual rich/plain WPF element at a finite work-area
-            // height, including header and attachments. Never use the
-            // already clipped remainder to estimate its natural height.
+            // Measure the real card before applying its final height cap.
             card.Measure(new Size(availableSize.Width, measureHeight));
             var full = card.DesiredSize.Height;
             if (_slots.Count == 0)
                 BottomShortage = Math.Max(0, Math.Max(full, minimum) - budget);
-            if (remaining < minimum || (full > remaining && _slots.Count > 0)) break;
+            if (remaining < minimum || (full > remaining && _slots.Count > 0)) return false;
 
             var slot = Math.Min(full, remaining);
-            if (slot <= 0) break;
+            if (slot <= 0) return false;
             card.Measure(new Size(availableSize.Width, slot));
             _slots.Add((card, slot));
             remaining -= slot;
+            return true;
         }
-        if (!_pinFirst) _slots.Reverse();
+
+        if (_expandedCardIndex >= 0 && _expandedCardIndex < count)
+        {
+            // Keep the card clicked by the user in the offered range even
+            // when its expanded height pushes later cards out. Add what fits
+            // above it, then below it, without changing the displayed order.
+            if (AddCard(_expandedCardIndex))
+            {
+                for (var i = _expandedCardIndex - 1; i >= 0 && AddCard(i); i--) { }
+                _slots.Reverse();
+                for (var i = _expandedCardIndex + 1; i < count && AddCard(i); i++) { }
+            }
+        }
+        else
+        {
+            for (var offset = 0; offset < count; offset++)
+                if (!AddCard(_pinFirst ? offset : count - 1 - offset)) break;
+            if (!_pinFirst) _slots.Reverse();
+        }
         return new Size(availableSize.Width, budget - remaining);
     }
 

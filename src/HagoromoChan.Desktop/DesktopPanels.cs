@@ -63,6 +63,7 @@ internal sealed class DesktopPanels
     private string? _returnAnchor;
     private bool _openAtProtectedRange;
     private string? _pinnedHistoryAnchor;
+    private string? _expandedHistoryCard;
     private (string Anchor, ScreenRect WorkArea, ScreenRect Mascot)? _expandedHistoryZone;
     private (ScreenRect WorkArea, ScreenRect Mascot, bool CanExpand) _historyZone;
     private string? _lastPresentedAcceptance;
@@ -558,6 +559,7 @@ internal sealed class DesktopPanels
             TouchHistory();
         if (messageId is not null)
         {
+            _expandedHistoryCard = null;
             _anchorId = messageId;
             _pinnedHistoryAnchor = _unreadPlacement is not null ? messageId : null;
         }
@@ -755,6 +757,7 @@ internal sealed class DesktopPanels
     private void ArrangeHistoryAtRecentRange(bool showHistory)
     {
         _pinnedHistoryAnchor = null;
+        _expandedHistoryCard = null;
         _openAtProtectedRange = true;
         try
         {
@@ -829,6 +832,7 @@ internal sealed class DesktopPanels
     public void SelectLatest()
     {
         _pinnedHistoryAnchor = null;
+        _expandedHistoryCard = null;
         TouchHistory(restart: true);
         _anchorId = _history.LastOrDefault()?.Id;
         RequestArrange();
@@ -1024,6 +1028,7 @@ internal sealed class DesktopPanels
         var before = VisibleHistoryPages();
         TouchHistory(restart: true);
         var selected = _anchorId = _history[target].Id;
+        _expandedHistoryCard = null;
         _pinnedHistoryAnchor = selected;
         _historyProtectionDirty = true;
         Arrange();
@@ -1119,6 +1124,7 @@ internal sealed class DesktopPanels
 
     private void LeaveHistoryDisplay()
     {
+        _expandedHistoryCard = null;
         _historyIdleTimer.Stop();
         TouchHistory(restart: true);
         _historyPresentation.LeftDisplay(_displayedHistory);
@@ -1306,10 +1312,16 @@ internal sealed class DesktopPanels
         if (!_liveHistory.TryGetValue(id, out var card) || card.Disclosure.Visibility != Visibility.Visible ||
             !_historyStack.Offers(card.Card) || card.Collapsed == collapsed) return;
         _historyImageOverrides.Remove(id);
-        if (collapsed) _historyPresentation.Collapse(id);
+        if (collapsed)
+        {
+            if (_expandedHistoryCard == id) _expandedHistoryCard = null;
+            _historyPresentation.Collapse(id);
+        }
         else
         {
             _historyPresentation.Expand(id);
+            _expandedHistoryCard = id;
+            TouchHistory();
             // A disclosure can be operated only on an offered card. Mark it
             // even if the next stable display commit has not run yet.
             _displayedHistory.Add(id);
@@ -1460,6 +1472,15 @@ internal sealed class DesktopPanels
             first = ChooseUnreadAnchor(request, first, count, bodyWidth, layoutAvailable, minimum, chrome, side, scale, dpi);
             _anchorId = _history[first].Id;
         }
+        var openIndex = _expandedHistoryCard is { } openId ? Array.FindIndex(_history, row => row.Id == openId) : -1;
+        if (openIndex >= 0 && (_historyIdle.Stage != HistoryIdleStage.Hidden || openIndex >= _historyProtectedStart))
+        {
+            // When the screen shrinks, keep the target inside the bounded
+            // candidate range instead of dropping the manual disclosure.
+            first = Math.Clamp(first, Math.Max(0, openIndex - count + 1), openIndex);
+            _historyStack.SetExpandedCardIndex(openIndex - first);
+        }
+        else _historyStack.SetExpandedCardIndex(-1);
         _renderedHistoryStart = first;
         _historyStack.SetPinFirst(_unreadPlacement is not null || _pinnedHistoryAnchor == _history[first].Id);
         var wanted = _renderedRows = _history.Skip(first).Take(count).ToArray();

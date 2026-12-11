@@ -88,6 +88,13 @@ internal static class Program
         nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [true]);
         FitLayout();
         Require(IsOffered(olderFitCard), "Explicit navigation must retain its leading anchor.");
+        nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [false]);
+        nativeStackType.GetMethod("SetExpandedCardIndex")!.Invoke(fitStack, [0]);
+        olderFitCard.Height = 90d;
+        FitLayout();
+        Require(IsOffered(olderFitCard) && !IsOffered(latestFitCard) &&
+            Math.Abs(olderFitCard.ActualHeight - 90d) < .01,
+            "Expanding an older card must retain the clicked card instead of losing its open state to a newer row.");
 
         Phase("owner.Show");
         owner.Show();
