@@ -379,10 +379,25 @@ internal static class Program
             };
             Invoke("UpdateHistory", history, Array.Empty<string>());
 
+            var fixtureHistory = (NativeHistoryStack)stack;
+            DockPanel ActiveCard()
+            {
+                var active = fixtureHistory.Children.OfType<DockPanel>()
+                    .FirstOrDefault(card => fixtureHistory.Offers(card) && card.IsVisible);
+                return active ?? throw new InvalidOperationException("No offered and visible production history card.");
+            }
+            void ShowFixture(string id)
+            {
+                // Typography fixtures must explicitly display their target.
+                // Passive ShowMessage may leave a later, taller card offered
+                // and retain this earlier card only as a measured candidate.
+                Invoke("ShowMessage", id);
+                type.GetField("_pinnedHistoryAnchor", Flags)!.SetValue(panels, id);
+                Invoke("Arrange");
+            }
             (DockPanel Card, Border Frame, TextBox Body) Active()
             {
-                Require(stack.Children.Count > 0, "Production history card disappeared.");
-                var card = (DockPanel)stack.Children[0];
+                var card = ActiveCard();
                 var frame = (Border)card.Children[1];
                 return (card, frame, (TextBox)((DockPanel)frame.Child).Children[1]);
             }
@@ -424,7 +439,7 @@ internal static class Program
             foreach (var id in new[] { "topic-user", "topic-assistant" })
             {
                 Phase("ShowMessage " + id);
-                Invoke("ShowMessage", id);
+                ShowFixture(id);
                 Layout(id);
                 var bounds = desktop.GetMethod("Bounds")!.Invoke(null, [window])!;
                 Require(Px(bounds, "X") >= Px(area, "X") && Px(bounds, "Y") >= Px(area, "Y") &&
@@ -482,7 +497,8 @@ internal static class Program
             double? x = null;
             foreach (var side in new[] { "Right", "Left" })
             {
-                Invoke("RenderHistory", width, (double)root.ActualHeight, Enum.Parse(sideType, side), scale);
+                Invoke("RenderHistory", width, (double)root.ActualHeight, Enum.Parse(sideType, side), scale,
+                    VisualTreeHelper.GetDpi(root));
                 Layout("Bubble tail side: " + side);
                 var (_, frame, body) = Active();
                 var origin = frame.TranslatePoint(new Point(0, 0), root).X;
@@ -703,11 +719,11 @@ internal static class Program
                 new ChatMessage(4, "rich", "assistant", markdown, null, DateTimeOffset.UnixEpoch),
                 new ChatMessage(5, "after-rich", "assistant", "次の発言", null, DateTimeOffset.UnixEpoch)
             }, new[] { "rich" });
-            Invoke("ShowMessage", "rich");
+            ShowFixture("rich");
             Layout("rich history");
             (DockPanel Card, DockPanel Content) ActiveContent()
             {
-                var card = (DockPanel)stack.Children[0];
+                var card = ActiveCard();
                 return (card, (DockPanel)((Border)card.Children[1]).Child);
             }
             Button HistoryButton(string name) => ((DockPanel)ActiveContent().Content.Children[0]).Children
