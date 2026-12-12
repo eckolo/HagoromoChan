@@ -96,6 +96,8 @@ internal static class Program
             Math.Abs(olderFitCard.ActualHeight - 90d) < .01,
             "Expanding an older card must retain the clicked card instead of losing its open state to a newer row.");
 
+        CheckHistoryViewportClipsOverflow();
+
         Phase("owner.Show");
         owner.Show();
         Phase("owner.Show completed");
@@ -705,6 +707,65 @@ internal static class Program
             Layout("sole history body scrolls");
             Require(ReferenceEquals(Active().Body, longUnread) && longUnread.VerticalOffset > .01,
                 "A single expanded long card could not be read with the wheel.");
+
+            Phase("Long formatted history above an open composer");
+            Invoke("HideSurfaces");
+            Invoke("SetDraftText", "保持する下書き");
+            var dailyLikeHistory = "# 長文履歴\n\n" + string.Concat(Enumerable.Repeat(
+                "## 天気の見出し\n\n- 朝の記録。\n- 昼と夜の記録。\n\n本文の複数行。\n\n", 24))
+                + "末尾を確認する行";
+            Invoke("UpdateHistory", new[]
+            {
+                new ChatMessage(24, "long-formatted", "assistant", dailyLikeHistory, null, DateTimeOffset.UnixEpoch)
+            }, Array.Empty<string>());
+            Invoke("OpenBoth");
+            Invoke("ShowMessage", "long-formatted");
+            Layout("open the retained formatted card and editor");
+            var savedClient = root.RenderSize;
+            var constrainedHeight = Math.Min(savedClient.Height, 360);
+            historyBudgetSetter.Invoke(root, [savedClient.Width, constrainedHeight]);
+            Layout("constrain the history and editor to one client");
+            var scrollCard = (RichTextBox)ActiveContent().Content.Children[1];
+            var composerFrame = (FrameworkElement)type.GetField("_composerBubble", Flags)!.GetValue(panels)!;
+            var navFrame = (FrameworkElement)type.GetField("_navFrame", Flags)!.GetValue(panels)!;
+            void CheckPaneBoundary(string stage)
+            {
+                var historySlot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(stack);
+                var inputSlot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(composerFrame);
+                var controlSlot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(navFrame);
+                var tolerance = 1 / VisualTreeHelper.GetDpi(stack).DpiScaleY;
+                Phase(FormattableString.Invariant(
+                    $"{stage}: history={historySlot}, input={inputSlot}, controls={controlSlot}, viewport={scrollCard.ViewportHeight:F2}, extent={scrollCard.ExtentHeight:F2}, offset={scrollCard.VerticalOffset:F2}"));
+                Require(stack.Clip is RectangleGeometry { Rect: var clip } &&
+                    Math.Abs(clip.Height - historySlot.Height) <= tolerance &&
+                    historySlot.Bottom <= controlSlot.Top + tolerance &&
+                    (!composerFrame.IsVisible || historySlot.Bottom <= inputSlot.Top + tolerance),
+                    "Long history lacks its final pane boundary or overlaps a sibling allocation.");
+            }
+            Require(composerFrame.IsVisible && editor.IsVisible && scrollCard.ExtentHeight > scrollCard.ViewportHeight,
+                "The long formatted fixture must scroll while the editor is open.");
+            scrollCard.ScrollToEnd();
+            Layout("long formatted scroll tail");
+            CheckPaneBoundary("end");
+            var scrollBefore = scrollCard.VerticalOffset;
+            Invoke("ScrollHistoryWheel", 120);
+            Layout("long formatted wheel towards earlier text");
+            Require(ReferenceEquals(ActiveContent().Content.Children[1], scrollCard) &&
+                scrollCard.VerticalOffset < scrollBefore && editor.Text == "保持する下書き",
+                "Upward history scrolling replaced the body or altered the draft.");
+            CheckPaneBoundary("one notch up");
+            scrollCard.ScrollToHome();
+            Layout("the first formatted line is reachable");
+            Require(scrollCard.VerticalOffset <= .01, "The formatted history cannot return to its start.");
+            CheckPaneBoundary("start");
+            Invoke("CloseComposer");
+            Layout("close the editor during long history");
+            CheckPaneBoundary("closed composer");
+            Invoke("OpenBoth");
+            Layout("restore the editor during long history");
+            Require(editor.Text == "保持する下書き", "Toggling the editor discarded the draft.");
+            CheckPaneBoundary("reopened composer");
+            historyBudgetSetter.Invoke(root, [savedClient.Width, savedClient.Height]);
 
             Phase("Threaded drafts, movement and retained native history");
             Invoke("HideSurfaces");
@@ -1494,6 +1555,49 @@ internal static class Program
         Require(attached.SequenceEqual(new[] { ComposerPasteKind.Files, ComposerPasteKind.Image })
             && editor.Text == "既存テキスト" && unavailable == 0,
             "Routing Paste must call the attachment handler once without mutating the text.");
+    }
+
+    // Negative control for the reported overlap: a child may draw outside
+    // its own layout size, even though both siblings were given valid slots.
+    private sealed class OverflowingHistoryInk : FrameworkElement
+    {
+        protected override Size MeasureOverride(Size availableSize) =>
+            new(Math.Min(80, availableSize.Width), Math.Min(30, availableSize.Height));
+
+        protected override void OnRender(DrawingContext drawingContext) =>
+            drawingContext.DrawRectangle(Brushes.Magenta, null, new Rect(0, 0, 80, 90));
+    }
+
+    private static void CheckHistoryViewportClipsOverflow()
+    {
+        var history = new NativeHistoryStack();
+        var composer = new Border { Height = 65, Background = Brushes.Transparent };
+        var root = new NativeConversationLayout { History = history, Composer = composer, ClipToBounds = true };
+        history.SetMinimumCardHeight(1);
+        history.Children.Add(new OverflowingHistoryInk());
+        root.Children.Add(history);
+        root.Children.Add(composer);
+        root.SetClientBudget(100, 100);
+        root.Measure(new Size(100, 100));
+        root.Arrange(new Rect(0, 0, 100, 100));
+        var slot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(history);
+        var dpi = VisualTreeHelper.GetDpi(root);
+        bool HasMagentaAt(double y)
+        {
+            var pixel = CapturePixels(root, 10, y, 1, 1, dpi);
+            return pixel[0] >= 200 && pixel[1] <= 20 && pixel[2] >= 200 && pixel[3] >= 200;
+        }
+
+        Require(slot.Height == 30 && HasMagentaAt(10), "The in-pane ink probe was not rendered.");
+        Require(!HasMagentaAt(slot.Bottom + 10), "History pixels appeared in the composer pane.");
+        var clip = history.Clip;
+        try
+        {
+            history.Clip = null;
+            Require(HasMagentaAt(slot.Bottom + 10),
+                "The negative control must demonstrate that out-of-pane drawing would otherwise be visible.");
+        }
+        finally { history.Clip = clip; }
     }
 
     private static void Phase(string phase)

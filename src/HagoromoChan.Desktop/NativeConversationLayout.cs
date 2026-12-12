@@ -84,6 +84,11 @@ internal sealed class NativeConversationLayout : Panel
         {
             if (child is null || child.Visibility == Visibility.Collapsed) return;
             var h = Math.Max(0, Math.Min(height, finalSize.Height - y));
+            // History may contain a retained document whose ink extends
+            // beyond its measured height. Clip at the final sibling boundary,
+            // not at the probe height or the HWND boundary shared by all panes.
+            if (child is NativeHistoryStack history)
+                history.SetViewportClip(new Size(finalSize.Width, h));
             child.Arrange(new Rect(0, y, finalSize.Width, h));
             y += h;
         }
@@ -139,6 +144,15 @@ internal sealed class NativeHistoryStack : Panel
     }
 
     public bool Offers(UIElement element) => _offered.Contains(element);
+
+    public void SetViewportClip(Size slot)
+    {
+        var bounds = new Rect(new Point(), slot);
+        if (Clip is RectangleGeometry { Rect: var previous } && previous == bounds) return;
+        var clip = new RectangleGeometry(bounds);
+        clip.Freeze();
+        Clip = clip;
+    }
 
     public void SetMinimumCardHeight(double height)
     {
