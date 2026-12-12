@@ -90,6 +90,7 @@
 | MGMT-82 | X・SNSの公開情報収集を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-82-register-social-information-search` | [MGMT-82](milestones/MGMT-82.md) |
 | M83 | 長い履歴の上スクロールと単発スレッドへの導線 | 優先度は着手時に確認 | M47・M58・M62・M77（統合済み）。M79と設計整合、実装依存なし | `milestone/M83-history-scroll-layout` | [M83](milestones/M83.md) |
 | MGMT-84 | 履歴表示崩れと単発スレッド導線を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-84-register-history-scroll-layout` | [MGMT-84](milestones/MGMT-84.md) |
+| MGMT-85 | バグ修正の原因確定を本番反映の条件にする | 管理 | MGMT-84 | `milestone/MGMT-85-record-root-cause-gate` | [MGMT-85](milestones/MGMT-85.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
