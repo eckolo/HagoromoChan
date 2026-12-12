@@ -77,10 +77,11 @@ internal static class Program
                 var anchor = type.GetField("_anchorId", Flags)!;
 
                 var verifiedSamples = 0;
-                void ComparePixels(string phase)
+                void ComparePixels(string phase, bool entireHistory = false)
                 {
-                    var offscreen = history.Children.Cast<UIElement>()
-                        .Where(child => !history.Offers(child) && child.Opacity > 0)
+                    var candidates = entireHistory ? new UIElement[] { history } : history.Children.Cast<UIElement>();
+                    var offscreen = candidates
+                        .Where(child => (entireHistory || !history.Offers(child)) && child.Opacity > 0)
                         .Select(child => (Child: child, Opacity: child.Opacity)).ToArray();
                     if (offscreen.Length == 0)
                     {
@@ -121,13 +122,19 @@ internal static class Program
                     Require(baselineDelta == 0 && markerDelta >= 16,
                         $"Invalid pixel control in {phase}: repeat={baselineDelta}, marker={markerDelta}.");
                     verifiedSamples++;
+                    var historyHeight = entireHistory ? (int)Math.Floor(y * dpi.DpiScaleY) : 0;
+                    byte[] CaptureHistory() => CapturePixels(root, 0, 0, width, historyHeight, dpi, updateLayout: false);
+                    var naturalHistory = historyHeight > 0 ? CaptureHistory() : null;
                     try
                     {
                         foreach (var item in offscreen) item.Child.Opacity = 0;
                         var hidden = Capture();
+                        if (naturalHistory is not null)
+                            ConversationLayoutTrace.Write(
+                                $"pixel-scene-control {phase} history-ink={CountDifference(naturalHistory, CaptureHistory())}");
                         ConversationLayoutTrace.Write(
                             $"pixel-compare {phase} retained={offscreen.Length} natural-vs-hidden={CountDifference(natural, hidden)} " +
-                            $"total={width * height} layout-flush=none capture=visual-brush");
+                            $"total={width * height} layout-flush=none capture=visual-brush entire-history={entireHistory}");
                     }
                     finally
                     {
@@ -164,6 +171,80 @@ internal static class Program
                     Settle();
                 }
                 Require(verifiedSamples > 0, "No calibrated boundary sample was captured.");
+
+                // The report persists after physical input stops. Exercise the
+                // normal preview handler, with several real-shaped cards, and
+                // leave the dispatcher idle between samples rather than forcing
+                // layout between each wheel notch. No use of the real local DB.
+                var renderMode = type.GetField("_chronological", Flags)!;
+                var topic = "11111111-1111-4111-8111-111111111111";
+                var nav = (FrameworkElement)type.GetField("_navFrame", Flags)!.GetValue(panels)!;
+                var composer = (FrameworkElement)type.GetField("_composerBubble", Flags)!.GetValue(panels)!;
+                Require(composer is not null, "Composer is missing from persistence fixture.");
+                var complexRows = new[]
+                {
+                    new ChatMessage(10, "prior-short", "assistant", "ひとつ前の短い発言", null, DateTimeOffset.UnixEpoch),
+                    new ChatMessage(11, "prior-rich", "assistant", longBody, null, DateTimeOffset.UnixEpoch)
+                        { Thread = new ThreadMembership(topic, 1), ThreadTitle = "定例（合成）" },
+                    new ChatMessage(12, "prior-middle", "user", "間にある利用者の短い発言", null, DateTimeOffset.UnixEpoch)
+                        { Thread = new ThreadMembership(topic, 2), ThreadTitle = "定例（合成）" },
+                    new ChatMessage(13, "latest-rich", "assistant", "## 新しい定例\n\n" + longBody, null, DateTimeOffset.UnixEpoch)
+                        { Thread = new ThreadMembership(topic, 3), ThreadTitle = "定例（合成）" }
+                };
+
+                void WaitUiQuiet()
+                {
+                    var frame = new DispatcherFrame();
+                    var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, window.Dispatcher)
+                        { Interval = TimeSpan.FromMilliseconds(900) };
+                    timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+                    timer.Start();
+                    Dispatcher.PushFrame(frame);
+                }
+
+                void Snapshot(string phase)
+                {
+                    var frame = string.Join(" ", new[]
+                    {
+                        ConversationLayoutTrace.Box("history", history, root),
+                        ConversationLayoutTrace.Box("composer", composer, root),
+                        ConversationLayoutTrace.Box("nav", nav, root)
+                    });
+                    ConversationLayoutTrace.Write($"stable {phase} layout-valid={root.IsArrangeValid} " +
+                        $"row={Invoke("HistoryNavigationPosition")} {frame}");
+                    foreach (var card in history.Children.OfType<FrameworkElement>().Take(12))
+                        ConversationLayoutTrace.Write($"stable-card {phase} offered={history.Offers(card)} " +
+                            ConversationLayoutTrace.Box("card", card, root));
+                    ComparePixels(phase, entireHistory: true);
+                }
+
+                void Wheel(UIElement source, int delta)
+                {
+                    var args = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+                        { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+                    source.RaiseEvent(args);
+                    Require(args.Handled, "Preview mouse wheel did not reach the conversation handler.");
+                }
+
+                Invoke("UpdateHistory", complexRows, Array.Empty<string>());
+                foreach (var useComposer in new[] { false, true })
+                {
+                    if (renderMode.GetValue(panels) is false) Invoke("ToggleHistoryMode");
+                    Invoke("ShowMessage", "latest-rich");
+                    if (renderMode.GetValue(panels) is false) Invoke("ToggleHistoryMode");
+                    Settle();
+                    var source = useComposer ? (UIElement)editor : history;
+                    var label = useComposer ? "composer" : "history";
+                    Snapshot(label + "-initial");
+                    Wheel(source, -360);
+                    WaitUiQuiet();
+                    Snapshot(label + "-down");
+                    // Run multiple wheel bursts without forced layout calls in
+                    // the test. The handler's own synchronous layout is retained.
+                    for (var i = 0; i < 3; i++) Wheel(source, 360);
+                    WaitUiQuiet();
+                    Snapshot(label + "-up");
+                }
             }
             finally
             {
