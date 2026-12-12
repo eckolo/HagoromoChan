@@ -72,7 +72,10 @@ public partial class MainWindow
         try
         {
             if (dialog.ShowDialog(this) == true)
+            {
+                _panels.RecordConversationInput();
                 AddAttachmentFiles(destination, dialog.FileNames);
+            }
         }
         finally { _panels.HoldComposerIdle(false); }
     }
@@ -92,7 +95,10 @@ public partial class MainWindow
         if (!e.Handled || e.Effects != DragDropEffects.Copy)
             return;
         if (e.Data.GetData(DataFormats.FileDrop, autoConvert: false) is string[] files)
+        {
+            _panels.RecordConversationInput();
             AddAttachmentFiles(_panels.DraftDestination, files);
+        }
     }
 
     private void PasteDraftAttachment(IDataObject data, ComposerPasteKind kind)
@@ -224,6 +230,7 @@ public partial class MainWindow
             var removeMissing = new MenuItem { Header = "添付なしにする" };
             removeMissing.Click += (_, _) =>
             {
+                _panels.RecordConversationInput();
                 _attachmentReselect.Remove(destination);
                 ShowSendFeedback(null);
                 RefreshComposer();
@@ -249,6 +256,7 @@ public partial class MainWindow
         if (!CanEditAttachmentDraft || _panels.DraftDestination != destination ||
             !_attachmentDrafts.TryGetValue(destination, out var files) || !files.Remove(path))
             return;
+        _panels.RecordConversationInput();
         DeleteClipboardDraftFile(path);
         if (files.Count == 0)
             _attachmentDrafts.Remove(destination);

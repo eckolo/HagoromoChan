@@ -110,14 +110,15 @@ internal sealed class HistoryIdlePresentation
         if (Stage == HistoryIdleStage.Dimmed) Restart();
     }
 
-    public bool Advance(TimeSpan idle)
+    public bool Advance(TimeSpan idle, bool protectHistory = false)
     {
         if (Minutes == 0) return false;
         var next = idle >= TimeSpan.FromMinutes(Minutes) ? HistoryIdleStage.Hidden :
             idle >= TimeSpan.FromMinutes(Minutes - 1) ? HistoryIdleStage.Dimmed : HistoryIdleStage.Normal;
-        var changed = next != _elapsedStage || (Stage != HistoryIdleStage.Hidden && Stage != next);
+        var historyStage = protectHistory || Stage == HistoryIdleStage.Hidden ? Stage : next;
+        var changed = next != _elapsedStage || Stage != historyStage;
         _elapsedStage = next;
-        if (Stage != HistoryIdleStage.Hidden) Stage = next;
+        Stage = historyStage;
         return changed;
     }
 

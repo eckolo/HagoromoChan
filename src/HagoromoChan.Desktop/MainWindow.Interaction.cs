@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         MascotSurface.PreviewMouseRightButtonUp += (_, e) =>
         {
             e.Handled = true;
+            _panels.RecordConversationInput();
             OpenSettings();
         };
     }
@@ -95,7 +96,10 @@ public partial class MainWindow : Window
         RefreshReactionSuspension();
         e.Handled = true;
         if (moved)
+        {
+            _panels.RecordConversationInput();
             RememberPosition();
+        }
         else if (clicked)
         {
             if (_panels.ConversationOpen)
