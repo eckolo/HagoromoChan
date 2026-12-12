@@ -96,6 +96,8 @@
 | MGMT-88 | M86の対象をスレッド操作全体に明確化 | 管理 | M86・MGMT-87 | `milestone/MGMT-88-clarify-thread-operation-independence` | [MGMT-88](milestones/MGMT-88.md) |
 | M89 | 履歴の待機時間を実操作でのみ更新する | 優先度は着手時に確認 | M26・M75（統合済み）。M83とは独立 | `milestone/M89-history-idle-input` | [M89](milestones/M89.md) |
 | MGMT-90 | 履歴の待機時間と操作判定の見直しを登録 | 管理 | M26・M75の仕様と採番を照合 | `milestone/MGMT-90-register-history-idle-input` | [MGMT-90](milestones/MGMT-90.md) |
+| MGMT-91 | 自動テストの例外ログ共通化 | 管理（M83とは独立） | M45・MGMT-69 | `milestone/MGMT-91-shared-test-exception-logging` | [MGMT-91](milestones/MGMT-91.md) |
+| MGMT-92 | 例外ログ共通化の登録・確認手順の記録 | 管理 | MGMT-91の範囲・採番照合 | `milestone/MGMT-92-register-test-exception-logging` | [MGMT-92](milestones/MGMT-92.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
