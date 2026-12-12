@@ -692,17 +692,6 @@ internal static class Program
             Layout("draft after undo");
             Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
                 "Undo did not restore the full draft.");
-            Phase("Draft: retain text beyond the legacy send limit");
-            var extended = string.Concat(Enumerable.Repeat("日本語😀\r\n", 5000)) + "末尾";
-            Require(editor.MaxLength == 0 && extended.Length > ConversationTextLimits.LegacyCodeUnitLimit,
-                "The draft editor must not impose the legacy transport limit.");
-            editor.SelectAll();
-            editor.SelectedText = extended;
-            Require(editor.Text == extended && Equals(type.GetProperty("DraftText")!.GetValue(panels), extended),
-                "An over-limit native edit must retain the whole draft, including the last line.");
-            editor.Undo();
-            Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
-                "Undo must restore the previous draft without data loss.");
             Phase("Native Markdown history and original view");
             Invoke("CloseComposer");
             const string safeLink = "[確認](https://example.invalid/a)";
@@ -863,6 +852,7 @@ internal static class Program
             Layout("leave the source card");
             Require(Active().Body.Text == "次の発言", "The source card did not leave the visible history.");
             ShowFormattedHistory("revisit the source card");
+            Console.WriteLine("PASS Markdown history: source view lifetime");
 
             Phase("Unread placement, history wheel and composer shortcut");
             Invoke("HideSurfaces");
@@ -1504,6 +1494,39 @@ internal static class Program
                 Equals(longImageButton.ToolTip, "画像だけ閉じる"),
                 "Opening images must not change the visible excerpt or expand the body.");
             loadEvent.GetRemoveMethod(true)!.Invoke(panels, [fakeLoad]);
+            Console.WriteLine("PASS history rendering and navigation before extended-draft stress");
+
+            // Keep the WPF text-input stress check, but collect the independent history
+            // verdict first: a native fail-fast cannot be caught in this process.
+            ShowFixture("attachment-long-body");
+            Invoke("SetDraftText", longText);
+            Invoke("OpenBoth");
+            Layout("extended draft setup");
+            Require(editor.IsVisible && editor.Text == longText,
+                "The extended-draft stress check did not open the baseline editor.");
+            editor.CaretIndex = editor.Text.Length;
+            editor.ScrollToEnd();
+            Layout("extended draft baseline caret");
+            Phase("Draft: retain text beyond the legacy send limit");
+            var extended = string.Concat(Enumerable.Repeat("日本語😀\r\n", 5000)) + "末尾";
+            Require(editor.MaxLength == 0 && extended.Length > ConversationTextLimits.LegacyCodeUnitLimit,
+                "The draft editor must not impose the legacy transport limit.");
+            editor.SelectAll();
+            editor.SelectedText = extended;
+            Require(editor.Text == extended && Equals(type.GetProperty("DraftText")!.GetValue(panels), extended),
+                "An over-limit native edit must retain the whole draft, including the last line.");
+            editor.Undo();
+            Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
+                "Undo must restore the previous draft without data loss.");
+            Invoke("CloseComposer");
+            Invoke("UpdateHistory", new[]
+            {
+                new ChatMessage(4, "rich", "assistant", markdown, null, DateTimeOffset.UnixEpoch),
+                new ChatMessage(5, "after-rich", "assistant", "次の発言", null, DateTimeOffset.UnixEpoch)
+            }, new[] { "rich" });
+            ShowFixture("rich");
+            Layout("Markdown history immediately after closing the extended draft");
+            Console.WriteLine("PASS extended draft: native edit, undo and close");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally
