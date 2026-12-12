@@ -725,12 +725,25 @@ internal static class Program
             var singletonCard = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
             var singleton = singletonCard[threadA.Id]!;
             var singletonTitle = (Button)singleton.GetType().GetProperty("HeaderAction")!.GetValue(singleton)!;
-            Require(singletonTitle.Visibility == Visibility.Collapsed && !explicitlyRead.Contains(threadA.Id),
-                "A singleton must not show the thread title or be marked read on passive display.");
+            Require(singletonTitle.IsVisible && singletonTitle.Content is TextBlock { Text: "話題A" } &&
+                !explicitlyRead.Contains(threadA.Id),
+                "A singleton must show its thread title without being marked read on passive display.");
             Invoke("ActivateHistoryCard", threadA.Id);
             Layout("a singleton body retains ordinary card behavior");
             Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
                 "A singleton body must not drill into a thread in the grouped list.");
+            singletonTitle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, singletonTitle));
+            Layout("the singleton title opens the existing thread");
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) &&
+                type.GetProperty("DraftDestination")!.GetValue(panels) is ThreadDestination
+                    { StartNew: false } destination && destination.ThreadId == topicA,
+                "The singleton title must use the existing thread and its reply destination.");
+            var returnFromSingleton = HistoryButton("スレッド一覧に戻る");
+            returnFromSingleton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, returnFromSingleton));
+            Layout("return to the original singleton card");
+            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null &&
+                Equals(anchor.GetValue(panels), threadA.Id), "Returning restores the singleton list position.");
+            explicitlyRead.Clear();
             Invoke("UpdateHistory", new[] { threadA, threadB, companionA, companionB }, new[] { threadA.Id });
             Invoke("OpenUnreadMessage", threadA.Id);
             Layout("jump to a threaded unread preview");
