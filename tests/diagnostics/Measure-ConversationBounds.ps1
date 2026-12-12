@@ -12,23 +12,57 @@ if ($DesktopProcessId -eq 0) {
     if ($desktop.Count -ne 1) { throw 'Expected one HagoromoChan.Desktop process. Specify -DesktopProcessId if needed.' }
     $DesktopProcessId = $desktop[0].Id
 }
-$uia = [System.Windows.Automation.AutomationElement]::RootElement
 $walk = [System.Windows.Automation.TreeWalker]::RawViewWalker
-$windowTitle = -join [char[]]@(0x7fbd, 0x8863, 0x3061, 0x3083, 0x3093, 0x20, 0x2d, 0x20, 0x4f1a, 0x8a71) # fixed application window title
-$process = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $DesktopProcessId)
-$windowName = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::NameProperty, $windowTitle)
-$match = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@($process, $windowName))
-
-function Measure-Conversation([string]$Phase) {
-    $root = $uia.FindFirst([System.Windows.Automation.TreeScope]::Children, $match)
-    if ($null -eq $root) {
-        return [ordered]@{ phase = $Phase; status = 'conversation-window-not-found' }
+$windowTitle = -join [char[]]@(0x7fbd, 0x8863, 0x3061, 0x3083, 0x3093, 0x20, 0x2d, 0x20, 0x4f1a, 0x8a71)
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class HagoromoBoundsProbe {
+    private delegate bool Callback(IntPtr handle, IntPtr arg);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Callback cb, IntPtr arg);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint process);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr handle, out Rect rect);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr handle, StringBuilder text, int count);
+    public sealed class Target {
+        public IntPtr Handle;
+        public int Width, Height;
+        public bool Conversation;
     }
-    $bounds = $root.Current.BoundingRectangle
-    if ($bounds.IsEmpty -or $root.Current.IsOffscreen) {
-        return [ordered]@{ phase = $Phase; status = 'conversation-window-not-visible' }
+    public static Target[] GetTargets(uint desktopProcessId, string conversationName) {
+        var targets = new List<Target>();
+        EnumWindows(delegate(IntPtr handle, IntPtr arg) {
+            uint owner;
+            Rect rect;
+            if (GetWindowThreadProcessId(handle, out owner) == 0 || owner != desktopProcessId ||
+                !IsWindowVisible(handle) || !GetWindowRect(handle, out rect) ||
+                rect.Right <= rect.Left || rect.Bottom <= rect.Top) return true;
+            var title = new StringBuilder(256);
+            GetWindowText(handle, title, title.Capacity);
+            targets.Add(new Target { Handle = handle, Width = rect.Right - rect.Left,
+                Height = rect.Bottom - rect.Top, Conversation = title.ToString() == conversationName });
+            return true;
+        }, IntPtr.Zero);
+        return targets.ToArray();
+    }
+}
+'@
+
+function Measure-Window($Target) {
+    $native = @($Target.Width, $Target.Height)
+    try {
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($Target.Handle)
+        $bounds = $root.Current.BoundingRectangle
+    } catch {
+        return [ordered]@{ status = 'uia-unavailable'; conversationTitleMatched = $Target.Conversation; nativeWindow = $native }
+    }
+    if ($bounds.IsEmpty) {
+        return [ordered]@{ status = 'uia-empty'; conversationTitleMatched = $Target.Conversation; nativeWindow = $native }
     }
 
     $nodes = [Collections.Generic.List[object]]::new()
@@ -70,10 +104,20 @@ function Measure-Conversation([string]$Phase) {
         }
     }
     [ordered]@{
-        phase = $Phase; status = 'ok'; boxUnits = 'screen px relative to conversation'
+        status = 'ok'; boxUnits = 'screen px relative to this window'
+        conversationTitleMatched = $Target.Conversation; nativeWindow = $native
         window = @([math]::Round($bounds.Width, 1), [math]::Round($bounds.Height, 1))
         nodes = $nodes.ToArray()
     }
+}
+function Measure-Conversation([string]$Phase) {
+    $targets = @([HagoromoBoundsProbe]::GetTargets([uint32]$DesktopProcessId, $windowTitle))
+    $exact = @($targets | Where-Object { $_.Conversation })
+    # If the installed build uses a different caption, preserve bounded
+    # geometry evidence from this SSP process rather than reporting nothing.
+    $chosen = if ($exact.Count -gt 0) { $exact } else { @($targets | Select-Object -First 6) }
+    $windows = @($chosen | ForEach-Object { Measure-Window $_ })
+    [ordered]@{ phase = $Phase; candidateCount = $targets.Count; windows = $windows }
 }
 Write-Host "Keep the normal long history and composer open. Baseline in $InitialDelay seconds."
 Start-Sleep -Seconds $InitialDelay
