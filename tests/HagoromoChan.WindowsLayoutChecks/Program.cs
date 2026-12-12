@@ -1397,36 +1397,51 @@ internal static class Program
             loadEvent.GetRemoveMethod(true)!.Invoke(panels, [fakeLoad]);
             Console.WriteLine("PASS history rendering and navigation before extended-draft stress");
 
-            // Keep the WPF text-input stress check, but collect the independent history
-            // verdict first: a native fail-fast cannot be caught in this process.
-            ShowFixture("attachment-long-body");
-            Invoke("SetDraftText", longText);
-            Invoke("OpenBoth");
-            Layout("extended draft setup");
-            Require(editor.IsVisible && editor.Text == longText,
-                "The extended-draft stress check did not open the baseline editor.");
-            editor.CaretIndex = editor.Text.Length;
-            editor.ScrollToEnd();
-            Layout("extended draft baseline caret");
-            Phase("Draft: retain text beyond the legacy send limit");
-            var extended = string.Concat(Enumerable.Repeat("日本語😀\r\n", 5000)) + "末尾";
-            Require(editor.MaxLength == 0 && extended.Length > ConversationTextLimits.LegacyCodeUnitLimit,
-                "The draft editor must not impose the legacy transport limit.");
-            editor.SelectAll();
-            editor.SelectedText = extended;
-            Require(editor.Text == extended && Equals(type.GetProperty("DraftText")!.GetValue(panels), extended),
-                "An over-limit native edit must retain the whole draft, including the last line.");
-            editor.Undo();
-            Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
-                "Undo must restore the previous draft without data loss.");
-            Invoke("CloseComposer");
-            Invoke("UpdateHistory", new[]
+            // This fixture edits the WPF TextBox programmatically, not via a
+            // keyboard or IME. Keeping it unfocused prevents an OS text-service
+            // callback from querying a stale caret line across the bulk edit,
+            // undo and close. The live editor and earlier focus checks are unchanged.
+            var wasFocusable = editor.Focusable;
+            var wasInputMethodEnabled = InputMethod.GetIsInputMethodEnabled(editor);
+            editor.Focusable = false;
+            InputMethod.SetIsInputMethodEnabled(editor, false);
+            try
             {
-                new ChatMessage(4, "rich", "assistant", markdown, null, DateTimeOffset.UnixEpoch),
-                new ChatMessage(5, "after-rich", "assistant", "次の発言", null, DateTimeOffset.UnixEpoch)
-            }, new[] { "rich" });
-            ShowFixture("rich");
-            Layout("Markdown history immediately after closing the extended draft");
+                ShowFixture("attachment-long-body");
+                Invoke("SetDraftText", longText);
+                Invoke("OpenBoth");
+                Layout("extended draft setup");
+                Require(editor.IsVisible && editor.Text == longText,
+                    "The extended-draft stress check did not open the baseline editor.");
+                editor.CaretIndex = editor.Text.Length;
+                editor.ScrollToEnd();
+                Layout("extended draft baseline caret");
+                Phase("Draft: retain text beyond the legacy send limit");
+                var extended = string.Concat(Enumerable.Repeat("日本語😀\r\n", 5000)) + "末尾";
+                Require(editor.MaxLength == 0 && extended.Length > ConversationTextLimits.LegacyCodeUnitLimit,
+                    "The draft editor must not impose the legacy transport limit.");
+                Require(!editor.IsKeyboardFocusWithin, "The programmatic draft fixture must not attach the system IME.");
+                editor.SelectAll();
+                editor.SelectedText = extended;
+                Require(editor.Text == extended && Equals(type.GetProperty("DraftText")!.GetValue(panels), extended),
+                    "An over-limit native edit must retain the whole draft, including the last line.");
+                editor.Undo();
+                Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
+                    "Undo must restore the previous draft without data loss.");
+                Invoke("CloseComposer");
+                Invoke("UpdateHistory", new[]
+                {
+                    new ChatMessage(4, "rich", "assistant", markdown, null, DateTimeOffset.UnixEpoch),
+                    new ChatMessage(5, "after-rich", "assistant", "次の発言", null, DateTimeOffset.UnixEpoch)
+                }, new[] { "rich" });
+                ShowFixture("rich");
+                Layout("Markdown history immediately after closing the extended draft");
+            }
+            finally
+            {
+                InputMethod.SetIsInputMethodEnabled(editor, wasInputMethodEnabled);
+                editor.Focusable = wasFocusable;
+            }
             Console.WriteLine("PASS extended draft: native edit, undo and close");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
