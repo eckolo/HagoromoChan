@@ -142,7 +142,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1 -TestName
 
 `-List` はIDを表示するために必要なビルドをしますが、テストは実行しません。`-TestName` は一覧にあるIDを完全一致で1件だけ実行し、不明なIDは非ゼロ終了です。Windowsの描画テストは合成データのみを使い、普段のアプリを停止する必要はありません。Windows以外では描画検査を `SKIP` とし、残りが合格しても全体は `PARTIAL` と表示します。実行できない検査を直接指定した場合は非ゼロ終了です。失敗後も独立した検査を続け、最後に結果をまとめます。失敗した検査が特定できる場合は、再実行に使えるIDを `FAILED TEST` として表示します。各検査のビルド出力は実行ごとに新しい一時フォルダーへ分け、作業コピーの既存の `bin` / `obj` は使いません。終了時に今回の一時出力だけを削除します。失敗したビルドの古いバイナリは実行しません。
 
-通常は `Information` が既定です。詳細な状態が必要な場合は `-LogLevel Debug`、各段階の経過まで必要な場合だけ `-LogLevel Trace` を指定します。テストの診断ログは .NET と同じ順序（`Trace` → `Debug` → `Information` → `Warning` → `Error` → `Critical`）で、指定以上のレベルを表示します。`None` は診断ログのみ非表示。標準出力の先頭に大文字のレベル名と空白がある行が診断ログです。合否、レベル表示のない通常出力、ビルド出力、標準エラー、終了コードは対象外です。描画検査の合否と失敗理由は通常出力、原文表示の切替状態と管理例外の詳細は `Debug`、細かな配置・画素の経過は `Trace` です。旧 `Normal` は `Information` に置き換わりました。
+通常は `Information` が既定です。詳細な状態が必要な場合は `-LogLevel Debug`、各段階の経過まで必要な場合だけ `-LogLevel Trace` を指定します。テストの診断ログは .NET と同じ順序（`Trace` → `Debug` → `Information` → `Warning` → `Error` → `Critical`）で、指定以上のレベルを表示します。`None` は診断ログのみ非表示。標準出力の先頭に大文字のレベル名と空白がある行が診断ログです。合否、レベル表示のない通常出力、ビルド出力、標準エラー、終了コードは対象外です。描画検査の合否と失敗理由は通常出力、原文表示の切替状態は `Debug`、細かな配置・画素の経過は `Trace` です。回復できる後処理の失敗は `Warning`、検査条件不成立や起動失敗は `Error`、検査の続行不能な例外・認識できる .NET FailFast は `Critical` とします。異常の重大度を絞っても、最終合否と失敗理由は残ります。旧 `Normal` は `Information` に置き換わりました。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1 -TestName WindowsLayout.RenderedHistory -LogLevel Information
