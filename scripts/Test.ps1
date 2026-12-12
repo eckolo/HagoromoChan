@@ -155,6 +155,11 @@ try {
                 }
             }
             $code = $LASTEXITCODE
+            # The runtime can terminate the process before managed reporting.
+            if ($code -eq -2146232797 -or $code -eq 2148734499) {
+                $line = "CRITICAL ${name} run: .NET FailFast (0x80131623)"
+                if ($minimumLogSeverity -le $logSeverity.Critical) { Write-Host $line }
+            }
         } catch {
             Write-Host "ERROR ${name} run: $($_.Exception.Message)"
         }
