@@ -74,9 +74,6 @@ internal sealed class NativeConversationLayout : Panel
             _historyHeight = Measure(History, width, historyBudget);
         }
         _hintHeight = _historyHeight == 0 ? Measure(Hint, width, historyBudget) : 0;
-        if (ConversationLayoutTrace.Enabled)
-            ConversationLayoutTrace.Write(FormattableString.Invariant(
-                $"measure budget={budget:F2} historyBudget={historyBudget:F2} history={_historyHeight:F2} composer={_composerHeight:F2} navigation={_navigationHeight:F2} probe={_workAreaHistoryBudget:F2} shortage={History?.BottomShortage:F2}"));
         return new Size(width, _historyHeight + _hintHeight + _composerHeight + _navigationHeight);
     }
 
@@ -96,12 +93,6 @@ internal sealed class NativeConversationLayout : Panel
         Place(Hint, _hintHeight);
         Place(Composer, _composerHeight);
         Place(Navigation, _navigationHeight);
-        if (ConversationLayoutTrace.Enabled)
-            ConversationLayoutTrace.Write(FormattableString.Invariant(
-                $"arrange final={finalSize.Width:F2}x{finalSize.Height:F2} boundary={y:F2} ") +
-                ConversationLayoutTrace.Box("history", History, this) + " " +
-                ConversationLayoutTrace.Box("input", Composer, this) + " " +
-                ConversationLayoutTrace.Box("controls", Navigation, this));
         return finalSize;
     }
 }
