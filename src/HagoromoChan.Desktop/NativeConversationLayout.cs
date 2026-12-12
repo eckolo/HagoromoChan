@@ -218,24 +218,30 @@ internal sealed class NativeHistoryStack : Panel
         foreach (var (card, height) in _slots)
         {
             if (y + height > finalSize.Height) break;
-            card.Clip = null;
-            card.IsHitTestVisible = true;
-            card.Arrange(new Rect(0, y, finalSize.Width, height));
             _offered.Add(card);
             y += height;
         }
-        // Don't remeasure/arrange an out-of-budget TextBox at zero height.
-        // It is never visible/hittable or offered as evidence of a read.
+
+        // Keep candidates measurable for the next pass. Hidden, unlike
+        // Collapsed, reserves their measured size but removes them from the
+        // visible surface even if WPF still has their last arrange rectangle.
+        // A clip alone waits for the excluded child to be arranged again.
         foreach (UIElement card in InternalChildren)
             if (!_offered.Contains(card))
             {
-                card.Clip = Geometry.Empty;
                 card.IsHitTestVisible = false;
-                if (ConversationLayoutTrace.Enabled && card is FrameworkElement element)
-                    ConversationLayoutTrace.Write(ConversationLayoutTrace.Box("not-offered", element, this) +
-                        " clipAssignedEmpty=" + (card.Clip?.IsEmpty() == true) +
-                        " effectiveClipEmpty=" + (VisualTreeHelper.GetClip(element)?.IsEmpty() == true));
+                card.Visibility = Visibility.Hidden;
             }
+
+        y = 0.0;
+        foreach (var (card, height) in _slots)
+        {
+            if (!_offered.Contains(card)) break;
+            card.Visibility = Visibility.Visible;
+            card.Arrange(new Rect(0, y, finalSize.Width, height));
+            card.IsHitTestVisible = true;
+            y += height;
+        }
         return finalSize;
     }
 }

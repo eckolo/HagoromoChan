@@ -213,8 +213,13 @@ internal static class Program
                     ConversationLayoutTrace.Write($"stable {phase} layout-valid={root.IsArrangeValid} " +
                         $"row={Invoke("HistoryNavigationPosition")} {frame}");
                     foreach (var card in history.Children.OfType<FrameworkElement>().Take(12))
-                        ConversationLayoutTrace.Write($"stable-card {phase} offered={history.Offers(card)} " +
+                    {
+                        var offered = history.Offers(card);
+                        ConversationLayoutTrace.Write($"stable-card {phase} offered={offered} visibility={card.Visibility} " +
                             ConversationLayoutTrace.Box("card", card, root));
+                        Require(offered == card.IsVisible && offered == card.IsHitTestVisible,
+                            "History slot and the visual or input surface disagree after scrolling.");
+                    }
                     ComparePixels(phase, entireHistory: true);
                 }
 
@@ -284,15 +289,24 @@ internal static class Program
         var latestFitCard = new Border { Height = 85 };
         fitStack.Children.Add(olderFitCard);
         fitStack.Children.Add(latestFitCard);
-        void FitLayout()
+        void FitLayout(double height = 110d)
         {
-            fitStack.Measure(new Size(300d, 110d));
-            fitStack.Arrange(new Rect(0, 0, 300d, 110d));
+            fitStack.Measure(new Size(300d, height));
+            fitStack.Arrange(new Rect(0, 0, 300d, height));
         }
         bool IsOffered(UIElement element) => (bool)nativeStackType.GetMethod("Offers")!.Invoke(fitStack, [element])!;
+        FitLayout(180d);
+        Require(IsOffered(olderFitCard) && IsOffered(latestFitCard), "Both cards must first receive a valid slot.");
         FitLayout();
         Require(!IsOffered(olderFitCard) && IsOffered(latestFitCard) && Math.Abs(latestFitCard.ActualHeight - 85d) < .01,
             "A fitting bottom card must not inherit the top card's leftover height.");
+        Require(olderFitCard.Visibility == Visibility.Hidden && !olderFitCard.IsHitTestVisible,
+            "A previously arranged candidate outside the new history slots must leave the visible surface.");
+        FitLayout(180d);
+        Require(IsOffered(olderFitCard) && olderFitCard.Visibility == Visibility.Visible &&
+            olderFitCard.IsHitTestVisible && Math.Abs(olderFitCard.ActualHeight - 70d) < .01,
+            "An excluded candidate must remain measurable and return at full height when it fits again.");
+        FitLayout();
         nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [true]);
         FitLayout();
         Require(IsOffered(olderFitCard), "Explicit navigation must retain its leading anchor.");
