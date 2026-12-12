@@ -417,6 +417,17 @@ internal sealed class DesktopPanels
         {
             QueueHistoryDisplayCommit();
             UpdateHistoryArrows();
+            if (ConversationLayoutTrace.Enabled && HistoryOpen && Conversation.IsVisible &&
+                _conversationRoot.IsArrangeValid && _historyStack.IsArrangeValid)
+            {
+                var index = 0;
+                foreach (var card in _liveHistory.Values.Where(c => _historyStack.Offers(c.Card)))
+                {
+                    ConversationLayoutTrace.Write(ConversationLayoutTrace.Box("live-card-" + index++, card.Card, _conversationRoot) +
+                        " " + ConversationLayoutTrace.Box("body", card.Body, _conversationRoot) +
+                        FormattableString.Invariant($" extent={card.Body.ExtentHeight:F2} viewport={card.Body.ViewportHeight:F2} offset={card.Body.VerticalOffset:F2}"));
+                }
+            }
         };
         Conversation.Activated += (_, _) =>
         {
@@ -1000,8 +1011,13 @@ internal sealed class DesktopPanels
     {
         if (_composing || !HistoryOpen || _historyMaximum <= 0) return;
         TouchHistory();
+        if (ConversationLayoutTrace.Enabled)
+            ConversationLayoutTrace.Write(FormattableString.Invariant($"wheel delta={delta} row={HistoryNavigationPosition()}"));
         if (SoleScrollableHistoryCard() is { } card && ScrollBody(card.Body, delta))
         {
+            if (ConversationLayoutTrace.Enabled)
+                ConversationLayoutTrace.Write(FormattableString.Invariant(
+                    $"wheel body extent={card.Body.ExtentHeight:F2} viewport={card.Body.ViewportHeight:F2} offset-before-dispatch={card.Body.VerticalOffset:F2}"));
             _wheelRemainder = 0;
             return;
         }
@@ -1023,6 +1039,8 @@ internal sealed class DesktopPanels
         if (SoleScrollableHistoryCard() is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
         if (target < 0 || target >= _history.Length) return;
+        if (ConversationLayoutTrace.Enabled)
+            ConversationLayoutTrace.Write(FormattableString.Invariant($"card-transition row={current} target={target} direction={direction}"));
         var before = VisibleHistoryPages();
         TouchHistory(restart: true);
         var selected = _anchorId = _history[target].Id;
@@ -1034,6 +1052,9 @@ internal sealed class DesktopPanels
         {
             if (_closing || !HistoryOpen || _anchorId != selected ||
                 !_liveHistory.TryGetValue(selected, out var card) || !_historyStack.Offers(card.Card)) return;
+            if (ConversationLayoutTrace.Enabled)
+                ConversationLayoutTrace.Write(FormattableString.Invariant(
+                    $"loaded card-transition target={target} collapsed={card.Collapsed} viewport={card.Body.ViewportHeight:F2} offset={card.Body.VerticalOffset:F2}"));
             if (direction < 0 && !card.Collapsed) card.Body.ScrollToEnd();
             else card.Body.ScrollToHome();
         }));
@@ -1918,6 +1939,9 @@ internal sealed class DesktopPanels
                 ShowAt(Conversation, zone.Bounds);
                 var nativeScale = NativeDesktop.Scale(Conversation);
                 var nativeSize = NativeDesktop.ClientSize(Conversation);
+                if (ConversationLayoutTrace.Enabled)
+                    ConversationLayoutTrace.Write(FormattableString.Invariant(
+                        $"native side={zone.Side} planned={zone.Bounds.Width}x{zone.Bounds.Height}@{plannedScale:F3} client={nativeSize.Item1}x{nativeSize.Item2}@{nativeScale:F3}"));
                 if (nativeScale != plannedScale || nativeSize != (zone.Bounds.Width, zone.Bounds.Height))
                 {
                     // Initial realization or a monitor transition may report

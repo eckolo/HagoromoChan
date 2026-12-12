@@ -74,6 +74,9 @@ internal sealed class NativeConversationLayout : Panel
             _historyHeight = Measure(History, width, historyBudget);
         }
         _hintHeight = _historyHeight == 0 ? Measure(Hint, width, historyBudget) : 0;
+        if (ConversationLayoutTrace.Enabled)
+            ConversationLayoutTrace.Write(FormattableString.Invariant(
+                $"measure budget={budget:F2} historyBudget={historyBudget:F2} history={_historyHeight:F2} composer={_composerHeight:F2} navigation={_navigationHeight:F2} probe={_workAreaHistoryBudget:F2} shortage={History?.BottomShortage:F2}"));
         return new Size(width, _historyHeight + _hintHeight + _composerHeight + _navigationHeight);
     }
 
@@ -84,11 +87,6 @@ internal sealed class NativeConversationLayout : Panel
         {
             if (child is null || child.Visibility == Visibility.Collapsed) return;
             var h = Math.Max(0, Math.Min(height, finalSize.Height - y));
-            // History may contain a retained document whose ink extends
-            // beyond its measured height. Clip at the final sibling boundary,
-            // not at the probe height or the HWND boundary shared by all panes.
-            if (child is NativeHistoryStack history)
-                history.SetViewportClip(new Size(finalSize.Width, h));
             child.Arrange(new Rect(0, y, finalSize.Width, h));
             y += h;
         }
@@ -98,6 +96,12 @@ internal sealed class NativeConversationLayout : Panel
         Place(Hint, _hintHeight);
         Place(Composer, _composerHeight);
         Place(Navigation, _navigationHeight);
+        if (ConversationLayoutTrace.Enabled)
+            ConversationLayoutTrace.Write(FormattableString.Invariant(
+                $"arrange final={finalSize.Width:F2}x{finalSize.Height:F2} boundary={y:F2} ") +
+                ConversationLayoutTrace.Box("history", History, this) + " " +
+                ConversationLayoutTrace.Box("input", Composer, this) + " " +
+                ConversationLayoutTrace.Box("controls", Navigation, this));
         return finalSize;
     }
 }
@@ -144,15 +148,6 @@ internal sealed class NativeHistoryStack : Panel
     }
 
     public bool Offers(UIElement element) => _offered.Contains(element);
-
-    public void SetViewportClip(Size slot)
-    {
-        var bounds = new Rect(new Point(), slot);
-        if (Clip is RectangleGeometry { Rect: var previous } && previous == bounds) return;
-        var clip = new RectangleGeometry(bounds);
-        clip.Freeze();
-        Clip = clip;
-    }
 
     public void SetMinimumCardHeight(double height)
     {
