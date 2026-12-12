@@ -18,7 +18,25 @@ using HagoromoChan.Desktop;
 internal static class Program
 {
     [STAThread]
-    public static void Main()
+    public static int Main()
+    {
+        try
+        {
+            Run();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
+            var reason = cause.Message.Replace('\r', ' ').Replace('\n', ' ');
+            Console.WriteLine($"TEST-FAIL WindowsLayout.RenderedHistory: {reason}");
+            foreach (var line in ex.ToString().Split('\n'))
+                Console.WriteLine("DEBUG " + line.TrimEnd('\r'));
+            return 1;
+        }
+    }
+
+    private static void Run()
     {
         // A real Desktop App schedules OnStartup on the dispatcher. The
         // Loaded retry below pumps that dispatcher; production startup here
@@ -828,7 +846,7 @@ internal static class Program
             void TraceSourceView(string stage)
             {
                 var content = (DockPanel)((Border)sourceCard.Children[1]).Child;
-                Console.WriteLine($"TRACE Markdown source {stage}: selected={sourceSet.Contains("rich")}, " +
+                Console.WriteLine($"DEBUG Markdown source {stage}: selected={sourceSet.Contains("rich")}, " +
                     $"offered={fixtureHistory.Offers(sourceCard)}, visible={sourceCard.IsVisible}, " +
                     $"body={content.Children[1].GetType().Name}");
             }
@@ -916,19 +934,26 @@ internal static class Program
             Require(!Equals(oldAnchor, anchor.GetValue(panels)), "The wheel did not advance to newer history.");
 
             Invoke("HideSurfaces");
+            // The shared-page case needs both complete cards to fit. Keep
+            // the oversized body for the sole-card scroll check below.
+            var sharedBody = string.Join("\r\n", Enumerable.Repeat("履歴の操作を確かめる行。", 12));
             Invoke("UpdateHistory", new[]
             {
                 new ChatMessage(21, "short-before-long", "assistant", "短い前の発言", null, DateTimeOffset.UnixEpoch),
-                new ChatMessage(22, "shared-long", "assistant", longText, null, DateTimeOffset.UnixEpoch)
+                new ChatMessage(22, "shared-long", "assistant", sharedBody, null, DateTimeOffset.UnixEpoch)
             }, Array.Empty<string>());
             Invoke("ShowMessage", "shared-long");
             Layout("expand long wheel fixture");
             Invoke("ShowMessage", "short-before-long");
             Layout("short card above long wheel fixture");
-            Require(OfferedCount() >= 2, "The wheel-priority fixture did not offer both history cards.");
+            var sharedCards = OfferedCount();
+            var sharedHeight = stack.ActualHeight;
+            Require(sharedCards == 2 && Active().Body.Text == "短い前の発言",
+                FormattableString.Invariant($"The wheel-priority fixture did not offer both history cards in order (offered={sharedCards}, history height={sharedHeight:F1})."));
             Invoke("ScrollHistoryWheel", -120);
             Layout("wheel exposes the long card before scrolling its text");
-            Require(Equals(anchor.GetValue(panels), "shared-long") && Active().Body.VerticalOffset <= .01,
+            Require(Equals(anchor.GetValue(panels), "shared-long") && Active().Body.Text == sharedBody &&
+                Active().Body.VerticalOffset <= .01,
                 "Shared history consumed the wheel in a body instead of moving its cards.");
             Invoke("ScrollHistoryWheel", 120);
             Layout("wheel reverses at the start of the sole long card");
@@ -951,6 +976,7 @@ internal static class Program
             Layout("sole history body scrolls");
             Require(ReferenceEquals(Active().Body, longUnread) && longUnread.VerticalOffset > .01,
                 "A single expanded long card could not be read with the wheel.");
+            Console.WriteLine("PASS history wheel: shared-card navigation and single-card scrolling");
 
             Phase("Threaded drafts, movement and retained native history");
             Invoke("HideSurfaces");
