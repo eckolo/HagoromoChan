@@ -91,8 +91,9 @@
 | M83 | 長い履歴の上スクロールと単発スレッドへの導線 | 優先度は着手時に確認 | M47・M58・M62・M77（統合済み）。M79と設計整合、実装依存なし | `milestone/M83-history-scroll-layout` | [M83](milestones/M83.md) |
 | MGMT-84 | 履歴表示崩れと単発スレッド導線を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-84-register-history-scroll-layout` | [MGMT-84](milestones/MGMT-84.md) |
 | MGMT-85 | バグ修正の原因確定を本番反映の条件にする | 管理 | MGMT-84 | `milestone/MGMT-85-record-root-cause-gate` | [MGMT-85](milestones/MGMT-85.md) |
-| M86 | 返信待ちの発言をスレッド移動できるようにする | 優先度は着手時に確認 | M58・M73（統合済み）。M83とは独立 | `milestone/M86-pending-message-thread-move` | [M86](milestones/M86.md) |
+| M86 | スレッド操作とMCPの返信・自発発話を独立させる | 優先度は着手時に確認 | M58・M73（統合済み）。M83とは独立 | `milestone/M86-pending-message-thread-move` | [M86](milestones/M86.md) |
 | MGMT-87 | 返信待ち発言の移動制限の修正を登録 | 管理 | 採番・対象範囲の照合 | `milestone/MGMT-87-register-pending-message-thread-move` | [MGMT-87](milestones/MGMT-87.md) |
+| MGMT-88 | M86の対象をスレッド操作全体に明確化 | 管理 | M86・MGMT-87 | `milestone/MGMT-88-clarify-thread-operation-independence` | [MGMT-88](milestones/MGMT-88.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
