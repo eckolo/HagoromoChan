@@ -30,8 +30,16 @@ internal static class Program
             var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
             var reason = cause.Message.Replace('\r', ' ').Replace('\n', ' ');
             Console.WriteLine($"TEST-FAIL WindowsLayout.RenderedHistory: {reason}");
-            foreach (var line in ex.ToString().Split('\n'))
-                Console.WriteLine("DEBUG " + line.TrimEnd('\r'));
+            if (cause is LayoutCheckFailure)
+            {
+                var caller = new System.Diagnostics.StackTrace(cause, true).GetFrame(1);
+                Console.WriteLine($"ERROR assertion: {reason} ({caller?.GetMethod()?.Name}:{caller?.GetFileLineNumber() ?? 0})");
+            }
+            else
+            {
+                foreach (var line in ex.ToString().Split('\n'))
+                    Console.WriteLine("CRITICAL " + line.TrimEnd('\r'));
+            }
             return 1;
         }
     }
@@ -1424,13 +1432,45 @@ internal static class Program
             Invoke("SetDraftAttachmentNames", Array.Empty<string>(), true);
             Invoke("SetHistoryAutoHideMinutes", 5);
             Invoke("SetHistoryAutoHideMinutes", 3);
-            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(2));
-            Layout("empty composer alone dims without moving its state");
-            Require(ComposerIsOpen() && ComposerSurface().Opacity < 1, "An unprotected composer must dim before expiry.");
-            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
-            Layout("empty composer alone closes as if closed manually");
-            Require(!ComposerIsOpen() && !window.IsVisible,
-                "Auto-hide must enter the ordinary closed state rather than retain a hidden open composer.");
+            // This checks injected idle durations, not the dispatcher clock.
+            // Keep external pointer/focus activity out of this one fixture.
+            var idleTimer = (DispatcherTimer)type.GetField("_historyIdleTimer", Flags)!.GetValue(panels)!;
+            var protectedInteraction = type.GetProperty("ComposerInteractionActive", Flags)!;
+            var idleState = type.GetField("_historyIdle", Flags)!.GetValue(panels)!;
+            var idleStage = idleState.GetType().GetProperty("Stage", Flags)!;
+            var oldHitTest = root.IsHitTestVisible;
+            bool InteractionActive() => (bool)protectedInteraction.GetValue(panels)!;
+            void LogIdle(string stage)
+            {
+                var surface = ComposerSurface();
+                var history = type.GetProperty("HistoryOpen", Flags)!.GetValue(panels);
+                var attachments = (string[])type.GetField("_draftAttachmentNames", Flags)!.GetValue(panels)!;
+                Console.WriteLine(FormattableString.Invariant(
+                    $"INFORMATION composer idle {stage}: stage={idleStage.GetValue(idleState)}, history={history}, open={ComposerIsOpen()}, opacity={surface.Opacity:F2}, protected={InteractionActive()}, activeWindow={window.IsActive}, focused={editor.IsKeyboardFocusWithin}, hover={surface.IsMouseOver}, capture={surface.IsMouseCaptureWithin}, draftUnits={editor.Text.Length}, attachments={attachments.Length}"));
+            }
+            try
+            {
+                idleTimer.Stop();
+                root.IsHitTestVisible = false;
+                Keyboard.ClearFocus();
+                MoveFocusAway();
+                if (InteractionActive()) LogIdle("unexpected protection before advance");
+                Require(!InteractionActive(), "The empty-composer fixture still has an active interaction.");
+                Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(2));
+                Layout("empty composer alone dims without moving its state");
+                if (!ComposerIsOpen() || ComposerSurface().Opacity >= 1) LogIdle("after two minutes");
+                Require(ComposerIsOpen() && ComposerSurface().Opacity < 1, "An unprotected composer must dim before expiry.");
+                Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+                Layout("empty composer alone closes as if closed manually");
+                if (ComposerIsOpen() || window.IsVisible) LogIdle("after three minutes");
+                Require(!ComposerIsOpen() && !window.IsVisible,
+                    "Auto-hide must enter the ordinary closed state rather than retain a hidden open composer.");
+            }
+            finally
+            {
+                root.IsHitTestVisible = oldHitTest;
+                Invoke("UpdateHistoryIdleTimer");
+            }
             Invoke("UpdateHistory", new[] { recentSend }, new[] { recentSend.Id });
             Invoke("ShowMessage", recentSend.Id);
             Layout("new history does not reopen the closed composer");
@@ -2040,8 +2080,10 @@ internal static class Program
         return pixels;
     }
 
+    private sealed class LayoutCheckFailure(string message) : Exception(message) { }
+
     private static void Require(bool condition, string message)
     {
-        if (!condition) throw new InvalidOperationException(message);
+        if (!condition) throw new LayoutCheckFailure(message);
     }
 }
