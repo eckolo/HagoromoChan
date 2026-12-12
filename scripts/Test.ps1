@@ -3,7 +3,7 @@
 param(
     [switch]$List,
     [ValidateNotNullOrEmpty()][string]$TestName,
-    [ValidateSet('Trace', 'Debug', 'Information', 'Warning', 'Error', 'Critical', 'None')][string]$LogLevel = 'Trace'
+    [ValidateSet('Trace', 'Debug', 'Information', 'Warning', 'Error', 'Critical', 'None')][string]$LogLevel = 'Information'
 )
 if ($List -and $TestName) {
     throw 'Choose either a listing mode or one exact test name.'
