@@ -18,7 +18,33 @@ using HagoromoChan.Desktop;
 internal static class Program
 {
     [STAThread]
-    public static void Main()
+    public static int Main()
+    {
+        try
+        {
+            Run();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
+            var reason = cause.Message.Replace('\r', ' ').Replace('\n', ' ');
+            Console.WriteLine($"TEST-FAIL WindowsLayout.RenderedHistory: {reason}");
+            if (cause is LayoutCheckFailure)
+            {
+                var caller = new System.Diagnostics.StackTrace(cause, true).GetFrame(1);
+                Console.WriteLine($"ERROR assertion: {reason} ({caller?.GetMethod()?.Name}:{caller?.GetFileLineNumber() ?? 0})");
+            }
+            else
+            {
+                foreach (var line in ex.ToString().Split('\n'))
+                    Console.WriteLine("CRITICAL " + line.TrimEnd('\r'));
+            }
+            return 1;
+        }
+    }
+
+    private static void Run()
     {
         // A real Desktop App schedules OnStartup on the dispatcher. The
         // Loaded retry below pumps that dispatcher; production startup here
@@ -76,15 +102,24 @@ internal static class Program
         var latestFitCard = new Border { Height = 85 };
         fitStack.Children.Add(olderFitCard);
         fitStack.Children.Add(latestFitCard);
-        void FitLayout()
+        void FitLayout(double height = 110d)
         {
-            fitStack.Measure(new Size(300d, 110d));
-            fitStack.Arrange(new Rect(0, 0, 300d, 110d));
+            fitStack.Measure(new Size(300d, height));
+            fitStack.Arrange(new Rect(0, 0, 300d, height));
         }
         bool IsOffered(UIElement element) => (bool)nativeStackType.GetMethod("Offers")!.Invoke(fitStack, [element])!;
+        FitLayout(180d);
+        Require(IsOffered(olderFitCard) && IsOffered(latestFitCard), "Both cards must first receive a valid slot.");
         FitLayout();
         Require(!IsOffered(olderFitCard) && IsOffered(latestFitCard) && Math.Abs(latestFitCard.ActualHeight - 85d) < .01,
             "A fitting bottom card must not inherit the top card's leftover height.");
+        Require(olderFitCard.Visibility == Visibility.Hidden && !olderFitCard.IsHitTestVisible,
+            "A previously arranged candidate outside the new history slots must leave the visible surface.");
+        FitLayout(180d);
+        Require(IsOffered(olderFitCard) && olderFitCard.Visibility == Visibility.Visible &&
+            olderFitCard.IsHitTestVisible && Math.Abs(olderFitCard.ActualHeight - 70d) < .01,
+            "An excluded candidate must remain measurable and return at full height when it fits again.");
+        FitLayout();
         nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [true]);
         FitLayout();
         Require(IsOffered(olderFitCard), "Explicit navigation must retain its leading anchor.");
@@ -157,10 +192,25 @@ internal static class Program
             };
             Invoke("UpdateHistory", history, Array.Empty<string>());
 
+            var fixtureHistory = (NativeHistoryStack)stack;
+            DockPanel ActiveCard()
+            {
+                var active = fixtureHistory.Children.OfType<DockPanel>()
+                    .FirstOrDefault(card => fixtureHistory.Offers(card) && card.IsVisible);
+                return active ?? throw new InvalidOperationException("No offered and visible production history card.");
+            }
+            void ShowFixture(string id)
+            {
+                // Typography fixtures must explicitly display their target.
+                // Passive ShowMessage may leave a later, taller card offered
+                // and retain this earlier card only as a measured candidate.
+                Invoke("ShowMessage", id);
+                type.GetField("_pinnedHistoryAnchor", Flags)!.SetValue(panels, id);
+                Invoke("Arrange");
+            }
             (DockPanel Card, Border Frame, TextBox Body) Active()
             {
-                Require(stack.Children.Count > 0, "Production history card disappeared.");
-                var card = (DockPanel)stack.Children[0];
+                var card = ActiveCard();
                 var frame = (Border)card.Children[1];
                 return (card, frame, (TextBox)((DockPanel)frame.Child).Children[1]);
             }
@@ -202,7 +252,7 @@ internal static class Program
             foreach (var id in new[] { "topic-user", "topic-assistant" })
             {
                 Phase("ShowMessage " + id);
-                Invoke("ShowMessage", id);
+                ShowFixture(id);
                 Layout(id);
                 var bounds = desktop.GetMethod("Bounds")!.Invoke(null, [window])!;
                 Require(Px(bounds, "X") >= Px(area, "X") && Px(bounds, "Y") >= Px(area, "Y") &&
@@ -260,7 +310,8 @@ internal static class Program
             double? x = null;
             foreach (var side in new[] { "Right", "Left" })
             {
-                Invoke("RenderHistory", width, (double)root.ActualHeight, Enum.Parse(sideType, side), scale);
+                Invoke("RenderHistory", width, (double)root.ActualHeight, Enum.Parse(sideType, side), scale,
+                    VisualTreeHelper.GetDpi(root));
                 Layout("Bubble tail side: " + side);
                 var (_, frame, body) = Active();
                 var origin = frame.TranslatePoint(new Point(0, 0), root).X;
@@ -454,17 +505,6 @@ internal static class Program
             Layout("draft after undo");
             Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
                 "Undo did not restore the full draft.");
-            Phase("Draft: retain text beyond the legacy send limit");
-            var extended = string.Concat(Enumerable.Repeat("日本語😀\r\n", 5000)) + "末尾";
-            Require(editor.MaxLength == 0 && extended.Length > ConversationTextLimits.LegacyCodeUnitLimit,
-                "The draft editor must not impose the legacy transport limit.");
-            editor.SelectAll();
-            editor.SelectedText = extended;
-            Require(editor.Text == extended && Equals(type.GetProperty("DraftText")!.GetValue(panels), extended),
-                "An over-limit native edit must retain the whole draft, including the last line.");
-            editor.Undo();
-            Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
-                "Undo must restore the previous draft without data loss.");
             Phase("Native Markdown history and original view");
             Invoke("CloseComposer");
             const string safeLink = "[確認](https://example.invalid/a)";
@@ -481,11 +521,11 @@ internal static class Program
                 new ChatMessage(4, "rich", "assistant", markdown, null, DateTimeOffset.UnixEpoch),
                 new ChatMessage(5, "after-rich", "assistant", "次の発言", null, DateTimeOffset.UnixEpoch)
             }, new[] { "rich" });
-            Invoke("ShowMessage", "rich");
+            ShowFixture("rich");
             Layout("rich history");
             (DockPanel Card, DockPanel Content) ActiveContent()
             {
-                var card = (DockPanel)stack.Children[0];
+                var card = ActiveCard();
                 return (card, (DockPanel)((Border)card.Children[1]).Child);
             }
             Button HistoryButton(string name) => ((DockPanel)ActiveContent().Content.Children[0]).Children
@@ -587,18 +627,36 @@ internal static class Program
             Phase("Markdown source view lifetime");
             void ShowFormattedHistory(string stage)
             {
-                Invoke("ShowMessage", "rich");
+                // In this fixture the same document must stay offered at
+                // both its formatted and raw heights. Navigation away is
+                // tested independently below with the ordinary ShowMessage.
+                ShowFixture("rich");
                 Layout(stage);
                 Require(ActiveContent().Content.Children[1] is RichTextBox,
                     "Returning to an expanded Markdown card did not restore its default formatted view.");
             }
             ShowFormattedHistory("initial formatted view");
+            var sourceCard = ActiveCard();
+            var sourceSet = (HashSet<string>)type.GetField("_historySourceViews", Flags)!.GetValue(panels)!;
+            void TraceSourceView(string stage)
+            {
+                var content = (DockPanel)((Border)sourceCard.Children[1]).Child;
+                Console.WriteLine($"DEBUG Markdown source {stage}: selected={sourceSet.Contains("rich")}, " +
+                    $"offered={fixtureHistory.Offers(sourceCard)}, visible={sourceCard.IsVisible}, " +
+                    $"body={content.Children[1].GetType().Name}");
+            }
             ClickHistoryButton("原文を表示");
+            TraceSourceView("after click");
+            Require(ReferenceEquals(ActiveCard(), sourceCard) && Active().Body.Text == markdown,
+                "The test document must be active in source view before the transient layout.");
             historyBudgetSetter.Invoke(root, [markdownClient.Width, 0.0]);
             window.UpdateLayout();
+            TraceSourceView("zero budget before commit");
             historyBudgetSetter.Invoke(root, [markdownClient.Width, markdownClient.Height]);
             Layout("source view after intermediate relayout");
-            Require(Active().Body.Text == markdown, "Intermediate layout reset the visible card's source view.");
+            TraceSourceView("restored");
+            Require(ReferenceEquals(ActiveCard(), sourceCard) && Active().Body.Text == markdown,
+                "Intermediate layout reset the visible card's source view.");
             Invoke("HideSurfaces");
             Layout("hide conversation");
             ShowFormattedHistory("reopen conversation");
@@ -607,6 +665,7 @@ internal static class Program
             Layout("leave the source card");
             Require(Active().Body.Text == "次の発言", "The source card did not leave the visible history.");
             ShowFormattedHistory("revisit the source card");
+            Console.WriteLine("PASS Markdown history: source view lifetime");
 
             Phase("Unread placement, history wheel and composer shortcut");
             Invoke("HideSurfaces");
@@ -670,19 +729,26 @@ internal static class Program
             Require(!Equals(oldAnchor, anchor.GetValue(panels)), "The wheel did not advance to newer history.");
 
             Invoke("HideSurfaces");
+            // The shared-page case needs both complete cards to fit. Keep
+            // the oversized body for the sole-card scroll check below.
+            var sharedBody = string.Join("\r\n", Enumerable.Repeat("履歴の操作を確かめる行。", 12));
             Invoke("UpdateHistory", new[]
             {
                 new ChatMessage(21, "short-before-long", "assistant", "短い前の発言", null, DateTimeOffset.UnixEpoch),
-                new ChatMessage(22, "shared-long", "assistant", longText, null, DateTimeOffset.UnixEpoch)
+                new ChatMessage(22, "shared-long", "assistant", sharedBody, null, DateTimeOffset.UnixEpoch)
             }, Array.Empty<string>());
             Invoke("ShowMessage", "shared-long");
             Layout("expand long wheel fixture");
             Invoke("ShowMessage", "short-before-long");
             Layout("short card above long wheel fixture");
-            Require(OfferedCount() >= 2, "The wheel-priority fixture did not offer both history cards.");
+            var sharedCards = OfferedCount();
+            var sharedHeight = stack.ActualHeight;
+            Require(sharedCards == 2 && Active().Body.Text == "短い前の発言",
+                FormattableString.Invariant($"The wheel-priority fixture did not offer both history cards in order (offered={sharedCards}, history height={sharedHeight:F1})."));
             Invoke("ScrollHistoryWheel", -120);
             Layout("wheel exposes the long card before scrolling its text");
-            Require(Equals(anchor.GetValue(panels), "shared-long") && Active().Body.VerticalOffset <= .01,
+            Require(Equals(anchor.GetValue(panels), "shared-long") && Active().Body.Text == sharedBody &&
+                Active().Body.VerticalOffset <= .01,
                 "Shared history consumed the wheel in a body instead of moving its cards.");
             Invoke("ScrollHistoryWheel", 120);
             Layout("wheel reverses at the start of the sole long card");
@@ -705,6 +771,7 @@ internal static class Program
             Layout("sole history body scrolls");
             Require(ReferenceEquals(Active().Body, longUnread) && longUnread.VerticalOffset > .01,
                 "A single expanded long card could not be read with the wheel.");
+            Console.WriteLine("PASS history wheel: shared-card navigation and single-card scrolling");
 
             Phase("Threaded drafts, movement and retained native history");
             Invoke("HideSurfaces");
@@ -725,12 +792,25 @@ internal static class Program
             var singletonCard = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
             var singleton = singletonCard[threadA.Id]!;
             var singletonTitle = (Button)singleton.GetType().GetProperty("HeaderAction")!.GetValue(singleton)!;
-            Require(singletonTitle.Visibility == Visibility.Collapsed && !explicitlyRead.Contains(threadA.Id),
-                "A singleton must not show the thread title or be marked read on passive display.");
+            Require(singletonTitle.IsVisible && singletonTitle.Content is TextBlock { Text: "話題A" } &&
+                !explicitlyRead.Contains(threadA.Id),
+                "A singleton must show its thread title without being marked read on passive display.");
             Invoke("ActivateHistoryCard", threadA.Id);
             Layout("a singleton body retains ordinary card behavior");
             Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
                 "A singleton body must not drill into a thread in the grouped list.");
+            singletonTitle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, singletonTitle));
+            Layout("the singleton title opens the existing thread");
+            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) &&
+                type.GetProperty("DraftDestination")!.GetValue(panels) is ThreadDestination
+                    { StartNew: false } destination && destination.ThreadId == topicA,
+                "The singleton title must use the existing thread and its reply destination.");
+            var returnFromSingleton = HistoryButton("スレッド一覧に戻る");
+            returnFromSingleton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, returnFromSingleton));
+            Layout("return to the original singleton card");
+            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null &&
+                Equals(anchor.GetValue(panels), threadA.Id), "Returning restores the singleton list position.");
+            explicitlyRead.Clear();
             Invoke("UpdateHistory", new[] { threadA, threadB, companionA, companionB }, new[] { threadA.Id });
             Invoke("OpenUnreadMessage", threadA.Id);
             Layout("jump to a threaded unread preview");
@@ -1139,13 +1219,45 @@ internal static class Program
             Invoke("SetDraftAttachmentNames", Array.Empty<string>(), true);
             Invoke("SetHistoryAutoHideMinutes", 5);
             Invoke("SetHistoryAutoHideMinutes", 3);
-            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(2));
-            Layout("empty composer alone dims without moving its state");
-            Require(ComposerIsOpen() && ComposerSurface().Opacity < 1, "An unprotected composer must dim before expiry.");
-            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
-            Layout("empty composer alone closes as if closed manually");
-            Require(!ComposerIsOpen() && !window.IsVisible,
-                "Auto-hide must enter the ordinary closed state rather than retain a hidden open composer.");
+            // This checks injected idle durations, not the dispatcher clock.
+            // Keep external pointer/focus activity out of this one fixture.
+            var idleTimer = (DispatcherTimer)type.GetField("_historyIdleTimer", Flags)!.GetValue(panels)!;
+            var protectedInteraction = type.GetProperty("ComposerInteractionActive", Flags)!;
+            var idleState = type.GetField("_historyIdle", Flags)!.GetValue(panels)!;
+            var idleStage = idleState.GetType().GetProperty("Stage", Flags)!;
+            var oldHitTest = root.IsHitTestVisible;
+            bool InteractionActive() => (bool)protectedInteraction.GetValue(panels)!;
+            void LogIdle(string stage)
+            {
+                var surface = ComposerSurface();
+                var history = type.GetProperty("HistoryOpen", Flags)!.GetValue(panels);
+                var attachments = (string[])type.GetField("_draftAttachmentNames", Flags)!.GetValue(panels)!;
+                Console.WriteLine(FormattableString.Invariant(
+                    $"INFORMATION composer idle {stage}: stage={idleStage.GetValue(idleState)}, history={history}, open={ComposerIsOpen()}, opacity={surface.Opacity:F2}, protected={InteractionActive()}, activeWindow={window.IsActive}, focused={editor.IsKeyboardFocusWithin}, hover={surface.IsMouseOver}, capture={surface.IsMouseCaptureWithin}, draftUnits={editor.Text.Length}, attachments={attachments.Length}"));
+            }
+            try
+            {
+                idleTimer.Stop();
+                root.IsHitTestVisible = false;
+                Keyboard.ClearFocus();
+                MoveFocusAway();
+                if (InteractionActive()) LogIdle("unexpected protection before advance");
+                Require(!InteractionActive(), "The empty-composer fixture still has an active interaction.");
+                Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(2));
+                Layout("empty composer alone dims without moving its state");
+                if (!ComposerIsOpen() || ComposerSurface().Opacity >= 1) LogIdle("after two minutes");
+                Require(ComposerIsOpen() && ComposerSurface().Opacity < 1, "An unprotected composer must dim before expiry.");
+                Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+                Layout("empty composer alone closes as if closed manually");
+                if (ComposerIsOpen() || window.IsVisible) LogIdle("after three minutes");
+                Require(!ComposerIsOpen() && !window.IsVisible,
+                    "Auto-hide must enter the ordinary closed state rather than retain a hidden open composer.");
+            }
+            finally
+            {
+                root.IsHitTestVisible = oldHitTest;
+                Invoke("UpdateHistoryIdleTimer");
+            }
             Invoke("UpdateHistory", new[] { recentSend }, new[] { recentSend.Id });
             Invoke("ShowMessage", recentSend.Id);
             Layout("new history does not reopen the closed composer");
@@ -1235,6 +1347,39 @@ internal static class Program
                 Equals(longImageButton.ToolTip, "画像だけ閉じる"),
                 "Opening images must not change the visible excerpt or expand the body.");
             loadEvent.GetRemoveMethod(true)!.Invoke(panels, [fakeLoad]);
+            Console.WriteLine("PASS history rendering and navigation before extended-draft stress");
+
+            // Keep the WPF text-input stress check, but collect the independent history
+            // verdict first: a native fail-fast cannot be caught in this process.
+            ShowFixture("attachment-long-body");
+            Invoke("SetDraftText", longText);
+            Invoke("OpenBoth");
+            Layout("extended draft setup");
+            Require(editor.IsVisible && editor.Text == longText,
+                "The extended-draft stress check did not open the baseline editor.");
+            editor.CaretIndex = editor.Text.Length;
+            editor.ScrollToEnd();
+            Layout("extended draft baseline caret");
+            Phase("Draft: retain text beyond the legacy send limit");
+            var extended = string.Concat(Enumerable.Repeat("日本語😀\r\n", 5000)) + "末尾";
+            Require(editor.MaxLength == 0 && extended.Length > ConversationTextLimits.LegacyCodeUnitLimit,
+                "The draft editor must not impose the legacy transport limit.");
+            editor.SelectAll();
+            editor.SelectedText = extended;
+            Require(editor.Text == extended && Equals(type.GetProperty("DraftText")!.GetValue(panels), extended),
+                "An over-limit native edit must retain the whole draft, including the last line.");
+            editor.Undo();
+            Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
+                "Undo must restore the previous draft without data loss.");
+            Invoke("CloseComposer");
+            Invoke("UpdateHistory", new[]
+            {
+                new ChatMessage(4, "rich", "assistant", markdown, null, DateTimeOffset.UnixEpoch),
+                new ChatMessage(5, "after-rich", "assistant", "次の発言", null, DateTimeOffset.UnixEpoch)
+            }, new[] { "rich" });
+            ShowFixture("rich");
+            Layout("Markdown history immediately after closing the extended draft");
+            Console.WriteLine("PASS extended draft: native edit, undo and close");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally
@@ -1687,9 +1832,10 @@ internal static class Program
         return mask;
     }
 
-    private static byte[] CapturePixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi)
+    private static byte[] CapturePixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi,
+        bool updateLayout = true, bool controlMarker = false)
     {
-        root.UpdateLayout();
+        if (updateLayout) root.UpdateLayout();
         var drawing = new DrawingVisual();
         using (var dc = drawing.RenderOpen())
         {
@@ -1697,9 +1843,22 @@ internal static class Program
             var brush = new VisualBrush(root)
             {
                 ViewboxUnits = BrushMappingMode.Absolute, Viewbox = sample,
-                Stretch = Stretch.Fill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top
+                Stretch = Stretch.Fill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top,
+                AutoLayoutContent = updateLayout
             };
             dc.DrawRectangle(brush, null, new Rect(new Point(), sample.Size));
+            if (controlMarker)
+            {
+                // Paint in the capture visual, not in the suspect layout tree.
+                // Adjacent black and white blocks make a detectable change even
+                // when one of those colors already matches the captured content.
+                var left = (w / 2 - 8) / dpi.DpiScaleX;
+                var top = (h / 2 - 4) / dpi.DpiScaleY;
+                var dx = 8 / dpi.DpiScaleX;
+                var dy = 8 / dpi.DpiScaleY;
+                dc.DrawRectangle(Brushes.Black, null, new Rect(left, top, dx, dy));
+                dc.DrawRectangle(Brushes.White, null, new Rect(left + dx, top, dx, dy));
+            }
         }
         var bitmap = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
         bitmap.Render(drawing);
@@ -1708,8 +1867,10 @@ internal static class Program
         return pixels;
     }
 
+    private sealed class LayoutCheckFailure(string message) : Exception(message) { }
+
     private static void Require(bool condition, string message)
     {
-        if (!condition) throw new InvalidOperationException(message);
+        if (!condition) throw new LayoutCheckFailure(message);
     }
 }

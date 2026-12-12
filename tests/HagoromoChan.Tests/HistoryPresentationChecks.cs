@@ -80,19 +80,24 @@ internal static class HistoryPresentationChecks
         var single = Message(7, "single", "C", 1, "Private title");
         var singleUnread = new HashSet<string>([single.Id]);
         var standalone = ConversationHistory.Project([..history, single], singleUnread, false, null);
-        Require(standalone[^1] is { IsSummary: false, ShowsThreadTitle: false, ThreadId: "C" } && standalone[^1].Message == single,
-            "A singleton appears once as its original message, without title chrome or lost membership.");
+        Require(standalone[^1] is { IsSummary: false, ShowsThreadTitle: true, IsStandaloneThreadCard: true,
+            ThreadId: "C", Title: "Private title" } && standalone[^1].Message == single,
+            "A singleton exposes its existing title on the original card, without a summary or lost membership.");
+        Require(standalone.First(row => row.Id == "loose") is { ShowsThreadTitle: false, ThreadId: null },
+            "An unassigned legacy message has no fabricated title or membership.");
         var readStandalone = ConversationHistory.Project([..history, single], new HashSet<string>(), false, null);
-        Require(readStandalone[^1].Id == single.Id && !readStandalone[^1].ShowsThreadTitle,
+        Require(readStandalone[^1].Id == single.Id && readStandalone[^1].ShowsThreadTitle,
             "Reading a singleton does not remove it from the list.");
         var second = Message(8, "second", "C", 2, "Topic C");
         var joined = ConversationHistory.Project([..history, single, second], singleUnread, false, null);
         Require(joined[^2] is { Id: "thread:C", IsSummary: true } &&
             joined[^1] is { Id: "single", ShowsThreadTitle: true },
             "A second message promotes the singleton to one summary and the unread preview.");
-        Require(ConversationHistory.Project([single], singleUnread, true, null)[0].ShowsThreadTitle &&
-            ConversationHistory.Project([single], singleUnread, false, "C")[0].ShowsThreadTitle,
-            "The singleton exception applies only to the grouped list.");
+        Require(ConversationHistory.Project([single], singleUnread, true, null)[0] is
+                { ShowsThreadTitle: true, IsStandaloneThreadCard: false } &&
+            ConversationHistory.Project([single], singleUnread, false, "C")[0] is
+                { ShowsThreadTitle: true, IsStandaloneThreadCard: false },
+            "Only the grouped-list singleton uses the ordinary card gestures and read policy.");
 
         var drafts = new ConversationDrafts();
         drafts.Write("new note");

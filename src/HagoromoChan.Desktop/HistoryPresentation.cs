@@ -154,6 +154,7 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
 {
     public bool IsSummary => Message is null;
     public bool ShowsThreadTitle => Title is not null;
+    public bool IsStandaloneThreadCard { get; init; }
 }
 
 // A summary has a view-only key and never participates in message receipts.
@@ -187,7 +188,7 @@ internal static class ConversationHistory
             if (message.Thread is not { } member)
                 rows.Add(MessageRow(message));
             else if (groups[member.ThreadId].Length == 1)
-                rows.Add(MessageRow(message) with { Title = null });
+                rows.Add(MessageRow(message) with { IsStandaloneThreadCard = true });
             else if (latest.TryGetValue(message.Id, out var thread))
             {
                 rows.Add(new HistoryRow("thread:" + thread, null, thread, titles[thread], Excerpt(message.Text)));

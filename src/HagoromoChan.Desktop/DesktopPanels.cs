@@ -1042,7 +1042,8 @@ internal sealed class DesktopPanels
     }
 
     private HistoryPageIdentity HistoryPage(string key) =>
-        new(key, 0, 0, _renderedRows.FirstOrDefault(row => row.Id == key && row.ShowsThreadTitle)?.ThreadId);
+        new(key, 0, 0, _renderedRows.FirstOrDefault(row => row.Id == key && row.ShowsThreadTitle &&
+            !row.IsStandaloneThreadCard)?.ThreadId);
 
     private HistoryPageIdentity[] VisibleHistoryPages() =>
         _renderedKeys.Where(key => _liveHistory.TryGetValue(key, out var card) && IsLaidOutHistoryCard(card.Card))
@@ -1796,7 +1797,8 @@ internal sealed class DesktopPanels
         // Only a click on an unread preview in the grouped list drills in.
         // Detail and chronological cards keep their normal expand gesture.
         if (!_chronological && _openedThread is null && _unread.Contains(messageId) &&
-            _history.FirstOrDefault(row => row.Id == messageId && row.ShowsThreadTitle)?.ThreadId is { } threadId)
+            _history.FirstOrDefault(row => row.Id == messageId && row.ShowsThreadTitle &&
+                !row.IsStandaloneThreadCard)?.ThreadId is { } threadId)
         {
             NavigateThreadTitle(threadId);
             return;
