@@ -825,18 +825,36 @@ internal static class Program
             Phase("Markdown source view lifetime");
             void ShowFormattedHistory(string stage)
             {
-                Invoke("ShowMessage", "rich");
+                // In this fixture the same document must stay offered at
+                // both its formatted and raw heights. Navigation away is
+                // tested independently below with the ordinary ShowMessage.
+                ShowFixture("rich");
                 Layout(stage);
                 Require(ActiveContent().Content.Children[1] is RichTextBox,
                     "Returning to an expanded Markdown card did not restore its default formatted view.");
             }
             ShowFormattedHistory("initial formatted view");
+            var sourceCard = ActiveCard();
+            var sourceSet = (HashSet<string>)type.GetField("_historySourceViews", Flags)!.GetValue(panels)!;
+            void TraceSourceView(string stage)
+            {
+                var content = (DockPanel)((Border)sourceCard.Children[1]).Child;
+                Console.WriteLine($"TRACE Markdown source {stage}: selected={sourceSet.Contains("rich")}, " +
+                    $"offered={fixtureHistory.Offers(sourceCard)}, visible={sourceCard.IsVisible}, " +
+                    $"body={content.Children[1].GetType().Name}");
+            }
             ClickHistoryButton("原文を表示");
+            TraceSourceView("after click");
+            Require(ReferenceEquals(ActiveCard(), sourceCard) && Active().Body.Text == markdown,
+                "The test document must be active in source view before the transient layout.");
             historyBudgetSetter.Invoke(root, [markdownClient.Width, 0.0]);
             window.UpdateLayout();
+            TraceSourceView("zero budget before commit");
             historyBudgetSetter.Invoke(root, [markdownClient.Width, markdownClient.Height]);
             Layout("source view after intermediate relayout");
-            Require(Active().Body.Text == markdown, "Intermediate layout reset the visible card's source view.");
+            TraceSourceView("restored");
+            Require(ReferenceEquals(ActiveCard(), sourceCard) && Active().Body.Text == markdown,
+                "Intermediate layout reset the visible card's source view.");
             Invoke("HideSurfaces");
             Layout("hide conversation");
             ShowFormattedHistory("reopen conversation");
