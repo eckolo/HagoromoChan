@@ -228,12 +228,23 @@ internal sealed class ConversationDrafts
         else _buffers[key] = text;
     }
 
-    public void Restore(HagoromoChan.Contracts.ThreadDestination destination, string text)
+    public void Restore(HagoromoChan.Contracts.ThreadDestination destination, string text, bool select = true)
     {
-        Target = destination.StartNew ? null : destination.ThreadId;
-        Candidate = Target;
-        ReplyEnabled = Target is not null;
-        Write(text);
+        var key = destination.StartNew ? "" : destination.ThreadId ?? "";
+        if (select)
+        {
+            Target = key.Length == 0 ? null : key;
+            Candidate = Target;
+            ReplyEnabled = Target is not null;
+        }
+        if (text.Length == 0) _buffers.Remove(key);
+        else _buffers[key] = text;
+    }
+
+    public bool ClearAccepted(HagoromoChan.Contracts.ThreadDestination destination, string sentText)
+    {
+        var key = destination.StartNew ? "" : destination.ThreadId ?? "";
+        return _buffers.TryGetValue(key, out var current) && current == sentText && _buffers.Remove(key);
     }
 
     public void Observe(string? candidate, bool explicitOpen = false)
@@ -246,9 +257,9 @@ internal sealed class ConversationDrafts
         }
     }
 
-    public void ReleaseEmptyReply()
+    public void ReleaseEmptyReply(bool hasAttachments = false)
     {
-        if (ReplyEnabled && Text.Length == 0) Toggle();
+        if (ReplyEnabled && Text.Length == 0 && !hasAttachments) Toggle();
     }
 
     public void Toggle()

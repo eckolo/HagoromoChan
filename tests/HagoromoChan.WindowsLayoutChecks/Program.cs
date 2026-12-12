@@ -1091,13 +1091,48 @@ internal static class Program
             Require(Equals(anchor.GetValue(panels), "thread:" + topicB) &&
                 type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
                 "Grouped history must retain the viewing position on a passive update.");
-            Invoke("ShowAcceptedMessage", newTopic.Id);
+            var localSendIntent = Invoke("CaptureSendPresentation");
+            editor.IsReadOnly = true; // Acceptance can arrive before the send lock is released.
+            try { Invoke("ShowAcceptedMessage", newTopic.Id, localSendIntent!); }
+            finally { editor.IsReadOnly = false; }
             Layout("local acceptance opens the new topic and shows its user message");
             Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) &&
-                Active().Body.Text == newTopic.Text, "The newest accepted user message must immediately appear in the history.");
+                Active().Body.Text == newTopic.Text && Destination() == new ThreadDestination(false, topicA) &&
+                composerTitleText.Opacity == 1 && Equals(leadingAction.Content, "‹"),
+                "Before any assistant reply, the visible thread, enabled title and next send must share the accepted thread.");
+            var newTopicReply = new ChatMessage(106, "reply-new-local-topic", "assistant", "同じ話題への返信",
+                newTopic.Id, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership(topicA, 2), ThreadTitle = "別の話題" };
+            Invoke("UpdateHistory", new[] { moved, threadB, incoming, laterUnread, accepted, newTopic, newTopicReply },
+                new[] { newTopicReply.Id });
+            Invoke("CloseComposer");
+            Invoke("FocusInput");
+            Layout("opening the composer again after the assistant reply");
+            Require(Destination() == new ThreadDestination(false, topicA) && composerTitleText.Opacity == 1,
+                "Passive receipt and reopening the composer must not release the detailed thread destination.");
+            Invoke("SetDraftText", "");
+            Invoke("SetDraftAttachmentNames", new[] { "attachment-only.txt" }, true);
             Click(modeToggle);
             Layout("return to the list after local acceptance");
+            Require(Destination() == new ThreadDestination(false, topicA),
+                "Returning to the list must retain the destination of an attachment-only draft.");
+            Invoke("SetDraftAttachmentNames", Array.Empty<string>(), true);
             if (!Destination().StartNew) Click(leadingAction);
+            var stalePresentation = Invoke("CaptureSendPresentation");
+            Invoke("SetDraftText", "新しい下書き");
+            Invoke("RecordConversationInput", false);
+            var delayed = new ChatMessage(107, "delayed-topic", "user", "遅れた受付", null, DateTimeOffset.UnixEpoch)
+                { Thread = new ThreadMembership("later-topic", 1), ThreadTitle = "遅れた話題" };
+            Invoke("UpdateHistory", new[] { newTopic, newTopicReply, delayed }, Array.Empty<string>());
+            var anchorBeforeDelayed = anchor.GetValue(panels);
+            Invoke("ShowAcceptedMessage", delayed.Id, stalePresentation!);
+            Invoke("ShowAcceptedMessage", delayed.Id, Invoke("CaptureSendPresentation")!);
+            Layout("late and duplicate acceptance preserve the newer draft");
+            Require(Equals(anchorBeforeDelayed, anchor.GetValue(panels)) &&
+                type.GetField("_openedThread", Flags)!.GetValue(panels) is null &&
+                Destination().StartNew && editor.Text == "新しい下書き",
+                "A late or duplicate receipt must not take over the view or draft.");
+            Invoke("SetDraftText", "");
             var summaryMessages = Enumerable.Range(1, 20).SelectMany(i => new[] { 1, 2 }.Select(position =>
                 new ChatMessage(200 + i * 2 + position, $"summary-{i}-{position}", "user",
                     $"本文{i}", null, DateTimeOffset.UnixEpoch.AddSeconds(i))
@@ -1131,7 +1166,7 @@ internal static class Program
             Invoke("UpdateHistory", new[] { old, recentA, recentB, recentSend }, Array.Empty<string>());
             var lastInput = type.GetField("_historyIdleSince", Flags)!;
             var beforeAccepted = lastInput.GetValue(panels);
-            Invoke("ShowAcceptedMessage", recentSend.Id);
+            Invoke("ShowAcceptedMessage", recentSend.Id, Invoke("CaptureSendPresentation")!);
             Layout("local acceptance shows the recent range within the current thread");
             Require(Equals(beforeAccepted, lastInput.GetValue(panels)),
                 "Relay acceptance must not count the send gesture a second time.");
