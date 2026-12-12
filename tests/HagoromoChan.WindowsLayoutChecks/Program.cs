@@ -463,6 +463,33 @@ internal static class Program
             InsideClient(attachmentList);
             Require(editor.IsVisible && editor.ActualHeight >= editor.MinHeight && editor.Text == longText,
                 "Attachments hid, squeezed or changed the draft.");
+            // Force a scrollable attachment viewport, even on a tall monitor.
+            var oldAttachmentMaxHeight = attachmentList.MaxHeight;
+            attachmentList.MaxHeight = 26;
+            try
+            {
+                owner.Activate();
+                Layout("scrollable attachment list without editor focus");
+                Require(!window.IsActive && attachmentList.ScrollableHeight > 0,
+                    "The attachment-wheel fixture must not rely on active editor focus.");
+                var idleTimestamp = type.GetField("_historyIdleSince", Flags)!;
+                var beforeAttachmentWheel = idleTimestamp.GetValue(panels);
+                var attachmentAnchor = type.GetField("_anchorId", Flags)!;
+                var beforeAttachmentAnchor = attachmentAnchor.GetValue(panels);
+                var attachmentWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                    { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+                attachmentRows.RaiseEvent(attachmentWheel);
+                Require(!attachmentWheel.Handled && !Equals(beforeAttachmentWheel, idleTimestamp.GetValue(panels)) &&
+                    Equals(beforeAttachmentAnchor, attachmentAnchor.GetValue(panels)),
+                    "Native attachment scrolling must rearm the clock without scrolling history or consuming the wheel.");
+            }
+            finally
+            {
+                attachmentList.MaxHeight = oldAttachmentMaxHeight;
+                window.Activate();
+                editor.Focus();
+                Layout("restore ordinary attachment viewport");
+            }
             var firstRemove = (Button)((DockPanel)attachmentRows.Children[0]).Children[0];
             Require(firstRemove.Content is "×" && firstRemove.IsEnabled && firstRemove.Focusable &&
                 DockPanel.GetDock(firstRemove) == Dock.Right,
@@ -1102,8 +1129,12 @@ internal static class Program
                 "Opening a summary must skip older auto-collapse candidates and show both fitting recent cards.");
             var recentSend = accepted with { Id = "recent-send", Sequence = 106, Thread = new ThreadMembership(topicB, 4) };
             Invoke("UpdateHistory", new[] { old, recentA, recentB, recentSend }, Array.Empty<string>());
+            var lastInput = type.GetField("_historyIdleSince", Flags)!;
+            var beforeAccepted = lastInput.GetValue(panels);
             Invoke("ShowAcceptedMessage", recentSend.Id);
             Layout("local acceptance shows the recent range within the current thread");
+            Require(Equals(beforeAccepted, lastInput.GetValue(panels)),
+                "Relay acceptance must not count the send gesture a second time.");
             var live = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
             var newest = live[recentSend.Id];
             Require(newest is not null && (bool)offered.Invoke(stack, [newest.GetType().GetProperty("Card")!.GetValue(newest)])! &&
@@ -1145,7 +1176,10 @@ internal static class Program
             var anchorBeforeDraftWheel = anchor.GetValue(panels);
             var draftWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
                 { RoutedEvent = UIElement.PreviewMouseWheelEvent };
+            var beforeDraftWheel = lastInput.GetValue(panels);
             editor.RaiseEvent(draftWheel);
+            Require(!Equals(beforeDraftWheel, lastInput.GetValue(panels)),
+                "A wheel consumed by the draft must still rearm the shared clock.");
             Layout("wheel down scrolls draft before history");
             Require(draftWheel.Handled && editor.VerticalOffset > 0 &&
                 Equals(anchorBeforeDraftWheel, anchor.GetValue(panels)),
@@ -1238,9 +1272,20 @@ internal static class Program
             try
             {
                 idleTimer.Stop();
+                var beforePassive = lastInput.GetValue(panels);
+                foreach (var surface in new UIElement[] { stack, ComposerSurface(),
+                    (UIElement)type.GetField("_navFrame", Flags)!.GetValue(panels)! })
+                {
+                    surface.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+                        { RoutedEvent = Mouse.MouseEnterEvent });
+                    surface.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+                        { RoutedEvent = Mouse.MouseLeaveEvent });
+                }
                 root.IsHitTestVisible = false;
                 Keyboard.ClearFocus();
                 MoveFocusAway();
+                Require(Equals(beforePassive, lastInput.GetValue(panels)),
+                    "Hover and passively losing focus must leave the idle clock unchanged.");
                 if (InteractionActive()) LogIdle("unexpected protection before advance");
                 Require(!InteractionActive(), "The empty-composer fixture still has an active interaction.");
                 Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(2));
@@ -1258,10 +1303,13 @@ internal static class Program
                 root.IsHitTestVisible = oldHitTest;
                 Invoke("UpdateHistoryIdleTimer");
             }
+            var beforeReceive = lastInput.GetValue(panels);
             Invoke("UpdateHistory", new[] { recentSend }, new[] { recentSend.Id });
             Invoke("ShowMessage", recentSend.Id);
             Layout("new history does not reopen the closed composer");
-            Require(!ComposerIsOpen(), "Receiving after automatic closure must not reopen input.");
+            Require(!ComposerIsOpen() && OfferedHistory().Contains(recentSend.Id) &&
+                Equals(beforeReceive, lastInput.GetValue(panels)),
+                "Receiving must keep the new unread row visible without reopening input or rearming the clock.");
             Phase("Attachment previews follow history disclosure");
             Invoke("SetHistoryAutoHideMinutes", 0);
             var imageFile = new MessageAttachment(Guid.NewGuid(), "preview.png", 400, new string('0', 64));
@@ -1349,36 +1397,51 @@ internal static class Program
             loadEvent.GetRemoveMethod(true)!.Invoke(panels, [fakeLoad]);
             Console.WriteLine("PASS history rendering and navigation before extended-draft stress");
 
-            // Keep the WPF text-input stress check, but collect the independent history
-            // verdict first: a native fail-fast cannot be caught in this process.
-            ShowFixture("attachment-long-body");
-            Invoke("SetDraftText", longText);
-            Invoke("OpenBoth");
-            Layout("extended draft setup");
-            Require(editor.IsVisible && editor.Text == longText,
-                "The extended-draft stress check did not open the baseline editor.");
-            editor.CaretIndex = editor.Text.Length;
-            editor.ScrollToEnd();
-            Layout("extended draft baseline caret");
-            Phase("Draft: retain text beyond the legacy send limit");
-            var extended = string.Concat(Enumerable.Repeat("日本語😀\r\n", 5000)) + "末尾";
-            Require(editor.MaxLength == 0 && extended.Length > ConversationTextLimits.LegacyCodeUnitLimit,
-                "The draft editor must not impose the legacy transport limit.");
-            editor.SelectAll();
-            editor.SelectedText = extended;
-            Require(editor.Text == extended && Equals(type.GetProperty("DraftText")!.GetValue(panels), extended),
-                "An over-limit native edit must retain the whole draft, including the last line.");
-            editor.Undo();
-            Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
-                "Undo must restore the previous draft without data loss.");
-            Invoke("CloseComposer");
-            Invoke("UpdateHistory", new[]
+            // This fixture edits the WPF TextBox programmatically, not via a
+            // keyboard or IME. Keeping it unfocused prevents an OS text-service
+            // callback from querying a stale caret line across the bulk edit,
+            // undo and close. The live editor and earlier focus checks are unchanged.
+            var wasFocusable = editor.Focusable;
+            var wasInputMethodEnabled = InputMethod.GetIsInputMethodEnabled(editor);
+            editor.Focusable = false;
+            InputMethod.SetIsInputMethodEnabled(editor, false);
+            try
             {
-                new ChatMessage(4, "rich", "assistant", markdown, null, DateTimeOffset.UnixEpoch),
-                new ChatMessage(5, "after-rich", "assistant", "次の発言", null, DateTimeOffset.UnixEpoch)
-            }, new[] { "rich" });
-            ShowFixture("rich");
-            Layout("Markdown history immediately after closing the extended draft");
+                ShowFixture("attachment-long-body");
+                Invoke("SetDraftText", longText);
+                Invoke("OpenBoth");
+                Layout("extended draft setup");
+                Require(editor.IsVisible && editor.Text == longText,
+                    "The extended-draft stress check did not open the baseline editor.");
+                editor.CaretIndex = editor.Text.Length;
+                editor.ScrollToEnd();
+                Layout("extended draft baseline caret");
+                Phase("Draft: retain text beyond the legacy send limit");
+                var extended = string.Concat(Enumerable.Repeat("日本語😀\r\n", 5000)) + "末尾";
+                Require(editor.MaxLength == 0 && extended.Length > ConversationTextLimits.LegacyCodeUnitLimit,
+                    "The draft editor must not impose the legacy transport limit.");
+                Require(!editor.IsKeyboardFocusWithin, "The programmatic draft fixture must not attach the system IME.");
+                editor.SelectAll();
+                editor.SelectedText = extended;
+                Require(editor.Text == extended && Equals(type.GetProperty("DraftText")!.GetValue(panels), extended),
+                    "An over-limit native edit must retain the whole draft, including the last line.");
+                editor.Undo();
+                Require(editor.Text == longText && Equals(type.GetProperty("DraftText")!.GetValue(panels), longText),
+                    "Undo must restore the previous draft without data loss.");
+                Invoke("CloseComposer");
+                Invoke("UpdateHistory", new[]
+                {
+                    new ChatMessage(4, "rich", "assistant", markdown, null, DateTimeOffset.UnixEpoch),
+                    new ChatMessage(5, "after-rich", "assistant", "次の発言", null, DateTimeOffset.UnixEpoch)
+                }, new[] { "rich" });
+                ShowFixture("rich");
+                Layout("Markdown history immediately after closing the extended draft");
+            }
+            finally
+            {
+                InputMethod.SetIsInputMethodEnabled(editor, wasInputMethodEnabled);
+                editor.Focusable = wasFocusable;
+            }
             Console.WriteLine("PASS extended draft: native edit, undo and close");
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }

@@ -203,10 +203,22 @@ internal static class HistoryPresentationChecks
             Require(timer.Stage == HistoryIdleStage.Normal, "Reading after warning clears the fade.");
             Require(timer.Advance(hide) && timer.Stage == HistoryIdleStage.Hidden, "The hide boundary must be inclusive.");
             timer.Interact();
-            Require(timer.Stage == HistoryIdleStage.Hidden, "A hover must not fetch the old page.");
+            Require(timer.Stage == HistoryIdleStage.Hidden, "Input that is not navigation must not fetch the old page.");
             timer.Restart();
             Require(timer.Stage == HistoryIdleStage.Normal, "An explicit navigation restores normal presentation.");
         }
+        timer.Configure(3);
+        Require(timer.Advance(TimeSpan.FromMinutes(2), protectHistory: true) &&
+            timer.Stage == HistoryIdleStage.Normal &&
+            timer.ComposerStage(false, false, []) == HistoryIdleStage.Dimmed,
+            "A selection holds only the history stage, not the elapsed clock.");
+        Require(timer.Advance(TimeSpan.FromMinutes(3), protectHistory: true) &&
+            timer.Stage == HistoryIdleStage.Normal &&
+            timer.ComposerStage(true, true, []) == HistoryIdleStage.Normal &&
+            timer.ComposerStage(false, false, []) == HistoryIdleStage.Hidden,
+            "History and composer protection are separate from each other and elapsed time.");
+        Require(timer.Advance(TimeSpan.FromMinutes(3), protectHistory: false) && timer.Stage == HistoryIdleStage.Hidden,
+            "Releasing protection after expiry must not grant a new idle window.");
         timer.Configure(3);
         timer.Advance(TimeSpan.FromMinutes(2));
         var dimmed = timer.RowStage(0, 1);
