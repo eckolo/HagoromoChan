@@ -17,6 +17,7 @@ namespace HagoromoChan.Desktop;
 public partial class MainWindow : Window
 {
     private string? _sendFeedback;
+    private DesktopPanels.SendPresentation? _sendPresentation;
     private string OversizeDraftFeedback(string text) =>
         _status?.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion
         ? "未送信：送信内容のJSONが1 MiBを超えています。下書きは全文保持しています。"
@@ -43,10 +44,7 @@ public partial class MainWindow : Window
             _storageBlocked = false;
             if (_pending is not null)
             {
-                if (_pending.AttachmentPreparation is not null && _pending.Thread is { } destination)
-                    _panels.RestoreDraft(destination, _pending.Text);
-                else
-                    _panels.SetDraftText(_pending.Text);
+                _panels.RestoreDraft(_pending.Thread ?? new ThreadDestination(true, null), _pending.Text);
                 ShowSendFeedback("前回の送信結果を確認しています。未受理の場合は再試行できます。");
             }
             else
@@ -271,6 +269,7 @@ public partial class MainWindow : Window
             if (_pending is null)
             {
                 var request = DescribeDraft(Guid.NewGuid().ToString("D"));
+                var presentation = _panels.CaptureSendPresentation();
                 var selected = SelectedAttachments.ToArray();
                 if (selected.Length != 0)
                 {
@@ -283,6 +282,7 @@ public partial class MainWindow : Window
                 // Persist the request ID and exact text before any network side effect.
                 await _pendingStore.SaveAsync(request, _lifetime.Token);
                 _pending = request;
+                _sendPresentation = presentation;
                 _reactionRequestId = request.RequestId;
                 firstAttempt = true;
             }
@@ -329,6 +329,7 @@ public partial class MainWindow : Window
                     if (expiredAttachment && _pending?.Thread is { } destination && SelectedAttachments.Count == 0)
                         _attachmentReselect.Add(destination);
                     _pending = null;
+                    _sendPresentation = null;
                     _reactions.Fail(Environment.TickCount64);
                     ShowSendFeedback((expiredAttachment
                         ? "未送信：添付の準備期限が切れました。添付メニューから選び直すか、添付なしにしてください。"
@@ -358,32 +359,31 @@ public partial class MainWindow : Window
 
     private void FinishAcceptedMessage()
     {
-        var id = _pending?.RequestId;
-        var sentDestination = _pending?.Thread;
-        var hadAttachments = _pending?.AttachmentPreparation is not null;
+        if (_pending is not { } accepted) return;
+        var sentDestination = accepted.Thread ?? new ThreadDestination(true, null);
+        var presentation = _sendPresentation;
         try
         {
             _pendingStore.Clear();
             _pending = null;
             _pendingAccepted = false;
-            if (hadAttachments && sentDestination is not null)
+            _sendPresentation = null;
+            if (accepted.AttachmentPreparation is not null)
                 DiscardDraftAttachments(sentDestination);
-            _panels.SetDraftText("");
+            _panels.ClearAcceptedDraft(sentDestination, accepted.Text);
             ShowSendFeedback(null);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             ShowSendFeedback("送信は受理されました。確認済みデータの整理を再試行してください。" +
                 Environment.NewLine + error.Message);
+            return;
         }
 
         // Both POST success and acceptance recovered by polling use the
         // same presentation path after the authoritative row is available.
-        if (id is not null)
-        {
-            RefreshHistory();
-            _panels.ShowAcceptedMessage(id);
-        }
+        RefreshHistory();
+        _panels.ShowAcceptedMessage(accepted.RequestId, presentation);
     }
 
     private void RefreshComposer()

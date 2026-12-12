@@ -65,6 +65,14 @@ internal sealed class DesktopPanels
     private string? _pinnedHistoryAnchor;
     private string? _expandedHistoryCard;
     private string? _lastPresentedAcceptance;
+    private long _conversationIntent;
+
+    // The version describes deliberate operations, never a passive redraw or
+    // background reception. Keep the view in the snapshot as well in case a
+    // projection invalidates a detail while the relay is accepting a send.
+    internal readonly record struct SendPresentation(long Intent, string? ThreadId, bool Chronological);
+    internal SendPresentation CaptureSendPresentation() =>
+        new(_conversationIntent, _openedThread, _chronological);
     private HistoryRow[] _renderedRows = [];
     private readonly TextBlock _historyUnavailable = Label("入力を閉じると履歴を表示できます。", 12);
     private readonly StackPanel _statusContent = new();
@@ -157,6 +165,7 @@ internal sealed class DesktopPanels
 
     internal void RecordConversationInput(bool restart = false)
     {
+        _conversationIntent++;
         _historyIdleSince = TimeProvider.System.GetTimestamp();
         var before = _historyIdle.Stage;
         if (restart) _historyIdle.Restart();
@@ -210,7 +219,7 @@ internal sealed class DesktopPanels
             HistoryOpen && _history.Length != 0, offered);
         if (stage == HistoryIdleStage.Hidden)
         {
-            CloseComposer();
+            SetConversation(_visibility with { Input = false }, false);
             return;
         }
         PresentationOpacity.SetDimmed(composer, stage == HistoryIdleStage.Dimmed, IdleSurfaceOpacity);
@@ -272,6 +281,7 @@ internal sealed class DesktopPanels
             if (_openedThread is not null) NavigateThreadTitle(null, showHistory: true);
             else if (!MessageInput.IsReadOnly)
             {
+                RecordConversationInput();
                 _drafts.Observe(VisibleThreadCandidate());
                 _drafts.Toggle();
                 RefreshDraftSurface();
@@ -544,6 +554,7 @@ internal sealed class DesktopPanels
 
     public void HideSurfaces()
     {
+        _conversationIntent++;
         _requested.Clear();
         LeaveHistoryDisplay();
         _visibility = default;
@@ -600,7 +611,7 @@ internal sealed class DesktopPanels
 
     public void FocusInput() => SetConversation(_visibility with { Input = true }, true, deliberate: true);
 
-    public void CloseComposer() => SetConversation(_visibility with { Input = false }, false);
+    public void CloseComposer() => SetConversation(_visibility with { Input = false }, false, deliberate: true);
 
     // Receiving a reply opens history, never forces the input open or closed.
     public void ShowMessage(string id) => PresentMessage(id, deliberate: false);
@@ -745,21 +756,25 @@ internal sealed class DesktopPanels
     private void OpenThread(string id, bool showHistory = false)
     {
         if (_composing || _openedThread == id) return;
-        if (_openedThread is null) _returnAnchor = _anchorId;
-        _openedThread = id;
         RecordConversationInput(restart: true);
-        if (!MessageInput.IsReadOnly)
-        {
-            _drafts.Observe(id, explicitOpen: true);
-            RefreshDraftSurface();
-        }
-        _anchorId = null;
-        ProjectHistory();
+        EnterThread(id, _openedThread is null ? _anchorId : _returnAnchor);
         ArrangeHistoryAtRecentRange(showHistory);
         // Explicitly opening the thread counts even when the same card was
         // already visible as a still-unread preview in the grouped list.
         QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
         VisibilityChanged?.Invoke();
+    }
+
+    private void EnterThread(string id, string? returnAnchor)
+    {
+        _returnAnchor = returnAnchor;
+        _openedThread = id;
+        _anchorId = null;
+        // A send may lock editing, but never allows a visible thread to have
+        // a different next destination. A retry uses the immutable pending request.
+        _drafts.Observe(id, explicitOpen: true);
+        ProjectHistory();
+        RefreshDraftSurface();
     }
 
     private void ArrangeHistoryAtRecentRange(bool showHistory)
@@ -776,19 +791,17 @@ internal sealed class DesktopPanels
         finally { _openAtProtectedRange = false; }
     }
 
-    public void ShowAcceptedMessage(string id)
+    internal void ShowAcceptedMessage(string id, SendPresentation? presentation)
     {
-        if (_closing || !ConversationOpen || _lastPresentedAcceptance == id ||
-            !_historyById.TryGetValue(id, out var message))
+        if (_closing || _lastPresentedAcceptance == id || !_historyById.TryGetValue(id, out var message))
             return;
         _lastPresentedAcceptance = id;
+        if (!ConversationOpen || _composing || presentation != CaptureSendPresentation() ||
+            message.OriginalThread is { } original && original.Membership != message.Thread)
+            return;
         if ((_openedThread is not null || !_chronological) && message.Thread is { } membership &&
             _openedThread != membership.ThreadId)
-        {
-            _returnAnchor = "thread:" + membership.ThreadId;
-            _openedThread = membership.ThreadId;
-            ProjectHistory();
-        }
+            EnterThread(membership.ThreadId, "thread:" + membership.ThreadId);
         _anchorId = _history.LastOrDefault()?.Id;
         _historyProtectionDirty = true;
         ArrangeHistoryAtRecentRange(showHistory: true);
@@ -816,7 +829,7 @@ internal sealed class DesktopPanels
     private void ResetEmptyReplyOnThreadList()
     {
         if (MessageInput.IsReadOnly) return;
-        _drafts.ReleaseEmptyReply();
+        _drafts.ReleaseEmptyReply(_draftAttachmentNames.Length != 0);
         RefreshDraftSurface();
     }
 
@@ -858,8 +871,14 @@ internal sealed class DesktopPanels
 
     internal void RestoreDraft(ThreadDestination destination, string text)
     {
-        _drafts.Restore(destination, text);
+        _drafts.Restore(destination, text, select: _openedThread is null);
         RefreshDraftSurface();
+    }
+
+    internal void ClearAcceptedDraft(ThreadDestination destination, string sentText)
+    {
+        if (_drafts.ClearAccepted(destination, sentText))
+            RefreshDraftSurface();
     }
 
     private void RefreshThreadChrome()
@@ -913,6 +932,7 @@ internal sealed class DesktopPanels
     public void SetComposing(bool composing)
     {
         if (_composing == composing) return;
+        if (composing) _conversationIntent++;
         _composing = composing;
         ComposerIdleProtectionChanged();
         if (!composing) RequestArrange();

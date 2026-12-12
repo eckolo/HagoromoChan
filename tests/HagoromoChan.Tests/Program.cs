@@ -464,8 +464,14 @@ static void ThreadMembershipPersistence()
             True(id != secondId && first.Thread?.Position == 1, "Root identity or position is incorrect");
             True(store.AddUserMessage(root) == first, "Repeating the root created a different assignment");
             Throws<ConflictException>(() => store.AddUserMessage(root with { Thread = new ThreadDestination(false, secondId) }));
-            var followup = Request("continued") with { Thread = new ThreadDestination(false, id) };
-            True(store.AddUserMessage(followup).Thread?.Position == 2, "Follow-up position is incorrect");
+            var drafts = new HagoromoChan.Desktop.ConversationDrafts();
+            drafts.Observe(id); // The old passive candidate path does not select a destination.
+            True(drafts.Destination.StartNew, "A passive offer should not implicitly redirect a new draft");
+            drafts.Observe(id, explicitOpen: true); // Shared by manual entry and local send acceptance.
+            var followup = Request("continued") with { Thread = drafts.Destination };
+            var storedFollowup = store.AddUserMessage(followup);
+            True(storedFollowup.Thread == new ThreadMembership(id, 2),
+                "A second send before the first reply must be stored in the accepted thread, not create a new one");
             var response = store.AddReply(root.RequestId, "answer");
             True(response.InReplyTo == root.RequestId && response.Thread == new ThreadMembership(id, 3), "Reply pair and membership did not both persist");
             True(store.AddReply(root.RequestId, "answer") == response, "Repeating the answer allocated another position");

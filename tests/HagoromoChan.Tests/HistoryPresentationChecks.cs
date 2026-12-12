@@ -146,6 +146,26 @@ internal static class HistoryPresentationChecks
         Require(drafts.Target == "B" && !drafts.Destination.StartNew, "A fixed reply remains selected after clearing its draft.");
         drafts.Toggle();
         Require(drafts.LabelTarget is null && drafts.Destination.StartNew, "Only releasing the fixed reply clears its destination.");
+
+        var fresh = new ThreadDestination(true, null);
+        var topicB = new ThreadDestination(false, "B");
+        drafts.ReleaseEmptyReply();
+        drafts.Write("sent text");
+        drafts.Observe("B", explicitOpen: true);
+        drafts.Write("other topic draft");
+        Require(drafts.ClearAccepted(fresh, "sent text") && drafts.Destination == topicB &&
+            drafts.Text == "other topic draft", "Reconcile only the exact draft which was accepted.");
+        drafts.Restore(fresh, "recovered text", select: false);
+        Require(drafts.Destination == topicB && drafts.Text == "other topic draft",
+            "Recovering a stored request must not redirect an already open detail.");
+        Require(!drafts.ClearAccepted(fresh, "old text"),
+            "A delayed receipt must not clear different text in the same destination.");
+        drafts.Write("");
+        drafts.ReleaseEmptyReply(hasAttachments: true);
+        Require(drafts.Destination == topicB, "An attachment is enough to retain a fixed reply on list return.");
+        drafts.ReleaseEmptyReply();
+        Require(drafts.Destination == fresh && drafts.Text == "recovered text",
+            "The new-message slot remains available without overwriting either reply draft.");
     }
 
     public static void IdleDisplay()
