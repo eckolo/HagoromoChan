@@ -76,11 +76,12 @@ internal static class Program
                 var history = (NativeHistoryStack)stack;
                 var anchor = type.GetField("_anchorId", Flags)!;
 
+                var verifiedSamples = 0;
                 void ComparePixels(string phase)
                 {
                     var offscreen = history.Children.Cast<UIElement>()
                         .Where(child => !history.Offers(child) && child.Opacity > 0)
-                        .Select(child => (Child: child, Opacity: child.Opacity, Clip: child.Clip)).ToArray();
+                        .Select(child => (Child: child, Opacity: child.Opacity)).ToArray();
                     if (offscreen.Length == 0)
                     {
                         ConversationLayoutTrace.Write($"pixel-compare {phase} no-retained-unoffered-cards");
@@ -92,13 +93,14 @@ internal static class Program
                         dpi.DpiScaleY;
                     var width = (int)Math.Floor(root.RenderSize.Width * dpi.DpiScaleX);
                     var height = (int)Math.Floor((root.RenderSize.Height - y) * dpi.DpiScaleY);
-                    if (width <= 0 || height <= 0)
+                    if (width < 16 || height < 8)
                     {
                         ConversationLayoutTrace.Write($"pixel-compare {phase} no-sibling-pixels");
                         return;
                     }
 
-                    byte[] Capture() => CapturePixels(root, 0, y, width, height, dpi);
+                    byte[] Capture(bool marker = false) => CapturePixels(root, 0, y, width, height, dpi,
+                        updateLayout: false, controlMarker: marker);
                     static int CountDifference(byte[] a, byte[] b)
                     {
                         var count = 0;
@@ -110,27 +112,26 @@ internal static class Program
                     }
 
                     var natural = Capture();
+                    var repeated = Capture();
+                    var positive = Capture(marker: true);
+                    var baselineDelta = CountDifference(natural, repeated);
+                    var markerDelta = CountDifference(repeated, positive);
+                    ConversationLayoutTrace.Write($"pixel-control {phase} repeat={baselineDelta} marker={markerDelta} " +
+                        $"sibling-region=0,{y.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)},{width},{height}");
+                    Require(baselineDelta == 0 && markerDelta >= 16,
+                        $"Invalid pixel control in {phase}: repeat={baselineDelta}, marker={markerDelta}.");
+                    verifiedSamples++;
                     try
                     {
                         foreach (var item in offscreen) item.Child.Opacity = 0;
                         var hidden = Capture();
-                        foreach (var item in offscreen)
-                        {
-                            item.Child.Opacity = item.Opacity;
-                            item.Child.Clip = null;
-                        }
-                        var intentionallyExposed = Capture();
                         ConversationLayoutTrace.Write(
                             $"pixel-compare {phase} retained={offscreen.Length} natural-vs-hidden={CountDifference(natural, hidden)} " +
-                            $"unclipped-control-vs-hidden={CountDifference(intentionallyExposed, hidden)} total={width * height}");
+                            $"total={width * height} layout-flush=none capture=visual-brush");
                     }
                     finally
                     {
-                        foreach (var item in offscreen)
-                        {
-                            item.Child.Clip = item.Clip;
-                            item.Child.Opacity = item.Opacity;
-                        }
+                        foreach (var item in offscreen) item.Child.Opacity = item.Opacity;
                     }
                 }
 
@@ -162,10 +163,11 @@ internal static class Program
                     Invoke("ShowMessage", "daily-like");
                     Settle();
                 }
-                Console.WriteLine("LAYOUT TRACE: " + ConversationLayoutTrace.Complete());
+                Require(verifiedSamples > 0, "No calibrated boundary sample was captured.");
             }
             finally
             {
+                Console.WriteLine("LAYOUT TRACE: " + ConversationLayoutTrace.Complete());
                 owner.Close();
                 app.Shutdown();
             }
@@ -1825,9 +1827,10 @@ internal static class Program
         return mask;
     }
 
-    private static byte[] CapturePixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi)
+    private static byte[] CapturePixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi,
+        bool updateLayout = true, bool controlMarker = false)
     {
-        root.UpdateLayout();
+        if (updateLayout) root.UpdateLayout();
         var drawing = new DrawingVisual();
         using (var dc = drawing.RenderOpen())
         {
@@ -1835,9 +1838,22 @@ internal static class Program
             var brush = new VisualBrush(root)
             {
                 ViewboxUnits = BrushMappingMode.Absolute, Viewbox = sample,
-                Stretch = Stretch.Fill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top
+                Stretch = Stretch.Fill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top,
+                AutoLayoutContent = updateLayout
             };
             dc.DrawRectangle(brush, null, new Rect(new Point(), sample.Size));
+            if (controlMarker)
+            {
+                // Paint in the capture visual, not in the suspect layout tree.
+                // Adjacent black and white blocks make a detectable change even
+                // when one of those colors already matches the captured content.
+                var left = (w / 2 - 8) / dpi.DpiScaleX;
+                var top = (h / 2 - 4) / dpi.DpiScaleY;
+                var dx = 8 / dpi.DpiScaleX;
+                var dy = 8 / dpi.DpiScaleY;
+                dc.DrawRectangle(Brushes.Black, null, new Rect(left, top, dx, dy));
+                dc.DrawRectangle(Brushes.White, null, new Rect(left + dx, top, dx, dy));
+            }
         }
         var bitmap = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
         bitmap.Render(drawing);
