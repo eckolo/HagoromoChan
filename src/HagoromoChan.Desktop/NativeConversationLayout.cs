@@ -231,6 +231,10 @@ internal sealed class NativeHistoryStack : Panel
             {
                 card.Clip = Geometry.Empty;
                 card.IsHitTestVisible = false;
+                if (ConversationLayoutTrace.Enabled && card is FrameworkElement element)
+                    ConversationLayoutTrace.Write(ConversationLayoutTrace.Box("not-offered", element, this) +
+                        " clipAssignedEmpty=" + (card.Clip?.IsEmpty() == true) +
+                        " effectiveClipEmpty=" + (VisualTreeHelper.GetClip(element)?.IsEmpty() == true));
             }
         return finalSize;
     }

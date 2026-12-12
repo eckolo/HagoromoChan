@@ -73,11 +73,75 @@ internal static class Program
                 Invoke("OpenBoth");
                 Invoke("ShowMessage", "daily-like");
 
-                void Settle()
+                var history = (NativeHistoryStack)stack;
+                var anchor = type.GetField("_anchorId", Flags)!;
+
+                void ComparePixels(string phase)
+                {
+                    var offscreen = history.Children.Cast<UIElement>()
+                        .Where(child => !history.Offers(child) && child.Opacity > 0)
+                        .Select(child => (Child: child, Opacity: child.Opacity, Clip: child.Clip)).ToArray();
+                    if (offscreen.Length == 0)
+                    {
+                        ConversationLayoutTrace.Write($"pixel-compare {phase} no-retained-unoffered-cards");
+                        return;
+                    }
+
+                    var dpi = VisualTreeHelper.GetDpi(root);
+                    var y = Math.Ceiling(LayoutInformation.GetLayoutSlot(history).Bottom * dpi.DpiScaleY) /
+                        dpi.DpiScaleY;
+                    var width = (int)Math.Floor(root.RenderSize.Width * dpi.DpiScaleX);
+                    var height = (int)Math.Floor((root.RenderSize.Height - y) * dpi.DpiScaleY);
+                    if (width <= 0 || height <= 0)
+                    {
+                        ConversationLayoutTrace.Write($"pixel-compare {phase} no-sibling-pixels");
+                        return;
+                    }
+
+                    byte[] Capture() => CapturePixels(root, 0, y, width, height, dpi);
+                    static int CountDifference(byte[] a, byte[] b)
+                    {
+                        var count = 0;
+                        for (var i = 0; i < a.Length; i += 4)
+                            if (Math.Abs(a[i] - b[i]) > 2 || Math.Abs(a[i + 1] - b[i + 1]) > 2 ||
+                                Math.Abs(a[i + 2] - b[i + 2]) > 2 || Math.Abs(a[i + 3] - b[i + 3]) > 2)
+                                count++;
+                        return count;
+                    }
+
+                    var natural = Capture();
+                    try
+                    {
+                        foreach (var item in offscreen) item.Child.Opacity = 0;
+                        var hidden = Capture();
+                        foreach (var item in offscreen)
+                        {
+                            item.Child.Opacity = item.Opacity;
+                            item.Child.Clip = null;
+                        }
+                        var intentionallyExposed = Capture();
+                        ConversationLayoutTrace.Write(
+                            $"pixel-compare {phase} retained={offscreen.Length} natural-vs-hidden={CountDifference(natural, hidden)} " +
+                            $"unclipped-control-vs-hidden={CountDifference(intentionallyExposed, hidden)} total={width * height}");
+                    }
+                    finally
+                    {
+                        foreach (var item in offscreen)
+                        {
+                            item.Child.Clip = item.Clip;
+                            item.Child.Opacity = item.Opacity;
+                        }
+                    }
+                }
+
+                void Settle(bool compareIfChanged = false, object? before = null)
                 {
                     window.UpdateLayout();
+                    var changed = compareIfChanged && !Equals(before, anchor.GetValue(panels));
+                    if (changed) ComparePixels("after-arrange");
                     window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
                     window.UpdateLayout();
+                    if (changed) ComparePixels("dispatcher-settled");
                 }
 
                 Settle();
@@ -89,7 +153,12 @@ internal static class Program
                     Settle();
                     ConversationLayoutTrace.Write(FormattableString.Invariant($"fixture candidate-height={height:F2}"));
                     for (var i = 0; i < 5; i++) { Invoke("ScrollHistoryWheel", -120); Settle(); }
-                    for (var i = 0; i < 9; i++) { Invoke("ScrollHistoryWheel", 120); Settle(); }
+                    for (var i = 0; i < 9; i++)
+                    {
+                        var before = anchor.GetValue(panels);
+                        Invoke("ScrollHistoryWheel", 120);
+                        Settle(compareIfChanged: true, before);
+                    }
                     Invoke("ShowMessage", "daily-like");
                     Settle();
                 }
