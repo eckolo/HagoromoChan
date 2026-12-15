@@ -100,6 +100,8 @@
 | MGMT-92 | 例外ログ共通化の登録・確認手順の記録 | 管理 | MGMT-91の範囲・採番照合 | `milestone/MGMT-92-register-test-exception-logging` | [MGMT-92](milestones/MGMT-92.md) |
 | M93 | 自動で開いたスレッドと返信先を揃える | 着手時に確認 | M58（統合済み）。M89・M86とは独立 | `milestone/M93-thread-composer-destination` | [M93](milestones/M93.md) |
 | MGMT-94 | M93の登録 | 管理 | M93の採番・範囲照合 | `milestone/MGMT-94-register-thread-composer-destination` | [MGMT-94](milestones/MGMT-94.md) |
+| M95 | 履歴のMarkdownリンクを有効化 | 着手時に確認 | M28・M83（統合済み） | `milestone/M95-history-markdown-links` | [M95](milestones/M95.md) |
+| MGMT-96 | M95の登録 | 管理 | M95の採番・範囲照合 | `milestone/MGMT-96-register-history-markdown-links` | [MGMT-96](milestones/MGMT-96.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
