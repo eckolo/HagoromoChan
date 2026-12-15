@@ -576,17 +576,40 @@ internal static class Program
             }
             CheckHistoryHeader(headerNames);
             var rich = ActiveContent().Content.Children[1] as RichTextBox;
-            Require(rich is { IsReadOnly: true, IsDocumentEnabled: false },
-                "Supported Markdown did not open by default as a read-only native document.");
+            Require(rich is { IsReadOnly: true, IsDocumentEnabled: true },
+                "Markdown with a web link did not open in a read-only link-enabled document.");
             RichTextBox formatted = rich!;
             Require(formatted.Document.Blocks.FirstBlock is Paragraph first && first.FontWeight == FontWeights.Bold,
                 "The Markdown heading was not rendered as a native heading.");
             Require(formatted.Document.Blocks.OfType<System.Windows.Documents.List>().Count() == 1,
                 "The Markdown list was not rendered with native list structure.");
             var shown = new TextRange(formatted.Document.ContentStart, formatted.Document.ContentEnd).Text;
-            Require(shown.Contains(safeLink, StringComparison.Ordinal) && shown.Contains(inertImage, StringComparison.Ordinal) &&
+            Require(shown.Contains("確認 と ", StringComparison.Ordinal) && !shown.Contains(safeLink, StringComparison.Ordinal) &&
+                shown.Contains(inertImage, StringComparison.Ordinal) &&
                 shown.Contains(inertMarkup, StringComparison.Ordinal) && shown.Contains("書式の末尾語", StringComparison.Ordinal),
                 "The native Markdown contained missing or activated external syntax.");
+            var opened = new List<Uri>();
+            var linkOnly = HistoryMarkdown.TryCreateDocument(safeLink, out var hasLinks, opened.Add);
+            Require(linkOnly is not null && hasLinks && opened.Count == 0,
+                "A link-only message did not render, or rendered with a browser side effect.");
+            var inline = ((Paragraph)linkOnly!.Blocks.FirstBlock!).Inlines.OfType<Hyperlink>().Single();
+            Require(inline.Inlines.OfType<Run>().Single().Text == "確認" &&
+                inline.Foreground is SolidColorBrush brush && brush.Color == Color.FromRgb(0x10, 0x47, 0x86) &&
+                inline.TextDecorations.Count > 0 && inline.NavigateUri is null &&
+                Equals(inline.ToolTip, "https://example.invalid/a"),
+                "A named link did not preserve its label, approved appearance, or safe hover target.");
+            inline.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent, inline));
+            Require(opened.Count == 1 && opened[0].AbsoluteUri == "https://example.invalid/a",
+                "An explicit link activation did not dispatch the exact web destination once.");
+            foreach (var inert in new[] { inertImage, "[local](file:///C:/test.txt)", "[script](javascript:alert)",
+                "[relative](/settings)", "[credentials](https://user@example.invalid/)", "<mailto:sample@example.invalid>" })
+            {
+                var document = HistoryMarkdown.TryCreateDocument(inert, out var inertHasLinks, opened.Add);
+                Require(document is null && !inertHasLinks && opened.Count == 1,
+                    "An unsupported link or image was not kept as plain source.");
+            }
+            var http = HistoryMarkdown.TryCreateDocument("<http://example.invalid/a>", out var httpLink, opened.Add);
+            Require(http is not null && httpLink && opened.Count == 1, "A valid HTTP autolink did not render inertly.");
             ClickHistoryButton("原文を表示");
             Require(Active().Body.Text == markdown, "The original view lost Markdown syntax or text.");
             ClickHistoryButton("書式付きで表示");
