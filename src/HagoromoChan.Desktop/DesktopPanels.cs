@@ -1785,11 +1785,11 @@ internal sealed class DesktopPanels
         if (preview is null && !card.TriedFormatting)
         {
             card.TriedFormatting = true;
-            if (HistoryMarkdown.TryCreateDocument(card.Source) is { } document)
+            if (HistoryMarkdown.TryCreateDocument(card.Source, out var hasLinks) is { } document)
             {
                 card.Formatted = new ConversationRichTextBox
                 {
-                    Document = document, IsReadOnly = true, IsDocumentEnabled = false,
+                    Document = document, IsReadOnly = true, IsDocumentEnabled = hasLinks,
                     FontFamily = card.Plain.FontFamily, FontSize = card.Plain.FontSize,
                     Foreground = card.Plain.Foreground, Background = Brushes.Transparent,
                     Padding = new Thickness(0), BorderThickness = new Thickness(0),
