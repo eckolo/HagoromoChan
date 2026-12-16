@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using HagoromoChan.Contracts;
 
@@ -9,8 +10,14 @@ public partial class App : Application
     private FileStream? _instanceLock;
     private IDisposable? _stopRegistration;
 
+    // Diagnostic only: vary the shell identity without changing window flags.
+    [DllImport("shell32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        var shellIdResult = SetCurrentProcessExplicitAppUserModelID("Eckolo.HagoromoChan.DesktopDiagnostic");
+        Console.Error.WriteLine($"[Desktop] Shell app identity probe HRESULT=0x{shellIdResult:X8}");
         base.OnStartup(e);
 
         try
