@@ -663,9 +663,14 @@ internal static class CharacterReactionTests
         // Each slot is tested with fresh history, not a statistical approximation.
         int still = 0;
         var counts = new Dictionary<(ReactionPose, bool), int>();
-        for (int slot = 0; slot < 100; slot++)
+        for (int slot = 0; slot < 200; slot++)
         {
-            var choice = new IdleReactionSelection((min, _) => min == 0 ? slot : min);
+            var choice = new IdleReactionSelection((min, max) =>
+            {
+                if (min != 0) return min;
+                Check(max == 200, "a real draw includes exactly 200 half-percent slots");
+                return slot;
+            });
             Check(choice.Choose(0, _ => true) is null && choice.Choose(4999, _ => true) is null,
                 "minimum quiet interval is five seconds");
             if (choice.Choose(5000, _ => true) is { } action)
@@ -675,21 +680,26 @@ internal static class CharacterReactionTests
             }
             else still++;
         }
-        Check(still == 3 && counts.Count == 5 &&
-            counts[(ReactionPose.EyeBlink, false)] == 60 && counts[(ReactionPose.EyeBlinkDouble, false)] == 5 &&
-            counts[(ReactionPose.EyeGlance, true)] == 8 && counts[(ReactionPose.EyeGlance, false)] == 8 &&
-            counts[(ReactionPose.Breeze, false)] == 16, "all weighted slots, including no-op, exactly match the contract");
+        Check(still == 0 && counts.Count == 5 &&
+            counts[(ReactionPose.EyeBlink, false)] == 60 && counts[(ReactionPose.EyeBlinkDouble, false)] == 35 &&
+            counts[(ReactionPose.EyeGlance, true)] == 35 && counts[(ReactionPose.EyeGlance, false)] == 35 &&
+            counts[(ReactionPose.Breeze, false)] == 35, "ordinary draw gives a single blink 30% and every other motion 17.5%");
 
-        for (int slot = 0; slot < 100; slot++)
+        for (int slot = 0; slot < 200; slot++)
         {
-            var choice = new IdleReactionSelection((min, _) => min == 0 ? slot : min);
+            var choice = new IdleReactionSelection((min, max) =>
+            {
+                if (min != 0) return min;
+                Check(max == 200, "a real draw includes exactly 200 half-percent slots");
+                return slot;
+            });
             choice.Choose(0, _ => true, unread: true);
             var motion = choice.Choose(5000, _ => true, unread: true);
-            Check(motion?.Pose == (slot < 68 ? ReactionPose.EyeBlink : (ReactionPose?)null),
+            Check(motion?.Pose == (slot < 136 ? ReactionPose.EyeBlink : (ReactionPose?)null),
                 "unread posture permits only a single blink and no-op");
         }
         int draws = 0;
-        var missing = new IdleReactionSelection((min, max) => min == 0 ? (++draws == 1 ? 73 : 0) : max - 1);
+        var missing = new IdleReactionSelection((min, max) => min == 0 ? (++draws == 1 ? 130 : 0) : max - 1);
         missing.Choose(0, _ => true);
         Check(missing.Choose(7999, _ => true) is null && draws == 0, "upper quiet interval can reach eight seconds");
         Check(missing.Choose(8000, _ => false) is null && draws == 1, "missing artwork consumes the slot without reroll");
@@ -697,7 +707,7 @@ internal static class CharacterReactionTests
             missing.Choose(16000, _ => true)?.Pose == ReactionPose.EyeBlink, "missing slot starts a fresh full interval");
 
         int distinctDraw = 0;
-        var shared = new IdleReactionSelection((min, _) => min == 0 ? (++distinctDraw == 1 ? 73 : 85) : min);
+        var shared = new IdleReactionSelection((min, _) => min == 0 ? (++distinctDraw == 1 ? 130 : 165) : min);
         shared.Choose(0, _ => true);
         Check(shared.Choose(5000, _ => true)?.Pose == ReactionPose.EyeGlance, "glance selected");
         shared.Leave();
@@ -737,7 +747,7 @@ internal static class CharacterReactionTests
             single.Sample(66060) is { Pose: ReactionPose.EyeBlink, ArtworkCell: 1 } &&
             single.Sample(66200).Pose == ReactionPose.Idle, "blink uses the shared eye-only timing, then returns to rest");
 
-        var glance = Setup(65);
+        var glance = Setup(95);
         glance.ObserveVisibility(true);
         Check(glance.Sample(66020) is { Pose: ReactionPose.EyeGlance, Artwork: LocalMotionCells.GlanceLeft },
             "an open, inactive conversation window does not block the left glance");
@@ -776,7 +786,7 @@ internal static class CharacterReactionTests
         Check(active.Sample(73981).Pose == ReactionPose.Thinking, "reply waiting is distinct from ordinary idle");
 
         string? missingArtwork = null;
-        var missing = Setup(85, art => { missingArtwork = art; return false; });
+        var missing = Setup(165, art => { missingArtwork = art; return false; });
         Check(missing.Sample(66020) is { Pose: ReactionPose.Idle, Artwork: "frozen" } &&
             missingArtwork == LocalMotionCells.Breeze, "unavailable atlas falls back without stopping standard animation");
         missing.ObserveCursor((1, 0));
@@ -790,7 +800,7 @@ internal static class CharacterReactionTests
         Check(menu.Sample(73000).Pose == ReactionPose.Idle &&
             menu.Sample(73001).Pose == ReactionPose.EyeBlink, "closing the menu starts a fresh interval");
 
-        var closing = Setup(85);
+        var closing = Setup(165);
         Check(closing.Sample(66020).Pose == ReactionPose.Breeze, "wind uses the normal background playback");
         closing.BeginShutdown(66045, animate: true);
         Check(closing.Sample(66219).Pose == ReactionPose.Breeze && closing.Sample(66220).Pose == ReactionPose.Shutdown,

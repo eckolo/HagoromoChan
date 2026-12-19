@@ -790,18 +790,19 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
 {
     internal readonly record struct Candidate(ReactionPose Pose, int Weight, bool FaceLeft = false,
         bool Conspicuous = false, bool PreventConsecutive = false, string? ArtworkOverride = null);
+    // 200 equally likely slots represent half-percent weights without rounding.
+    private const int TotalWeight = 200, OtherIdleWeight = 35, CooldownMs = 30000;
     private static readonly Candidate SingleBlink = new(ReactionPose.EyeBlink, 60);
     private static readonly Candidate[] UnreadTable =
-        [SingleBlink with { Weight = 68, ArtworkOverride = CharacterReactionState.UnreadBlinkArtwork }];
+        [SingleBlink with { Weight = 136, ArtworkOverride = CharacterReactionState.UnreadBlinkArtwork }];
     private static readonly Candidate[] IdleTable =
     [
         SingleBlink,
-        new(ReactionPose.EyeBlinkDouble, 5, PreventConsecutive: true),
-        new(ReactionPose.EyeGlance, 8, FaceLeft: true, Conspicuous: true),
-        new(ReactionPose.EyeGlance, 8, Conspicuous: true),
-        new(ReactionPose.Breeze, 16, Conspicuous: true)
+        new(ReactionPose.EyeBlinkDouble, OtherIdleWeight, PreventConsecutive: true),
+        new(ReactionPose.EyeGlance, OtherIdleWeight, FaceLeft: true, Conspicuous: true),
+        new(ReactionPose.EyeGlance, OtherIdleWeight, Conspicuous: true),
+        new(ReactionPose.Breeze, OtherIdleWeight, Conspicuous: true)
     ];
-    private const int TotalWeight = 100, CooldownMs = 30000;
     private long? _due;
     private long? _lastConspicuousEnd;
     private Candidate? _playing;
