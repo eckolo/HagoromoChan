@@ -675,10 +675,10 @@ internal static class CharacterReactionTests
             }
             else still++;
         }
-        Check(still == 9 && counts.Count == 5 &&
-            counts[(ReactionPose.EyeBlink, false)] == 68 && counts[(ReactionPose.EyeBlinkDouble, false)] == 5 &&
-            counts[(ReactionPose.EyeGlance, true)] == 6 && counts[(ReactionPose.EyeGlance, false)] == 6 &&
-            counts[(ReactionPose.Breeze, false)] == 6, "all weighted slots, including no-op, exactly match the contract");
+        Check(still == 3 && counts.Count == 5 &&
+            counts[(ReactionPose.EyeBlink, false)] == 60 && counts[(ReactionPose.EyeBlinkDouble, false)] == 5 &&
+            counts[(ReactionPose.EyeGlance, true)] == 8 && counts[(ReactionPose.EyeGlance, false)] == 8 &&
+            counts[(ReactionPose.Breeze, false)] == 16, "all weighted slots, including no-op, exactly match the contract");
 
         for (int slot = 0; slot < 100; slot++)
         {
@@ -707,7 +707,7 @@ internal static class CharacterReactionTests
             Check(shared.Choose(now, _ => true) is null, "interrupted glance suppresses wind throughout the shared cooldown");
         Check(shared.Choose(35150, _ => true)?.Pose == ReactionPose.Breeze, "shared cooldown expires from actual cut");
 
-        var doubles = new IdleReactionSelection((min, _) => min == 0 ? 68 : min);
+        var doubles = new IdleReactionSelection((min, _) => min == 0 ? 60 : min);
         doubles.Choose(0, _ => true);
         Check(doubles.Choose(5000, _ => true)?.Pose == ReactionPose.EyeBlinkDouble, "double blink is eligible");
         doubles.End(5455, 5455);
@@ -737,7 +737,7 @@ internal static class CharacterReactionTests
             single.Sample(66060) is { Pose: ReactionPose.EyeBlink, ArtworkCell: 1 } &&
             single.Sample(66200).Pose == ReactionPose.Idle, "blink uses the shared eye-only timing, then returns to rest");
 
-        var glance = Setup(73);
+        var glance = Setup(65);
         glance.ObserveVisibility(true);
         Check(glance.Sample(66020) is { Pose: ReactionPose.EyeGlance, Artwork: LocalMotionCells.GlanceLeft },
             "an open, inactive conversation window does not block the left glance");
@@ -750,7 +750,7 @@ internal static class CharacterReactionTests
         Check(glance.Sample(66830).Pose == ReactionPose.Idle &&
             glance.Sample(71830).Pose == ReactionPose.Idle, "interrupted motion is not requeued and its cooldown is shared");
 
-        var doubleBlink = Setup(68);
+        var doubleBlink = Setup(60);
         Check(doubleBlink.Sample(66020).Pose == ReactionPose.EyeBlinkDouble &&
             doubleBlink.Sample(66200).Pose == ReactionPose.Still &&
             doubleBlink.Sample(66330).Pose == ReactionPose.EyeBlinkDouble,
