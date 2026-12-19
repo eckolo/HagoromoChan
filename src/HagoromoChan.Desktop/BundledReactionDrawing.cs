@@ -20,8 +20,8 @@ internal sealed class BundledReactionDrawing
     private readonly BitmapSource[] _unreadEyes = new BitmapSource[4];
     private readonly BitmapSource _farewellHand;
     private readonly Rect _canvas;
-    private readonly Dictionary<int, ImageSource> _blinkDrawings = new();
-    private readonly Dictionary<int, BitmapSource> _blinkCells = new();
+    private readonly Dictionary<(Pose Pose, int Level), ImageSource> _blinkDrawings = new();
+    private readonly Dictionary<(Pose Pose, int Level), BitmapSource> _blinkCells = new();
     private readonly Dictionary<(Pose Pose, int Step), ImageSource> _drawings = new();
     private readonly Dictionary<string, BitmapSource[]> _localSheets = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Key, int Cell), ImageSource> _localDrawings = new();
@@ -93,13 +93,14 @@ internal sealed class BundledReactionDrawing
 
     // Keep the neutral canvas and alpha outside the two eye rectangles unchanged.
     // The old whole-body blink cell is a source of eye pixels only.
-    internal ImageSource EyeBlinkFrame(int level)
+    private ImageSource EyeBlinkFrame(Pose pose, int level)
     {
-        if (level is < 0 or > 1) return RestingImage;
-        if (_blinkDrawings.TryGetValue(level, out var drawingImage)) return drawingImage;
-        if (!_blinkCells.TryGetValue(level, out var eyeFrame))
+        if (level is < 0 or > 1) return Draw(pose);
+        var key = (pose, level);
+        if (_blinkDrawings.TryGetValue(key, out var drawingImage)) return drawingImage;
+        if (!_blinkCells.TryGetValue(key, out var eyeFrame))
         {
-            var neutral = _cells[(int)Pose.Neutral];
+            var neutral = _cells[(int)pose];
             var closed = _cells[(int)Pose.Blink];
             if (neutral.PixelWidth != 288 || neutral.PixelHeight != 368)
                 throw new InvalidDataException("瞬きの目元座標と素材寸法が一致しません。");
@@ -124,11 +125,11 @@ internal sealed class BundledReactionDrawing
             }
             eyeFrame = BitmapSource.Create(288, 368, neutral.DpiX, neutral.DpiY, PixelFormats.Pbgra32, null, openPixels, stride);
             eyeFrame.Freeze();
-            _blinkCells[level] = eyeFrame;
+            _blinkCells[key] = eyeFrame;
         }
 
         drawingImage = DrawEyeFrame(eyeFrame);
-        _blinkDrawings[level] = drawingImage;
+        _blinkDrawings[key] = drawingImage;
         return drawingImage;
     }
 
@@ -196,7 +197,8 @@ internal sealed class BundledReactionDrawing
     public ImageSource Frame(string action, double progress, double gazeX, double gazeY, int cell = -1)
     {
         if (LocalMotionCells.Contains(action)) return LocalFrame(action, cell);
-        if (action == CharacterReactionState.EyeBlinkArtwork) return EyeBlinkFrame(cell);
+        if (action == CharacterReactionState.EyeBlinkArtwork) return EyeBlinkFrame(Pose.Neutral, cell);
+        if (action == CharacterReactionState.UnreadBlinkArtwork) return EyeBlinkFrame(Pose.Unread, cell);
         if (action is "look" or "waiting")
         {
             _lastLook = SelectLook(gazeX, gazeY);

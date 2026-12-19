@@ -41,7 +41,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Preview-Motion.ps1
 | `peek-right` | 右の会話窓を見る | キャラクターをクリックして右側の会話窓を開くとき |
 | `peek-left` | 左の会話窓を見る | キャラクターをクリックして左側の会話窓を開くとき |
 | `conversation-close` | 会話窓を閉じる仕草 | キャラクターをクリックして会話窓を閉じるとき |
-| `blink` | 瞬き | 標準立ち絵の通常待機中、目元だけで一度瞬く |
+| `blink` | 瞬き | 標準立ち絵の通常待機と新着ありの正面待機で、目元だけで一度瞬く |
 | `glance-left` | 左へちらり | 通常待機で左に注意が向き、一拍見てから戻る |
 | `glance-right` | 右へちらり | 通常待機で右に注意が向き、一拍見てから戻る |
 | `double-blink` | 二度瞬き | 通常待機でときどき、開眼を挟んで二度瞬く |

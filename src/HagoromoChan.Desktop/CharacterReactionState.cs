@@ -178,8 +178,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private const int WaitingMotionMs = WaitingEnterMs + WaitingHoldMs + WaitingReturnMs;
     private const int CustomWaitingMotionMs = 700;
     internal const int UnreadCycleMs = 7000;
-    internal const string EyeBlinkArtwork = "eye-blink";
-    private const double UnreadGlanceStart = (UnreadCycleMs - 1000d) / UnreadCycleMs;
+    private const int UnreadFrontMs = 6000;
+    internal const string EyeBlinkArtwork = "eye-blink", UnreadBlinkArtwork = "unread-blink";
+    private const double UnreadGlanceStart = (double)UnreadFrontMs / UnreadCycleMs;
     private const int ClosingWaitMs = 800;
     internal const int ClosingDeadlineMs = 1600;
 
@@ -249,7 +250,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                     new(WaitingCycleMs - WaitingRestMs - CustomWaitingMotionMs, true, 0, 0)),
                 Aim: Aim.Wait, Preview: [new("thinking", "思案", "送った発言への回答を待っている間の思案", StartMs: WaitingRestMs, LengthMs: WaitingMotionMs)]),
             new(ReactionPose.Unread, "unread", new(true,
-                new(6000, true, 0, 6000d / UnreadCycleMs), new(1000, false, 6000d / UnreadCycleMs, 1)),
+                new(UnreadFrontMs, true, 0, UnreadGlanceStart), new(UnreadCycleMs - UnreadFrontMs, false, UnreadGlanceStart, 1)),
                 new(true, new(6000, true, 0, 0), new(1000, false, 0, 1)),
                 UnreadLookFrom: UnreadGlanceStart, Preview: [
                     new("unread-front", "未読時の正面", "未読発言がある間の正面の待機姿勢", LengthMs: 1000),
@@ -291,7 +292,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Visible: false, ShutdownPlaybackLimitMs: 450,
                 Preview: [new("conversation-close", "会話窓を閉じる仕草", "キャラクターをクリックして会話窓を閉じるとき", LengthMs: 635)]),
             new(ReactionPose.EyeBlink, EyeBlinkArtwork, EyeBlinkTimeline,
-                Preview: [new("blink", "瞬き", "標準立ち絵の通常待機中、目元だけで一度瞬く")], PreferredIntervalMs: 30),
+                Preview: [new("blink", "瞬き", "標準立ち絵の通常待機と新着ありの正面待機で、目元だけで一度瞬く")], PreferredIntervalMs: 30),
             new(ReactionPose.EyeGlance, LocalMotionCells.GlanceRight, EyeGlanceTimeline, LeftArtwork: LocalMotionCells.GlanceLeft, Preview: [
                 new("glance-left", "左へちらり", "通常待機で左に注意が向き、一拍見てから戻る", FaceLeft: true),
                 new("glance-right", "右へちらり", "通常待機で右に注意が向き、一拍見てから戻る")
@@ -353,6 +354,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private long? _idleYieldRequestedAt;
     private long _panelInputUntil;
     private bool _panelInputHeld;
+    private ReactionPose? _idleContext;
 
     public void ObservePanelInput(long nowMs) => _panelInputUntil = nowMs + PanelInputGraceMs;
     public void ObservePanelInputHeld(bool active) => _panelInputHeld = active;
@@ -701,13 +703,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _wantedSince = nowMs;
         }
         var idleEligible = allowIdle && !customArtwork && _startupObserved
-            && eligible < 0 && demand == ReactionPose.Idle
+            && eligible < 0 && demand is ReactionPose.Idle or ReactionPose.Unread
             && !_panelInputHeld && nowMs >= _panelInputUntil;
-        if (!idleEligible)
+        if (!idleEligible || _idleContext != demand)
         {
             _idleSelection.Leave();
             _idleYieldRequestedAt ??= _idleGesture.HasValue ? nowMs : null;
         }
+        _idleContext = idleEligible ? demand : null;
         if (_idleGesture is { } gesture)
         {
             if (gesture.Elapsed(nowMs) < gesture.Timeline.Duration &&
@@ -728,12 +731,21 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _background.Value.Pose != demand && CanLeaveBackground(_wantedSince, nowMs))
             _background = Start(demand, nowMs);
 
-        if (idleEligible && _finite is null && _background?.Pose == ReactionPose.Idle &&
-            _idleSelection.Choose(nowMs, IsAvailable) is { } choice)
-            _idleGesture = Start(Motions[choice.Pose], nowMs, choice.FaceLeft);
+        if (!idleEligible || _finite is not null || _background is not { } background || background.Pose != demand)
+            return;
 
+        // The existing unread cycle continues underneath the eyelids. Wait for
+        // a full front-facing interval without rescheduling its glance.
+        var unread = demand == ReactionPose.Unread;
+        var canStart = !unread || background.Timeline.PhaseTime(background.Elapsed(nowMs)) <=
+            UnreadFrontMs - EyeBlinkTimeline.Duration;
+        if (_idleSelection.Choose(nowMs, IsAvailable, unread, canStart) is { } choice)
+            _idleGesture = Start(Motions[choice.Pose], nowMs, choice.FaceLeft) with { Artwork = SelectedArtwork(choice) };
+
+        string SelectedArtwork(IdleReactionSelection.Candidate choice) =>
+            choice.ArtworkOverride ?? ArtworkOf(Motions[choice.Pose], choice.FaceLeft);
         bool IsAvailable(IdleReactionSelection.Candidate choice) =>
-            idleArtworkAvailable?.Invoke(ArtworkOf(Motions[choice.Pose], choice.FaceLeft)) ?? true;
+            idleArtworkAvailable?.Invoke(SelectedArtwork(choice)) ?? true;
     }
 
     private bool CanLeaveBackground(long wantedAt, long nowMs) =>
@@ -777,14 +789,17 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 internal sealed class IdleReactionSelection(Func<int, int, int> next)
 {
     internal readonly record struct Candidate(ReactionPose Pose, int Weight, bool FaceLeft = false,
-        bool Conspicuous = false, bool PreventConsecutive = false);
-    private static readonly Candidate[] Table =
+        bool Conspicuous = false, bool PreventConsecutive = false, string? ArtworkOverride = null);
+    private static readonly Candidate SingleBlink = new(ReactionPose.EyeBlink, 68);
+    private static readonly Candidate[] UnreadTable =
+        [SingleBlink with { ArtworkOverride = CharacterReactionState.UnreadBlinkArtwork }];
+    private static readonly Candidate[] IdleTable =
     [
-        new(ReactionPose.EyeBlink, 68),
+        SingleBlink,
         new(ReactionPose.EyeBlinkDouble, 5, PreventConsecutive: true),
         new(ReactionPose.EyeGlance, 6, FaceLeft: true, Conspicuous: true),
         new(ReactionPose.EyeGlance, 6, Conspicuous: true),
-        new(ReactionPose.Breeze, 2, Conspicuous: true)
+        new(ReactionPose.Breeze, 6, Conspicuous: true)
     ];
     private const int TotalWeight = 100, CooldownMs = 30000;
     private long? _due;
@@ -805,15 +820,15 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
         _playing = null;
     }
 
-    public Candidate? Choose(long now, Func<Candidate, bool> available)
+    public Candidate? Choose(long now, Func<Candidate, bool> available, bool unread = false, bool canStart = true)
     {
         if (_playing.HasValue) return null;
         _due ??= now + next(5000, 8001);
-        if (now < _due.Value) return null;
+        if (now < _due.Value || !canStart) return null;
 
         Candidate? chosen = null;
         var slot = next(0, TotalWeight);
-        foreach (var option in Table)
+        foreach (var option in unread ? UnreadTable : IdleTable)
         {
             if (slot < option.Weight)
             {

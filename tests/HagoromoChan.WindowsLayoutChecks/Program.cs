@@ -1678,6 +1678,7 @@ internal static class Program
         var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
         var drawing = new CharacterReactionArtwork(original,
             Path.Combine(Path.GetTempPath(), "hagoromo-layout-" + Guid.NewGuid()), bundledArtwork: true);
+        foreach (bool unread in new[] { false, true })
         foreach (double dpi in new[] { 1d, 1.25d })
         {
             const double height = 260;
@@ -1685,6 +1686,7 @@ internal static class Program
             var state = new CharacterReactionState(nextRandom: (min, _) => min,
                 idleArtworkAvailable: drawing.HasStandardIdleArtwork);
             state.ObserveStartup(true, true, 0);
+            if (unread) state.SetUnread(true, 1020);
             byte[] Render(long at)
             {
                 var frame = state.Sample(at);
@@ -1710,7 +1712,7 @@ internal static class Program
                     "Blink moved pixels above or below the eye region.");
             }
         }
-        Console.WriteLine("PASS standard idle blink renders distinct eye frames without moving the silhouette");
+        Console.WriteLine("PASS standard and unread idle blinks preserve the respective silhouettes and hands");
     }
 
     private static void CheckMotionPreviewCatalog()

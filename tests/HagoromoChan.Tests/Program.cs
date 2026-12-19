@@ -53,6 +53,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CharacterReactionTests.ActionBoundariesAndShutdown", "Indexed idle expressions and bounded idempotent shutdown", CharacterReactionTests.ActionBoundariesAndShutdown),
     ("Core.CharacterReactionTests.StandardIdleSelection", "Quiet intervals, weights, cooldowns and no-op slots", CharacterReactionTests.StandardIdleSelection),
     ("Core.CharacterReactionTests.StandardIdlePlayback", "Standard idle shares playback and yields to activity, arrivals and shutdown", CharacterReactionTests.StandardIdlePlayback),
+    ("Core.CharacterReactionTests.UnreadIdleBlink", "Unread blink preserves pose, gaze schedule, arrivals and custom packs", CharacterReactionTests.UnreadIdleBlink),
     ("Core.CharacterReactionTests.MotionPreferences", "System, app-only and disabled motion preferences preserve prior choices", CharacterReactionTests.MotionPreferences),
     ("Core.CursorGazeTests.Proximity", "Nearby cursors hold the gaze across distance and DPI boundaries", CursorGazeTests.Proximity),
     ("Core.CursorGazeTests.PanelActivity", "Panel input immediately redirects the gaze and repeated interaction extends it", CursorGazeTests.PanelActivity),

@@ -675,11 +675,19 @@ internal static class CharacterReactionTests
             }
             else still++;
         }
-        Check(still == 13 && counts.Count == 5 &&
+        Check(still == 9 && counts.Count == 5 &&
             counts[(ReactionPose.EyeBlink, false)] == 68 && counts[(ReactionPose.EyeBlinkDouble, false)] == 5 &&
             counts[(ReactionPose.EyeGlance, true)] == 6 && counts[(ReactionPose.EyeGlance, false)] == 6 &&
-            counts[(ReactionPose.Breeze, false)] == 2, "all weighted slots, including no-op, exactly match the contract");
+            counts[(ReactionPose.Breeze, false)] == 6, "all weighted slots, including no-op, exactly match the contract");
 
+        for (int slot = 0; slot < 100; slot++)
+        {
+            var choice = new IdleReactionSelection((min, _) => min == 0 ? slot : min);
+            choice.Choose(0, _ => true, unread: true);
+            var motion = choice.Choose(5000, _ => true, unread: true);
+            Check(motion?.Pose == (slot < 68 ? ReactionPose.EyeBlink : (ReactionPose?)null),
+                "unread posture permits only a single blink and no-op");
+        }
         int draws = 0;
         var missing = new IdleReactionSelection((min, max) => min == 0 ? (++draws == 1 ? 73 : 0) : max - 1);
         missing.Choose(0, _ => true);
@@ -788,6 +796,44 @@ internal static class CharacterReactionTests
         Check(closing.Sample(66219).Pose == ReactionPose.Breeze && closing.Sample(66220).Pose == ReactionPose.Shutdown,
             "shutdown yields at the early breeze boundary, not the full clip");
         Check(closing.Sample(66920).Pose == ReactionPose.Still && closing.ShutdownReady, "normal farewell and stop remain bounded");
+    }
+
+    public static void UnreadIdleBlink()
+    {
+        var state = new CharacterReactionState(nextRandom: (min, max) => min == 0 ? min : max - 1,
+            idleArtworkAvailable: art => art == CharacterReactionState.UnreadBlinkArtwork);
+        state.ObserveStartup(true, true, 0);
+        state.SetUnread(true, 1020);
+        Check(state.Sample(7020) is { Pose: ReactionPose.Unread, LooksAtUnread: true },
+            "unread glance keeps its original six-second onset");
+        Check(state.Sample(9019) is { Pose: ReactionPose.Unread, LooksAtUnread: false },
+            "quiet draw cannot precede the chosen interval");
+        Check(state.Sample(9020) is { Pose: ReactionPose.EyeBlink, Artwork: CharacterReactionState.UnreadBlinkArtwork },
+            "unread display uses the same blink on its own artwork");
+        Check(state.Sample(9200).Pose == ReactionPose.Unread &&
+            state.Sample(14020).LooksAtUnread, "blink preserves the unread cycle and the next glance");
+        Check(state.Sample(17200).Artwork == CharacterReactionState.UnreadBlinkArtwork, "blink recurs without leaving unread");
+
+        state.Receive([Row(2, "arrived")], 17205);
+        Check(state.Sample(17380).Pose == ReactionPose.Jump, "arrival still uses the normal jump");
+        state.SetUnread(false, 17400);
+        Check(state.Sample(18030) is { Pose: ReactionPose.Idle, Artwork: "frozen" },
+            "read clears the unread posture and any old blink");
+
+        var edge = new CharacterReactionState(nextRandom: (min, _) => min == 0 ? 0 : 5950);
+        edge.ObserveStartup(true, true, 0);
+        edge.SetUnread(true, 1020);
+        Check(edge.Sample(6970).Pose == ReactionPose.Unread && edge.Sample(7020).LooksAtUnread,
+            "blink cannot begin too close to the unread glance");
+        Check(edge.Sample(8020).Artwork == CharacterReactionState.UnreadBlinkArtwork,
+            "due blink waits for the next front-facing frame without moving the glance");
+
+        var custom = new CharacterReactionState(customArtwork: true,
+            nextRandom: (_, _) => throw new InvalidOperationException("Custom packs do not use standard idle draws."));
+        custom.ObserveStartup(true, true, 0);
+        custom.SetUnread(true, 1020);
+        Check(custom.Sample(1120).Artwork == "unread" && custom.Sample(20000).Artwork == "unread",
+            "custom unread artwork is not blended with standard eyes");
     }
 
     private static ChatMessage Row(long sequence, string id, string? inReplyTo = null) =>
