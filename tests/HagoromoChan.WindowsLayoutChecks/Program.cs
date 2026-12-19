@@ -58,6 +58,8 @@ internal static class Program
         CheckLocalMotionResources();
         CheckPreviewBlink();
         CheckMotionPreviewCatalog();
+        CheckPreviewStartsUnrevealed();
+        CheckPreviewPoseAnchors();
         CheckComposerClipboardPaste();
         var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
@@ -1739,6 +1741,47 @@ internal static class Program
                     "A drawn idle pose changed the lower-body registration.");
         }
         Console.WriteLine("PASS standard previews, drawn gaze holds and anchored breeze poses");
+    }
+
+    private static void CheckPreviewStartsUnrevealed()
+    {
+        Require(MotionPreviewSpec.TryParse(["--preview-motion", "blink"], out var spec) && spec is not null,
+            "The ordinary blink preview is unavailable.");
+        var window = new MotionPreviewWindow(spec!);
+        try
+        {
+            var image = window.Content as Image;
+            Require(window.Opacity == 0 && image is { Source: null, Height: 260 } &&
+                double.IsFinite(image.Width) && image.Width > 0,
+                "An unprepared or auto-sized preview could produce a visible undersized frame.");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void CheckPreviewPoseAnchors()
+    {
+        var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
+            new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
+        foreach (var key in new[] { LocalMotionCells.GlanceLeft, LocalMotionCells.GlanceRight, LocalMotionCells.Breeze })
+        {
+            var source = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap($"LocalActions/{key}.png"),
+                PixelFormats.Pbgra32, null, 0);
+            foreach (int cell in new[] { 0, 1, 2 })
+            {
+                var frame = new CroppedBitmap(source, new Int32Rect(cell * 288, 0, 288, 368));
+                foreach (var region in new[] { new Int32Rect(90, 164, 110, 39), new Int32Rect(0, 220, 288, 148) })
+                {
+                    var stride = 4 * region.Width;
+                    byte[] baseline = new byte[stride * region.Height], actual = new byte[stride * region.Height];
+                    neutral.CopyPixels(region, baseline, stride, 0);
+                    frame.CopyPixels(region, actual, stride, 0);
+                    Require(baseline.AsSpan().SequenceEqual(actual),
+                        $"{key} cell {cell}: nose/mouth area or lower-body registration changed.");
+                }
+            }
+        }
+        Console.WriteLine("PASS idle pose face proportions and fixed lower-body source pixels");
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,

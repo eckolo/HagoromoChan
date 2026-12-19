@@ -3,15 +3,15 @@
 Windows の開発用コマンドです。指定のモーションを実際の描画で一度再生し、確認窓を閉じます。通常の羽衣ちゃんの画面・設定・履歴・通信は変更しません。途中で閉じるには Esc を押します。
 
 ```powershell
-./scripts/Preview-Motion.ps1 -Motion blink
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Preview-Motion.ps1 -Motion blink
 ```
 
 時間の引数を両方省略すると、前後とも既定の静止1秒です。時間を個別に指定する場合は、指定した側だけを待ち、指定しなかった側は待ちません。指定範囲は1〜10,000ミリ秒です。前後とも待たない場合は `-NoPadding` を使います。0を指定する必要はありません。
 
 ```powershell
-./scripts/Preview-Motion.ps1 -Motion blink -BeforeMs 1500 -AfterMs 500
-./scripts/Preview-Motion.ps1 -Motion blink -BeforeMs 1500
-./scripts/Preview-Motion.ps1 -Motion blink -NoPadding
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Preview-Motion.ps1 -Motion blink -BeforeMs 1500 -AfterMs 500
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Preview-Motion.ps1 -Motion blink -BeforeMs 1500
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Preview-Motion.ps1 -Motion blink -NoPadding
 ```
 
 ## モーション一覧
@@ -51,4 +51,4 @@ Windows の開発用コマンドです。指定のモーションを実際の描
 
 このコマンドは見え方を確認するものです。通常待機の抽選・頻度・条件は、このコマンドでは確認しません。タイミングと見え方の評価には実際のWindows画面を使用してください。
 
-左右の視線は横を向いたコマを約0.85秒保持します。二度瞬きは途中で一度開眼し、風では毛先が先に動いてから視線がついていきます。いずれも通常待機の自動再生にはまだ接続していません。
+左右の視線は目元の小さな描き分けを約0.85秒保持します。目元以外の顔の輪郭や比率は静止時のままです。二度瞬きは途中で一度開眼し、風では顔の輪郭を保ち、外側の毛先が先に動いてから小さな視線がついていきます。いずれも通常待機の自動再生にはまだ接続していません。

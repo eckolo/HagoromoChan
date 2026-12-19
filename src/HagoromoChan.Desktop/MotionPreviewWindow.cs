@@ -29,7 +29,18 @@ internal sealed class MotionPreviewWindow : Window
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Brushes.WhiteSmoke;
-        _image = new Image { Height = 260, Stretch = Stretch.Uniform, Margin = new Thickness(12) };
+        // The pre-DPI atlas frame is smaller. Never expose that initial frame,
+        // and keep layout independent of the ImageSource that arrives next.
+        Opacity = 0;
+        UseLayoutRounding = true;
+        const double height = 260;
+        _image = new Image
+        {
+            Height = height,
+            Width = height * original.PixelWidth / original.PixelHeight,
+            Stretch = Stretch.Uniform,
+            Margin = new Thickness(12)
+        };
         RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
         Content = _image;
         ContentRendered += BeginPlayback;
@@ -40,7 +51,6 @@ internal sealed class MotionPreviewWindow : Window
             args.Handled = true;
             Close();
         };
-        _image.Source = _drawing.RestingImage;
     }
 
     private void BeginPlayback(object? sender, EventArgs args)
@@ -75,8 +85,9 @@ internal sealed class MotionPreviewWindow : Window
     {
         if (!_frameSubmitted)
         {
-            // This callback precedes presentation. Allow the resting frame to
-            // traverse a render pass before counting its visible pre-roll.
+            // The correct-DPI still is already assigned. Reveal only now and
+            // give it a presentation pass before counting the visible pre-roll.
+            Opacity = 1;
             _frameSubmitted = true;
             return;
         }
