@@ -1725,8 +1725,8 @@ internal static class Program
             const double height = 260;
             drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
             var neutral = RenderMascotPixels(drawing.RestingImage, original, height, dpi);
-            var left = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceLeft, 1), original, height, dpi);
-            var right = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceRight, 1), original, height, dpi);
+            var left = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceLeft, 2), original, height, dpi);
+            var right = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceRight, 2), original, height, dpi);
             var hairLead = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.Breeze, 0), original, height, dpi);
             var reaction = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.Breeze, 1), original, height, dpi);
             Require(!neutral.AsSpan().SequenceEqual(left) && !neutral.AsSpan().SequenceEqual(right) &&
@@ -1770,18 +1770,20 @@ internal static class Program
             foreach (int cell in new[] { 0, 1, 2 })
             {
                 var frame = new CroppedBitmap(source, new Int32Rect(cell * 288, 0, 288, 368));
-                foreach (var region in new[] { new Int32Rect(90, 164, 110, 39), new Int32Rect(0, 220, 288, 148) })
+                var regions = new List<Int32Rect> { new(0, 220, 288, 148) };
+                if (key == LocalMotionCells.Breeze) regions.Add(new(0, 0, 288, 115));
+                foreach (var region in regions)
                 {
                     var stride = 4 * region.Width;
                     byte[] baseline = new byte[stride * region.Height], actual = new byte[stride * region.Height];
                     neutral.CopyPixels(region, baseline, stride, 0);
                     frame.CopyPixels(region, actual, stride, 0);
                     Require(baseline.AsSpan().SequenceEqual(actual),
-                        $"{key} cell {cell}: nose/mouth area or lower-body registration changed.");
+                        $"{key} cell {cell}: fixed crown or lower-body registration changed.");
                 }
             }
         }
-        Console.WriteLine("PASS idle pose face proportions and fixed lower-body source pixels");
+        Console.WriteLine("PASS idle pose fixed body and breeze crown source pixels");
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,

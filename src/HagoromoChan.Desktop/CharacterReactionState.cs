@@ -216,7 +216,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     private static readonly ReactionTimeline EyeBlinkTimeline = new(false, BlinkCells(40, 90, 50));
     private static readonly ReactionTimeline DoubleBlinkTimeline = new(false,
         [.. BlinkCells(40, 90, 50), new(130, true, 0, 0, ShowResting: true), .. BlinkCells(35, 65, 45)]);
-    private static readonly ReactionTimeline EyeGlanceTimeline = DrawnGesture(enterMs: 140, holdMs: 850, returnMs: 170);
+    private static readonly ReactionTimeline EyeGlanceTimeline = new(false,
+        new(65, false, 0, 0, 0), new(85, false, 0, 0, 1), new(850, false, 0, 0, 2),
+        new(85, false, 0, 0, 1), new(65, false, 0, 0, 0));
     private static readonly ReactionTimeline BreezeTimeline = DrawnGesture(enterMs: 200, holdMs: 520, returnMs: 260);
 
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.

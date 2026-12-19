@@ -47,10 +47,11 @@ internal static class MotionPreviewChecks
         var left = motion["glance-left"];
         var right = motion["glance-right"];
         if (!ReferenceEquals(left.Timeline, right.Timeline) || left.Artwork != LocalMotionCells.GlanceLeft ||
-            right.Artwork != LocalMotionCells.GlanceRight || left.DurationMs != 1160 ||
-            left.Timeline.Cell(139) != 0 || left.Timeline.Cell(140) != 1 ||
-            left.Timeline.Cell(989) != 1 || left.Timeline.Cell(990) != 2 ||
-            left.Timeline.Cell(1160) != -1)
+            right.Artwork != LocalMotionCells.GlanceRight || left.DurationMs != 1150 ||
+            left.Timeline.Cell(64) != 0 || left.Timeline.Cell(65) != 1 ||
+            left.Timeline.Cell(149) != 1 || left.Timeline.Cell(150) != 2 ||
+            left.Timeline.Cell(999) != 2 || left.Timeline.Cell(1000) != 1 ||
+            left.Timeline.Cell(1085) != 0 || left.Timeline.Cell(1150) != -1)
             throw new InvalidOperationException("Both independently drawn glances must hold for 850 ms before returning.");
 
         var blinkPair = motion["double-blink"];
