@@ -2,12 +2,15 @@ using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Desktop;
 
-internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose }
+internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose, EyeBlink, EyeGlance, EyeBlinkDouble, Breeze }
 
 internal readonly record struct ReactionFrame(ReactionPose Pose, long ElapsedMs, int DurationMs,
     double GazeX = 0, double GazeY = 0, bool AllowsGaze = false, double ArtworkProgress = 0,
     bool DirectGaze = false, string Artwork = "frozen", bool LooksAtUnread = false,
-    int ArtworkCell = -1);
+    int ArtworkCell = -1, int? PreferredIntervalMs = null)
+{
+    public int SamplingIntervalMs => PreferredIntervalMs ?? (AllowsGaze ? 100 : 50);
+}
 
 // Local actions select complete individually drawn cells, never transforms of
 // the standing artwork. Durations also drive the shared playback boundaries.
@@ -16,7 +19,10 @@ internal static class LocalMotionCells
     public const int Width = 288, Height = 368, Count = 3, FootX = 144, FootY = 360;
     public const string Startup = "startup-bow", PeekLeft = "peek-left", PeekRight = "peek-right",
         TiltLeft = "head-tilt-left", TiltRight = "head-tilt-right", Close = "conversation-close";
-    public static IReadOnlyList<string> Keys { get; } = Array.AsReadOnly(new[] { Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close });
+    public const string GlanceLeft = "idle-glance-left", GlanceRight = "idle-glance-right", Breeze = "idle-breeze";
+    public static IReadOnlyList<string> Keys { get; } = Array.AsReadOnly(new[] {
+        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze
+    });
     // Existing custom packs can continue providing cells under the old keys.
     public static IReadOnlyDictionary<string, string> LegacyPackKeys { get; } =
         new Dictionary<string, string>(StringComparer.Ordinal)
@@ -157,12 +163,14 @@ internal sealed class ReactionTimeline
 
 // All times come from the same monotonic UI clock. Input/data bookkeeping
 // never wait on an animation deadline.
-internal sealed class CharacterReactionState(bool customArtwork = false)
+internal sealed class CharacterReactionState(bool customArtwork = false,
+    Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null)
 {
     private const int QueueLifetimeMs = 3000;
     private const int MaxPending = 4;
     private const int HoldLimitMs = 1000;
     private const int GazeIntroMs = 180;
+    private const int PanelInputGraceMs = 350;
     private const int WindowGazeHoldMs = 1600;
     private const int WaitingCycleMs = 6000;
     private const int WaitingRestMs = 1400;
@@ -170,16 +178,21 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     private const int WaitingMotionMs = WaitingEnterMs + WaitingHoldMs + WaitingReturnMs;
     private const int CustomWaitingMotionMs = 700;
     internal const int UnreadCycleMs = 7000;
-    private const double UnreadGlanceStart = (UnreadCycleMs - 1000d) / UnreadCycleMs;
+    private const int UnreadFrontMs = 6000;
+    internal const string EyeBlinkArtwork = "eye-blink", UnreadBlinkArtwork = "unread-blink";
+    private const double UnreadGlanceStart = (double)UnreadFrontMs / UnreadCycleMs;
     private const int ClosingWaitMs = 800;
     internal const int ClosingDeadlineMs = 1600;
 
     private enum Aim { None, Wait, Cursor }
     private enum Suspension { None, Hold, Drag }
+    private sealed record PreviewBinding(string Key, string JapaneseName, string Purpose,
+        bool FaceLeft = false, int StartMs = 0, int? LengthMs = null, double X = 0, double Y = 0);
     private sealed record MotionDefinition(ReactionPose Pose, string Artwork, ReactionTimeline Timeline,
         ReactionTimeline? CustomTimeline = null, Aim Aim = Aim.None, bool? Visible = null,
         bool Coalesce = false, string? DirectArtwork = null, double? UnreadLookFrom = null,
-        bool WhileMenuOpen = false, string? LeftArtwork = null, int? ShutdownPlaybackLimitMs = null);
+        bool WhileMenuOpen = false, string? LeftArtwork = null, int? ShutdownPlaybackLimitMs = null,
+        PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null, bool RestingOnStandard = false, int? PreferredIntervalMs = null);
     private readonly record struct Queued(MotionDefinition Definition, long At, bool FaceLeft);
     private readonly record struct Playing(MotionDefinition Definition, ReactionTimeline Timeline, long Started, string Artwork, long? EligibleAfter = null)
     {
@@ -203,50 +216,156 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         return new(false, restMs == 0 ? drawings : [.. drawings, new(restMs, true, 0, 0, ShowResting: true)]);
     }
 
+    private static readonly ReactionTimeline FarewellTimeline = Clip(700);
+    private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
+        [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
+
+    private static readonly ReactionTimeline EyeBlinkTimeline = new(false, BlinkCells(40, 90, 50));
+    private static readonly ReactionTimeline DoubleBlinkTimeline = new(false,
+        [.. BlinkCells(40, 90, 50), new(130, true, 0, 0, ShowResting: true), .. BlinkCells(35, 65, 45)]);
+    private static readonly ReactionTimeline EyeGlanceTimeline = new(false,
+        new(65, false, 0, 0, 0), new(85, false, 0, 0, 1), new(850, true, 0, 0, 2),
+        new(85, false, 0, 0, 1), new(65, false, 0, 0, 0));
+    private static readonly ReactionTimeline BreezeTimeline = new(false,
+        new(200, false, 0, 0, 0), new(520, true, 0, 0, 1), new(260, false, 0, 0, 2));
+    private static readonly ReactionTimeline RestingTimeline = new(true, new ReactionTimeline.Part(1000, true, 0, 0));
+
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
     private static readonly IReadOnlyDictionary<ReactionPose, MotionDefinition> Motions =
         new MotionDefinition[]
         {
-            new(ReactionPose.Still, "frozen", new(true, new ReactionTimeline.Part(1000, true, 0, 0))),
+            new(ReactionPose.Still, "frozen", RestingTimeline,
+                Preview: [new("rest", "通常の静止", "演出がないときの基準姿勢。動作オフや一部の待機・切替でも表示")]),
             new(ReactionPose.Idle, "idle", new(true,
                 new(4650, true, 0, 4650d / 4800), new(150, false, 4650d / 4800, 1)),
-                new(true, new(800, true, 0, 0), new(200, false, 0, 1))),
+                new(true, new(800, true, 0, 0), new(200, false, 0, 1)),
+                Preview: [new("idle-blink-legacy", "従来の瞬き", "標準立ち絵の旧方式。通常待機では再生しない", StartMs: 4650)], RestingOnStandard: true),
             new(ReactionPose.Thinking, "thinking", new(true,
                 new(WaitingRestMs, true, 0, 4d / 48),
                 new(WaitingEnterMs, false, 4d / 48, 20d / 48),
                 new(WaitingHoldMs, false, 24d / 48, 24d / 48),
                 new(WaitingReturnMs, false, 28d / 48, 44d / 48),
                 new(WaitingCycleMs - WaitingRestMs - WaitingMotionMs, true, 44d / 48, 1)),
-                // Legacy packs only declare a sequence, not a held pose. Keep its
-                // authored proportions within the existing active window.
                 new(true, new(WaitingRestMs, true, 0, 0), new(CustomWaitingMotionMs, false, 0, 1),
                     new(WaitingCycleMs - WaitingRestMs - CustomWaitingMotionMs, true, 0, 0)),
-                Aim: Aim.Wait),
+                Aim: Aim.Wait, Preview: [new("thinking", "思案", "送った発言への回答を待っている間の思案", StartMs: WaitingRestMs, LengthMs: WaitingMotionMs)]),
             new(ReactionPose.Unread, "unread", new(true,
-                new(6000, true, 0, 6000d / UnreadCycleMs), new(1000, false, 6000d / UnreadCycleMs, 1)),
+                new(UnreadFrontMs, true, 0, UnreadGlanceStart), new(UnreadCycleMs - UnreadFrontMs, false, UnreadGlanceStart, 1)),
                 new(true, new(6000, true, 0, 0), new(1000, false, 0, 1)),
-                UnreadLookFrom: UnreadGlanceStart),
+                UnreadLookFrom: UnreadGlanceStart, Preview: [
+                    new("unread-front", "未読時の正面", "未読発言がある間の正面の待機姿勢", LengthMs: 1000),
+                    new("unread-left", "未読を左に見る", "未読待機中、左側にある未読の表示へ視線を向ける", StartMs: 5800, X: -1),
+                    new("unread-right", "未読を右に見る", "未読待機中、右側にある未読の表示へ視線を向ける", StartMs: 5800, X: 1),
+                    new("unread-up", "未読を上に見る", "未読待機中、上側にある未読の表示へ視線を向ける", StartMs: 5800, Y: -1),
+                    new("unread-down", "未読を下に見る", "未読待機中、下側にある未読の表示へ視線を向ける", StartMs: 5800, Y: 1)
+                ]),
             new(ReactionPose.Look, "waiting", new(false,
-                new(GazeIntroMs, false, 0, 1), new(1, true, 1, 1)), Aim: Aim.Cursor, DirectArtwork: "look"),
-            new(ReactionPose.Wave, "waving", Clip(600), Visible: true),
-            new(ReactionPose.Farewell, "farewell", Clip(700), Visible: false),
-            new(ReactionPose.Review, "review", Clip(800)),
-            new(ReactionPose.Failed, "failed", Clip(800)),
-            new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true),
-            new(ReactionPose.Shutdown, "farewell", Clip(700)),
+                new(GazeIntroMs, false, 0, 1), new(1, true, 1, 1)), Aim: Aim.Cursor, DirectArtwork: "look",
+                Preview: [
+                    new("look-left", "左への視線追従", "左側のカーソルや周囲のウィンドウを目で追う", X: -1),
+                    new("look-right", "右への視線追従", "右側のカーソルや周囲のウィンドウを目で追う", X: 1),
+                    new("look-up", "上への視線追従", "上側のカーソルや周囲のウィンドウを目で追う", Y: -1),
+                    new("look-down", "下への視線追従", "下側のカーソルや周囲のウィンドウを目で追う", Y: 1)
+                ]),
+            new(ReactionPose.Wave, "waving", Clip(600), Visible: true,
+                Preview: [new("wave", "手振り", "キャラクターのクリック以外で会話窓を開いたときの挨拶")]),
+            new(ReactionPose.Farewell, "farewell", FarewellTimeline, Visible: false,
+                Preview: [new("farewell", "お別れ", "キャラクターのクリック以外で会話窓を閉じるとき、または通常終了時")]),
+            new(ReactionPose.Review, "review", Clip(800),
+                Preview: [new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く")]),
+            new(ReactionPose.Failed, "failed", Clip(800),
+                Preview: [new("failed", "困り顔", "送信が拒否されたときなど、送信エラーを知らせる表情")]),
+            new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true,
+                Preview: [new("jump", "跳ねる", "新しいアシスタント発言が届いたときに跳ねる")]),
+            new(ReactionPose.Shutdown, "farewell", FarewellTimeline, PreviewAlias: ReactionPose.Farewell),
             new(ReactionPose.StartupBow, LocalMotionCells.Startup, DrawnGesture(enterMs: 200, holdMs: 600, returnMs: 220),
-                ShutdownPlaybackLimitMs: 710),
+                ShutdownPlaybackLimitMs: 710, Preview: [new("startup-bow", "起動時のお辞儀", "アプリ起動後、最初の表示が整ったときの挨拶")]),
             new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 480, returnMs: 140),
-                Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580),
-            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500), Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440),
-            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500), Visible: false, ShutdownPlaybackLimitMs: 450)
+                Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580,
+                Preview: [new("head-tilt", "右の首傾げ", "右クリックメニューを開いたときの右向きの首傾げ"),
+                    new("head-tilt-left", "左の首傾げ", "右クリックメニューを開いたときの左向きの首傾げ", FaceLeft: true)]),
+            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
+                Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440,
+                Preview: [new("peek-right", "右の会話窓を見る", "キャラクターをクリックして右側の会話窓を開くとき", LengthMs: 635),
+                    new("peek-left", "左の会話窓を見る", "キャラクターをクリックして左側の会話窓を開くとき", FaceLeft: true, LengthMs: 635)]),
+            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
+                Visible: false, ShutdownPlaybackLimitMs: 450,
+                Preview: [new("conversation-close", "会話窓を閉じる仕草", "キャラクターをクリックして会話窓を閉じるとき", LengthMs: 635)]),
+            new(ReactionPose.EyeBlink, EyeBlinkArtwork, EyeBlinkTimeline,
+                Preview: [new("blink", "瞬き", "標準立ち絵の通常待機と新着ありの正面待機で、目元だけで一度瞬く")], PreferredIntervalMs: 30),
+            new(ReactionPose.EyeGlance, LocalMotionCells.GlanceRight, EyeGlanceTimeline, LeftArtwork: LocalMotionCells.GlanceLeft, Preview: [
+                new("glance-left", "左へちらり", "通常待機で左に注意が向き、一拍見てから戻る", FaceLeft: true),
+                new("glance-right", "右へちらり", "通常待機で右に注意が向き、一拍見てから戻る")
+            ]),
+            new(ReactionPose.EyeBlinkDouble, EyeBlinkArtwork, DoubleBlinkTimeline,
+                Preview: [new("double-blink", "二度瞬き", "通常待機でときどき、開眼を挟んで二度瞬く")], PreferredIntervalMs: 30),
+            new(ReactionPose.Breeze, LocalMotionCells.Breeze, BreezeTimeline,
+                Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")])
         }.ToDictionary(motion => motion.Pose);
 
+    internal static readonly IReadOnlyDictionary<string, PreviewMotion> PreviewMotions = BuildPreviewCatalog();
+
+    private static IReadOnlyDictionary<string, PreviewMotion> BuildPreviewCatalog()
+    {
+        var catalog = new Dictionary<string, PreviewMotion>(StringComparer.Ordinal);
+        foreach (var definition in Motions.Values)
+        {
+            if (definition.PreviewAlias is { } alias)
+            {
+                var canonical = Motions[alias];
+                if (definition.Preview is not null || canonical.Preview is not { Length: > 0 } ||
+                    definition.Artwork != canonical.Artwork || definition.Timeline != canonical.Timeline ||
+                    definition.LeftArtwork != canonical.LeftArtwork)
+                    throw new InvalidOperationException("An aliased preview must share the same rendering definition.");
+                continue;
+            }
+            if (definition.Preview is not { Length: > 0 } bindings)
+                throw new InvalidOperationException($"Motion {definition.Pose} has no preview definition.");
+            foreach (var binding in bindings)
+            {
+                var length = binding.LengthMs ?? definition.Timeline.Duration - binding.StartMs;
+                if (binding.StartMs < 0 || length <= 0 || length > definition.Timeline.Duration - binding.StartMs ||
+                    string.IsNullOrWhiteSpace(binding.JapaneseName) || string.IsNullOrWhiteSpace(binding.Purpose))
+                    throw new InvalidOperationException($"Invalid one-shot preview metadata: {binding.Key}");
+                var artwork = binding.FaceLeft ? definition.LeftArtwork ?? throw new InvalidOperationException(
+                    $"Missing left artwork for {binding.Key}") : definition.Artwork;
+                if (!catalog.TryAdd(binding.Key, new(binding.Key, binding.JapaneseName, binding.Purpose, artwork,
+                    definition.Timeline, binding.StartMs, length, binding.X, binding.Y)))
+                    throw new InvalidOperationException($"Duplicate preview key: {binding.Key}");
+            }
+        }
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<string, PreviewMotion>(catalog);
+    }
+
+    private static string ArtworkOf(MotionDefinition motion, bool faceLeft) =>
+        faceLeft ? motion.LeftArtwork ?? motion.Artwork : motion.Artwork;
+
     private Playing Start(MotionDefinition motion, long now, bool faceLeft = false) =>
-        new(motion, customArtwork ? motion.CustomTimeline ?? motion.Timeline : motion.Timeline, now,
-            faceLeft ? motion.LeftArtwork ?? motion.Artwork : motion.Artwork);
+        !customArtwork && motion.RestingOnStandard
+            ? new(motion, RestingTimeline, now, "frozen")
+            : new(motion, customArtwork ? motion.CustomTimeline ?? motion.Timeline : motion.Timeline,
+                now, ArtworkOf(motion, faceLeft));
 
     private Playing Start(ReactionPose pose, long now) => Start(Motions[pose], now);
+
+    // The selector owns frequencies and recent selections, not artwork or playback.
+    private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next);
+    private Playing? _idleGesture;
+    private long? _idleYieldRequestedAt;
+    private long _panelInputUntil;
+    private bool _panelInputHeld;
+    private ReactionPose? _idleContext;
+
+    public void ObservePanelInput(long nowMs) => _panelInputUntil = nowMs + PanelInputGraceMs;
+    public void ObservePanelInputHeld(bool active) => _panelInputHeld = active;
+
+    private void EndIdleGesture(long nowMs)
+    {
+        if (_idleGesture is { } gesture)
+            _idleSelection.End(nowMs, gesture.Started + gesture.Timeline.Duration);
+        _idleGesture = null;
+        _idleYieldRequestedAt = null;
+    }
 
     private readonly HashSet<string> _accepted = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _awaitingReplies = new(StringComparer.OrdinalIgnoreCase);
@@ -355,7 +474,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     {
         if (_stopped || _enabled == enabled) return;
         _enabled = enabled;
-        ClearVisuals();
+        ClearVisuals(nowMs);
         _lastGreeting = null;
         if (!enabled && IsClosing) ShutdownReady = true;
         Advance(nowMs);
@@ -368,7 +487,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         if (_suspension == next) return;
         if (_suspension == Suspension.None)
         {
-            Advance(nowMs);
+            _idleSelection.Leave();
+            EndIdleGesture(nowMs);
+            Advance(nowMs, allowIdle: false);
             _suspendedAt = nowMs;
             var active = _finite ?? _background;
             if (next == Suspension.Hold && active is { } protectedMotion && protectedMotion.InProtectedPhase(nowMs))
@@ -401,6 +522,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     {
         if (IsClosing || _stopped) return;
         _closingAt = nowMs;
+        _idleSelection.Leave();
         _pending.Clear();
         if (_suspension != Suspension.None) _finite = _background = null;
         _heldFrame = null;
@@ -423,8 +545,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         if (IsClosing) ShutdownReady = true;
     }
 
-    private void ClearVisuals()
+    private void ClearVisuals(long? nowMs = null)
     {
+        _idleSelection.Leave();
+        if (nowMs is long time) EndIdleGesture(time);
+        else _idleGesture = null;
         _pending.Clear();
         _finite = _background = null;
         _heldFrame = null;
@@ -467,6 +592,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
 
         if (_finite is { } finite)
             return Frame(finite, nowMs, false);
+        if (_idleGesture is { } gesture)
+            return Frame(gesture, nowMs, false);
         return Frame(_background ?? Start(ReactionPose.Idle, nowMs), nowMs, true);
     }
 
@@ -476,7 +603,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         var elapsed = play.Elapsed(now);
         var phase = span.PhaseTime(elapsed);
         if (span.ShowsResting(elapsed))
-            return new(ReactionPose.Still, phase, span.Duration);
+            return new(ReactionPose.Still, phase, span.Duration, PreferredIntervalMs: play.Definition.PreferredIntervalMs);
         var definition = play.Definition;
         var aim = definition.Aim;
         var gaze = aim switch
@@ -490,7 +617,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         return new(play.Pose, phase, span.Duration, gaze.Item1, gaze.Item2,
             background && !_menuOpen, progress, direct,
             direct ? definition.DirectArtwork ?? play.Artwork : play.Artwork,
-            definition.UnreadLookFrom is double from && progress >= from && progress < 1, span.Cell(elapsed));
+            definition.UnreadLookFrom is double from && progress >= from && progress < 1, span.Cell(elapsed), definition.PreferredIntervalMs);
     }
 
     private (double, double) CursorDirection(long elapsed)
@@ -553,7 +680,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         (item.Definition.WhileMenuOpen ? !_menuOpen : nowMs - item.At >= QueueLifetimeMs) ||
         item.Definition.Visible is bool desired && desired != _visible);
 
-    private void Advance(long nowMs)
+    private void Advance(long nowMs, bool allowIdle = true)
     {
         if (_stopped || !_enabled || ShutdownReady) return;
         if (IsClosing)
@@ -575,6 +702,23 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
             _wanted = demand;
             _wantedSince = nowMs;
         }
+        var idleEligible = allowIdle && !customArtwork && _startupObserved
+            && eligible < 0 && demand is ReactionPose.Idle or ReactionPose.Unread
+            && !_panelInputHeld && nowMs >= _panelInputUntil;
+        if (!idleEligible || _idleContext != demand)
+        {
+            _idleSelection.Leave();
+            _idleYieldRequestedAt ??= _idleGesture.HasValue ? nowMs : null;
+        }
+        _idleContext = idleEligible ? demand : null;
+        if (_idleGesture is { } gesture)
+        {
+            if (gesture.Elapsed(nowMs) < gesture.Timeline.Duration &&
+                (_idleYieldRequestedAt is not long requested || !gesture.CanYieldBetween(requested, nowMs)))
+                return;
+            EndIdleGesture(nowMs);
+        }
+
         if (eligible >= 0)
         {
             var leading = _pending[eligible];
@@ -586,6 +730,22 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         else if (_background is null ||
             _background.Value.Pose != demand && CanLeaveBackground(_wantedSince, nowMs))
             _background = Start(demand, nowMs);
+
+        if (!idleEligible || _finite is not null || _background is not { } background || background.Pose != demand)
+            return;
+
+        // The existing unread cycle continues underneath the eyelids. Wait for
+        // a full front-facing interval without rescheduling its glance.
+        var unread = demand == ReactionPose.Unread;
+        var canStart = !unread || background.Timeline.PhaseTime(background.Elapsed(nowMs)) <=
+            UnreadFrontMs - EyeBlinkTimeline.Duration;
+        if (_idleSelection.Choose(nowMs, IsAvailable, unread, canStart) is { } choice)
+            _idleGesture = Start(Motions[choice.Pose], nowMs, choice.FaceLeft) with { Artwork = SelectedArtwork(choice) };
+
+        string SelectedArtwork(IdleReactionSelection.Candidate choice) =>
+            choice.ArtworkOverride ?? ArtworkOf(Motions[choice.Pose], choice.FaceLeft);
+        bool IsAvailable(IdleReactionSelection.Candidate choice) =>
+            idleArtworkAvailable?.Invoke(SelectedArtwork(choice)) ?? true;
     }
 
     private bool CanLeaveBackground(long wantedAt, long nowMs) =>
@@ -594,6 +754,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     private void AdvanceShutdown(long nowMs)
     {
         var requested = _closingAt!.Value;
+        if (_idleGesture is { } gesture)
+        {
+            _idleYieldRequestedAt ??= requested;
+            if (nowMs - requested < ClosingWaitMs && !gesture.CanYieldBetween(_idleYieldRequestedAt.Value, nowMs))
+                return;
+            EndIdleGesture(nowMs);
+        }
         if (nowMs - requested >= ClosingDeadlineMs)
         {
             ShutdownReady = true;
@@ -614,5 +781,67 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         _background = null;
         _finite = Start(ReactionPose.Shutdown, nowMs);
         _farewellStarted = true;
+    }
+}
+
+// One selection per quiet interval. Ineligible weighted slots are intentionally
+// not redistributed; an event cannot queue or resume an ordinary idle gesture.
+internal sealed class IdleReactionSelection(Func<int, int, int> next)
+{
+    internal readonly record struct Candidate(ReactionPose Pose, int Weight, bool FaceLeft = false,
+        bool Conspicuous = false, bool PreventConsecutive = false, string? ArtworkOverride = null);
+    // 200 equally likely slots represent half-percent weights without rounding.
+    private const int TotalWeight = 200, OtherIdleWeight = 35, CooldownMs = 30000;
+    private static readonly Candidate SingleBlink = new(ReactionPose.EyeBlink, 60);
+    private static readonly Candidate[] UnreadTable =
+        [SingleBlink with { Weight = 136, ArtworkOverride = CharacterReactionState.UnreadBlinkArtwork }];
+    private static readonly Candidate[] IdleTable =
+    [
+        SingleBlink,
+        new(ReactionPose.EyeBlinkDouble, OtherIdleWeight, PreventConsecutive: true),
+        new(ReactionPose.EyeGlance, OtherIdleWeight, FaceLeft: true, Conspicuous: true),
+        new(ReactionPose.EyeGlance, OtherIdleWeight, Conspicuous: true),
+        new(ReactionPose.Breeze, OtherIdleWeight, Conspicuous: true)
+    ];
+    private long? _due;
+    private long? _lastConspicuousEnd;
+    private Candidate? _playing;
+    private Candidate? _previousChoice;
+
+    public void Leave()
+    {
+        _due = null;
+        _previousChoice = null;
+    }
+
+    public void End(long now, long naturalEnd)
+    {
+        if (_playing is { Conspicuous: true })
+            _lastConspicuousEnd = Math.Min(now, naturalEnd);
+        _playing = null;
+    }
+
+    public Candidate? Choose(long now, Func<Candidate, bool> available, bool unread = false, bool canStart = true)
+    {
+        if (_playing.HasValue) return null;
+        _due ??= now + next(5000, 8001);
+        if (now < _due.Value || !canStart) return null;
+
+        Candidate? chosen = null;
+        var slot = next(0, TotalWeight);
+        foreach (var option in unread ? UnreadTable : IdleTable)
+        {
+            if (slot < option.Weight)
+            {
+                if (!(option.Conspicuous && _lastConspicuousEnd is long ended && now - ended < CooldownMs)
+                    && !(option.PreventConsecutive && _previousChoice == option) && available(option))
+                    chosen = option;
+                break;
+            }
+            slot -= option.Weight;
+        }
+        _previousChoice = _playing = chosen;
+        _due = chosen is null ? now + next(5000, 8001) : null;
+        return chosen;
     }
 }

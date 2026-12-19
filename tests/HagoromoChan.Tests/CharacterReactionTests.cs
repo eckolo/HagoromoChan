@@ -596,14 +596,14 @@ internal static class CharacterReactionTests
             "a late draw that lands in a protected phase of a new cycle still observes the preceding boundary");
         Check(indexed.CanYieldBetween(80, 80) && !indexed.CanYieldBetween(100, 179), "exact indexed boundary behavior");
 
-        var blink = new CharacterReactionState();
+        var blink = new CharacterReactionState(customArtwork: true);
         blink.Sample(0);
-        var expression = blink.Sample(4660);
-        Check(expression.Pose == ReactionPose.Idle && expression.ArtworkProgress >= 4650d / 4800,
-            "idle expression is driven by the same indexed timeline");
-        blink.Fail(4670);
-        Check(blink.Sample(4799).Pose == ReactionPose.Idle && blink.Sample(4800).Pose == ReactionPose.Failed,
-            "idle expression finishes before a new finite unit");
+        var expression = blink.Sample(810);
+        Check(expression is { Pose: ReactionPose.Idle, Artwork: "idle" } && expression.ArtworkProgress > 0,
+            "custom idle retains the original indexed timeline");
+        blink.Fail(820);
+        Check(blink.Sample(999).Pose == ReactionPose.Idle && blink.Sample(1000).Pose == ReactionPose.Failed,
+            "custom idle expression finishes before a new finite unit");
 
         var finite = new ReactionTimeline(false, new ReactionTimeline.Part(100, false, 0, 1));
         Check(!finite.CanYieldAt(99) && finite.CanYieldAt(100) && finite.CanYieldBetween(99, 101),
@@ -619,14 +619,14 @@ internal static class CharacterReactionTests
         }
         catch (ArgumentException) { }
 
-        var paused = new CharacterReactionState();
+        var paused = new CharacterReactionState(customArtwork: true);
         paused.Sample(0);
-        var blinkBefore = paused.Sample(4660);
-        paused.Suspend(true, 4660);
-        paused.Fail(4690);
-        Check(paused.Sample(4710) == blinkBefore, "a protected background phase also retains its exact frame");
-        paused.Suspend(false, 4720);
-        Check(paused.Sample(4859).Pose == ReactionPose.Idle && paused.Sample(4860).Pose == ReactionPose.Failed,
+        var blinkBefore = paused.Sample(810);
+        paused.Suspend(true, 810);
+        paused.Fail(840);
+        Check(paused.Sample(860) == blinkBefore, "a protected custom background phase keeps its exact frame");
+        paused.Suspend(false, 870);
+        Check(paused.Sample(1059).Pose == ReactionPose.Idle && paused.Sample(1060).Pose == ReactionPose.Failed,
             "hold time does not count or expose an earlier safe background phase");
 
         var close = new CharacterReactionState();
@@ -656,6 +656,194 @@ internal static class CharacterReactionTests
         disabled.BeginShutdown(0, true);
         disabled.SetEnabled(false, 50);
         Check(disabled.ShutdownReady, "failed or disabled drawing releases shutdown immediately");
+    }
+
+    public static void StandardIdleSelection()
+    {
+        // Each slot is tested with fresh history, not a statistical approximation.
+        int still = 0;
+        var counts = new Dictionary<(ReactionPose, bool), int>();
+        for (int slot = 0; slot < 200; slot++)
+        {
+            var choice = new IdleReactionSelection((min, max) =>
+            {
+                if (min != 0) return min;
+                Check(max == 200, "a real draw includes exactly 200 half-percent slots");
+                return slot;
+            });
+            Check(choice.Choose(0, _ => true) is null && choice.Choose(4999, _ => true) is null,
+                "minimum quiet interval is five seconds");
+            if (choice.Choose(5000, _ => true) is { } action)
+            {
+                var key = (action.Pose, action.FaceLeft);
+                counts[key] = counts.GetValueOrDefault(key) + 1;
+            }
+            else still++;
+        }
+        Check(still == 0 && counts.Count == 5 &&
+            counts[(ReactionPose.EyeBlink, false)] == 60 && counts[(ReactionPose.EyeBlinkDouble, false)] == 35 &&
+            counts[(ReactionPose.EyeGlance, true)] == 35 && counts[(ReactionPose.EyeGlance, false)] == 35 &&
+            counts[(ReactionPose.Breeze, false)] == 35, "ordinary draw gives a single blink 30% and every other motion 17.5%");
+
+        for (int slot = 0; slot < 200; slot++)
+        {
+            var choice = new IdleReactionSelection((min, max) =>
+            {
+                if (min != 0) return min;
+                Check(max == 200, "a real draw includes exactly 200 half-percent slots");
+                return slot;
+            });
+            choice.Choose(0, _ => true, unread: true);
+            var motion = choice.Choose(5000, _ => true, unread: true);
+            Check(motion?.Pose == (slot < 136 ? ReactionPose.EyeBlink : (ReactionPose?)null),
+                "unread posture permits only a single blink and no-op");
+        }
+        int draws = 0;
+        var missing = new IdleReactionSelection((min, max) => min == 0 ? (++draws == 1 ? 130 : 0) : max - 1);
+        missing.Choose(0, _ => true);
+        Check(missing.Choose(7999, _ => true) is null && draws == 0, "upper quiet interval can reach eight seconds");
+        Check(missing.Choose(8000, _ => false) is null && draws == 1, "missing artwork consumes the slot without reroll");
+        Check(missing.Choose(15999, _ => true) is null && draws == 1 &&
+            missing.Choose(16000, _ => true)?.Pose == ReactionPose.EyeBlink, "missing slot starts a fresh full interval");
+
+        int distinctDraw = 0;
+        var shared = new IdleReactionSelection((min, _) => min == 0 ? (++distinctDraw == 1 ? 130 : 165) : min);
+        shared.Choose(0, _ => true);
+        Check(shared.Choose(5000, _ => true)?.Pose == ReactionPose.EyeGlance, "glance selected");
+        shared.Leave();
+        shared.End(5150, 6150);
+        shared.Choose(5150, _ => true);
+        for (int now = 10150; now < 35150; now += 5000)
+            Check(shared.Choose(now, _ => true) is null, "interrupted glance suppresses wind throughout the shared cooldown");
+        Check(shared.Choose(35150, _ => true)?.Pose == ReactionPose.Breeze, "shared cooldown expires from actual cut");
+
+        var doubles = new IdleReactionSelection((min, _) => min == 0 ? 60 : min);
+        doubles.Choose(0, _ => true);
+        Check(doubles.Choose(5000, _ => true)?.Pose == ReactionPose.EyeBlinkDouble, "double blink is eligible");
+        doubles.End(5455, 5455);
+        doubles.Choose(5455, _ => true);
+        Check(doubles.Choose(10455, _ => true) is null &&
+            doubles.Choose(15455, _ => true)?.Pose == ReactionPose.EyeBlinkDouble,
+            "consecutive double becomes one no-op, not permanent suppression");
+    }
+
+    public static void StandardIdlePlayback()
+    {
+        static CharacterReactionState Setup(int slot, Func<string, bool>? available = null)
+        {
+            var state = new CharacterReactionState(nextRandom: (min, _) => min == 0 ? slot : min,
+                idleArtworkAvailable: available);
+            Check(state.Sample(60000) is { Pose: ReactionPose.Idle, Artwork: "frozen" },
+                "standard legacy blink is never active before display setup");
+            state.ObserveStartup(true, true, 60000);
+            Check(state.Sample(60000).Pose == ReactionPose.StartupBow, "the established startup gesture retains priority");
+            Check(state.Sample(61020) is { Pose: ReactionPose.Idle, Artwork: "frozen" }, "quiet time starts after the bow");
+            return state;
+        }
+
+        var single = Setup(0);
+        Check(single.Sample(66019) is { Pose: ReactionPose.Idle, Artwork: "frozen" } &&
+            single.Sample(66020) is { Pose: ReactionPose.EyeBlink, ArtworkCell: 0, SamplingIntervalMs: 30 } &&
+            single.Sample(66060) is { Pose: ReactionPose.EyeBlink, ArtworkCell: 1 } &&
+            single.Sample(66200).Pose == ReactionPose.Idle, "blink uses the shared eye-only timing, then returns to rest");
+
+        var glance = Setup(95);
+        glance.ObserveVisibility(true);
+        Check(glance.Sample(66020) is { Pose: ReactionPose.EyeGlance, Artwork: LocalMotionCells.GlanceLeft },
+            "an open, inactive conversation window does not block the left glance");
+        glance.SetUnread(true, 66085);
+        Check(glance.Sample(66169).Pose == ReactionPose.EyeGlance &&
+            glance.Sample(66170).Pose == ReactionPose.Unread, "a new unread priority yields at the start of the held pose");
+        glance.Receive([Row(1, "incoming")], 66180);
+        Check(glance.Sample(66180).Pose == ReactionPose.Jump, "arrival still uses the same jump queue");
+        glance.SetUnread(false, 66190);
+        Check(glance.Sample(66830).Pose == ReactionPose.Idle &&
+            glance.Sample(71830).Pose == ReactionPose.Idle, "interrupted motion is not requeued and its cooldown is shared");
+
+        var doubleBlink = Setup(60);
+        Check(doubleBlink.Sample(66020).Pose == ReactionPose.EyeBlinkDouble &&
+            doubleBlink.Sample(66200).Pose == ReactionPose.Still &&
+            doubleBlink.Sample(66330).Pose == ReactionPose.EyeBlinkDouble,
+            "two pulses have a visible open gap");
+        doubleBlink.Suspend(true, 66360, dragging: true);
+        Check(doubleBlink.Sample(66360).Pose == ReactionPose.Still, "drag drops the idle frame immediately");
+        doubleBlink.Suspend(false, 66400);
+        Check(doubleBlink.Sample(71399).Pose == ReactionPose.Idle, "drag release needs a new quiet interval");
+        doubleBlink.SetEnabled(false, 71400);
+        doubleBlink.SetEnabled(true, 71401);
+        Check(doubleBlink.Sample(76400).Pose == ReactionPose.Idle, "motion off and on do not resume a stale selection");
+
+        var active = Setup(0);
+        active.ObservePanelInput(66000);
+        active.ObservePanelInputHeld(true);
+        Check(active.Sample(66020).Pose == ReactionPose.Idle && active.Sample(68000).Pose == ReactionPose.Idle,
+            "actual input or IME stops the waiting draw, even with an inactive cursor");
+        active.ObservePanelInputHeld(false);
+        Check(active.Sample(68001).Pose == ReactionPose.Idle && active.Sample(73000).Pose == ReactionPose.Idle &&
+            active.Sample(73001).Pose == ReactionPose.EyeBlink, "input ends with a new full interval");
+        active.SendAccepted("q", 73045);
+        Check(active.WaitingForReply && active.Sample(73181).Pose == ReactionPose.Review, "data updates before visual yield");
+        Check(active.Sample(73981).Pose == ReactionPose.Thinking, "reply waiting is distinct from ordinary idle");
+
+        string? missingArtwork = null;
+        var missing = Setup(165, art => { missingArtwork = art; return false; });
+        Check(missing.Sample(66020) is { Pose: ReactionPose.Idle, Artwork: "frozen" } &&
+            missingArtwork == LocalMotionCells.Breeze, "unavailable atlas falls back without stopping standard animation");
+        missing.ObserveCursor((1, 0));
+        Check(missing.Sample(66030).Pose == ReactionPose.Look, "the normal gaze remains available after a missing idle atlas");
+
+        var menu = Setup(0);
+        menu.ObserveMenu(true, 0, 66010);
+        Check(menu.Sample(66020).Pose == ReactionPose.MenuPeek &&
+            menu.Sample(68000).Pose == ReactionPose.Still, "opening the menu suppresses a due idle draw");
+        menu.ObserveMenu(false, 0, 68001);
+        Check(menu.Sample(73000).Pose == ReactionPose.Idle &&
+            menu.Sample(73001).Pose == ReactionPose.EyeBlink, "closing the menu starts a fresh interval");
+
+        var closing = Setup(165);
+        Check(closing.Sample(66020).Pose == ReactionPose.Breeze, "wind uses the normal background playback");
+        closing.BeginShutdown(66045, animate: true);
+        Check(closing.Sample(66219).Pose == ReactionPose.Breeze && closing.Sample(66220).Pose == ReactionPose.Shutdown,
+            "shutdown yields at the early breeze boundary, not the full clip");
+        Check(closing.Sample(66920).Pose == ReactionPose.Still && closing.ShutdownReady, "normal farewell and stop remain bounded");
+    }
+
+    public static void UnreadIdleBlink()
+    {
+        var state = new CharacterReactionState(nextRandom: (min, max) => min == 0 ? min : max - 1,
+            idleArtworkAvailable: art => art == CharacterReactionState.UnreadBlinkArtwork);
+        state.ObserveStartup(true, true, 0);
+        state.SetUnread(true, 1020);
+        Check(state.Sample(7020) is { Pose: ReactionPose.Unread, LooksAtUnread: true },
+            "unread glance keeps its original six-second onset");
+        Check(state.Sample(9019) is { Pose: ReactionPose.Unread, LooksAtUnread: false },
+            "quiet draw cannot precede the chosen interval");
+        Check(state.Sample(9020) is { Pose: ReactionPose.EyeBlink, Artwork: CharacterReactionState.UnreadBlinkArtwork },
+            "unread display uses the same blink on its own artwork");
+        Check(state.Sample(9200).Pose == ReactionPose.Unread &&
+            state.Sample(14020).LooksAtUnread, "blink preserves the unread cycle and the next glance");
+        Check(state.Sample(17200).Artwork == CharacterReactionState.UnreadBlinkArtwork, "blink recurs without leaving unread");
+
+        state.Receive([Row(2, "arrived")], 17205);
+        Check(state.Sample(17380).Pose == ReactionPose.Jump, "arrival still uses the normal jump");
+        state.SetUnread(false, 17400);
+        Check(state.Sample(18030) is { Pose: ReactionPose.Idle, Artwork: "frozen" },
+            "read clears the unread posture and any old blink");
+
+        var edge = new CharacterReactionState(nextRandom: (min, _) => min == 0 ? 0 : 5950);
+        edge.ObserveStartup(true, true, 0);
+        edge.SetUnread(true, 1020);
+        Check(edge.Sample(6970).Pose == ReactionPose.Unread && edge.Sample(7020).LooksAtUnread,
+            "blink cannot begin too close to the unread glance");
+        Check(edge.Sample(8020).Artwork == CharacterReactionState.UnreadBlinkArtwork,
+            "due blink waits for the next front-facing frame without moving the glance");
+
+        var custom = new CharacterReactionState(customArtwork: true,
+            nextRandom: (_, _) => throw new InvalidOperationException("Custom packs do not use standard idle draws."));
+        custom.ObserveStartup(true, true, 0);
+        custom.SetUnread(true, 1020);
+        Check(custom.Sample(1120).Artwork == "unread" && custom.Sample(20000).Artwork == "unread",
+            "custom unread artwork is not blended with standard eyes");
     }
 
     private static ChatMessage Row(long sequence, string id, string? inReplyTo = null) =>

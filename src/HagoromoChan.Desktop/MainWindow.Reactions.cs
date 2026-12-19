@@ -91,7 +91,11 @@ public partial class MainWindow
     private void ObservePanelCursorActivity()
     {
         if (_reactionTimer.IsEnabled)
-            _cursorGaze.NotePanelInteraction(Environment.TickCount64);
+        {
+            var now = Environment.TickCount64;
+            _cursorGaze.NotePanelInteraction(now);
+            _reactions.ObservePanelInput(now);
+        }
     }
 
     private void NotifyLocalAcceptance()
@@ -132,6 +136,10 @@ public partial class MainWindow
             if (waiting)
                 _reactions.ObserveWindow(target?.X ?? 0, target?.Y ?? 0, now);
 
+            var leftPressed = System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed;
+            var historyHeld = leftPressed && System.Windows.Input.Mouse.Captured is DependencyObject capture &&
+                (Window.GetWindow(capture) == _panels.Conversation || Window.GetWindow(capture) == _panels.Status);
+            _reactions.ObservePanelInputHeld(_imeComposing || _compositionJustEnded || historyHeld);
             var frame = _reactions.Sample(now);
             if (_localExitQueued && _reactions.ShutdownReady)
             {
@@ -147,7 +155,9 @@ public partial class MainWindow
 
             var image = _reactionArtwork.Frame(frame.Artwork, progress, direction.X, direction.Y, frame.ArtworkCell);
             if (!ReferenceEquals(image, MascotImage.Source)) MascotImage.Source = image;
-            var interval = frame.AllowsGaze ? 100 : 50;
+            // The same playback result supplies its cadence; short drawn frames
+            // need a tick within the shortest exposure without changing other poses.
+            var interval = frame.SamplingIntervalMs;
             if (_reactionTimer.Interval.TotalMilliseconds != interval)
                 _reactionTimer.Interval = TimeSpan.FromMilliseconds(interval);
         }

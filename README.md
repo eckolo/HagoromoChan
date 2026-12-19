@@ -161,3 +161,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1 -TestName
 MCP対応は標準入出力と、ローカルのステートレスHTTPエンドポイントです。プロトコルのバージョン交渉とイベント形式は `McpHandler`、コールバックの署名・到達確認は `WebhookClient` に集めています。
 
 [MCP Eventsの公式仕様](https://developers.openai.com/plugins/build/mcp-events)
+
+開発中の見え方は [モーション単発確認](docs/features/motion-preview.md) を参照してください。

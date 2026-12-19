@@ -56,6 +56,10 @@ internal static class Program
             Source = new Uri("/HagoromoChan.Desktop;component/DesktopResources.xaml", UriKind.Relative)
         });
         CheckLocalMotionResources();
+        CheckStandardIdleBlink();
+        CheckMotionPreviewCatalog();
+        CheckPreviewStartsUnrevealed();
+        CheckPreviewPoseAnchors();
         CheckComposerClipboardPaste();
         var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
@@ -1667,6 +1671,131 @@ internal static class Program
         var pixels = new byte[stride * height];
         bitmap.CopyPixels(new Int32Rect(0, beltTop, bitmap.PixelWidth, height), pixels, stride, 0);
         return pixels;
+    }
+
+    private static void CheckStandardIdleBlink()
+    {
+        var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing = new CharacterReactionArtwork(original,
+            Path.Combine(Path.GetTempPath(), "hagoromo-layout-" + Guid.NewGuid()), bundledArtwork: true);
+        foreach (bool unread in new[] { false, true })
+        foreach (double dpi in new[] { 1d, 1.25d })
+        {
+            const double height = 260;
+            drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
+            var state = new CharacterReactionState(nextRandom: (min, _) => min,
+                idleArtworkAvailable: drawing.HasStandardIdleArtwork);
+            state.ObserveStartup(true, true, 0);
+            if (unread) state.SetUnread(true, 1020);
+            byte[] Render(long at)
+            {
+                var frame = state.Sample(at);
+                return RenderMascotPixels(drawing.Frame(frame.Artwork, frame.ArtworkProgress,
+                    frame.GazeX, frame.GazeY, frame.ArtworkCell), original, height, dpi);
+            }
+            var neutral = Render(1020);
+            var half = Render(6020);
+            var closed = Render(6060);
+            Require(!neutral.AsSpan().SequenceEqual(half) && !half.AsSpan().SequenceEqual(closed),
+                "Blink neutral, in-between and closed renderings are identical.");
+            int stride = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight) * 4;
+            int rows = (int)Math.Ceiling(height * dpi);
+            Require(neutral.Length == rows * stride, "Unexpected blink raster dimensions.");
+            foreach (var pixels in new[] { half, closed })
+            {
+                // At these display sizes the entire eye patch lies in this band.
+                // A few filtering pixels are allowed around its vertical bounds.
+                int bandStart = (int)(rows * .37);
+                int bandEnd = (int)(rows * .57);
+                Require(neutral.AsSpan(0, bandStart * stride).SequenceEqual(pixels.AsSpan(0, bandStart * stride)) &&
+                    neutral.AsSpan(bandEnd * stride).SequenceEqual(pixels.AsSpan(bandEnd * stride)),
+                    "Blink moved pixels above or below the eye region.");
+            }
+        }
+        Console.WriteLine("PASS standard and unread idle blinks preserve the respective silhouettes and hands");
+    }
+
+    private static void CheckMotionPreviewCatalog()
+    {
+        var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing = new BundledReactionDrawing(original);
+        foreach (var motion in CharacterReactionState.PreviewMotions.Values)
+        {
+            bool differs = false;
+            for (long at = 0; at < motion.DurationMs; at += 25)
+            {
+                var time = motion.TimelineTime(at);
+                if (motion.Timeline.ShowsResting(time)) continue;
+                var image = drawing.Frame(motion.Artwork, motion.Timeline.Progress(time), motion.GazeX,
+                    motion.GazeY, motion.Timeline.Cell(time));
+                differs |= !ReferenceEquals(image, drawing.RestingImage);
+            }
+            Require(differs || motion.Key == "rest", $"Preview always rendered neutral: {motion.Key}");
+        }
+        foreach (double dpi in new[] { 1d, 1.25d })
+        {
+            const double height = 260;
+            drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
+            var neutral = RenderMascotPixels(drawing.RestingImage, original, height, dpi);
+            var left = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceLeft, 2), original, height, dpi);
+            var right = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceRight, 2), original, height, dpi);
+            var hairLead = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.Breeze, 0), original, height, dpi);
+            var reaction = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.Breeze, 1), original, height, dpi);
+            Require(!neutral.AsSpan().SequenceEqual(left) && !neutral.AsSpan().SequenceEqual(right) &&
+                !left.AsSpan().SequenceEqual(right), "The two drawn glance holds must be visually distinct.");
+            Require(!neutral.AsSpan().SequenceEqual(hairLead) && !hairLead.AsSpan().SequenceEqual(reaction),
+                "The drawn breeze must separate the hair lead from the reaction.");
+            int stride = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight) * 4;
+            int rows = (int)Math.Ceiling(height * dpi);
+            int body = (int)(rows * .75) * stride;
+            foreach (var frame in new[] { left, right, hairLead, reaction })
+                Require(neutral.AsSpan(body).SequenceEqual(frame.AsSpan(body)),
+                    "A drawn idle pose changed the lower-body registration.");
+        }
+        Console.WriteLine("PASS standard previews, drawn gaze holds and anchored breeze poses");
+    }
+
+    private static void CheckPreviewStartsUnrevealed()
+    {
+        Require(MotionPreviewSpec.TryParse(["--preview-motion", "blink"], out var spec) && spec is not null,
+            "The ordinary blink preview is unavailable.");
+        var window = new MotionPreviewWindow(spec!);
+        try
+        {
+            var image = window.Content as Image;
+            Require(window.Opacity == 0 && image is { Source: null, Height: 260 } &&
+                double.IsFinite(image.Width) && image.Width > 0,
+                "An unprepared or auto-sized preview could produce a visible undersized frame.");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void CheckPreviewPoseAnchors()
+    {
+        var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
+            new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
+        foreach (var key in new[] { LocalMotionCells.GlanceLeft, LocalMotionCells.GlanceRight, LocalMotionCells.Breeze })
+        {
+            var source = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap($"LocalActions/{key}.png"),
+                PixelFormats.Pbgra32, null, 0);
+            foreach (int cell in new[] { 0, 1, 2 })
+            {
+                var frame = new CroppedBitmap(source, new Int32Rect(cell * 288, 0, 288, 368));
+                var regions = new List<Int32Rect> { new(0, 220, 288, 148) };
+                if (key == LocalMotionCells.Breeze) regions.Add(new(0, 0, 288, 115));
+                foreach (var region in regions)
+                {
+                    var stride = 4 * region.Width;
+                    byte[] baseline = new byte[stride * region.Height], actual = new byte[stride * region.Height];
+                    neutral.CopyPixels(region, baseline, stride, 0);
+                    frame.CopyPixels(region, actual, stride, 0);
+                    Require(baseline.AsSpan().SequenceEqual(actual),
+                        $"{key} cell {cell}: fixed crown or lower-body registration changed.");
+                }
+            }
+        }
+        Console.WriteLine("PASS idle pose fixed body and breeze crown source pixels");
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,
