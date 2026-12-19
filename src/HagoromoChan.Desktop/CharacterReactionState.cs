@@ -207,19 +207,18 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     }
 
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
-    private static readonly ReactionTimeline EyeGlanceTimeline = new(false,
-        new(70, false, 0, 1), new(230, false, 1, 1), new(90, false, 1, 0));
+    private static readonly ReactionTimeline EyeGlanceTimeline = Clip(GlanceExpression.DurationMs);
 
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
     private static readonly IReadOnlyDictionary<ReactionPose, MotionDefinition> Motions =
         new MotionDefinition[]
         {
             new(ReactionPose.Still, "frozen", new(true, new ReactionTimeline.Part(1000, true, 0, 0)),
-                Preview: [new("rest", "通常の静止", "立ち絵の基準姿勢を確認")]),
+                Preview: [new("rest", "通常の静止", "演出がないときの基準姿勢。動作オフや一部の待機・切替でも表示")]),
             new(ReactionPose.Idle, "idle", new(true,
                 new(4650, true, 0, 4650d / 4800), new(150, false, 4650d / 4800, 1)),
                 new(true, new(800, true, 0, 0), new(200, false, 0, 1)),
-                Preview: [new("idle-blink-legacy", "従来の瞬き", "既存の通常待機で使う全身セルの瞬きを比較", StartMs: 4650)]),
+                Preview: [new("idle-blink-legacy", "従来の瞬き", "現行の通常待機中の瞬き", StartMs: 4650)]),
             new(ReactionPose.Thinking, "thinking", new(true,
                 new(WaitingRestMs, true, 0, 4d / 48),
                 new(WaitingEnterMs, false, 4d / 48, 20d / 48),
@@ -228,56 +227,56 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
                 new(WaitingCycleMs - WaitingRestMs - WaitingMotionMs, true, 44d / 48, 1)),
                 new(true, new(WaitingRestMs, true, 0, 0), new(CustomWaitingMotionMs, false, 0, 1),
                     new(WaitingCycleMs - WaitingRestMs - CustomWaitingMotionMs, true, 0, 0)),
-                Aim: Aim.Wait, Preview: [new("thinking", "思案", "回答待ちの考える仕草を確認", StartMs: WaitingRestMs, LengthMs: WaitingMotionMs)]),
+                Aim: Aim.Wait, Preview: [new("thinking", "思案", "送った発言への回答を待っている間の思案", StartMs: WaitingRestMs, LengthMs: WaitingMotionMs)]),
             new(ReactionPose.Unread, "unread", new(true,
                 new(6000, true, 0, 6000d / UnreadCycleMs), new(1000, false, 6000d / UnreadCycleMs, 1)),
                 new(true, new(6000, true, 0, 0), new(1000, false, 0, 1)),
                 UnreadLookFrom: UnreadGlanceStart, Preview: [
-                    new("unread-front", "未読時の正面", "未読があるときの基準表情を確認", LengthMs: 1000),
-                    new("unread-left", "未読を左に見る", "左の未読吹き出しへ向ける視線を確認", StartMs: 5800, X: -1),
-                    new("unread-right", "未読を右に見る", "右の未読吹き出しへ向ける視線を確認", StartMs: 5800, X: 1),
-                    new("unread-up", "未読を上に見る", "上の未読吹き出しへ向ける視線を確認", StartMs: 5800, Y: -1),
-                    new("unread-down", "未読を下に見る", "下の未読吹き出しへ向ける視線を確認", StartMs: 5800, Y: 1)
+                    new("unread-front", "未読時の正面", "未読発言がある間の正面の待機姿勢", LengthMs: 1000),
+                    new("unread-left", "未読を左に見る", "未読待機中、左側にある未読の表示へ視線を向ける", StartMs: 5800, X: -1),
+                    new("unread-right", "未読を右に見る", "未読待機中、右側にある未読の表示へ視線を向ける", StartMs: 5800, X: 1),
+                    new("unread-up", "未読を上に見る", "未読待機中、上側にある未読の表示へ視線を向ける", StartMs: 5800, Y: -1),
+                    new("unread-down", "未読を下に見る", "未読待機中、下側にある未読の表示へ視線を向ける", StartMs: 5800, Y: 1)
                 ]),
             new(ReactionPose.Look, "waiting", new(false,
                 new(GazeIntroMs, false, 0, 1), new(1, true, 1, 1)), Aim: Aim.Cursor, DirectArtwork: "look",
                 Preview: [
-                    new("look-left", "左への視線追従", "既存の左向き姿勢を確認", X: -1),
-                    new("look-right", "右への視線追従", "既存の右向き姿勢を確認", X: 1),
-                    new("look-up", "上への視線追従", "既存の上向き姿勢を確認", Y: -1),
-                    new("look-down", "下への視線追従", "既存の下向き姿勢を確認", Y: 1)
+                    new("look-left", "左への視線追従", "左側のカーソルや周囲のウィンドウを目で追う", X: -1),
+                    new("look-right", "右への視線追従", "右側のカーソルや周囲のウィンドウを目で追う", X: 1),
+                    new("look-up", "上への視線追従", "上側のカーソルや周囲のウィンドウを目で追う", Y: -1),
+                    new("look-down", "下への視線追従", "下側のカーソルや周囲のウィンドウを目で追う", Y: 1)
                 ]),
             new(ReactionPose.Wave, "waving", Clip(600), Visible: true,
-                Preview: [new("wave", "手振り", "会話窓を開く際の手振りを確認")]),
+                Preview: [new("wave", "手振り", "キャラクターのクリック以外で会話窓を開いたときの挨拶")]),
             new(ReactionPose.Farewell, "farewell", FarewellTimeline, Visible: false,
-                Preview: [new("farewell", "お別れ", "会話を閉じる・終了する際のお別れを確認")]),
+                Preview: [new("farewell", "お別れ", "キャラクターのクリック以外で会話窓を閉じるとき、または通常終了時")]),
             new(ReactionPose.Review, "review", Clip(800),
-                Preview: [new("review", "内容確認", "確認のため下を向く姿勢を確認")]),
+                Preview: [new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く")]),
             new(ReactionPose.Failed, "failed", Clip(800),
-                Preview: [new("failed", "困り顔", "送信失敗時などの困った表情を確認")]),
+                Preview: [new("failed", "困り顔", "送信が拒否されたときなど、送信エラーを知らせる表情")]),
             new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true,
-                Preview: [new("jump", "跳ねる", "新着着信などで跳ねる動きを確認")]),
+                Preview: [new("jump", "跳ねる", "新しいアシスタント発言が届いたときに跳ねる")]),
             new(ReactionPose.Shutdown, "farewell", FarewellTimeline, PreviewAlias: ReactionPose.Farewell),
             new(ReactionPose.StartupBow, LocalMotionCells.Startup, DrawnGesture(enterMs: 200, holdMs: 600, returnMs: 220),
-                ShutdownPlaybackLimitMs: 710, Preview: [new("startup-bow", "起動時のお辞儀", "起動後の挨拶を確認")]),
+                ShutdownPlaybackLimitMs: 710, Preview: [new("startup-bow", "起動時のお辞儀", "アプリ起動後、最初の表示が整ったときの挨拶")]),
             new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 480, returnMs: 140),
                 Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580,
-                Preview: [new("head-tilt", "右の首傾げ", "メニュー表示時の右向き首傾げを確認"),
-                    new("head-tilt-left", "左の首傾げ", "メニュー表示時の左向き首傾げを確認", FaceLeft: true)]),
+                Preview: [new("head-tilt", "右の首傾げ", "右クリックメニューを開いたときの右向きの首傾げ"),
+                    new("head-tilt-left", "左の首傾げ", "右クリックメニューを開いたときの左向きの首傾げ", FaceLeft: true)]),
             new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
                 Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440,
-                Preview: [new("peek-right", "右の会話窓を見る", "右に会話窓を開くときの仕草を確認", LengthMs: 635),
-                    new("peek-left", "左の会話窓を見る", "左に会話窓を開くときの仕草を確認", FaceLeft: true, LengthMs: 635)]),
+                Preview: [new("peek-right", "右の会話窓を見る", "キャラクターをクリックして右側の会話窓を開くとき", LengthMs: 635),
+                    new("peek-left", "左の会話窓を見る", "キャラクターをクリックして左側の会話窓を開くとき", FaceLeft: true, LengthMs: 635)]),
             new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
                 Visible: false, ShutdownPlaybackLimitMs: 450,
-                Preview: [new("conversation-close", "会話窓を閉じる仕草", "会話窓を閉じるときの向き直りを確認", LengthMs: 635)]),
+                Preview: [new("conversation-close", "会話窓を閉じる仕草", "キャラクターをクリックして会話窓を閉じるとき", LengthMs: 635)]),
             new(ReactionPose.EyeBlink, "preview-blink",
                 new(false, new ReactionTimeline.Part(40, false, 0, 0, 0),
                     new(90, false, 0, 0, 1), new(50, false, 0, 0, 0)),
-                Preview: [new("blink", "瞬き", "通常立ち絵を固定した目元の単発プレビュー")]),
+                Preview: [new("blink", "瞬き", "通常待機の自然な瞬きの候補。現行の自動再生には未接続")]),
             new(ReactionPose.EyeGlance, "eye-glance", EyeGlanceTimeline, Preview: [
-                new("glance-left", "左へちらり", "姿勢とまぶたを保ち、目線だけを左に移して戻す", X: -1),
-                new("glance-right", "右へちらり", "姿勢とまぶたを保ち、目線だけを右に移して戻す", X: 1)
+                new("glance-left", "左へちらり", "通常待機で左へふと視線を向ける候補。自動再生には未接続", X: -1),
+                new("glance-right", "右へちらり", "通常待機で右へふと視線を向ける候補。自動再生には未接続", X: 1)
             ])
         }.ToDictionary(motion => motion.Pose);
 

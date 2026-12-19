@@ -8,6 +8,32 @@ internal sealed record PreviewMotion(string Key, string JapaneseName, string Pur
     public long TimelineTime(long elapsedMs) => StartMs + Math.Clamp(elapsedMs, 0, DurationMs - 1);
 }
 
+// A deliberate glance leads with the eyes; the face follows and settles later.
+internal static class GlanceExpression
+{
+    public const int DurationMs = 520;
+    private static readonly (double At, double Eyes, double Face)[] Keyframes =
+    [
+        (0, 0, 0), (.16, 1, .16), (.35, 1, 1), (.65, 1, 1),
+        (.80, .10, .65), (.87, 0, .28), (1, 0, 0)
+    ];
+
+    public static (double Eyes, double Face) At(double progress)
+    {
+        if (!double.IsFinite(progress) || progress <= 0 || progress >= 1) return (0, 0);
+        for (int i = 1; i < Keyframes.Length; ++i)
+        {
+            var next = Keyframes[i];
+            if (progress > next.At) continue;
+            var prior = Keyframes[i - 1];
+            var t = (progress - prior.At) / (next.At - prior.At);
+            t = t * t * (3 - 2 * t);
+            return (prior.Eyes + (next.Eyes - prior.Eyes) * t, prior.Face + (next.Face - prior.Face) * t);
+        }
+        return (0, 0);
+    }
+}
+
 internal sealed record MotionPreviewSpec(PreviewMotion Motion, int BeforeMs, int AfterMs)
 {
     internal const int DefaultPaddingMs = 1000;

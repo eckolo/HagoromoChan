@@ -46,11 +46,14 @@ internal static class MotionPreviewChecks
         var motion = CharacterReactionState.PreviewMotions;
         var left = motion["glance-left"];
         var right = motion["glance-right"];
+        var lead = GlanceExpression.At(.16);
+        var attention = GlanceExpression.At(.5);
+        var settling = GlanceExpression.At(.87);
         if (!ReferenceEquals(left.Timeline, right.Timeline) || left.GazeX != -1 || right.GazeX != 1 ||
-            left.Artwork == motion["look-left"].Artwork || left.DurationMs != 390 ||
-            left.Timeline.Progress(0) != 0 || left.Timeline.Progress(70) != 1 ||
-            left.Timeline.Progress(300) != 1 || left.Timeline.Progress(390) != 0)
-            throw new InvalidOperationException("The new eye-only motion must move, hold, and return in both directions.");
+            left.Artwork == motion["look-left"].Artwork || left.DurationMs != 520 ||
+            GlanceExpression.At(0) != (0d, 0d) || GlanceExpression.At(1) != (0d, 0d) ||
+            lead.Eyes <= lead.Face || attention != (1d, 1d) || settling.Eyes != 0 || settling.Face <= 0)
+            throw new InvalidOperationException("The deliberate glance must lead with the eyes and settle its expression afterward.");
         foreach (var (key, definition) in motion)
         {
             if (!MotionPreviewSpec.TryParse(["--preview-motion", key], out var spec) ||
@@ -70,12 +73,15 @@ internal static class MotionPreviewChecks
     public static void Catalog()
     {
         var definitions = CharacterReactionState.PreviewMotions.Values;
-        var rows = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "motion-preview.md"))
+        var lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "motion-preview.md"));
+        if (!lines.Any(line => line.Contains("アプリ内での用途", StringComparison.Ordinal)))
+            throw new InvalidOperationException("The catalog must label the in-app use, not the preview purpose.");
+        var rows = lines
             .Where(line => line.StartsWith("| `", StringComparison.Ordinal))
             .Select(line => line.Split('|', StringSplitOptions.TrimEntries)[1..4])
             .Select(columns => (Key: columns[0].Trim('`'), Name: columns[1], Purpose: columns[2]))
             .ToHashSet();
-        if (rows.Count != definitions.Count() || definitions.Any(d => !rows.Contains((d.Key, d.JapaneseName, d.Purpose))))
+        if (rows.Any(row => row.Purpose.EndsWith("を確認", StringComparison.Ordinal)) || rows.Count != definitions.Count() || definitions.Any(d => !rows.Contains((d.Key, d.JapaneseName, d.Purpose))))
             throw new InvalidOperationException("Preview definitions and the feature catalog disagree.");
     }
 }

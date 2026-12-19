@@ -1723,18 +1723,25 @@ internal static class Program
             const double height = 260;
             drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
             var neutral = RenderMascotPixels(drawing.RestingImage, original, height, dpi);
-            var left = RenderMascotPixels(drawing.Frame("eye-glance", 1, -1, 0), original, height, dpi);
-            var right = RenderMascotPixels(drawing.Frame("eye-glance", 1, 1, 0), original, height, dpi);
+            var left = RenderMascotPixels(drawing.Frame("eye-glance", .5, -1, 0), original, height, dpi);
+            var right = RenderMascotPixels(drawing.Frame("eye-glance", .5, 1, 0), original, height, dpi);
             Require(!neutral.AsSpan().SequenceEqual(left) && !neutral.AsSpan().SequenceEqual(right) &&
                 !left.AsSpan().SequenceEqual(right), "The two eye-only directions must be visually distinct.");
             int stride = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight) * 4;
             int rows = (int)Math.Ceiling(height * dpi);
-            int before = (int)(rows * .37) * stride, after = (int)(rows * .57) * stride;
+            var first = RenderMascotPixels(drawing.Frame("eye-glance", 0, -1, 0), original, height, dpi);
+            var end = RenderMascotPixels(drawing.Frame("eye-glance", 1, -1, 0), original, height, dpi);
+            var early = RenderMascotPixels(drawing.Frame("eye-glance", .16, -1, 0), original, height, dpi);
+            Require(neutral.AsSpan().SequenceEqual(first) && neutral.AsSpan().SequenceEqual(end) &&
+                !early.AsSpan().SequenceEqual(left), "The glance must lead and then return exactly to neutral.");
+            int body = (int)(rows * .70) * stride;
+            int forehead = (int)(rows * .36) * stride;
             foreach (var frame in new[] { left, right })
-                Require(neutral.AsSpan(0, before).SequenceEqual(frame.AsSpan(0, before)) &&
-                    neutral.AsSpan(after).SequenceEqual(frame.AsSpan(after)), "Eye-only motion changed the body or hair above the eyes.");
+                Require(neutral.AsSpan(body).SequenceEqual(frame.AsSpan(body)) &&
+                    !neutral.AsSpan(0, forehead).SequenceEqual(frame.AsSpan(0, forehead)),
+                    "The expression must change above the eyes but preserve the body and feet.");
         }
-        Console.WriteLine("PASS standard motion previews and eye-only directions");
+        Console.WriteLine("PASS standard motion previews and expressive glance with a fixed body");
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,

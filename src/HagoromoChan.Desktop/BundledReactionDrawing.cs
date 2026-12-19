@@ -22,8 +22,8 @@ internal sealed class BundledReactionDrawing
     private readonly Rect _canvas;
     private readonly Dictionary<int, ImageSource> _blinkDrawings = new();
     private readonly Dictionary<int, BitmapSource> _blinkCells = new();
-    private readonly Dictionary<int, ImageSource> _glanceDrawings = new();
-    private readonly Dictionary<int, BitmapSource> _glanceCells = new();
+    private readonly Dictionary<(int Eyes, int Face), ImageSource> _glanceDrawings = new();
+    private readonly Dictionary<(int Eyes, int Face), BitmapSource> _glanceCells = new();
     private readonly Dictionary<(Pose Pose, int Step), ImageSource> _drawings = new();
     private readonly Dictionary<string, BitmapSource[]> _localSheets = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Key, int Cell), ImageSource> _localDrawings = new();
@@ -137,47 +137,77 @@ internal sealed class BundledReactionDrawing
 
     private ImageSource EyeGlanceFrame(double progress, double gazeX)
     {
-        // Pixel offsets are quantized for a bounded bitmap cache. Blending is
-        // confined to the iris ellipses; the outer eye contour is never moved.
-        var step = (int)Math.Round(Math.Clamp(progress, 0, 1) * 8) * Math.Sign(gazeX);
-        if (step == 0) return RestingImage;
-        if (_glanceDrawings.TryGetValue(step, out var result)) return result;
-        if (!_glanceCells.TryGetValue(step, out var frame))
+        var (eyes, face) = GlanceExpression.At(progress);
+        int direction = Math.Sign(gazeX);
+        var key = (Eyes: (int)Math.Round(eyes * 12) * direction, Face: (int)Math.Round(face * 12) * direction);
+        if (key == (0, 0)) return RestingImage;
+        if (_glanceDrawings.TryGetValue(key, out var result)) return result;
+        if (!_glanceCells.TryGetValue(key, out var frame))
         {
             var neutral = _cells[(int)Pose.Neutral];
             if (neutral.PixelWidth != 288 || neutral.PixelHeight != 368)
-                throw new InvalidDataException("視線の目元座標と素材寸法が一致しません。");
-            const int stride = 288 * 4;
-            var source = new byte[stride * 368];
+                throw new InvalidDataException("視線調整の基準と素材寸法が一致しません。");
+
+            const int width = 288, height = 368, stride = width * 4;
+            var source = new byte[stride * height];
             new FormatConvertedBitmap(neutral, PixelFormats.Pbgra32, null, 0).CopyPixels(source, stride, 0);
             var pixels = (byte[])source.Clone();
-            foreach (var (cx, cy, rx, ry) in new[] { (120, 146, 20, 14), (173, 146, 20, 14) })
+            double look = key.Eyes / 12d;
+            double follow = key.Face / 12d;
+            // Work in the same master coordinates as the fixed standing art.
+            // The head turns by a few pixels, feathering to zero before the
+            // head meets the outfit. Neither the canvas nor the body's anchor moves.
+            for (int y = 0; y < 220; ++y)
             {
-                for (int y = cy - ry; y <= cy + ry; ++y)
-                for (int x = cx - rx; x <= cx + rx; ++x)
+                var headWeight = Ease(Math.Clamp((220 - y) / 57d, 0, 1));
+                for (int x = 0; x < width; ++x)
                 {
-                    var nx = (x - cx) / (double)rx;
-                    var ny = (y - cy) / (double)ry;
-                    var r = Math.Sqrt(nx * nx + ny * ny);
-                    if (r >= 1) continue;
-                    var taper = Math.Clamp((1 - r) / .58, 0, 1);
-                    var origin = x - .55 * step * taper * taper * (3 - 2 * taper);
-                    var first = (int)Math.Floor(origin);
-                    var mix = origin - first;
+                    var sx = x - follow * headWeight * (2.0 + .023 * (y - 145));
+                    var sy = y + follow * headWeight * .023 * (x - 144);
+                    for (int eye = 0; eye < 2; ++eye)
+                    {
+                        int cx = eye == 0 ? 120 : 173;
+                        var nearSide = (cx < 144) == (direction < 0);
+                        var iris = EllipseMask(sx, sy, cx, 146, 20, 14);
+                        sx -= 3.7 * look * iris;
+                        var upperLid = EllipseMask(sx, sy, cx, 136, 23, 10);
+                        sy += Math.Abs(look) * (nearSide ? -1.2 : .75) * upperLid;
+                        var brow = EllipseMask(sx, sy, cx, 124, 22, 8);
+                        sy += Math.Abs(follow) * (nearSide ? 1.25 : .35) * brow;
+                    }
                     var offset = y * stride + x * 4;
-                    var from = y * stride + first * 4;
-                    for (int channel = 0; channel < 4; ++channel)
-                        pixels[offset + channel] = (byte)Math.Round(
-                            (1 - mix) * source[from + channel] + mix * source[from + 4 + channel]);
+                    if (Math.Abs(sx - x) < .001 && Math.Abs(sy - y) < .001) continue;
+                    sx = Math.Clamp(sx, 0, width - 1d);
+                    sy = Math.Clamp(sy, 0, height - 1d);
+                    int x0 = (int)sx, y0 = (int)sy;
+                    int x1 = Math.Min(x0 + 1, width - 1), y1 = Math.Min(y0 + 1, height - 1);
+                    var mixX = sx - x0;
+                    var mixY = sy - y0;
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        var top = (1 - mixX) * source[y0 * stride + x0 * 4 + c] + mixX * source[y0 * stride + x1 * 4 + c];
+                        var bottom = (1 - mixX) * source[y1 * stride + x0 * 4 + c] + mixX * source[y1 * stride + x1 * 4 + c];
+                        pixels[offset + c] = (byte)Math.Round((1 - mixY) * top + mixY * bottom);
+                    }
                 }
             }
-            frame = BitmapSource.Create(288, 368, neutral.DpiX, neutral.DpiY, PixelFormats.Pbgra32, null, pixels, stride);
+            frame = BitmapSource.Create(width, height, neutral.DpiX, neutral.DpiY, PixelFormats.Pbgra32, null, pixels, stride);
             frame.Freeze();
-            _glanceCells[step] = frame;
+            _glanceCells[key] = frame;
         }
         result = DrawEyeFrame(frame);
-        _glanceDrawings[step] = result;
+        _glanceDrawings[key] = result;
         return result;
+    }
+
+    private static double Ease(double t) => t * t * (3 - 2 * t);
+
+    private static double EllipseMask(double x, double y, int cx, int cy, int rx, int ry)
+    {
+        var dx = (x - cx) / rx;
+        var dy = (y - cy) / ry;
+        var radius = Math.Sqrt(dx * dx + dy * dy);
+        return Ease(Math.Clamp((1 - radius) / .58, 0, 1));
     }
 
     private ImageSource DrawEyeFrame(BitmapSource frame)
