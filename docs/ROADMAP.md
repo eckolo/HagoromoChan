@@ -105,6 +105,7 @@
 | M97 | 仮想デスクトップのアプリ単位固定 | 着手済み（限定修正） | M03・M08（統合済み） | `milestone/M97-virtual-desktop-app-pinning` | [M97](milestones/M97.md) |
 | MGMT-98 | M97の登録 | 管理 | M97の採番・範囲照合 | `milestone/MGMT-98-register-virtual-desktop-app-pinning` | [MGMT-98](milestones/MGMT-98.md) |
 | MGMT-99 | 調査段階からのマイルストーン登録 | 管理 | 開発運用手順 | `milestone/MGMT-99-register-investigations-before-start` | [MGMT-99](milestones/MGMT-99.md) |
+| MGMT-100 | 要件定義から始める開発手順を明文化 | 管理 | MGMT-99、開発運用手順 | `milestone/MGMT-100-development-phase-order` | [MGMT-100](milestones/MGMT-100.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
