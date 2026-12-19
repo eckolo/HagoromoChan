@@ -46,14 +46,23 @@ internal static class MotionPreviewChecks
         var motion = CharacterReactionState.PreviewMotions;
         var left = motion["glance-left"];
         var right = motion["glance-right"];
-        var lead = GlanceExpression.At(.16);
-        var attention = GlanceExpression.At(.5);
-        var settling = GlanceExpression.At(.87);
-        if (!ReferenceEquals(left.Timeline, right.Timeline) || left.GazeX != -1 || right.GazeX != 1 ||
-            left.Artwork == motion["look-left"].Artwork || left.DurationMs != 520 ||
-            GlanceExpression.At(0) != (0d, 0d) || GlanceExpression.At(1) != (0d, 0d) ||
-            lead.Eyes <= lead.Face || attention != (1d, 1d) || settling.Eyes != 0 || settling.Face <= 0)
-            throw new InvalidOperationException("The deliberate glance must lead with the eyes and settle its expression afterward.");
+        if (!ReferenceEquals(left.Timeline, right.Timeline) || left.Artwork != LocalMotionCells.GlanceLeft ||
+            right.Artwork != LocalMotionCells.GlanceRight || left.DurationMs != 1160 ||
+            left.Timeline.Cell(139) != 0 || left.Timeline.Cell(140) != 1 ||
+            left.Timeline.Cell(989) != 1 || left.Timeline.Cell(990) != 2 ||
+            left.Timeline.Cell(1160) != -1)
+            throw new InvalidOperationException("Both independently drawn glances must hold for 850 ms before returning.");
+
+        var blinkPair = motion["double-blink"];
+        if (blinkPair.DurationMs != 455 || blinkPair.Timeline.Cell(40) != 1 ||
+            !blinkPair.Timeline.ShowsResting(180) || !blinkPair.Timeline.ShowsResting(309) ||
+            blinkPair.Timeline.Cell(345) != 1 || blinkPair.Timeline.Cell(455) != -1)
+            throw new InvalidOperationException("Double blink must have two distinct closures with an open interval.");
+
+        var breeze = motion["breeze"];
+        if (breeze.Artwork != LocalMotionCells.Breeze || breeze.Timeline.Cell(199) != 0 ||
+            breeze.Timeline.Cell(200) != 1 || breeze.Timeline.Cell(720) != 2 || breeze.DurationMs != 980)
+            throw new InvalidOperationException("The breeze must lead with the hair, then react and settle.");
         foreach (var (key, definition) in motion)
         {
             if (!MotionPreviewSpec.TryParse(["--preview-motion", key], out var spec) ||

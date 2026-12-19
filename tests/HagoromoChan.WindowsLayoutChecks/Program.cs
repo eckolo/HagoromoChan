@@ -1723,25 +1723,22 @@ internal static class Program
             const double height = 260;
             drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
             var neutral = RenderMascotPixels(drawing.RestingImage, original, height, dpi);
-            var left = RenderMascotPixels(drawing.Frame("eye-glance", .5, -1, 0), original, height, dpi);
-            var right = RenderMascotPixels(drawing.Frame("eye-glance", .5, 1, 0), original, height, dpi);
+            var left = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceLeft, 1), original, height, dpi);
+            var right = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceRight, 1), original, height, dpi);
+            var hairLead = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.Breeze, 0), original, height, dpi);
+            var reaction = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.Breeze, 1), original, height, dpi);
             Require(!neutral.AsSpan().SequenceEqual(left) && !neutral.AsSpan().SequenceEqual(right) &&
-                !left.AsSpan().SequenceEqual(right), "The two eye-only directions must be visually distinct.");
+                !left.AsSpan().SequenceEqual(right), "The two drawn glance holds must be visually distinct.");
+            Require(!neutral.AsSpan().SequenceEqual(hairLead) && !hairLead.AsSpan().SequenceEqual(reaction),
+                "The drawn breeze must separate the hair lead from the reaction.");
             int stride = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight) * 4;
             int rows = (int)Math.Ceiling(height * dpi);
-            var first = RenderMascotPixels(drawing.Frame("eye-glance", 0, -1, 0), original, height, dpi);
-            var end = RenderMascotPixels(drawing.Frame("eye-glance", 1, -1, 0), original, height, dpi);
-            var early = RenderMascotPixels(drawing.Frame("eye-glance", .16, -1, 0), original, height, dpi);
-            Require(neutral.AsSpan().SequenceEqual(first) && neutral.AsSpan().SequenceEqual(end) &&
-                !early.AsSpan().SequenceEqual(left), "The glance must lead and then return exactly to neutral.");
-            int body = (int)(rows * .70) * stride;
-            int forehead = (int)(rows * .36) * stride;
-            foreach (var frame in new[] { left, right })
-                Require(neutral.AsSpan(body).SequenceEqual(frame.AsSpan(body)) &&
-                    !neutral.AsSpan(0, forehead).SequenceEqual(frame.AsSpan(0, forehead)),
-                    "The expression must change above the eyes but preserve the body and feet.");
+            int body = (int)(rows * .75) * stride;
+            foreach (var frame in new[] { left, right, hairLead, reaction })
+                Require(neutral.AsSpan(body).SequenceEqual(frame.AsSpan(body)),
+                    "A drawn idle pose changed the lower-body registration.");
         }
-        Console.WriteLine("PASS standard motion previews and expressive glance with a fixed body");
+        Console.WriteLine("PASS standard previews, drawn gaze holds and anchored breeze poses");
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,

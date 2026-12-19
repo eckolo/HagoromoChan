@@ -2,7 +2,7 @@ using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Desktop;
 
-internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose, EyeBlink, EyeGlance }
+internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose, EyeBlink, EyeGlance, EyeBlinkDouble, Breeze }
 
 internal readonly record struct ReactionFrame(ReactionPose Pose, long ElapsedMs, int DurationMs,
     double GazeX = 0, double GazeY = 0, bool AllowsGaze = false, double ArtworkProgress = 0,
@@ -16,7 +16,10 @@ internal static class LocalMotionCells
     public const int Width = 288, Height = 368, Count = 3, FootX = 144, FootY = 360;
     public const string Startup = "startup-bow", PeekLeft = "peek-left", PeekRight = "peek-right",
         TiltLeft = "head-tilt-left", TiltRight = "head-tilt-right", Close = "conversation-close";
-    public static IReadOnlyList<string> Keys { get; } = Array.AsReadOnly(new[] { Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close });
+    public const string GlanceLeft = "idle-glance-left", GlanceRight = "idle-glance-right", Breeze = "idle-breeze";
+    public static IReadOnlyList<string> Keys { get; } = Array.AsReadOnly(new[] {
+        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze
+    });
     // Existing custom packs can continue providing cells under the old keys.
     public static IReadOnlyDictionary<string, string> LegacyPackKeys { get; } =
         new Dictionary<string, string>(StringComparer.Ordinal)
@@ -207,7 +210,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
     }
 
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
-    private static readonly ReactionTimeline EyeGlanceTimeline = Clip(GlanceExpression.DurationMs);
+    private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
+        [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
+
+    private static readonly ReactionTimeline EyeBlinkTimeline = new(false, BlinkCells(40, 90, 50));
+    private static readonly ReactionTimeline DoubleBlinkTimeline = new(false,
+        [.. BlinkCells(40, 90, 50), new(130, true, 0, 0, ShowResting: true), .. BlinkCells(35, 65, 45)]);
+    private static readonly ReactionTimeline EyeGlanceTimeline = DrawnGesture(enterMs: 140, holdMs: 850, returnMs: 170);
+    private static readonly ReactionTimeline BreezeTimeline = DrawnGesture(enterMs: 200, holdMs: 520, returnMs: 260);
 
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
     private static readonly IReadOnlyDictionary<ReactionPose, MotionDefinition> Motions =
@@ -270,14 +280,16 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
             new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
                 Visible: false, ShutdownPlaybackLimitMs: 450,
                 Preview: [new("conversation-close", "会話窓を閉じる仕草", "キャラクターをクリックして会話窓を閉じるとき", LengthMs: 635)]),
-            new(ReactionPose.EyeBlink, "preview-blink",
-                new(false, new ReactionTimeline.Part(40, false, 0, 0, 0),
-                    new(90, false, 0, 0, 1), new(50, false, 0, 0, 0)),
+            new(ReactionPose.EyeBlink, "preview-blink", EyeBlinkTimeline,
                 Preview: [new("blink", "瞬き", "通常待機の自然な瞬きの候補。現行の自動再生には未接続")]),
-            new(ReactionPose.EyeGlance, "eye-glance", EyeGlanceTimeline, Preview: [
-                new("glance-left", "左へちらり", "通常待機で左へふと視線を向ける候補。自動再生には未接続", X: -1),
-                new("glance-right", "右へちらり", "通常待機で右へふと視線を向ける候補。自動再生には未接続", X: 1)
-            ])
+            new(ReactionPose.EyeGlance, LocalMotionCells.GlanceRight, EyeGlanceTimeline, LeftArtwork: LocalMotionCells.GlanceLeft, Preview: [
+                new("glance-left", "左へちらり", "通常待機で左に注意が向き、一拍見てから戻る候補。自動再生には未接続", FaceLeft: true),
+                new("glance-right", "右へちらり", "通常待機で右に注意が向き、一拍見てから戻る候補。自動再生には未接続")
+            ]),
+            new(ReactionPose.EyeBlinkDouble, "preview-blink", DoubleBlinkTimeline,
+                Preview: [new("double-blink", "二度瞬き", "通常待機でときどき二度瞬く候補。自動再生には未接続")]),
+            new(ReactionPose.Breeze, LocalMotionCells.Breeze, BreezeTimeline,
+                Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づく候補。自動再生には未接続")])
         }.ToDictionary(motion => motion.Pose);
 
     internal static readonly IReadOnlyDictionary<string, PreviewMotion> PreviewMotions = BuildPreviewCatalog();
