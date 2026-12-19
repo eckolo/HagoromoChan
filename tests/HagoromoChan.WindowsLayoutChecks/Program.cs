@@ -56,7 +56,7 @@ internal static class Program
             Source = new Uri("/HagoromoChan.Desktop;component/DesktopResources.xaml", UriKind.Relative)
         });
         CheckLocalMotionResources();
-        CheckPreviewBlink();
+        CheckStandardIdleBlink();
         CheckMotionPreviewCatalog();
         CheckPreviewStartsUnrevealed();
         CheckPreviewPoseAnchors();
@@ -1673,22 +1673,32 @@ internal static class Program
         return pixels;
     }
 
-    private static void CheckPreviewBlink()
+    private static void CheckStandardIdleBlink()
     {
         var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
-        var drawing = new BundledReactionDrawing(original);
+        var drawing = new CharacterReactionArtwork(original,
+            Path.Combine(Path.GetTempPath(), "hagoromo-layout-" + Guid.NewGuid()), bundledArtwork: true);
         foreach (double dpi in new[] { 1d, 1.25d })
         {
             const double height = 260;
             drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
-            var neutral = RenderMascotPixels(drawing.RestingImage, original, height, dpi);
-            var half = RenderMascotPixels(drawing.PreviewBlinkFrame(0), original, height, dpi);
-            var closed = RenderMascotPixels(drawing.PreviewBlinkFrame(1), original, height, dpi);
+            var state = new CharacterReactionState(nextRandom: (min, _) => min,
+                idleArtworkAvailable: drawing.HasStandardIdleArtwork);
+            state.ObserveStartup(true, true, 0);
+            byte[] Render(long at)
+            {
+                var frame = state.Sample(at);
+                return RenderMascotPixels(drawing.Frame(frame.Artwork, frame.ArtworkProgress,
+                    frame.GazeX, frame.GazeY, frame.ArtworkCell), original, height, dpi);
+            }
+            var neutral = Render(1020);
+            var half = Render(6020);
+            var closed = Render(6060);
             Require(!neutral.AsSpan().SequenceEqual(half) && !half.AsSpan().SequenceEqual(closed),
                 "Blink neutral, in-between and closed renderings are identical.");
             int stride = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight) * 4;
             int rows = (int)Math.Ceiling(height * dpi);
-            Require(neutral.Length == rows * stride, "Unexpected preview raster dimensions.");
+            Require(neutral.Length == rows * stride, "Unexpected blink raster dimensions.");
             foreach (var pixels in new[] { half, closed })
             {
                 // At these display sizes the entire eye patch lies in this band.
@@ -1700,7 +1710,7 @@ internal static class Program
                     "Blink moved pixels above or below the eye region.");
             }
         }
-        Console.WriteLine("PASS preview blink distinct face frames and fixed silhouette");
+        Console.WriteLine("PASS standard idle blink renders distinct eye frames without moving the silhouette");
     }
 
     private static void CheckMotionPreviewCatalog()

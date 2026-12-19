@@ -93,7 +93,7 @@ internal sealed class BundledReactionDrawing
 
     // Keep the neutral canvas and alpha outside the two eye rectangles unchanged.
     // The old whole-body blink cell is a source of eye pixels only.
-    internal ImageSource PreviewBlinkFrame(int level)
+    internal ImageSource EyeBlinkFrame(int level)
     {
         if (level is < 0 or > 1) return RestingImage;
         if (_blinkDrawings.TryGetValue(level, out var drawingImage)) return drawingImage;
@@ -102,7 +102,7 @@ internal sealed class BundledReactionDrawing
             var neutral = _cells[(int)Pose.Neutral];
             var closed = _cells[(int)Pose.Blink];
             if (neutral.PixelWidth != 288 || neutral.PixelHeight != 368)
-                throw new InvalidDataException("瞬きプレビューの目元座標と素材寸法が一致しません。");
+                throw new InvalidDataException("瞬きの目元座標と素材寸法が一致しません。");
             const int stride = 288 * 4;
             byte[] openPixels = new byte[stride * 368], closedPixels = new byte[stride * 368];
             new FormatConvertedBitmap(neutral, PixelFormats.Pbgra32, null, 0).CopyPixels(openPixels, stride, 0);
@@ -196,7 +196,7 @@ internal sealed class BundledReactionDrawing
     public ImageSource Frame(string action, double progress, double gazeX, double gazeY, int cell = -1)
     {
         if (LocalMotionCells.Contains(action)) return LocalFrame(action, cell);
-        if (action == "preview-blink") return PreviewBlinkFrame(cell);
+        if (action == CharacterReactionState.EyeBlinkArtwork) return EyeBlinkFrame(cell);
         if (action is "look" or "waiting")
         {
             _lastLook = SelectLook(gazeX, gazeY);
