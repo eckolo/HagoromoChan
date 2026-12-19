@@ -242,6 +242,21 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
             new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500), Visible: false, ShutdownPlaybackLimitMs: 450)
         }.ToDictionary(motion => motion.Pose);
 
+    // A preview samples the same immutable timelines and renderer without requesting
+    // real events, opening history or applying start/stop actions.
+    internal static readonly IReadOnlyDictionary<string, PreviewMotion> PreviewMotions =
+        new PreviewMotion[]
+        {
+            new("blink", "瞬き", "通常立ち絵を固定した目元の単発プレビュー", "preview-blink",
+                new(false, new ReactionTimeline.Part(40, false, 0, 0, 0),
+                    new ReactionTimeline.Part(90, false, 0, 0, 1),
+                    new ReactionTimeline.Part(50, false, 0, 0, 0))),
+            new("glance-left", "左を見る", "既存素材で左へ視線を向ける見え方の確認", "look", Clip(400), -1),
+            new("glance-right", "右を見る", "既存素材で右へ視線を向ける見え方の確認", "look", Clip(400), 1),
+            new("head-tilt", "小さな首かしげ", "既存の右向き首かしげを単独で確認", LocalMotionCells.TiltRight,
+                Motions[ReactionPose.MenuPeek].Timeline)
+        }.ToDictionary(motion => motion.Key, StringComparer.Ordinal);
+
     private Playing Start(MotionDefinition motion, long now, bool faceLeft = false) =>
         new(motion, customArtwork ? motion.CustomTimeline ?? motion.Timeline : motion.Timeline, now,
             faceLeft ? motion.LeftArtwork ?? motion.Artwork : motion.Artwork);

@@ -40,6 +40,8 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ProactiveChecks.ValidityAndConcurrentRetry", "Standalone input validation and concurrent retries are safe", ProactiveChecks.ValidityAndConcurrentRetry),
     ("Core.ProactiveChecks.McpTool", "MCP standalone message tool is isolated from existing replies", ProactiveChecks.McpTool),
     ("Core.ProactiveChecks.DesktopUnread", "Standalone messages share unread persistence without duplicate notifications", ProactiveChecks.DesktopUnread),
+    ("Core.MotionPreview.Contract", "One-shot timing and explicit buffer options", MotionPreviewChecks.Contract),
+    ("Core.MotionPreview.Catalog", "Documented preview commands match their definitions", MotionPreviewChecks.Catalog),
     ("Core.CharacterReactionTests.Inbox", "Initial history, partial reads and duplicate replies do not replay reactions", CharacterReactionTests.Inbox),
     ("Core.CharacterReactionTests.Playback", "Character reactions preserve priority, interaction suspension and expiration", CharacterReactionTests.Playback),
     ("Core.CharacterReactionTests.ConversationGestures", "Opening and dismissing preserve finite gestures and drop stale queued visibility", CharacterReactionTests.ConversationGestures),

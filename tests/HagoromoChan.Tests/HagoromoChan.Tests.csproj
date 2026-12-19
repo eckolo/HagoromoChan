@@ -10,6 +10,8 @@
     <Compile Include="../../src/HagoromoChan.Desktop/HistoryPresentation.cs" Link="Desktop/HistoryPresentation.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/PendingMessageStore.cs" Link="Desktop/PendingMessageStore.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/DesktopPreferences.cs" Link="Desktop/DesktopPreferences.cs" />
+    <Compile Include="../../src/HagoromoChan.Desktop/MotionPreviewSpec.cs" Link="Desktop/MotionPreviewSpec.cs" />
+    <None Include="../../docs/features/motion-preview.md" Link="motion-preview.md" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../src/HagoromoChan.Desktop/CharacterReactionState.cs" Link="Desktop/CharacterReactionState.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/CursorGaze.cs" Link="Desktop/CursorGaze.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/HistoryReadPolicy.cs" Link="Desktop/HistoryReadPolicy.cs" />

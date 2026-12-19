@@ -20,6 +20,8 @@ internal sealed class BundledReactionDrawing
     private readonly BitmapSource[] _unreadEyes = new BitmapSource[4];
     private readonly BitmapSource _farewellHand;
     private readonly Rect _canvas;
+    private readonly Dictionary<int, ImageSource> _blinkDrawings = new();
+    private readonly Dictionary<int, BitmapSource> _blinkCells = new();
     private readonly Dictionary<(Pose Pose, int Step), ImageSource> _drawings = new();
     private readonly Dictionary<string, BitmapSource[]> _localSheets = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Key, int Cell), ImageSource> _localDrawings = new();
@@ -66,7 +68,7 @@ internal sealed class BundledReactionDrawing
         }
     }
 
-    private static BitmapSource LoadBitmap(string name)
+    internal static BitmapSource LoadBitmap(string name)
     {
         var uri = new Uri($"pack://application:,,,/HagoromoChan.Desktop;component/Assets/{name}");
         var resource = Application.GetResourceStream(uri)
@@ -86,6 +88,59 @@ internal sealed class BundledReactionDrawing
         _displayScale = scale;
         _drawings.Clear();
         _localDrawings.Clear();
+        _blinkDrawings.Clear();
+    }
+
+    // Keep the neutral canvas and alpha outside the two eye rectangles unchanged.
+    // The old whole-body blink cell is a source of eye pixels only.
+    internal ImageSource PreviewBlinkFrame(int level)
+    {
+        if (level is < 0 or > 1) return RestingImage;
+        if (_blinkDrawings.TryGetValue(level, out var drawingImage)) return drawingImage;
+        if (!_blinkCells.TryGetValue(level, out var eyeFrame))
+        {
+            var neutral = _cells[(int)Pose.Neutral];
+            var closed = _cells[(int)Pose.Blink];
+            if (neutral.PixelWidth != 288 || neutral.PixelHeight != 368)
+                throw new InvalidDataException("瞬きプレビューの目元座標と素材寸法が一致しません。");
+            const int stride = 288 * 4;
+            byte[] openPixels = new byte[stride * 368], closedPixels = new byte[stride * 368];
+            new FormatConvertedBitmap(neutral, PixelFormats.Pbgra32, null, 0).CopyPixels(openPixels, stride, 0);
+            new FormatConvertedBitmap(closed, PixelFormats.Pbgra32, null, 0).CopyPixels(closedPixels, stride, 0);
+            foreach (var (left, top, right, bottom) in new[] { (98, 127, 139, 165), (146, 124, 200, 165) })
+            {
+                for (int y = top; y < bottom; ++y)
+                for (int x = left; x < right; ++x)
+                {
+                    var edge = Math.Min(Math.Min(x-left, right-1-x), Math.Min(y-top, bottom-1-y));
+                    var strength = Math.Min(edge / 5d, 1) * (level == 0 ? .48 : 1);
+                    var offset = y * stride + x * 4;
+                    for (int channel = 0; channel < 4; ++channel)
+                    {
+                        int i = offset + channel;
+                        openPixels[i] = (byte)Math.Round(openPixels[i] + (closedPixels[i] - openPixels[i]) * strength);
+                    }
+                }
+            }
+            eyeFrame = BitmapSource.Create(288, 368, neutral.DpiX, neutral.DpiY, PixelFormats.Pbgra32, null, openPixels, stride);
+            eyeFrame.Freeze();
+            _blinkCells[level] = eyeFrame;
+        }
+
+        var drawing = new DrawingGroup();
+        var scale = Math.Min(1 / _displayScale,
+            Math.Min(_canvas.Width / eyeFrame.PixelWidth, _canvas.Height / eyeFrame.PixelHeight));
+        var width = eyeFrame.PixelWidth * scale;
+        var height = eyeFrame.PixelHeight * scale;
+        using (var context = drawing.Open())
+        {
+            context.DrawRectangle(Brushes.Transparent, null, _canvas);
+            context.DrawImage(eyeFrame, new Rect((_canvas.Width - width) / 2, _canvas.Height - height, width, height));
+        }
+        drawingImage = new DrawingImage(drawing);
+        drawingImage.Freeze();
+        _blinkDrawings[level] = drawingImage;
+        return drawingImage;
     }
 
     public ImageSource LocalFrame(string key, int index)

@@ -56,6 +56,7 @@ internal static class Program
             Source = new Uri("/HagoromoChan.Desktop;component/DesktopResources.xaml", UriKind.Relative)
         });
         CheckLocalMotionResources();
+        CheckPreviewBlink();
         CheckComposerClipboardPaste();
         var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
@@ -1667,6 +1668,36 @@ internal static class Program
         var pixels = new byte[stride * height];
         bitmap.CopyPixels(new Int32Rect(0, beltTop, bitmap.PixelWidth, height), pixels, stride, 0);
         return pixels;
+    }
+
+    private static void CheckPreviewBlink()
+    {
+        var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing = new BundledReactionDrawing(original);
+        foreach (double dpi in new[] { 1d, 1.25d })
+        {
+            const double height = 260;
+            drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
+            var neutral = RenderMascotPixels(drawing.RestingImage, original, height, dpi);
+            var half = RenderMascotPixels(drawing.PreviewBlinkFrame(0), original, height, dpi);
+            var closed = RenderMascotPixels(drawing.PreviewBlinkFrame(1), original, height, dpi);
+            Require(!neutral.AsSpan().SequenceEqual(half) && !half.AsSpan().SequenceEqual(closed),
+                "Blink neutral, in-between and closed renderings are identical.");
+            int stride = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight) * 4;
+            int rows = (int)Math.Ceiling(height * dpi);
+            Require(neutral.Length == rows * stride, "Unexpected preview raster dimensions.");
+            foreach (var pixels in new[] { half, closed })
+            {
+                // At these display sizes the entire eye patch lies in this band.
+                // A few filtering pixels are allowed around its vertical bounds.
+                int bandStart = (int)(rows * .37);
+                int bandEnd = (int)(rows * .57);
+                Require(neutral.AsSpan(0, bandStart * stride).SequenceEqual(pixels.AsSpan(0, bandStart * stride)) &&
+                    neutral.AsSpan(bandEnd * stride).SequenceEqual(pixels.AsSpan(bandEnd * stride)),
+                    "Blink moved pixels above or below the eye region.");
+            }
+        }
+        Console.WriteLine("PASS preview blink distinct face frames and fixed silhouette");
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,

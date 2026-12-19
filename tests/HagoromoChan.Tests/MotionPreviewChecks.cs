@@ -1,0 +1,55 @@
+using HagoromoChan.Desktop;
+
+
+
+internal static class MotionPreviewChecks
+{
+    public static void Contract()
+    {
+        static void Check(bool value, string message)
+        {
+            if (!value) throw new InvalidOperationException(message);
+        }
+
+        static MotionPreviewSpec Parse(params string[] args) =>
+            MotionPreviewSpec.TryParse(args, out var result) && result is not null
+                ? result : throw new InvalidOperationException("Expected valid preview options.");
+
+        var normal = Parse("--preview-motion", "blink");
+        Check(normal.BeforeMs == 1000 && normal.AfterMs == 1000, "Default should hold both sides.");
+        Check(!normal.ShowingMotion(999) && normal.ShowingMotion(1000), "Start boundary is wrong.");
+        var last = 1000 + normal.Motion.Timeline.Duration;
+        Check(normal.ShowingMotion(last - 1) && !normal.ShowingMotion(last), "The preview must play once.");
+        Check(normal.DurationMs == last + 1000, "End is missing a neutral buffer.");
+
+        var before = Parse("--preview-motion", "blink", "--before-ms", "300");
+        Check(before.BeforeMs == 300 && before.AfterMs == 0, "Unspecified after buffer must be omitted in custom mode.");
+        var after = Parse("--preview-motion", "blink", "--after-ms", "200");
+        Check(after.BeforeMs == 0 && after.AfterMs == 200, "Unspecified before buffer must be omitted in custom mode.");
+        var both = Parse("--preview-motion", "blink", "--after-ms", "10000", "--before-ms", "1");
+        Check(both.BeforeMs == 1 && both.AfterMs == 10000, "Explicit values must be independent.");
+        var bare = Parse("--preview-motion", "blink", "--custom-padding");
+        Check(bare.BeforeMs == 0 && bare.AfterMs == 0, "Explicit custom mode without a buffer must omit both.");
+        foreach (var invalid in new[] {
+            new[] { "--preview-motion", "BLINK" },
+            new[] { "--preview-motion", "unknown" },
+            new[] { "--preview-motion", "blink", "--before-ms" },
+            new[] { "--preview-motion", "blink", "--before-ms", "0" },
+            new[] { "--preview-motion", "blink", "--before-ms", "10001" },
+            new[] { "--preview-motion", "blink", "--before-ms", "1", "--before-ms", "2" },
+            new[] { "--preview-motion", "blink", "--unknown" }
+        }) Check(!MotionPreviewSpec.TryParse(invalid, out _), "Invalid options passed validation.");
+    }
+
+    public static void Catalog()
+    {
+        var definitions = CharacterReactionState.PreviewMotions.Values;
+        var rows = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "motion-preview.md"))
+            .Where(line => line.StartsWith("| `", StringComparison.Ordinal))
+            .Select(line => line.Split('|', StringSplitOptions.TrimEntries)[1..4])
+            .Select(columns => (Key: columns[0].Trim('`'), Name: columns[1], Purpose: columns[2]))
+            .ToHashSet();
+        if (rows.Count != definitions.Count() || definitions.Any(d => !rows.Contains((d.Key, d.JapaneseName, d.Purpose))))
+            throw new InvalidOperationException("Preview definitions and the feature catalog disagree.");
+    }
+}
