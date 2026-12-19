@@ -57,6 +57,7 @@ internal static class Program
         });
         CheckLocalMotionResources();
         CheckPreviewBlink();
+        CheckMotionPreviewCatalog();
         CheckComposerClipboardPaste();
         var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
@@ -1698,6 +1699,42 @@ internal static class Program
             }
         }
         Console.WriteLine("PASS preview blink distinct face frames and fixed silhouette");
+    }
+
+    private static void CheckMotionPreviewCatalog()
+    {
+        var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing = new BundledReactionDrawing(original);
+        foreach (var motion in CharacterReactionState.PreviewMotions.Values)
+        {
+            bool differs = false;
+            for (long at = 0; at < motion.DurationMs; at += 25)
+            {
+                var time = motion.TimelineTime(at);
+                if (motion.Timeline.ShowsResting(time)) continue;
+                var image = drawing.Frame(motion.Artwork, motion.Timeline.Progress(time), motion.GazeX,
+                    motion.GazeY, motion.Timeline.Cell(time));
+                differs |= !ReferenceEquals(image, drawing.RestingImage);
+            }
+            Require(differs || motion.Key == "rest", $"Preview always rendered neutral: {motion.Key}");
+        }
+        foreach (double dpi in new[] { 1d, 1.25d })
+        {
+            const double height = 260;
+            drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
+            var neutral = RenderMascotPixels(drawing.RestingImage, original, height, dpi);
+            var left = RenderMascotPixels(drawing.Frame("eye-glance", 1, -1, 0), original, height, dpi);
+            var right = RenderMascotPixels(drawing.Frame("eye-glance", 1, 1, 0), original, height, dpi);
+            Require(!neutral.AsSpan().SequenceEqual(left) && !neutral.AsSpan().SequenceEqual(right) &&
+                !left.AsSpan().SequenceEqual(right), "The two eye-only directions must be visually distinct.");
+            int stride = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight) * 4;
+            int rows = (int)Math.Ceiling(height * dpi);
+            int before = (int)(rows * .37) * stride, after = (int)(rows * .57) * stride;
+            foreach (var frame in new[] { left, right })
+                Require(neutral.AsSpan(0, before).SequenceEqual(frame.AsSpan(0, before)) &&
+                    neutral.AsSpan(after).SequenceEqual(frame.AsSpan(after)), "Eye-only motion changed the body or hair above the eyes.");
+        }
+        Console.WriteLine("PASS standard motion previews and eye-only directions");
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,

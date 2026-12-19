@@ -51,8 +51,7 @@ internal sealed class MotionPreviewWindow : Window
             // Load and compose all selected cells before starting the visible timing.
             _drawing.SetDisplayScale(Math.Min(1, _image.Height * VisualTreeHelper.GetDpi(_image).DpiScaleY / _assetHeight));
             _image.Source = _drawing.RestingImage;
-            var timeline = _spec.Motion.Timeline;
-            for (long t = 0; t < timeline.Duration; t += 8)
+            for (long t = 0; t < _spec.Motion.DurationMs; t += 8)
                 _ = GetMotionFrame(t);
             CompositionTarget.Rendering += Render;
         }
@@ -66,11 +65,10 @@ internal sealed class MotionPreviewWindow : Window
     private ImageSource GetMotionFrame(long at)
     {
         var motion = _spec.Motion;
-        if (motion.Timeline.ShowsResting(at)) return _drawing.RestingImage;
-        var cell = motion.Timeline.Cell(at);
-        if (motion.Artwork == "preview-blink") return _drawing.PreviewBlinkFrame(cell);
-        if (LocalMotionCells.Contains(motion.Artwork)) return _drawing.LocalFrame(motion.Artwork, cell);
-        return _drawing.Frame(motion.Artwork, (double)at / motion.Timeline.Duration, motion.GazeX, motion.GazeY);
+        var time = motion.TimelineTime(at);
+        if (motion.Timeline.ShowsResting(time)) return _drawing.RestingImage;
+        return _drawing.Frame(motion.Artwork, motion.Timeline.Progress(time), motion.GazeX, motion.GazeY,
+            motion.Timeline.Cell(time));
     }
 
     private void Render(object? sender, EventArgs args)

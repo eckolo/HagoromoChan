@@ -3,17 +3,20 @@ using System.Globalization;
 namespace HagoromoChan.Desktop;
 
 internal sealed record PreviewMotion(string Key, string JapaneseName, string Purpose, string Artwork,
-    ReactionTimeline Timeline, double GazeX = 0, double GazeY = 0);
+    ReactionTimeline Timeline, int StartMs, int DurationMs, double GazeX = 0, double GazeY = 0)
+{
+    public long TimelineTime(long elapsedMs) => StartMs + Math.Clamp(elapsedMs, 0, DurationMs - 1);
+}
 
 internal sealed record MotionPreviewSpec(PreviewMotion Motion, int BeforeMs, int AfterMs)
 {
     internal const int DefaultPaddingMs = 1000;
     internal const int MaximumPaddingMs = 10000;
 
-    public int DurationMs => BeforeMs + Motion.Timeline.Duration + AfterMs;
+    public int DurationMs => BeforeMs + Motion.DurationMs + AfterMs;
 
     public bool ShowingMotion(long elapsedMs) =>
-        elapsedMs >= BeforeMs && elapsedMs < BeforeMs + Motion.Timeline.Duration;
+        elapsedMs >= BeforeMs && elapsedMs < BeforeMs + Motion.DurationMs;
 
     public static bool TryParse(string[] args, out MotionPreviewSpec? spec)
     {

@@ -41,6 +41,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ProactiveChecks.McpTool", "MCP standalone message tool is isolated from existing replies", ProactiveChecks.McpTool),
     ("Core.ProactiveChecks.DesktopUnread", "Standalone messages share unread persistence without duplicate notifications", ProactiveChecks.DesktopUnread),
     ("Core.MotionPreview.Contract", "One-shot timing and explicit buffer options", MotionPreviewChecks.Contract),
+    ("Core.MotionPreview.Definitions", "All registered motion clips share validated timelines", MotionPreviewChecks.FirstClassDefinitions),
     ("Core.MotionPreview.Catalog", "Documented preview commands match their definitions", MotionPreviewChecks.Catalog),
     ("Core.CharacterReactionTests.Inbox", "Initial history, partial reads and duplicate replies do not replay reactions", CharacterReactionTests.Inbox),
     ("Core.CharacterReactionTests.Playback", "Character reactions preserve priority, interaction suspension and expiration", CharacterReactionTests.Playback),

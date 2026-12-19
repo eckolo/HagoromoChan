@@ -22,6 +22,8 @@ internal sealed class BundledReactionDrawing
     private readonly Rect _canvas;
     private readonly Dictionary<int, ImageSource> _blinkDrawings = new();
     private readonly Dictionary<int, BitmapSource> _blinkCells = new();
+    private readonly Dictionary<int, ImageSource> _glanceDrawings = new();
+    private readonly Dictionary<int, BitmapSource> _glanceCells = new();
     private readonly Dictionary<(Pose Pose, int Step), ImageSource> _drawings = new();
     private readonly Dictionary<string, BitmapSource[]> _localSheets = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Key, int Cell), ImageSource> _localDrawings = new();
@@ -89,6 +91,7 @@ internal sealed class BundledReactionDrawing
         _drawings.Clear();
         _localDrawings.Clear();
         _blinkDrawings.Clear();
+        _glanceDrawings.Clear();
     }
 
     // Keep the neutral canvas and alpha outside the two eye rectangles unchanged.
@@ -127,20 +130,71 @@ internal sealed class BundledReactionDrawing
             _blinkCells[level] = eyeFrame;
         }
 
+        drawingImage = DrawEyeFrame(eyeFrame);
+        _blinkDrawings[level] = drawingImage;
+        return drawingImage;
+    }
+
+    private ImageSource EyeGlanceFrame(double progress, double gazeX)
+    {
+        // Pixel offsets are quantized for a bounded bitmap cache. Blending is
+        // confined to the iris ellipses; the outer eye contour is never moved.
+        var step = (int)Math.Round(Math.Clamp(progress, 0, 1) * 8) * Math.Sign(gazeX);
+        if (step == 0) return RestingImage;
+        if (_glanceDrawings.TryGetValue(step, out var result)) return result;
+        if (!_glanceCells.TryGetValue(step, out var frame))
+        {
+            var neutral = _cells[(int)Pose.Neutral];
+            if (neutral.PixelWidth != 288 || neutral.PixelHeight != 368)
+                throw new InvalidDataException("視線の目元座標と素材寸法が一致しません。");
+            const int stride = 288 * 4;
+            var source = new byte[stride * 368];
+            new FormatConvertedBitmap(neutral, PixelFormats.Pbgra32, null, 0).CopyPixels(source, stride, 0);
+            var pixels = (byte[])source.Clone();
+            foreach (var (cx, cy, rx, ry) in new[] { (120, 146, 20, 14), (173, 146, 20, 14) })
+            {
+                for (int y = cy - ry; y <= cy + ry; ++y)
+                for (int x = cx - rx; x <= cx + rx; ++x)
+                {
+                    var nx = (x - cx) / (double)rx;
+                    var ny = (y - cy) / (double)ry;
+                    var r = Math.Sqrt(nx * nx + ny * ny);
+                    if (r >= 1) continue;
+                    var taper = Math.Clamp((1 - r) / .58, 0, 1);
+                    var origin = x - .55 * step * taper * taper * (3 - 2 * taper);
+                    var first = (int)Math.Floor(origin);
+                    var mix = origin - first;
+                    var offset = y * stride + x * 4;
+                    var from = y * stride + first * 4;
+                    for (int channel = 0; channel < 4; ++channel)
+                        pixels[offset + channel] = (byte)Math.Round(
+                            (1 - mix) * source[from + channel] + mix * source[from + 4 + channel]);
+                }
+            }
+            frame = BitmapSource.Create(288, 368, neutral.DpiX, neutral.DpiY, PixelFormats.Pbgra32, null, pixels, stride);
+            frame.Freeze();
+            _glanceCells[step] = frame;
+        }
+        result = DrawEyeFrame(frame);
+        _glanceDrawings[step] = result;
+        return result;
+    }
+
+    private ImageSource DrawEyeFrame(BitmapSource frame)
+    {
         var drawing = new DrawingGroup();
         var scale = Math.Min(1 / _displayScale,
-            Math.Min(_canvas.Width / eyeFrame.PixelWidth, _canvas.Height / eyeFrame.PixelHeight));
-        var width = eyeFrame.PixelWidth * scale;
-        var height = eyeFrame.PixelHeight * scale;
+            Math.Min(_canvas.Width / frame.PixelWidth, _canvas.Height / frame.PixelHeight));
+        var width = frame.PixelWidth * scale;
+        var height = frame.PixelHeight * scale;
         using (var context = drawing.Open())
         {
             context.DrawRectangle(Brushes.Transparent, null, _canvas);
-            context.DrawImage(eyeFrame, new Rect((_canvas.Width - width) / 2, _canvas.Height - height, width, height));
+            context.DrawImage(frame, new Rect((_canvas.Width - width) / 2, _canvas.Height - height, width, height));
         }
-        drawingImage = new DrawingImage(drawing);
-        drawingImage.Freeze();
-        _blinkDrawings[level] = drawingImage;
-        return drawingImage;
+        var result = new DrawingImage(drawing);
+        result.Freeze();
+        return result;
     }
 
     public ImageSource LocalFrame(string key, int index)
@@ -187,8 +241,11 @@ internal sealed class BundledReactionDrawing
         return drawingImage;
     }
 
-    public ImageSource Frame(string action, double progress, double gazeX, double gazeY)
+    public ImageSource Frame(string action, double progress, double gazeX, double gazeY, int cell = -1)
     {
+        if (LocalMotionCells.Contains(action)) return LocalFrame(action, cell);
+        if (action == "preview-blink") return PreviewBlinkFrame(cell);
+        if (action == "eye-glance") return EyeGlanceFrame(progress, gazeX);
         if (action is "look" or "waiting")
         {
             _lastLook = SelectLook(gazeX, gazeY);

@@ -2,7 +2,7 @@ using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Desktop;
 
-internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose }
+internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose, EyeBlink, EyeGlance }
 
 internal readonly record struct ReactionFrame(ReactionPose Pose, long ElapsedMs, int DurationMs,
     double GazeX = 0, double GazeY = 0, bool AllowsGaze = false, double ArtworkProgress = 0,
@@ -176,10 +176,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
 
     private enum Aim { None, Wait, Cursor }
     private enum Suspension { None, Hold, Drag }
+    private sealed record PreviewBinding(string Key, string JapaneseName, string Purpose,
+        bool FaceLeft = false, int StartMs = 0, int? LengthMs = null, double X = 0, double Y = 0);
     private sealed record MotionDefinition(ReactionPose Pose, string Artwork, ReactionTimeline Timeline,
         ReactionTimeline? CustomTimeline = null, Aim Aim = Aim.None, bool? Visible = null,
         bool Coalesce = false, string? DirectArtwork = null, double? UnreadLookFrom = null,
-        bool WhileMenuOpen = false, string? LeftArtwork = null, int? ShutdownPlaybackLimitMs = null);
+        bool WhileMenuOpen = false, string? LeftArtwork = null, int? ShutdownPlaybackLimitMs = null,
+        PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null);
     private readonly record struct Queued(MotionDefinition Definition, long At, bool FaceLeft);
     private readonly record struct Playing(MotionDefinition Definition, ReactionTimeline Timeline, long Started, string Artwork, long? EligibleAfter = null)
     {
@@ -203,59 +206,114 @@ internal sealed class CharacterReactionState(bool customArtwork = false)
         return new(false, restMs == 0 ? drawings : [.. drawings, new(restMs, true, 0, 0, ShowResting: true)]);
     }
 
+    private static readonly ReactionTimeline FarewellTimeline = Clip(700);
+    private static readonly ReactionTimeline EyeGlanceTimeline = new(false,
+        new(70, false, 0, 1), new(230, false, 1, 1), new(90, false, 1, 0));
+
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
     private static readonly IReadOnlyDictionary<ReactionPose, MotionDefinition> Motions =
         new MotionDefinition[]
         {
-            new(ReactionPose.Still, "frozen", new(true, new ReactionTimeline.Part(1000, true, 0, 0))),
+            new(ReactionPose.Still, "frozen", new(true, new ReactionTimeline.Part(1000, true, 0, 0)),
+                Preview: [new("rest", "通常の静止", "立ち絵の基準姿勢を確認")]),
             new(ReactionPose.Idle, "idle", new(true,
                 new(4650, true, 0, 4650d / 4800), new(150, false, 4650d / 4800, 1)),
-                new(true, new(800, true, 0, 0), new(200, false, 0, 1))),
+                new(true, new(800, true, 0, 0), new(200, false, 0, 1)),
+                Preview: [new("idle-blink-legacy", "従来の瞬き", "既存の通常待機で使う全身セルの瞬きを比較", StartMs: 4650)]),
             new(ReactionPose.Thinking, "thinking", new(true,
                 new(WaitingRestMs, true, 0, 4d / 48),
                 new(WaitingEnterMs, false, 4d / 48, 20d / 48),
                 new(WaitingHoldMs, false, 24d / 48, 24d / 48),
                 new(WaitingReturnMs, false, 28d / 48, 44d / 48),
                 new(WaitingCycleMs - WaitingRestMs - WaitingMotionMs, true, 44d / 48, 1)),
-                // Legacy packs only declare a sequence, not a held pose. Keep its
-                // authored proportions within the existing active window.
                 new(true, new(WaitingRestMs, true, 0, 0), new(CustomWaitingMotionMs, false, 0, 1),
                     new(WaitingCycleMs - WaitingRestMs - CustomWaitingMotionMs, true, 0, 0)),
-                Aim: Aim.Wait),
+                Aim: Aim.Wait, Preview: [new("thinking", "思案", "回答待ちの考える仕草を確認", StartMs: WaitingRestMs, LengthMs: WaitingMotionMs)]),
             new(ReactionPose.Unread, "unread", new(true,
                 new(6000, true, 0, 6000d / UnreadCycleMs), new(1000, false, 6000d / UnreadCycleMs, 1)),
                 new(true, new(6000, true, 0, 0), new(1000, false, 0, 1)),
-                UnreadLookFrom: UnreadGlanceStart),
+                UnreadLookFrom: UnreadGlanceStart, Preview: [
+                    new("unread-front", "未読時の正面", "未読があるときの基準表情を確認", LengthMs: 1000),
+                    new("unread-left", "未読を左に見る", "左の未読吹き出しへ向ける視線を確認", StartMs: 5800, X: -1),
+                    new("unread-right", "未読を右に見る", "右の未読吹き出しへ向ける視線を確認", StartMs: 5800, X: 1),
+                    new("unread-up", "未読を上に見る", "上の未読吹き出しへ向ける視線を確認", StartMs: 5800, Y: -1),
+                    new("unread-down", "未読を下に見る", "下の未読吹き出しへ向ける視線を確認", StartMs: 5800, Y: 1)
+                ]),
             new(ReactionPose.Look, "waiting", new(false,
-                new(GazeIntroMs, false, 0, 1), new(1, true, 1, 1)), Aim: Aim.Cursor, DirectArtwork: "look"),
-            new(ReactionPose.Wave, "waving", Clip(600), Visible: true),
-            new(ReactionPose.Farewell, "farewell", Clip(700), Visible: false),
-            new(ReactionPose.Review, "review", Clip(800)),
-            new(ReactionPose.Failed, "failed", Clip(800)),
-            new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true),
-            new(ReactionPose.Shutdown, "farewell", Clip(700)),
+                new(GazeIntroMs, false, 0, 1), new(1, true, 1, 1)), Aim: Aim.Cursor, DirectArtwork: "look",
+                Preview: [
+                    new("look-left", "左への視線追従", "既存の左向き姿勢を確認", X: -1),
+                    new("look-right", "右への視線追従", "既存の右向き姿勢を確認", X: 1),
+                    new("look-up", "上への視線追従", "既存の上向き姿勢を確認", Y: -1),
+                    new("look-down", "下への視線追従", "既存の下向き姿勢を確認", Y: 1)
+                ]),
+            new(ReactionPose.Wave, "waving", Clip(600), Visible: true,
+                Preview: [new("wave", "手振り", "会話窓を開く際の手振りを確認")]),
+            new(ReactionPose.Farewell, "farewell", FarewellTimeline, Visible: false,
+                Preview: [new("farewell", "お別れ", "会話を閉じる・終了する際のお別れを確認")]),
+            new(ReactionPose.Review, "review", Clip(800),
+                Preview: [new("review", "内容確認", "確認のため下を向く姿勢を確認")]),
+            new(ReactionPose.Failed, "failed", Clip(800),
+                Preview: [new("failed", "困り顔", "送信失敗時などの困った表情を確認")]),
+            new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true,
+                Preview: [new("jump", "跳ねる", "新着着信などで跳ねる動きを確認")]),
+            new(ReactionPose.Shutdown, "farewell", FarewellTimeline, PreviewAlias: ReactionPose.Farewell),
             new(ReactionPose.StartupBow, LocalMotionCells.Startup, DrawnGesture(enterMs: 200, holdMs: 600, returnMs: 220),
-                ShutdownPlaybackLimitMs: 710),
+                ShutdownPlaybackLimitMs: 710, Preview: [new("startup-bow", "起動時のお辞儀", "起動後の挨拶を確認")]),
             new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 480, returnMs: 140),
-                Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580),
-            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500), Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440),
-            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500), Visible: false, ShutdownPlaybackLimitMs: 450)
+                Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580,
+                Preview: [new("head-tilt", "右の首傾げ", "メニュー表示時の右向き首傾げを確認"),
+                    new("head-tilt-left", "左の首傾げ", "メニュー表示時の左向き首傾げを確認", FaceLeft: true)]),
+            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
+                Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440,
+                Preview: [new("peek-right", "右の会話窓を見る", "右に会話窓を開くときの仕草を確認", LengthMs: 635),
+                    new("peek-left", "左の会話窓を見る", "左に会話窓を開くときの仕草を確認", FaceLeft: true, LengthMs: 635)]),
+            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
+                Visible: false, ShutdownPlaybackLimitMs: 450,
+                Preview: [new("conversation-close", "会話窓を閉じる仕草", "会話窓を閉じるときの向き直りを確認", LengthMs: 635)]),
+            new(ReactionPose.EyeBlink, "preview-blink",
+                new(false, new ReactionTimeline.Part(40, false, 0, 0, 0),
+                    new(90, false, 0, 0, 1), new(50, false, 0, 0, 0)),
+                Preview: [new("blink", "瞬き", "通常立ち絵を固定した目元の単発プレビュー")]),
+            new(ReactionPose.EyeGlance, "eye-glance", EyeGlanceTimeline, Preview: [
+                new("glance-left", "左へちらり", "姿勢とまぶたを保ち、目線だけを左に移して戻す", X: -1),
+                new("glance-right", "右へちらり", "姿勢とまぶたを保ち、目線だけを右に移して戻す", X: 1)
+            ])
         }.ToDictionary(motion => motion.Pose);
 
-    // A preview samples the same immutable timelines and renderer without requesting
-    // real events, opening history or applying start/stop actions.
-    internal static readonly IReadOnlyDictionary<string, PreviewMotion> PreviewMotions =
-        new PreviewMotion[]
+    internal static readonly IReadOnlyDictionary<string, PreviewMotion> PreviewMotions = BuildPreviewCatalog();
+
+    private static IReadOnlyDictionary<string, PreviewMotion> BuildPreviewCatalog()
+    {
+        var catalog = new Dictionary<string, PreviewMotion>(StringComparer.Ordinal);
+        foreach (var definition in Motions.Values)
         {
-            new("blink", "瞬き", "通常立ち絵を固定した目元の単発プレビュー", "preview-blink",
-                new(false, new ReactionTimeline.Part(40, false, 0, 0, 0),
-                    new ReactionTimeline.Part(90, false, 0, 0, 1),
-                    new ReactionTimeline.Part(50, false, 0, 0, 0))),
-            new("glance-left", "左を見る", "既存素材で左へ視線を向ける見え方の確認", "look", Clip(400), -1),
-            new("glance-right", "右を見る", "既存素材で右へ視線を向ける見え方の確認", "look", Clip(400), 1),
-            new("head-tilt", "小さな首かしげ", "既存の右向き首かしげを単独で確認", LocalMotionCells.TiltRight,
-                Motions[ReactionPose.MenuPeek].Timeline)
-        }.ToDictionary(motion => motion.Key, StringComparer.Ordinal);
+            if (definition.PreviewAlias is { } alias)
+            {
+                var canonical = Motions[alias];
+                if (definition.Preview is not null || canonical.Preview is not { Length: > 0 } ||
+                    definition.Artwork != canonical.Artwork || definition.Timeline != canonical.Timeline ||
+                    definition.LeftArtwork != canonical.LeftArtwork)
+                    throw new InvalidOperationException("An aliased preview must share the same rendering definition.");
+                continue;
+            }
+            if (definition.Preview is not { Length: > 0 } bindings)
+                throw new InvalidOperationException($"Motion {definition.Pose} has no preview definition.");
+            foreach (var binding in bindings)
+            {
+                var length = binding.LengthMs ?? definition.Timeline.Duration - binding.StartMs;
+                if (binding.StartMs < 0 || length <= 0 || length > definition.Timeline.Duration - binding.StartMs ||
+                    string.IsNullOrWhiteSpace(binding.JapaneseName) || string.IsNullOrWhiteSpace(binding.Purpose))
+                    throw new InvalidOperationException($"Invalid one-shot preview metadata: {binding.Key}");
+                var artwork = binding.FaceLeft ? definition.LeftArtwork ?? throw new InvalidOperationException(
+                    $"Missing left artwork for {binding.Key}") : definition.Artwork;
+                if (!catalog.TryAdd(binding.Key, new(binding.Key, binding.JapaneseName, binding.Purpose, artwork,
+                    definition.Timeline, binding.StartMs, length, binding.X, binding.Y)))
+                    throw new InvalidOperationException($"Duplicate preview key: {binding.Key}");
+            }
+        }
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<string, PreviewMotion>(catalog);
+    }
 
     private Playing Start(MotionDefinition motion, long now, bool faceLeft = false) =>
         new(motion, customArtwork ? motion.CustomTimeline ?? motion.Timeline : motion.Timeline, now,

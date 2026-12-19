@@ -41,6 +41,32 @@ internal static class MotionPreviewChecks
         }) Check(!MotionPreviewSpec.TryParse(invalid, out _), "Invalid options passed validation.");
     }
 
+    public static void FirstClassDefinitions()
+    {
+        var motion = CharacterReactionState.PreviewMotions;
+        var left = motion["glance-left"];
+        var right = motion["glance-right"];
+        if (!ReferenceEquals(left.Timeline, right.Timeline) || left.GazeX != -1 || right.GazeX != 1 ||
+            left.Artwork == motion["look-left"].Artwork || left.DurationMs != 390 ||
+            left.Timeline.Progress(0) != 0 || left.Timeline.Progress(70) != 1 ||
+            left.Timeline.Progress(300) != 1 || left.Timeline.Progress(390) != 0)
+            throw new InvalidOperationException("The new eye-only motion must move, hold, and return in both directions.");
+        foreach (var (key, definition) in motion)
+        {
+            if (!MotionPreviewSpec.TryParse(["--preview-motion", key], out var spec) ||
+                spec?.Motion != definition || definition.TimelineTime(0) != definition.StartMs ||
+                definition.TimelineTime(definition.DurationMs - 1) >= definition.Timeline.Duration)
+                throw new InvalidOperationException($"Unplayable or out-of-range preview definition: {key}");
+        }
+        if (!LocalMotionCells.Keys.All(key => motion.Values.Any(definition => definition.Artwork == key)))
+            throw new InvalidOperationException("A bundled local motion is absent from the catalog.");
+        var blink = motion["idle-blink-legacy"];
+        if (blink.Timeline.Progress(blink.TimelineTime(0)) != 4650d / 4800 ||
+            blink.DurationMs != 150 || motion["head-tilt"].Artwork == motion["head-tilt-left"].Artwork ||
+            motion["unread-up"].GazeY != -1)
+            throw new InvalidOperationException("A preview variant or cropped phase lost its live mapping.");
+    }
+
     public static void Catalog()
     {
         var definitions = CharacterReactionState.PreviewMotions.Values;
