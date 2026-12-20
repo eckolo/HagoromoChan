@@ -784,40 +784,43 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     }
 }
 
-// One selection per quiet interval. Ineligible weighted slots are intentionally
-// not redistributed; an event cannot queue or resume an ordinary idle gesture.
+// One draw from the currently playable ordinary slots per quiet interval.
+// An event cannot queue or resume an ordinary idle gesture.
 internal sealed class IdleReactionSelection(Func<int, int, int> next)
 {
     internal readonly record struct Candidate(ReactionPose Pose, int Weight, bool FaceLeft = false,
-        bool Conspicuous = false, bool PreventConsecutive = false, string? ArtworkOverride = null);
-    // 200 equally likely slots represent half-percent weights without rounding.
-    private const int TotalWeight = 200, OtherIdleWeight = 35, CooldownMs = 30000;
-    private static readonly Candidate SingleBlink = new(ReactionPose.EyeBlink, 60);
-    private static readonly Candidate[] UnreadTable =
-        [SingleBlink with { Weight = 136, ArtworkOverride = CharacterReactionState.UnreadBlinkArtwork }];
+        bool HasCooldown = false, string? ArtworkOverride = null);
+    private const int StillWeight = 1, UnreadTotalWeight = 200;
+    private const int IndividualCooldownMs = 30000, SharedCooldownMs = 10000;
+    private static readonly Candidate SingleBlink = new(ReactionPose.EyeBlink, 2);
+    private static readonly Candidate UnreadBlink =
+        SingleBlink with { Weight = 136, ArtworkOverride = CharacterReactionState.UnreadBlinkArtwork };
     private static readonly Candidate[] IdleTable =
     [
         SingleBlink,
-        new(ReactionPose.EyeBlinkDouble, OtherIdleWeight, PreventConsecutive: true),
-        new(ReactionPose.EyeGlance, OtherIdleWeight, FaceLeft: true, Conspicuous: true),
-        new(ReactionPose.EyeGlance, OtherIdleWeight, Conspicuous: true),
-        new(ReactionPose.Breeze, OtherIdleWeight, Conspicuous: true)
+        new(ReactionPose.EyeBlinkDouble, 1, HasCooldown: true),
+        new(ReactionPose.EyeGlance, 1, FaceLeft: true, HasCooldown: true),
+        new(ReactionPose.EyeGlance, 1, HasCooldown: true),
+        new(ReactionPose.Breeze, 1, HasCooldown: true)
     ];
     private long? _due;
-    private long? _lastConspicuousEnd;
+    private readonly Dictionary<Candidate, long> _lastEndByCandidate = [];
+    private long? _lastNonBasicEnd;
     private Candidate? _playing;
-    private Candidate? _previousChoice;
 
     public void Leave()
     {
         _due = null;
-        _previousChoice = null;
     }
 
     public void End(long now, long naturalEnd)
     {
-        if (_playing is { Conspicuous: true })
-            _lastConspicuousEnd = Math.Min(now, naturalEnd);
+        if (_playing is { HasCooldown: true } candidate)
+        {
+            var ended = Math.Min(now, naturalEnd);
+            _lastEndByCandidate[candidate] = ended;
+            _lastNonBasicEnd = ended;
+        }
         _playing = null;
     }
 
@@ -827,21 +830,37 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
         _due ??= now + next(5000, 8001);
         if (now < _due.Value || !canStart) return null;
 
-        Candidate? chosen = null;
-        var slot = next(0, TotalWeight);
-        foreach (var option in unread ? UnreadTable : IdleTable)
-        {
-            if (slot < option.Weight)
-            {
-                if (!(option.Conspicuous && _lastConspicuousEnd is long ended && now - ended < CooldownMs)
-                    && !(option.PreventConsecutive && _previousChoice == option) && available(option))
-                    chosen = option;
-                break;
-            }
-            slot -= option.Weight;
-        }
-        _previousChoice = _playing = chosen;
+        Candidate? chosen = unread
+            ? next(0, UnreadTotalWeight) < UnreadBlink.Weight && available(UnreadBlink) ? UnreadBlink : null
+            : DrawNormal(now, available);
+        _playing = chosen;
         _due = chosen is null ? now + next(5000, 8001) : null;
         return chosen;
+    }
+
+    private Candidate? DrawNormal(long now, Func<Candidate, bool> available)
+    {
+        Span<bool> eligible = stackalloc bool[IdleTable.Length];
+        var total = StillWeight;
+        bool sharedCoolingDown = _lastNonBasicEnd is { } last && now - last < SharedCooldownMs;
+        for (int i = 0; i < IdleTable.Length; i++)
+        {
+            var option = IdleTable[i];
+            bool coolingDown = option.HasCooldown &&
+                (sharedCoolingDown || (_lastEndByCandidate.TryGetValue(option, out var ended) &&
+                    now - ended < IndividualCooldownMs));
+            eligible[i] = !coolingDown && available(option);
+            if (eligible[i]) total += option.Weight;
+        }
+
+        var slot = next(0, total);
+        for (int i = 0; i < IdleTable.Length; i++)
+        {
+            if (!eligible[i]) continue;
+            var option = IdleTable[i];
+            if (slot < option.Weight) return option;
+            slot -= option.Weight;
+        }
+        return null; // The explicit still slot is always eligible.
     }
 }
