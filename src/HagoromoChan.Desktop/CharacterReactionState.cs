@@ -789,7 +789,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 internal sealed class IdleReactionSelection(Func<int, int, int> next)
 {
     internal readonly record struct Candidate(ReactionPose Pose, int Weight, bool FaceLeft = false,
-        bool Conspicuous = false, bool PreventConsecutive = false, string? ArtworkOverride = null);
+        bool HasCooldown = false, string? ArtworkOverride = null);
     // 200 equally likely slots represent half-percent weights without rounding.
     private const int TotalWeight = 200, OtherIdleWeight = 35, CooldownMs = 30000;
     private static readonly Candidate SingleBlink = new(ReactionPose.EyeBlink, 60);
@@ -798,26 +798,24 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
     private static readonly Candidate[] IdleTable =
     [
         SingleBlink,
-        new(ReactionPose.EyeBlinkDouble, OtherIdleWeight, PreventConsecutive: true),
-        new(ReactionPose.EyeGlance, OtherIdleWeight, FaceLeft: true, Conspicuous: true),
-        new(ReactionPose.EyeGlance, OtherIdleWeight, Conspicuous: true),
-        new(ReactionPose.Breeze, OtherIdleWeight, Conspicuous: true)
+        new(ReactionPose.EyeBlinkDouble, OtherIdleWeight, HasCooldown: true),
+        new(ReactionPose.EyeGlance, OtherIdleWeight, FaceLeft: true, HasCooldown: true),
+        new(ReactionPose.EyeGlance, OtherIdleWeight, HasCooldown: true),
+        new(ReactionPose.Breeze, OtherIdleWeight, HasCooldown: true)
     ];
     private long? _due;
-    private long? _lastConspicuousEnd;
+    private readonly Dictionary<Candidate, long> _lastEndByCandidate = [];
     private Candidate? _playing;
-    private Candidate? _previousChoice;
 
     public void Leave()
     {
         _due = null;
-        _previousChoice = null;
     }
 
     public void End(long now, long naturalEnd)
     {
-        if (_playing is { Conspicuous: true })
-            _lastConspicuousEnd = Math.Min(now, naturalEnd);
+        if (_playing is { HasCooldown: true } candidate)
+            _lastEndByCandidate[candidate] = Math.Min(now, naturalEnd);
         _playing = null;
     }
 
@@ -833,14 +831,15 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
         {
             if (slot < option.Weight)
             {
-                if (!(option.Conspicuous && _lastConspicuousEnd is long ended && now - ended < CooldownMs)
-                    && !(option.PreventConsecutive && _previousChoice == option) && available(option))
+                bool coolingDown = option.HasCooldown && _lastEndByCandidate.TryGetValue(option, out var ended)
+                    && now - ended < CooldownMs;
+                if (!coolingDown && available(option))
                     chosen = option;
                 break;
             }
             slot -= option.Weight;
         }
-        _previousChoice = _playing = chosen;
+        _playing = chosen;
         _due = chosen is null ? now + next(5000, 8001) : null;
         return chosen;
     }

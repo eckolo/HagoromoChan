@@ -706,25 +706,67 @@ internal static class CharacterReactionTests
         Check(missing.Choose(15999, _ => true) is null && draws == 1 &&
             missing.Choose(16000, _ => true)?.Pose == ReactionPose.EyeBlink, "missing slot starts a fresh full interval");
 
-        int distinctDraw = 0;
-        var shared = new IdleReactionSelection((min, _) => min == 0 ? (++distinctDraw == 1 ? 130 : 165) : min);
-        shared.Choose(0, _ => true);
-        Check(shared.Choose(5000, _ => true)?.Pose == ReactionPose.EyeGlance, "glance selected");
-        shared.Leave();
-        shared.End(5150, 6150);
-        shared.Choose(5150, _ => true);
-        for (int now = 10150; now < 35150; now += 5000)
-            Check(shared.Choose(now, _ => true) is null, "interrupted glance suppresses wind throughout the shared cooldown");
-        Check(shared.Choose(35150, _ => true)?.Pose == ReactionPose.Breeze, "shared cooldown expires from actual cut");
+        var motions = new (int Slot, ReactionPose Pose, bool FaceLeft)[]
+        {
+            (60, ReactionPose.EyeBlinkDouble, false), (95, ReactionPose.EyeGlance, true),
+            (130, ReactionPose.EyeGlance, false), (165, ReactionPose.Breeze, false)
+        };
 
-        var doubles = new IdleReactionSelection((min, _) => min == 0 ? 60 : min);
-        doubles.Choose(0, _ => true);
-        Check(doubles.Choose(5000, _ => true)?.Pose == ReactionPose.EyeBlinkDouble, "double blink is eligible");
-        doubles.End(5455, 5455);
-        doubles.Choose(5455, _ => true);
-        Check(doubles.Choose(10455, _ => true) is null &&
-            doubles.Choose(15455, _ => true)?.Pose == ReactionPose.EyeBlinkDouble,
-            "consecutive double becomes one no-op, not permanent suppression");
+        foreach (var first in motions)
+        {
+            // Test each ordered pair, including left versus right, which share the same pose.
+            foreach (var second in motions)
+            {
+                int slot = first.Slot, choices = 0;
+                var selection = new IdleReactionSelection((min, _) => min == 0 ? Pick() : min);
+                int Pick() { choices++; return slot; }
+
+                selection.Choose(0, _ => true);
+                Check(selection.Choose(5000, _ => true) is { } firstMotion &&
+                    firstMotion.Pose == first.Pose && firstMotion.FaceLeft == first.FaceLeft,
+                    "the initial motion is selected");
+                selection.Leave();
+                selection.End(5150, 6150); // preempted, not the planned end
+                selection.Choose(5150, _ => true);
+                slot = second.Slot;
+                var atFiveSeconds = selection.Choose(10150, _ => true);
+                if (first.Slot != second.Slot)
+                {
+                    Check(atFiveSeconds is { } secondMotion && secondMotion.Pose == second.Pose &&
+                        secondMotion.FaceLeft == second.FaceLeft && choices == 2,
+                        "one cooldown never suppresses a different motion");
+                    continue;
+                }
+
+                Check(atFiveSeconds is null && choices == 2, "same motion is suppressed with no reroll");
+                slot = 0;
+                Check(selection.Choose(15150, _ => true)?.Pose == ReactionPose.EyeBlink,
+                    "single blink remains eligible inside another motion's cooldown");
+                selection.End(15330, 15330);
+                selection.Choose(15330, _ => true);
+                Check(selection.Choose(20330, _ => true)?.Pose == ReactionPose.EyeBlink,
+                    "single blinks may recur without a cooldown");
+                selection.End(20510, 20510);
+                selection.Choose(20510, _ => true);
+                slot = first.Slot;
+                Check(selection.Choose(35149, _ => true) is null,
+                    "even after other choices, the original motion is still suppressed at 29999 ms");
+            }
+
+            var exact = new IdleReactionSelection((min, _) => min == 0 ? first.Slot : min);
+            exact.Choose(0, _ => true);
+            Check(exact.Choose(5000, _ => true).HasValue, "motion starts");
+            exact.End(6150, 6150);
+            exact.Choose(6150, _ => true);
+            Check(exact.Choose(36150, _ => true).HasValue, "same motion is eligible exactly 30 seconds after ending");
+
+            var cut = new IdleReactionSelection((min, _) => min == 0 ? first.Slot : min);
+            cut.Choose(0, _ => true);
+            Check(cut.Choose(5000, _ => true).HasValue, "motion starts before a cut");
+            cut.End(5150, 6150);
+            cut.Choose(5150, _ => true);
+            Check(cut.Choose(35150, _ => true).HasValue, "the cutoff is counted from the actual interruption");
+        }
     }
 
     public static void StandardIdlePlayback()
@@ -758,7 +800,7 @@ internal static class CharacterReactionTests
         Check(glance.Sample(66180).Pose == ReactionPose.Jump, "arrival still uses the same jump queue");
         glance.SetUnread(false, 66190);
         Check(glance.Sample(66830).Pose == ReactionPose.Idle &&
-            glance.Sample(71830).Pose == ReactionPose.Idle, "interrupted motion is not requeued and its cooldown is shared");
+            glance.Sample(71830).Pose == ReactionPose.Idle, "interrupted motion is not requeued and its own cooldown is retained");
 
         var doubleBlink = Setup(60);
         Check(doubleBlink.Sample(66020).Pose == ReactionPose.EyeBlinkDouble &&
