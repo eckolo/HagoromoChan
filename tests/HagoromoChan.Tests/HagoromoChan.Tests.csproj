@@ -13,6 +13,7 @@
     <Compile Include="../../src/HagoromoChan.Desktop/MotionPreviewSpec.cs" Link="Desktop/MotionPreviewSpec.cs" />
     <None Include="../../docs/features/motion-preview.md" Link="motion-preview.md" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../src/HagoromoChan.Desktop/CharacterReactionState.cs" Link="Desktop/CharacterReactionState.cs" />
+    <Compile Include="../../src/HagoromoChan.Desktop/IdleMotionTrace.cs" Link="Desktop/IdleMotionTrace.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/CursorGaze.cs" Link="Desktop/CursorGaze.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/HistoryReadPolicy.cs" Link="Desktop/HistoryReadPolicy.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/TextPaging.cs" Link="Desktop/TextPaging.cs" />

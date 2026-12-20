@@ -52,6 +52,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CharacterReactionTests.Waiting", "Thinking and direct gaze respect boundaries, restart and settle matching replies", CharacterReactionTests.Waiting),
     ("Core.CharacterReactionTests.ActionBoundariesAndShutdown", "Indexed idle expressions and bounded idempotent shutdown", CharacterReactionTests.ActionBoundariesAndShutdown),
     ("Core.CharacterReactionTests.StandardIdleSelection", "Quiet intervals, weights, cooldowns and no-op slots", CharacterReactionTests.StandardIdleSelection),
+    ("Core.CharacterReactionTests.IdleDrawDiagnostics", "Idle draw diagnostics preserve lottery outcomes and match first presentation", CharacterReactionTests.IdleDrawDiagnostics),
     ("Core.CharacterReactionTests.StandardIdlePlayback", "Standard idle shares playback and yields to activity, arrivals and shutdown", CharacterReactionTests.StandardIdlePlayback),
     ("Core.CharacterReactionTests.UnreadIdleBlink", "Unread blink preserves pose, gaze schedule, arrivals and custom packs", CharacterReactionTests.UnreadIdleBlink),
     ("Core.CharacterReactionTests.MotionPreferences", "System, app-only and disabled motion preferences preserve prior choices", CharacterReactionTests.MotionPreferences),
