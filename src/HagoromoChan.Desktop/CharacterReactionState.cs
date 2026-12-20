@@ -164,8 +164,7 @@ internal sealed class ReactionTimeline
 // All times come from the same monotonic UI clock. Input/data bookkeeping
 // never wait on an animation deadline.
 internal sealed class CharacterReactionState(bool customArtwork = false,
-    Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null,
-    Action<IdleMotionDrawTrace>? observeIdleDraw = null)
+    Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null)
 {
     private const int QueueLifetimeMs = 3000;
     private const int MaxPending = 4;
@@ -350,7 +349,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private Playing Start(ReactionPose pose, long now) => Start(Motions[pose], now);
 
     // The selector owns frequencies and recent selections, not artwork or playback.
-    private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next, observeIdleDraw);
+    private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next);
     private Playing? _idleGesture;
     private long? _idleYieldRequestedAt;
     private long _panelInputUntil;
@@ -787,14 +786,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
 // One draw from the currently playable ordinary slots per quiet interval.
 // An event cannot queue or resume an ordinary idle gesture.
-internal sealed class IdleReactionSelection(Func<int, int, int> next, Action<IdleMotionDrawTrace>? observeDraw = null)
+internal sealed class IdleReactionSelection(Func<int, int, int> next)
 {
     internal readonly record struct Candidate(ReactionPose Pose, int Weight, bool FaceLeft = false,
-        bool HasCooldown = false, string? ArtworkOverride = null)
-    {
-        public string Key => Pose == ReactionPose.EyeGlance
-            ? (FaceLeft ? "glance-left" : "glance-right") : Pose.ToString();
-    }
+        bool HasCooldown = false, string? ArtworkOverride = null);
     private const int StillWeight = 1, UnreadTotalWeight = 200;
     private const int IndividualCooldownMs = 30000, SharedCooldownMs = 10000;
     private static readonly Candidate SingleBlink = new(ReactionPose.EyeBlink, 2);
@@ -835,56 +830,37 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, Action<Idl
         _due ??= now + next(5000, 8001);
         if (now < _due.Value || !canStart) return null;
 
-        var chosen = unread ? DrawUnread(now, _due.Value, available) : DrawNormal(now, _due.Value, available);
+        Candidate? chosen = unread
+            ? next(0, UnreadTotalWeight) < UnreadBlink.Weight && available(UnreadBlink) ? UnreadBlink : null
+            : DrawNormal(now, available);
         _playing = chosen;
         _due = chosen is null ? now + next(5000, 8001) : null;
         return chosen;
     }
 
-    private Candidate? DrawUnread(long now, long due, Func<Candidate, bool> available)
-    {
-        int slot = next(0, UnreadTotalWeight);
-        // Preserve the existing short-circuit for an unread still slot.
-        bool? artwork = slot < UnreadBlink.Weight ? available(UnreadBlink) : null;
-        Candidate? chosen = artwork == true ? UnreadBlink : null;
-        observeDraw?.Invoke(new(now, due, true, slot, UnreadTotalWeight, UnreadTotalWeight - UnreadBlink.Weight,
-            [new(UnreadBlink.Key, UnreadBlink.Weight, 0, 0, artwork)], chosen?.Key));
-        return chosen;
-    }
-
-    private Candidate? DrawNormal(long now, long due, Func<Candidate, bool> available)
+    private Candidate? DrawNormal(long now, Func<Candidate, bool> available)
     {
         Span<bool> eligible = stackalloc bool[IdleTable.Length];
-        var trace = observeDraw is null ? null : new IdleMotionCandidateTrace[IdleTable.Length];
         var total = StillWeight;
-        var sharedRemaining = _lastNonBasicEnd is { } last ? Math.Max(0, SharedCooldownMs - (now - last)) : 0;
+        bool sharedCoolingDown = _lastNonBasicEnd is { } last && now - last < SharedCooldownMs;
         for (int i = 0; i < IdleTable.Length; i++)
         {
             var option = IdleTable[i];
-            var individual = option.HasCooldown && _lastEndByCandidate.TryGetValue(option, out var ended)
-                ? Math.Max(0, IndividualCooldownMs - (now - ended)) : 0;
-            var shared = option.HasCooldown ? sharedRemaining : 0;
-            bool? artwork = shared == 0 && individual == 0 ? available(option) : null;
-            eligible[i] = artwork == true;
+            bool coolingDown = option.HasCooldown &&
+                (sharedCoolingDown || (_lastEndByCandidate.TryGetValue(option, out var ended) &&
+                    now - ended < IndividualCooldownMs));
+            eligible[i] = !coolingDown && available(option);
             if (eligible[i]) total += option.Weight;
-            if (trace is not null) trace[i] = new(option.Key, option.Weight, shared, individual, artwork);
         }
 
         var slot = next(0, total);
-        var remaining = slot;
-        Candidate? chosen = null;
         for (int i = 0; i < IdleTable.Length; i++)
         {
             if (!eligible[i]) continue;
             var option = IdleTable[i];
-            if (remaining < option.Weight)
-            {
-                chosen = option;
-                break;
-            }
-            remaining -= option.Weight;
+            if (slot < option.Weight) return option;
+            slot -= option.Weight;
         }
-        if (trace is not null) observeDraw!(new(now, due, false, slot, total, StillWeight, trace, chosen?.Key));
-        return chosen; // The explicit still slot is always eligible.
+        return null; // The explicit still slot is always eligible.
     }
 }

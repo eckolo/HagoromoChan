@@ -10,7 +10,6 @@ public partial class MainWindow
 {
     private readonly ReactionInbox _reactionInbox = new();
     private readonly CharacterReactionState _reactions;
-    private readonly IdleMotionTrace? _idleMotionTrace;
     private readonly WindowActivityGaze _windowGaze = new();
     private readonly CursorGaze _cursorGaze = new();
     private readonly CharacterReactionArtwork _reactionArtwork;
@@ -156,7 +155,6 @@ public partial class MainWindow
 
             var image = _reactionArtwork.Frame(frame.Artwork, progress, direction.X, direction.Y, frame.ArtworkCell);
             if (!ReferenceEquals(image, MascotImage.Source)) MascotImage.Source = image;
-            _idleMotionTrace?.RecordFrame(now, frame);
             // The same playback result supplies its cadence; short drawn frames
             // need a tick within the shortest exposure without changing other poses.
             var interval = frame.SamplingIntervalMs;
@@ -188,6 +186,5 @@ public partial class MainWindow
         ResetWindowGaze();
         _cursorGaze.Reset();
         _reactions.Stop();
-        _idleMotionTrace?.Dispose();
     }
 }
