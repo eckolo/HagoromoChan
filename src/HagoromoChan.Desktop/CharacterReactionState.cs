@@ -791,7 +791,8 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
     internal readonly record struct Candidate(ReactionPose Pose, int Weight, bool FaceLeft = false,
         bool HasCooldown = false, string? ArtworkOverride = null);
     // 200 equally likely slots represent half-percent weights without rounding.
-    private const int TotalWeight = 200, OtherIdleWeight = 35, CooldownMs = 30000;
+    private const int TotalWeight = 200, OtherIdleWeight = 35;
+    private const int IndividualCooldownMs = 30000, SharedCooldownMs = 10000;
     private static readonly Candidate SingleBlink = new(ReactionPose.EyeBlink, 60);
     private static readonly Candidate[] UnreadTable =
         [SingleBlink with { Weight = 136, ArtworkOverride = CharacterReactionState.UnreadBlinkArtwork }];
@@ -805,6 +806,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
     ];
     private long? _due;
     private readonly Dictionary<Candidate, long> _lastEndByCandidate = [];
+    private long? _lastNonBasicEnd;
     private Candidate? _playing;
 
     public void Leave()
@@ -815,7 +817,11 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
     public void End(long now, long naturalEnd)
     {
         if (_playing is { HasCooldown: true } candidate)
-            _lastEndByCandidate[candidate] = Math.Min(now, naturalEnd);
+        {
+            var ended = Math.Min(now, naturalEnd);
+            _lastEndByCandidate[candidate] = ended;
+            _lastNonBasicEnd = ended;
+        }
         _playing = null;
     }
 
@@ -831,8 +837,9 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
         {
             if (slot < option.Weight)
             {
-                bool coolingDown = option.HasCooldown && _lastEndByCandidate.TryGetValue(option, out var ended)
-                    && now - ended < CooldownMs;
+                bool coolingDown = option.HasCooldown &&
+                    ((_lastNonBasicEnd is { } last && now - last < SharedCooldownMs) ||
+                     (_lastEndByCandidate.TryGetValue(option, out var ended) && now - ended < IndividualCooldownMs));
                 if (!coolingDown && available(option))
                     chosen = option;
                 break;
