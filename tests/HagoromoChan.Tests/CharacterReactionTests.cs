@@ -660,151 +660,111 @@ internal static class CharacterReactionTests
 
     public static void StandardIdleSelection()
     {
-        // Each slot is tested with fresh history, not a statistical approximation.
-        int still = 0;
-        var counts = new Dictionary<(ReactionPose, bool), int>();
-        for (int slot = 0; slot < 200; slot++)
+        var blink = (Pose: ReactionPose.EyeBlink, Left: false);
+        var motions = new (ReactionPose Pose, bool Left)[]
         {
-            var choice = new IdleReactionSelection((min, max) =>
-            {
-                if (min != 0) return min;
-                Check(max == 200, "a real draw includes exactly 200 half-percent slots");
-                return slot;
-            });
-            Check(choice.Choose(0, _ => true) is null && choice.Choose(4999, _ => true) is null,
-                "minimum quiet interval is five seconds");
-            if (choice.Choose(5000, _ => true) is { } action)
-            {
-                var key = (action.Pose, action.FaceLeft);
-                counts[key] = counts.GetValueOrDefault(key) + 1;
-            }
-            else still++;
-        }
-        Check(still == 0 && counts.Count == 5 &&
-            counts[(ReactionPose.EyeBlink, false)] == 60 && counts[(ReactionPose.EyeBlinkDouble, false)] == 35 &&
-            counts[(ReactionPose.EyeGlance, true)] == 35 && counts[(ReactionPose.EyeGlance, false)] == 35 &&
-            counts[(ReactionPose.Breeze, false)] == 35, "ordinary draw gives a single blink 30% and every other motion 17.5%");
-
-        for (int slot = 0; slot < 200; slot++)
-        {
-            var choice = new IdleReactionSelection((min, max) =>
-            {
-                if (min != 0) return min;
-                Check(max == 200, "a real draw includes exactly 200 half-percent slots");
-                return slot;
-            });
-            choice.Choose(0, _ => true, unread: true);
-            var motion = choice.Choose(5000, _ => true, unread: true);
-            Check(motion?.Pose == (slot < 136 ? ReactionPose.EyeBlink : (ReactionPose?)null),
-                "unread posture permits only a single blink and no-op");
-        }
-        int draws = 0;
-        var missing = new IdleReactionSelection((min, max) => min == 0 ? (++draws == 1 ? 130 : 0) : max - 1);
-        missing.Choose(0, _ => true);
-        Check(missing.Choose(7999, _ => true) is null && draws == 0, "upper quiet interval can reach eight seconds");
-        Check(missing.Choose(8000, _ => false) is null && draws == 1, "missing artwork consumes the slot without reroll");
-        Check(missing.Choose(15999, _ => true) is null && draws == 1 &&
-            missing.Choose(16000, _ => true)?.Pose == ReactionPose.EyeBlink, "missing slot starts a fresh full interval");
-
-        var motions = new (int Slot, ReactionPose Pose, bool FaceLeft)[]
-        {
-            (60, ReactionPose.EyeBlinkDouble, false), (95, ReactionPose.EyeGlance, true),
-            (130, ReactionPose.EyeGlance, false), (165, ReactionPose.Breeze, false)
+            (ReactionPose.EyeBlinkDouble, false), (ReactionPose.EyeGlance, true),
+            (ReactionPose.EyeGlance, false), (ReactionPose.Breeze, false)
         };
+        static (ReactionPose, bool)? Key(IdleReactionSelection.Candidate? action) =>
+            action is { } c ? (c.Pose, c.FaceLeft) : null;
 
-        foreach (var first in motions)
+        // Enumerate every draw in every availability mask, including missing blink
+        // art and the explicit still choice with no playable motion.
+        for (int mask = 0; mask < 32; mask++)
         {
-            // Test each ordered pair, including left versus right, which share the same pose.
-            foreach (var second in motions)
+            var available = new[] { blink }.Concat(motions).Where((_, i) => (mask & (1 << i)) != 0).ToArray();
+            var expected = available.SelectMany(m => m == blink ? new[] { m, m } : new[] { m })
+                .Select(m => ((ReactionPose, bool)?)m).Append(null).ToArray();
+            for (int slot = 0; slot < expected.Length; slot++)
             {
-                int slot = first.Slot, choices = 0;
-                var selection = new IdleReactionSelection((min, _) => min == 0 ? Pick() : min);
-                int Pick() { choices++; return slot; }
-
-                selection.Choose(0, _ => true);
-                Check(selection.Choose(5000, _ => true) is { } firstMotion &&
-                    firstMotion.Pose == first.Pose && firstMotion.FaceLeft == first.FaceLeft,
-                    "the initial motion is selected");
-                selection.Leave();
-                selection.End(5150, 6150); // preempted, not the planned end
-                selection.Choose(5150, _ => true);
-                slot = second.Slot;
-                var atFiveSeconds = selection.Choose(10150, _ => true);
-                Check(atFiveSeconds is null && choices == 2, "shared cooldown consumes the next non-basic slot without reroll");
-                Check(selection.Choose(15149, _ => true) is null && choices == 2,
-                    "a blocked draw advances the next draw by a full interval");
-                var atTenSeconds = selection.Choose(15150, _ => true);
-                if (first.Slot != second.Slot)
+                int draws = 0;
+                var state = new IdleReactionSelection((min, max) =>
                 {
-                    Check(atTenSeconds is { } secondMotion && secondMotion.Pose == second.Pose &&
-                        secondMotion.FaceLeft == second.FaceLeft && choices == 3,
-                        "a different motion is eligible exactly ten seconds after the actual interruption");
-                    selection.End(16300, 16300);
-                    selection.Choose(16300, _ => true);
-                    slot = first.Slot;
-                    Check(selection.Choose(35149, _ => true) is null,
-                        "the first motion's individual cooldown survives a different motion");
-                    continue;
-                }
-
-                Check(atTenSeconds is null && choices == 3, "the same motion remains individually suppressed");
-                slot = 0;
-                Check(selection.Choose(20150, _ => true)?.Pose == ReactionPose.EyeBlink,
-                    "a single blink remains eligible during an individual cooldown");
-                selection.End(20330, 20330);
-                selection.Choose(20330, _ => true);
-                Check(selection.Choose(25330, _ => true)?.Pose == ReactionPose.EyeBlink,
-                    "single blinks may recur without a cooldown");
+                    if (min != 0) return min;
+                    draws++;
+                    Check(max == expected.Length, "the draw uses exactly the available slots");
+                    return slot;
+                });
+                bool Available(IdleReactionSelection.Candidate c) => available.Contains((c.Pose, c.FaceLeft));
+                Check(state.Choose(0, Available) is null && state.Choose(4999, Available) is null && draws == 0,
+                    "no draw before the five-second quiet interval");
+                Check(Key(state.Choose(5000, Available)) == expected[slot] && draws == 1,
+                    "eligible blink has two slots, every other motion and still have one");
             }
-
-            var other = motions.First(m => m.Slot != first.Slot);
-            int boundarySlot = first.Slot;
-            var boundary = new IdleReactionSelection((min, _) => min == 0 ? boundarySlot : min);
-            boundary.Choose(0, _ => true);
-            Check(boundary.Choose(5000, _ => true).HasValue, "motion starts before the shared boundary check");
-            boundary.End(7000, 6150); // sampling late must not move the natural end
-            boundary.Choose(7000, _ => true);
-            boundarySlot = other.Slot;
-            Check(boundary.Choose(16149, _ => true) is null, "other motion is blocked at 9999 ms after the natural end");
-
-            foreach (var unread in new[] { false, true })
-            {
-                int blinkSlot = first.Slot;
-                var blink = new IdleReactionSelection((min, _) => min == 0 ? blinkSlot : min);
-                blink.Choose(0, _ => true);
-                Check(blink.Choose(5000, _ => true).HasValue, "non-basic motion starts before a blink");
-                blink.End(6150, 6150);
-                blinkSlot = 0;
-                blink.Choose(6150, _ => true, unread);
-                Check(blink.Choose(11150, _ => true, unread)?.Pose == ReactionPose.EyeBlink,
-                    "single blink bypasses the shared cooldown even before ten seconds");
-                blink.End(11330, 11330);
-                blink.Choose(11330, _ => true);
-                blinkSlot = other.Slot;
-                Check(blink.Choose(16330, _ => true).HasValue, "a single blink does not restart the shared cooldown");
-            }
-
-            var exact = new IdleReactionSelection((min, _) => min == 0 ? first.Slot : min);
-            exact.Choose(0, _ => true);
-            Check(exact.Choose(5000, _ => true).HasValue, "motion starts");
-            exact.End(6150, 6150);
-            exact.Choose(6150, _ => true);
-            Check(exact.Choose(36150, _ => true).HasValue, "same motion is eligible exactly 30 seconds after ending");
-
-            var cut = new IdleReactionSelection((min, _) => min == 0 ? first.Slot : min);
-            cut.Choose(0, _ => true);
-            Check(cut.Choose(5000, _ => true).HasValue, "motion starts before a cut");
-            cut.End(5150, 6150);
-            cut.Choose(5150, _ => true);
-            Check(cut.Choose(35150, _ => true).HasValue, "the cutoff is counted from the actual interruption");
         }
+
+        for (int slot = 0; slot < 200; slot++)
+        {
+            var state = new IdleReactionSelection((min, max) =>
+            {
+                if (min != 0) return min;
+                Check(max == 200, "new arrivals retain the 200 half-percent slots");
+                return slot;
+            });
+            state.Choose(0, _ => true, unread: true);
+            Check(state.Choose(5000, _ => true, unread: true)?.Pose ==
+                (slot < 136 ? ReactionPose.EyeBlink : (ReactionPose?)null),
+                "unread keeps 68% single blink and 32% still");
+        }
+
+        int quietDraws = 0;
+        var quiet = new IdleReactionSelection((min, max) => min == 0 ? (++quietDraws == 1 ? max - 1 : 0) : max - 1);
+        quiet.Choose(0, _ => true);
+        Check(quiet.Choose(7999, _ => true) is null && quietDraws == 0, "the quiet interval can reach eight seconds");
+        Check(quiet.Choose(8000, _ => true) is null && quietDraws == 1, "still consumes exactly one draw");
+        Check(quiet.Choose(15999, _ => true) is null && quietDraws == 1 &&
+            quiet.Choose(16000, _ => true)?.Pose == ReactionPose.EyeBlink, "still starts a fresh full interval");
+
+        foreach (bool interrupted in new[] { false, true })
+        for (int first = 0; first < motions.Length; first++)
+        {
+            long ended = interrupted ? 5150 : 6150;
+            var shared = new (ReactionPose, bool)?[] { blink, blink, null };
+            var individual = new[] { blink, blink }.Concat(motions.Where((_, i) => i != first))
+                .Select(m => ((ReactionPose, bool)?)m).Append(null).ToArray();
+            var all = new[] { blink, blink }.Concat(motions)
+                .Select(m => ((ReactionPose, bool)?)m).Append(null).ToArray();
+            foreach (var (elapsed, expected) in new[]
+                { (5000, shared), (9999, shared), (10000, individual), (29999, individual), (30000, all) })
+            for (int slot = 0; slot < expected.Length; slot++)
+            {
+                int calls = 0;
+                var state = new IdleReactionSelection((min, max) =>
+                {
+                    if (min != 0) return min;
+                    if (++calls == 1) return first + 2;
+                    Check(max == expected.Length, "shared and individual timers remove only the affected slots");
+                    return slot;
+                });
+                state.Choose(0, _ => true);
+                Check(Key(state.Choose(5000, _ => true)) == motions[first], "a non-basic motion starts normally");
+                state.End(interrupted ? 5150 : 6300, 6150);
+                state.Choose(ended + elapsed - 5000, _ => true);
+                Check(Key(state.Choose(ended + elapsed, _ => true)) == expected[slot] && calls == 2,
+                    "exact cooldown boundary and slot mapping after natural end or cut");
+            }
+        }
+
+        int index = 2;
+        var pacing = new IdleReactionSelection((min, _) => min == 0 ? index : min);
+        pacing.Choose(0, _ => true);
+        Check(pacing.Choose(5000, _ => true)?.Pose == ReactionPose.EyeBlinkDouble, "non-basic motion starts");
+        pacing.End(6000, 6000);
+        index = 0;
+        pacing.Choose(6000, _ => true);
+        Check(pacing.Choose(11000, _ => true)?.Pose == ReactionPose.EyeBlink, "blink is playable during shared cooldown");
+        pacing.End(11180, 11180);
+        index = 2;
+        pacing.Choose(11180, _ => true);
+        Check(Key(pacing.Choose(16180, _ => true)) == motions[1], "single blink does not restart either cooldown");
     }
 
     public static void StandardIdlePlayback()
     {
         static CharacterReactionState Setup(int slot, Func<string, bool>? available = null)
         {
-            var state = new CharacterReactionState(nextRandom: (min, _) => min == 0 ? slot : min,
+            var state = new CharacterReactionState(nextRandom: (min, max) => min == 0 ? Math.Min(slot, max - 1) : min,
                 idleArtworkAvailable: available);
             Check(state.Sample(60000) is { Pose: ReactionPose.Idle, Artwork: "frozen" },
                 "standard legacy blink is never active before display setup");
@@ -820,7 +780,7 @@ internal static class CharacterReactionTests
             single.Sample(66060) is { Pose: ReactionPose.EyeBlink, ArtworkCell: 1 } &&
             single.Sample(66200).Pose == ReactionPose.Idle, "blink uses the shared eye-only timing, then returns to rest");
 
-        var glance = Setup(95);
+        var glance = Setup(3);
         glance.ObserveVisibility(true);
         Check(glance.Sample(66020) is { Pose: ReactionPose.EyeGlance, Artwork: LocalMotionCells.GlanceLeft },
             "an open, inactive conversation window does not block the left glance");
@@ -833,21 +793,21 @@ internal static class CharacterReactionTests
         Check(glance.Sample(66830).Pose == ReactionPose.Idle &&
             glance.Sample(71830).Pose == ReactionPose.Idle, "interrupted motion is not requeued and its own cooldown is retained");
 
-        int sharedSlot = 95;
-        var paced = new CharacterReactionState(nextRandom: (min, _) => min == 0 ? sharedSlot : min);
+        int sharedSlot = 3;
+        var paced = new CharacterReactionState(nextRandom: (min, max) => min == 0 ? Math.Min(sharedSlot, max - 1) : min);
         paced.ObserveStartup(true, true, 60000);
         paced.Sample(60000);
         paced.Sample(61020);
         Check(paced.Sample(66020) is { Pose: ReactionPose.EyeGlance, Artwork: LocalMotionCells.GlanceLeft },
             "regular playback starts the left glance");
-        sharedSlot = 165;
+        sharedSlot = 4;
         Check(paced.Sample(67170).Pose == ReactionPose.Idle &&
             paced.Sample(72170).Pose == ReactionPose.Idle &&
             paced.Sample(77169).Pose == ReactionPose.Idle &&
             paced.Sample(77170) is { Pose: ReactionPose.Breeze, Artwork: LocalMotionCells.Breeze },
             "regular playback holds a different motion for ten seconds after the glance ends");
 
-        var doubleBlink = Setup(60);
+        var doubleBlink = Setup(2);
         Check(doubleBlink.Sample(66020).Pose == ReactionPose.EyeBlinkDouble &&
             doubleBlink.Sample(66200).Pose == ReactionPose.Still &&
             doubleBlink.Sample(66330).Pose == ReactionPose.EyeBlinkDouble,
@@ -873,7 +833,7 @@ internal static class CharacterReactionTests
         Check(active.Sample(73981).Pose == ReactionPose.Thinking, "reply waiting is distinct from ordinary idle");
 
         string? missingArtwork = null;
-        var missing = Setup(165, art => { missingArtwork = art; return false; });
+        var missing = Setup(5, art => { if (art == LocalMotionCells.Breeze) missingArtwork = art; return false; });
         Check(missing.Sample(66020) is { Pose: ReactionPose.Idle, Artwork: "frozen" } &&
             missingArtwork == LocalMotionCells.Breeze, "unavailable atlas falls back without stopping standard animation");
         missing.ObserveCursor((1, 0));
@@ -887,7 +847,7 @@ internal static class CharacterReactionTests
         Check(menu.Sample(73000).Pose == ReactionPose.Idle &&
             menu.Sample(73001).Pose == ReactionPose.EyeBlink, "closing the menu starts a fresh interval");
 
-        var closing = Setup(165);
+        var closing = Setup(5);
         Check(closing.Sample(66020).Pose == ReactionPose.Breeze, "wind uses the normal background playback");
         closing.BeginShutdown(66045, animate: true);
         Check(closing.Sample(66219).Pose == ReactionPose.Breeze && closing.Sample(66220).Pose == ReactionPose.Shutdown,
