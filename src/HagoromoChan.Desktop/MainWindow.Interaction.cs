@@ -23,6 +23,10 @@ public partial class MainWindow : Window
     {
         _placementTimer.Tick += (_, _) => CheckPlacement();
         WirePanelCursorGaze();
+        _panels.DesktopShortcutBlocked = () => !_initialized || _closing || _exitRequested || _sessionEnding ||
+            _pointerDown || _dragging || _contextMenu is { IsOpen: true } || DesktopRetreatIsEngaged;
+        _panels.WireThreadShortcuts();
+        MascotSurface.PreviewMouseWheel += (_, e) => _panels.HandleMascotShortcutWheel(e);
         MascotSurface.PreviewMouseLeftButtonDown += BeginPointer;
         MascotSurface.PreviewMouseMove += MovePointer;
         MascotSurface.PreviewMouseLeftButtonUp += EndPointer;

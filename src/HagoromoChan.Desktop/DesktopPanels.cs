@@ -12,7 +12,7 @@ namespace HagoromoChan.Desktop;
 
 // Independently requested panels share a transparent conversation surface.
 // Stable native bounds and retained history cards avoid recreating the visible stack.
-internal sealed class DesktopPanels
+internal sealed partial class DesktopPanels
 {
     private const double NavHeight = 44;
     private const double NavWidth = 154;
@@ -357,8 +357,8 @@ internal sealed class DesktopPanels
 
         DescribeButton(_older, "上へ：前の本文ページまたは発言");
         DescribeButton(_newer, "下へ：次の本文ページまたは発言");
-        _older.Click += (_, _) => MoveHistory(-1);
-        _newer.Click += (_, _) => MoveHistory(1);
+        WireVerticalArrow(_older, -1);
+        WireVerticalArrow(_newer, 1);
         var navigation = new UniformGrid { Rows = 1 };
         UpdateHistoryComposerShortcut();
         ToolTipService.SetShowOnDisabled(HistoryComposerButton, true);
@@ -401,7 +401,10 @@ internal sealed class DesktopPanels
         };
         _composerBody.IsKeyboardFocusWithinChanged += (_, _) => ComposerIdleProtectionChanged();
         Conversation.Deactivated += (_, _) => ComposerIdleProtectionChanged();
-        Conversation.AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler((_, _) => RecordConversationInput()), true);
+        Conversation.AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (ThreadShortcutDirection(e) == 0) RecordConversationInput();
+        }), true);
         Conversation.AddHandler(Mouse.GotMouseCaptureEvent, new MouseEventHandler((_, _) => ComposerIdleProtectionChanged()), true);
         Conversation.AddHandler(Mouse.LostMouseCaptureEvent, new MouseEventHandler((_, _) => ComposerIdleProtectionChanged()), true);
         Conversation.AddHandler(Mouse.PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) =>
@@ -436,32 +439,7 @@ internal sealed class DesktopPanels
             if (!_activatingComposer && HistoryOpen)
                 QueueHistoryRead(HistoryReadGesture.Activation, [], ignoreComposerFocus: false);
         };
-        Conversation.PreviewMouseWheel += (_, e) =>
-        {
-            if (_composing || e.Delta == 0)
-                return;
-            if (_draftAttachmentList.IsVisible && _draftAttachmentList.ScrollableHeight > 0 &&
-                IsWheelOver(_draftAttachmentList, e))
-            {
-                RecordConversationInput();
-                return; // Let the native attachment list scroll, not the history behind it.
-            }
-            // Let a long draft scroll first, but pass the gesture through
-            // to the same history navigation at either edge of the draft.
-            if (IsWheelOver(MessageInput, e) && ScrollBody(MessageInput, e.Delta))
-            {
-                RecordConversationInput();
-                e.Handled = true;
-                return;
-            }
-            if (!HistoryOpen || _history.Length == 0)
-            {
-                RecordConversationInput();
-                return;
-            }
-            ScrollHistoryWheel(e.Delta);
-            e.Handled = true;
-        };
+        Conversation.PreviewMouseWheel += (_, e) => HandleConversationShortcutWheel(e);
 
         var connectionRow = new DockPanel();
         DockPanel.SetDock(ConnectionIndicator, Dock.Left);
@@ -510,6 +488,20 @@ internal sealed class DesktopPanels
         _attached = true;
         Arrange();
     }
+
+    private bool _historyReadMaskedByRetreat;
+
+    internal bool HasConversationVisibleForRetreat => Conversation.IsVisible &&
+        ((ComposerOpen && _composerBubble is { IsVisible: true, IsArrangeValid: true, ActualWidth: > 0, ActualHeight: > 0 }) ||
+         (HistoryOpen && _renderedRows.Any(row =>
+         {
+             var card = row.IsSummary
+                 ? _threadCards.GetValueOrDefault(row.Id).Element
+                 : _liveHistory.GetValueOrDefault(row.Id)?.Card;
+             return card is not null && IsLaidOutHistoryCard(card);
+         })));
+
+    internal void SetHistoryReadMaskedByRetreat(bool masked) => _historyReadMaskedByRetreat = masked;
 
     public bool Wants(Window window) => _requested.Contains(window);
 
@@ -591,7 +583,7 @@ internal sealed class DesktopPanels
         else _requested.Remove(Conversation);
         Arrange();
         VisibilityChanged?.Invoke();
-        if (activate && ComposerOpen && Conversation.IsVisible)
+        if (activate && !_historyReadMaskedByRetreat && ComposerOpen && Conversation.IsVisible)
         {
             _activatingComposer = true;
             try
@@ -756,6 +748,7 @@ internal sealed class DesktopPanels
     private void OpenThread(string id, bool showHistory = false)
     {
         if (_composing || _openedThread == id) return;
+        _lastExplicitShortcutThread = id;
         RecordConversationInput(restart: true);
         EnterThread(id, _openedThread is null ? _anchorId : _returnAnchor);
         ArrangeHistoryAtRecentRange(showHistory);
@@ -1097,27 +1090,8 @@ internal sealed class DesktopPanels
 
     private void UpdateHistoryArrows()
     {
-        var index = HistoryNavigationPosition();
-        if (HistoryOpen && _historyMaximum > 0 && index == _history.Length && _history.Length > 0)
-        {
-            // Virtual cursor just after the latest row: the existing up
-            // navigation reveals it even if no history cards remain visible.
-            _older.IsEnabled = true;
-            _newer.IsEnabled = false;
-            return;
-        }
-        if (!HistoryOpen || _historyMaximum <= 0 || index < 0 ||
-            !IsOfferedHistoryRow(_history[index].Id))
-        {
-            _older.IsEnabled = _newer.IsEnabled = false;
-            return;
-        }
-
-        var scrollable = SoleScrollableHistoryCard();
-        var offset = scrollable?.Body.VerticalOffset ?? 0;
-        var maximum = scrollable is null ? 0 : scrollable.Body.ExtentHeight - scrollable.Body.ViewportHeight;
-        _older.IsEnabled = index > 0 || offset > .01;
-        _newer.IsEnabled = index + 1 < _history.Length || maximum - offset > .01;
+        _older.IsEnabled = InspectVertical(-1) != VerticalStep.None;
+        _newer.IsEnabled = InspectVertical(1) != VerticalStep.None;
     }
 
     private bool IsOfferedHistoryRow(string id) =>
@@ -1126,7 +1100,7 @@ internal sealed class DesktopPanels
 
     private void QueueHistoryRead(HistoryReadGesture gesture, HistoryPageIdentity[] before, bool ignoreComposerFocus)
     {
-        if (_closing || !Conversation.IsVisible || !HistoryOpen)
+        if (_closing || _historyReadMaskedByRetreat || !Conversation.IsVisible || !HistoryOpen)
             return;
         // Remember only pages offered by this gesture. A pending receive/layout
         // cannot expand the set before WPF commits the arrange.
@@ -1136,7 +1110,7 @@ internal sealed class DesktopPanels
             return;
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
-            if (_closing || !Conversation.IsVisible || !HistoryOpen || _openedThread != openThreadId)
+            if (_closing || _historyReadMaskedByRetreat || !Conversation.IsVisible || !HistoryOpen || _openedThread != openThreadId)
                 return;
             var composerFocused = !ignoreComposerFocus && _composerBody.IsKeyboardFocusWithin;
             var active = Conversation.IsActive;
@@ -1444,7 +1418,7 @@ internal sealed class DesktopPanels
             _historyMaximum = 0;
             _historyUnavailable.Visibility = HistoryOpen && _history.Length != 0
                 ? Visibility.Visible : Visibility.Collapsed;
-            _older.IsEnabled = _newer.IsEnabled = false;
+            UpdateHistoryArrows();
             return;
         }
 

@@ -1505,6 +1505,40 @@ internal static class Program
                 editor.Focusable = wasFocusable;
             }
             Console.WriteLine("PASS extended draft: native edit, undo and close");
+            Phase("M101: visible history and composer are one navigation sequence");
+            bool HistoryIsOpen() => (bool)type.GetProperty("HistoryOpen")!.GetValue(panels)!;
+            var tail = new ChatMessage(701, "shortcut-tail", "assistant", "末尾", null, DateTimeOffset.UnixEpoch);
+            Invoke("UpdateHistory", new[] { tail }, Array.Empty<string>());
+            Invoke("SetDraftText", "維持するショートカット用下書き");
+            Invoke("OpenBoth");
+            Layout("shortcut latest");
+            var bottomArrow = (RepeatButton)type.GetField("_newer", Flags)!.GetValue(panels)!;
+            var topArrow = (RepeatButton)type.GetField("_older", Flags)!.GetValue(panels)!;
+            var stableDestination = Destination();
+            ClickArrow(bottomArrow);
+            Require(!HistoryIsOpen() && ComposerIsOpen() && editor.Text == "維持するショートカット用下書き",
+                "At the actual latest tail, Down must leave the composer open.");
+            // A reversal is an independent operation; this also exercises a
+            // navigation control when only the composer is visible.
+            ClickArrow(topArrow);
+            Require(HistoryIsOpen() && ComposerIsOpen() && OfferedHistory().Contains(tail.Id),
+                "Up from the composer must restore latest history with the composer still visible.");
+            var nav = (UIElement)type.GetField("_navFrame", Flags)!.GetValue(panels)!;
+            Invoke("ResetWheelJourney");
+            void WheelOnNavigation(int delta)
+            {
+                nav.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+                    { RoutedEvent = UIElement.PreviewMouseWheelEvent });
+                Layout("M101 wheel continuation");
+            }
+            WheelOnNavigation(-360);
+            Require(!HistoryIsOpen() && ComposerIsOpen(),
+                "A single multi-notch wheel message must not skip the composer stage.");
+            WheelOnNavigation(120);
+            Require(HistoryIsOpen() && ComposerIsOpen() && Destination() == stableDestination &&
+                editor.Text == "維持するショートカット用下書き",
+                "Reversing the wheel must restore the latest view and preserve the draft/destination.");
+
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally
