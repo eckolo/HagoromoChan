@@ -1196,6 +1196,8 @@ internal static class Program
             LayoutReplyCandidate("newest read summary is the suggested target");
             Require(composerTitleText.Text == "話題20" && composerTitleText.Opacity < 1 && Destination().StartNew,
                 "Unfixed reply must reflect the newest visible read summary. " + ReplyCandidateDetails());
+            Require(Equals(Invoke("ComposerShortcutThread"), "topic-20"),
+                "The composer shortcut must use the visible dimmed thread title.");
             for (var i = 0; i < 19 && composerTitleText.Text == "話題20"; i++)
             {
                 Invoke("MoveHistory", -1);
@@ -1204,9 +1206,13 @@ internal static class Program
             var scrolledTitle = composerTitleText.Text;
             Require(scrolledTitle.Length != 0 && scrolledTitle != "話題20",
                 "The unfixed title must follow list scrolling. " + ReplyCandidateDetails());
+            Require(Equals(Invoke("ComposerShortcutThread"), "topic-" + scrolledTitle["話題".Length..]),
+                "Scrolling to a different dimmed title must change the shortcut, regardless of the last-opened thread.");
             Click(leadingAction);
             Require(Destination().ThreadId == "topic-" + scrolledTitle["話題".Length..] && composerTitleText.Opacity == 1,
                 "Re-fixing must select the summary currently shown, not the old fixed topic. " + ReplyCandidateDetails());
+            Require(Equals(Invoke("ComposerShortcutThread"), Destination().ThreadId),
+                "Fixing the displayed title must not switch the shortcut to another target.");
             Invoke("CloseComposer");
             var old = threadB with { Text = longText };
             var recentA = laterUnread with { Thread = new ThreadMembership(topicB, 2) };
@@ -1565,6 +1571,20 @@ internal static class Program
             Require(HistoryIsOpen() && ComposerIsOpen() && Destination() == stableDestination &&
                 editor.Text == "維持するショートカット用下書き",
                 "Reversing the wheel must restore the latest view and preserve the draft/destination.");
+            Invoke("SetDraftText", "");
+            Invoke("ResetEmptyReplyOnThreadList");
+            var olderThread = tail with { Sequence = 700, Id = "shortcut-older-thread",
+                Thread = new ThreadMembership("shortcut-topic", 1), ThreadTitle = "一つ上の話題" };
+            Invoke("UpdateHistory", new[] { olderThread, tail }, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("blank composer title falls back to a visible thread above an unthreaded row");
+            Require(OfferedHistory().Contains(olderThread.Id) && OfferedHistory().Contains(tail.Id) &&
+                composerTitleText.Text.Length == 0 && Equals(Invoke("ComposerShortcutThread"), "shortcut-topic"),
+                "A blank title must skip the visible unthreaded last row and use the lowest visible thread.");
+            Invoke("UpdateHistory", new[] { tail }, Array.Empty<string>());
+            Layout("blank composer title without a visible thread");
+            Require(composerTitleText.Text.Length == 0 && Invoke("ComposerShortcutThread") is null,
+                "A blank title with only unthreaded rows must not open a thread.");
 
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }

@@ -17,7 +17,6 @@ internal sealed partial class DesktopPanels
     private const int ThreadShortcutForward = 2;
     private const int ThreadShortcutDeviceMask = 0xf000;
     private const int ThreadShortcutKeyModifiers = 0x000c;
-    private string? _lastExplicitShortcutThread;
     private readonly HashSet<Key> _claimedThreadShortcutKeys = [];
 
     internal void WireThreadShortcuts()
@@ -166,22 +165,32 @@ internal sealed partial class DesktopPanels
             return true;
         }
         if (_openedThread is not null) return false;
-        var selected = composer
-            ? FirstExistingThread(_drafts.ReplyEnabled ? _drafts.Target : null,
-                _lastExplicitShortcutThread, VisibleThreadCandidate())
-            : FirstExistingThread(hoveredThread);
+        var selected = composer ? ComposerShortcutThread() : ExistingShortcutThread(hoveredThread);
         if (selected is null) return false;
         OpenThread(selected, showHistory: true);
         return _openedThread == selected;
     }
 
-    private string? FirstExistingThread(params string?[] candidates)
+    private string? ComposerShortcutThread()
     {
-        foreach (var candidate in candidates)
-            if (candidate is not null && _allMessages.Any(message => message.Thread?.ThreadId == candidate))
-                return candidate;
+        // A dimmed title still identifies the same thread as the title action.
+        // A visible but no longer valid title must not open a different thread.
+        if (_composerTitleText.Text.Length != 0)
+            return ExistingShortcutThread(ComposerThreadLabelTarget);
+        if (!HistoryOpen) return null;
+        for (var i = _renderedRows.Length - 1; i >= 0; i--)
+        {
+            var row = _renderedRows[i];
+            if (row.ThreadId is not null && IsLaidOutHistoryRow(row) &&
+                ExistingShortcutThread(row.ThreadId) is { } thread)
+                return thread;
+        }
         return null;
     }
+
+    private string? ExistingShortcutThread(string? candidate) =>
+        candidate is not null && _allMessages.Any(message => message.Thread?.ThreadId == candidate)
+            ? candidate : null;
 
     private static bool IsThreadShortcutControl(DependencyObject hit, DependencyObject boundary, ButtonBase title)
     {

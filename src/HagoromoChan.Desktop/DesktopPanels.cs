@@ -289,7 +289,7 @@ internal sealed partial class DesktopPanels
         };
         DockPanel.SetDock(_composerLeadingAction, Dock.Left);
         _composerTitleBar.Children.Add(_composerLeadingAction);
-        _composerTitle.Click += (_, _) => NavigateThreadTitle(_drafts.LabelTarget, showHistory: true);
+        _composerTitle.Click += (_, _) => NavigateThreadTitle(ComposerThreadLabelTarget, showHistory: true);
         _composerTitleText.TextTrimming = TextTrimming.CharacterEllipsis;
         _composerTitleText.TextWrapping = TextWrapping.NoWrap;
         _composerTitleText.FontWeight = FontWeights.SemiBold;
@@ -748,7 +748,6 @@ internal sealed partial class DesktopPanels
     private void OpenThread(string id, bool showHistory = false)
     {
         if (_composing || _openedThread == id) return;
-        _lastExplicitShortcutThread = id;
         RecordConversationInput(restart: true);
         EnterThread(id, _openedThread is null ? _anchorId : _returnAnchor);
         ArrangeHistoryAtRecentRange(showHistory);
@@ -874,9 +873,11 @@ internal sealed partial class DesktopPanels
             RefreshDraftSurface();
     }
 
+    private string? ComposerThreadLabelTarget => _drafts.LabelTarget ?? _openedThread;
+
     private void RefreshThreadChrome()
     {
-        var id = _drafts.LabelTarget ?? _openedThread;
+        var id = ComposerThreadLabelTarget;
         var title = _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
         if (title is null && id is not null)
             title = _knownThreadTitles.GetValueOrDefault(id) ?? "スレッド";
@@ -1155,13 +1156,15 @@ internal sealed partial class DesktopPanels
         if (_openedThread is not null) return _openedThread;
         // Include summaries for already-read threads, not just cards
         // eligible for message read receipts.
-        return _renderedRows.LastOrDefault(row =>
-        {
-            var element = row.IsSummary
-                ? _threadCards.GetValueOrDefault(row.Id).Element
-                : _liveHistory.GetValueOrDefault(row.Id)?.Card;
-            return element is not null && IsLaidOutHistoryCard(element);
-        })?.ThreadId;
+        return _renderedRows.LastOrDefault(IsLaidOutHistoryRow)?.ThreadId;
+    }
+
+    private bool IsLaidOutHistoryRow(HistoryRow row)
+    {
+        var element = row.IsSummary
+            ? _threadCards.GetValueOrDefault(row.Id).Element
+            : _liveHistory.GetValueOrDefault(row.Id)?.Card;
+        return element is not null && IsLaidOutHistoryCard(element);
     }
 
     private void QueueHistoryDisplayCommit()
