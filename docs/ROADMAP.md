@@ -106,6 +106,9 @@
 | MGMT-98 | M97の登録 | 管理 | M97の採番・範囲照合 | `milestone/MGMT-98-register-virtual-desktop-app-pinning` | [MGMT-98](milestones/MGMT-98.md) |
 | MGMT-99 | 調査段階からのマイルストーン登録 | 管理 | 開発運用手順 | `milestone/MGMT-99-register-investigations-before-start` | [MGMT-99](milestones/MGMT-99.md) |
 | MGMT-100 | 要件定義から始める開発手順を明文化 | 管理 | MGMT-99、開発運用手順 | `milestone/MGMT-100-development-phase-order` | [MGMT-100](milestones/MGMT-100.md) |
+| M101 | SSP のデスクトップショートカット操作 | 優先度は着手時に確認 | M47・M58・M62・M75・M83・M89・M93の既存操作と整合 | `milestone/M101-desktop-shortcuts` | [M101](milestones/M101.md) |
+| MGMT-102 | M101・M103 の登録 | 管理 | MGMT-99・MGMT-100、既存マイルストーン照合 | `milestone/MGMT-102-register-desktop-shortcuts` | [MGMT-102](milestones/MGMT-102.md) |
+| M103 | プラグイン承認待ち中の SSP 応答継続 | 優先度は着手時に確認 | M04・M06・M73の既存経路と整合、公式承認インターフェースに従う | `milestone/M103-approval-wait-responsiveness` | [M103](milestones/M103.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
