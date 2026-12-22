@@ -1538,7 +1538,7 @@ internal static class Program
                 editor.Focusable = wasFocusable;
             }
             Console.WriteLine("PASS extended draft: native edit, undo and close");
-            Phase("M101: visible history and composer are one navigation sequence");
+            Phase("Visible history and composer navigation sequence");
             bool HistoryIsOpen() => (bool)type.GetProperty("HistoryOpen")!.GetValue(panels)!;
             var tail = new ChatMessage(701, "shortcut-tail", "assistant", "末尾", null, DateTimeOffset.UnixEpoch);
             Invoke("UpdateHistory", new[] { tail }, Array.Empty<string>());
@@ -1562,7 +1562,7 @@ internal static class Program
             {
                 nav.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
                     { RoutedEvent = UIElement.PreviewMouseWheelEvent });
-                Layout("M101 wheel continuation");
+                Layout("History and composer wheel continuation");
             }
             WheelOnNavigation(-360);
             Require(!HistoryIsOpen() && ComposerIsOpen(),
