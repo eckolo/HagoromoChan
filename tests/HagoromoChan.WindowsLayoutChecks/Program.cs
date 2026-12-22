@@ -44,6 +44,32 @@ internal static class Program
         }
     }
 
+    private static void CheckThreadShortcutMouseRelease()
+    {
+        var panels = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
+        var route = panels.GetMethod("TryThreadShortcutMouseRelease", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var dispatched = new List<int>();
+        bool TryRelease(MouseButton button, ModifierKeys modifiers, bool navigate) =>
+            (bool)route.Invoke(null, [button, modifiers, (Func<int, bool>)(direction =>
+            {
+                dispatched.Add(direction);
+                return navigate;
+            })])!;
+        Require(TryRelease(MouseButton.XButton1, ModifierKeys.None, true) &&
+            TryRelease(MouseButton.XButton2, ModifierKeys.None, true) && dispatched.SequenceEqual(new[] { 1, 2 }),
+            "The two WPF extended mouse releases must route Back then Forward exactly once.");
+        dispatched.Clear();
+        Require(!TryRelease(MouseButton.XButton1, ModifierKeys.None, false) && dispatched.Count == 1,
+            "A mouse release over an ineligible SSP target must remain unhandled.");
+        dispatched.Clear();
+        Require(!TryRelease(MouseButton.XButton1, ModifierKeys.Control, true) &&
+            !TryRelease(MouseButton.XButton2, ModifierKeys.Alt, true) &&
+            !TryRelease(MouseButton.Left, ModifierKeys.None, true) &&
+            !TryRelease(MouseButton.Right, ModifierKeys.None, true) &&
+            !TryRelease(MouseButton.Middle, ModifierKeys.None, true) && dispatched.Count == 0,
+            "Ordinary mouse buttons and modified gestures must not invoke navigation.");
+    }
+
     private static void Run()
     {
         // A real Desktop App schedules OnStartup on the dispatcher. The
@@ -61,6 +87,7 @@ internal static class Program
         CheckPreviewStartsUnrevealed();
         CheckPreviewPoseAnchors();
         CheckComposerClipboardPaste();
+        CheckThreadShortcutMouseRelease();
         var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
         object? panelTarget = null;

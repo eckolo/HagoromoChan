@@ -25,6 +25,7 @@ internal sealed partial class DesktopPanels
         foreach (var window in new[] { _owner, Conversation })
         {
             window.PreviewKeyDown += OnThreadShortcutKeyDown;
+            window.PreviewMouseUp += OnThreadShortcutMouseUp;
             window.PreviewKeyUp += (_, e) => _claimedThreadShortcutKeys.Remove(ThreadShortcutKey(e));
             window.Deactivated += (_, _) => _claimedThreadShortcutKeys.Clear();
             // Native app commands cover devices that deliver an app-command instead
@@ -38,6 +39,26 @@ internal sealed partial class DesktopPanels
                         source.AddHook(OnThreadShortcutAppCommand);
                 };
         }
+    }
+
+    private void OnThreadShortcutMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        // WPF can handle WM_XBUTTONUP itself, so a driver using native mouse
+        // buttons need not produce WM_APPCOMMAND. Consume only a real SSP
+        // navigation, and only at release; a press alone cannot navigate.
+        if (TryThreadShortcutMouseRelease(e.ChangedButton, Keyboard.Modifiers, TryThreadShortcut))
+            e.Handled = true;
+    }
+
+    private static bool TryThreadShortcutMouseRelease(MouseButton button, ModifierKeys modifiers, Func<int, bool> navigate)
+    {
+        if (modifiers != ModifierKeys.None) return false;
+        return button switch
+        {
+            MouseButton.XButton1 => navigate(ThreadShortcutBack),
+            MouseButton.XButton2 => navigate(ThreadShortcutForward),
+            _ => false
+        };
     }
 
     private static Key ThreadShortcutKey(KeyEventArgs e) => e.Key == Key.System ? e.SystemKey : e.Key;
