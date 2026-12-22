@@ -153,6 +153,7 @@ public partial class MainWindow : Window
             StartReactions();
             ObserveInitialMascotFrame();
             _placementTimer.Start();
+            StartDesktopRetreat();
             await RestorePendingAsync();
             RefreshStatus();
             await PollAsync(_lifetime.Token);
@@ -187,6 +188,7 @@ public partial class MainWindow : Window
             {
                 _exitRequested = true;
                 _placementTimer.Stop();
+                StopDesktopRetreat();
                 RefreshComposer();
                 // Only the supervisor's actual stop signal starts the farewell.
                 // Keep rendering while it owns the ordered stop.
@@ -214,6 +216,7 @@ public partial class MainWindow : Window
         _localExitQueued = true;
         _exitRequested = true;
         _placementTimer.Stop();
+        StopDesktopRetreat();
         RefreshComposer();
         if (_contextMenu is { IsOpen: true } menu)
             menu.IsOpen = false;
@@ -277,6 +280,7 @@ public partial class MainWindow : Window
         _exitDeadline = null;
         StopReactions();
         _placementTimer.Stop();
+        StopDesktopRetreat();
         _panels.PrepareForShutdown();
         if (_contextMenu is { IsOpen: true } menu)
             menu.IsOpen = false;

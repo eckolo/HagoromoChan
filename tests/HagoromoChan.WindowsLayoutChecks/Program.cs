@@ -44,6 +44,32 @@ internal static class Program
         }
     }
 
+    private static void CheckThreadShortcutMouseRelease()
+    {
+        var panels = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
+        var route = panels.GetMethod("TryThreadShortcutMouseRelease", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var dispatched = new List<int>();
+        bool TryRelease(MouseButton button, ModifierKeys modifiers, bool navigate) =>
+            (bool)route.Invoke(null, [button, modifiers, (Func<int, bool>)(direction =>
+            {
+                dispatched.Add(direction);
+                return navigate;
+            })])!;
+        Require(TryRelease(MouseButton.XButton1, ModifierKeys.None, true) &&
+            TryRelease(MouseButton.XButton2, ModifierKeys.None, true) && dispatched.SequenceEqual(new[] { 1, 2 }),
+            "The two WPF extended mouse releases must route Back then Forward exactly once.");
+        dispatched.Clear();
+        Require(!TryRelease(MouseButton.XButton1, ModifierKeys.None, false) && dispatched.Count == 1,
+            "A mouse release over an ineligible SSP target must remain unhandled.");
+        dispatched.Clear();
+        Require(!TryRelease(MouseButton.XButton1, ModifierKeys.Control, true) &&
+            !TryRelease(MouseButton.XButton2, ModifierKeys.Alt, true) &&
+            !TryRelease(MouseButton.Left, ModifierKeys.None, true) &&
+            !TryRelease(MouseButton.Right, ModifierKeys.None, true) &&
+            !TryRelease(MouseButton.Middle, ModifierKeys.None, true) && dispatched.Count == 0,
+            "Ordinary mouse buttons and modified gestures must not invoke navigation.");
+    }
+
     private static void Run()
     {
         // A real Desktop App schedules OnStartup on the dispatcher. The
@@ -61,6 +87,7 @@ internal static class Program
         CheckPreviewStartsUnrevealed();
         CheckPreviewPoseAnchors();
         CheckComposerClipboardPaste();
+        CheckThreadShortcutMouseRelease();
         var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
         object? panelTarget = null;
@@ -1169,6 +1196,8 @@ internal static class Program
             LayoutReplyCandidate("newest read summary is the suggested target");
             Require(composerTitleText.Text == "話題20" && composerTitleText.Opacity < 1 && Destination().StartNew,
                 "Unfixed reply must reflect the newest visible read summary. " + ReplyCandidateDetails());
+            Require(Equals(Invoke("ComposerShortcutThread"), "topic-20"),
+                "The composer shortcut must use the visible dimmed thread title.");
             for (var i = 0; i < 19 && composerTitleText.Text == "話題20"; i++)
             {
                 Invoke("MoveHistory", -1);
@@ -1177,9 +1206,13 @@ internal static class Program
             var scrolledTitle = composerTitleText.Text;
             Require(scrolledTitle.Length != 0 && scrolledTitle != "話題20",
                 "The unfixed title must follow list scrolling. " + ReplyCandidateDetails());
+            Require(Equals(Invoke("ComposerShortcutThread"), "topic-" + scrolledTitle["話題".Length..]),
+                "Scrolling to a different dimmed title must change the shortcut, regardless of the last-opened thread.");
             Click(leadingAction);
             Require(Destination().ThreadId == "topic-" + scrolledTitle["話題".Length..] && composerTitleText.Opacity == 1,
                 "Re-fixing must select the summary currently shown, not the old fixed topic. " + ReplyCandidateDetails());
+            Require(Equals(Invoke("ComposerShortcutThread"), Destination().ThreadId),
+                "Fixing the displayed title must not switch the shortcut to another target.");
             Invoke("CloseComposer");
             var old = threadB with { Text = longText };
             var recentA = laterUnread with { Thread = new ThreadMembership(topicB, 2) };
@@ -1505,6 +1538,54 @@ internal static class Program
                 editor.Focusable = wasFocusable;
             }
             Console.WriteLine("PASS extended draft: native edit, undo and close");
+            Phase("Visible history and composer navigation sequence");
+            bool HistoryIsOpen() => (bool)type.GetProperty("HistoryOpen")!.GetValue(panels)!;
+            var tail = new ChatMessage(701, "shortcut-tail", "assistant", "末尾", null, DateTimeOffset.UnixEpoch);
+            Invoke("UpdateHistory", new[] { tail }, Array.Empty<string>());
+            Invoke("SetDraftText", "維持するショートカット用下書き");
+            Invoke("OpenBoth");
+            Layout("shortcut latest");
+            var bottomArrow = (RepeatButton)type.GetField("_newer", Flags)!.GetValue(panels)!;
+            var topArrow = (RepeatButton)type.GetField("_older", Flags)!.GetValue(panels)!;
+            var stableDestination = Destination();
+            ClickArrow(bottomArrow);
+            Require(!HistoryIsOpen() && ComposerIsOpen() && editor.Text == "維持するショートカット用下書き",
+                "At the actual latest tail, Down must leave the composer open.");
+            // A reversal is an independent operation; this also exercises a
+            // navigation control when only the composer is visible.
+            ClickArrow(topArrow);
+            Require(HistoryIsOpen() && ComposerIsOpen() && OfferedHistory().Contains(tail.Id),
+                "Up from the composer must restore latest history with the composer still visible.");
+            var nav = (UIElement)type.GetField("_navFrame", Flags)!.GetValue(panels)!;
+            Invoke("ResetWheelJourney");
+            void WheelOnNavigation(int delta)
+            {
+                nav.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+                    { RoutedEvent = UIElement.PreviewMouseWheelEvent });
+                Layout("History and composer wheel continuation");
+            }
+            WheelOnNavigation(-360);
+            Require(!HistoryIsOpen() && ComposerIsOpen(),
+                "A single multi-notch wheel message must not skip the composer stage.");
+            WheelOnNavigation(120);
+            Require(HistoryIsOpen() && ComposerIsOpen() && Destination() == stableDestination &&
+                editor.Text == "維持するショートカット用下書き",
+                "Reversing the wheel must restore the latest view and preserve the draft/destination.");
+            Invoke("SetDraftText", "");
+            Invoke("ResetEmptyReplyOnThreadList");
+            var olderThread = tail with { Sequence = 700, Id = "shortcut-older-thread",
+                Thread = new ThreadMembership("shortcut-topic", 1), ThreadTitle = "一つ上の話題" };
+            Invoke("UpdateHistory", new[] { olderThread, tail }, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("blank composer title falls back to a visible thread above an unthreaded row");
+            Require(OfferedHistory().Contains(olderThread.Id) && OfferedHistory().Contains(tail.Id) &&
+                composerTitleText.Text.Length == 0 && Equals(Invoke("ComposerShortcutThread"), "shortcut-topic"),
+                "A blank title must skip the visible unthreaded last row and use the lowest visible thread.");
+            Invoke("UpdateHistory", new[] { tail }, Array.Empty<string>());
+            Layout("blank composer title without a visible thread");
+            Require(composerTitleText.Text.Length == 0 && Invoke("ComposerShortcutThread") is null,
+                "A blank title with only unthreaded rows must not open a thread.");
+
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

@@ -1,0 +1,212 @@
+using System.Windows;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+
+namespace HagoromoChan.Desktop;
+
+internal sealed partial class DesktopPanels
+{
+    private enum VerticalStep { None, History, OpenComposer, OpenComposerOnly, OpenHistory, CloseHistory, CloseBoth }
+    private enum WheelSurface { History, Composer, Navigation, Mascot }
+    private const int WheelUnit = 120;
+    private const long StageWheelQuietMs = 160;
+    private WheelSurface? _previousWheelSurface;
+    private int _previousWheelDirection;
+    private long _previousWheelMs = long.MinValue;
+    private bool _changedStageInWheelBurst;
+    private long _verticalButtonStageGesture;
+    internal Func<bool>? DesktopShortcutBlocked { private get; set; }
+
+    private bool VerticalShortcutBlocked => _closing || _composing ||
+        _composerDragActive || (Conversation.IsVisible && !Conversation.IsEnabled) ||
+        _historyStack.IsMouseCaptureWithin || _composerBody.IsMouseCaptureWithin ||
+        (DesktopShortcutBlocked?.Invoke() ?? false);
+
+    private VerticalStep InspectVertical(int direction)
+    {
+        if (VerticalShortcutBlocked)
+            return VerticalStep.None;
+        if (!HistoryOpen)
+            return ComposerOpen
+                ? direction < 0 ? _history.Length == 0 || !CanRestoreShortcutHistory() ? VerticalStep.None : VerticalStep.OpenHistory
+                                : VerticalStep.CloseBoth
+                : direction < 0 ? VerticalStep.OpenComposer : VerticalStep.None;
+
+        if (_history.Length == 0)
+            return direction < 0 ? ComposerOpen ? VerticalStep.None : VerticalStep.OpenComposerOnly
+                                 : ComposerOpen ? VerticalStep.CloseBoth : VerticalStep.None;
+        var index = HistoryNavigationPosition();
+        if (index == _history.Length && _historyIdle.Stage == HistoryIdleStage.Hidden)
+            return direction < 0 && _historyMaximum > 0 ? VerticalStep.History : VerticalStep.None;
+        if (_historyMaximum <= 0 || index < 0 || index >= _history.Length || !IsOfferedHistoryRow(_history[index].Id))
+            return VerticalStep.None;
+        if (direction < 0 && !ComposerOpen)
+            return CanRestoreShortcutHistory() ? VerticalStep.OpenComposer : VerticalStep.None;
+        if (SoleScrollableHistoryCard() is { } card)
+        {
+            var offset = card.Body.VerticalOffset;
+            var maximum = card.Body.ExtentHeight - card.Body.ViewportHeight;
+            if (direction < 0 ? offset > .01 : double.IsFinite(maximum) && maximum - offset > .01)
+                return VerticalStep.History;
+        }
+        if (index + direction >= 0 && index + direction < _history.Length)
+            return VerticalStep.History;
+        return direction > 0 ? VerticalStep.CloseHistory : VerticalStep.None;
+    }
+
+    private bool CanRestoreShortcutHistory()
+    {
+        // Use the authoritative monitor and the current composer measured size.
+        // Arrange still decides final width/clipping and owns all display updates.
+        var area = NativeDesktop.WorkArea(_owner);
+        var scale = NativeDesktop.Scale(_owner);
+        var size = NativeDesktop.Bounds(_owner);
+        var height = _composerBubble is { } composer
+            ? Math.Max(80, Math.Max(composer.ActualHeight, composer.DesiredSize.Height)) : 80;
+        var width = Math.Max(0d, area.Width / scale);
+        return width >= BubbleLayout.MinimumBodyWidth + 2 * BubbleLayout.FramePadding
+            && (area.Height - Math.Min(size.Height, area.Height)) / scale >= height + NavHeight + Gap + 44
+            || width >= BubbleLayout.MinimumBodyWidth + 2 * BubbleLayout.FramePadding
+            && area.Height / scale >= height + NavHeight + Gap + 44
+            && width - size.Width / scale >= BubbleLayout.MinimumBodyWidth + 2 * BubbleLayout.FramePadding;
+    }
+
+    private bool ApplyVerticalStage(VerticalStep step)
+    {
+        var target = step switch
+        {
+            VerticalStep.OpenComposer => _visibility with { Input = true },
+            VerticalStep.OpenComposerOnly or VerticalStep.CloseHistory => new ConversationVisibility(Input: true, History: false),
+            VerticalStep.OpenHistory => _visibility with { History = true },
+            VerticalStep.CloseBoth => default(ConversationVisibility),
+            _ => _visibility
+        };
+        if (_visibility == target)
+            return false;
+        if (step == VerticalStep.OpenHistory)
+            SetLatestAnchor();
+        SetConversation(target, activate: false);
+        _wheelRemainder = 0;
+        return true;
+    }
+
+    private void WireVerticalArrow(RepeatButton button, int direction)
+    {
+        long gesture = 0;
+        long changedGesture = -1;
+        button.PreviewMouseLeftButtonDown += (_, _) => gesture = ++_verticalButtonStageGesture;
+        button.PreviewKeyDown += (_, e) =>
+        {
+            if (!e.IsRepeat && e.Key == Key.Space)
+                gesture = ++_verticalButtonStageGesture;
+        };
+        button.Click += (_, _) =>
+        {
+            var step = InspectVertical(direction);
+            if (changedGesture == gesture) return;
+            if (step == VerticalStep.History)
+            {
+                MoveHistory(direction);
+                return;
+            }
+            if (step == VerticalStep.None)
+                return;
+            RecordConversationInput(restart: true);
+            if (ApplyVerticalStage(step))
+                changedGesture = gesture;
+        };
+    }
+
+    internal void HandleMascotShortcutWheel(MouseWheelEventArgs e)
+    {
+        if (HandleVerticalWheel(WheelSurface.Mascot, e.Delta))
+            e.Handled = true;
+    }
+
+    private void HandleConversationShortcutWheel(MouseWheelEventArgs e)
+    {
+        if (e.Handled || e.Delta == 0 || VerticalShortcutBlocked)
+            return;
+        if (_draftAttachmentList.IsVisible && IsWheelOver(_draftAttachmentList, e))
+        {
+            ResetWheelJourney();
+            RecordConversationInput();
+            return; // The native attachment scroller owns the whole gesture.
+        }
+        var overDraft = ComposerOpen && IsWheelOver(MessageInput, e);
+        if (overDraft && ScrollBody(MessageInput, e.Delta))
+        {
+            ResetWheelJourney();
+            RecordConversationInput();
+            e.Handled = true;
+            return;
+        }
+        if (overDraft && !HistoryOpen)
+            return;
+        var surface = IsWheelOver(_navFrame, e) ? WheelSurface.Navigation :
+            _composerBubble is { IsVisible: true } composer && IsWheelOver(composer, e) ? WheelSurface.Composer :
+            _historyStack.IsVisible && IsWheelOver(_historyStack, e) ? WheelSurface.History : (WheelSurface?)null;
+        if (surface is { } actual && HandleVerticalWheel(actual, e.Delta))
+            e.Handled = true;
+    }
+
+    private void ResetWheelJourney()
+    {
+        _wheelRemainder = 0;
+        _changedStageInWheelBurst = false;
+        _previousWheelSurface = null;
+    }
+
+    private bool HandleVerticalWheel(WheelSurface surface, int delta)
+    {
+        if (delta == 0 || VerticalShortcutBlocked)
+            return false;
+        var direction = delta > 0 ? -1 : 1;
+        var now = Environment.TickCount64;
+        var sameDirection = direction == _previousWheelDirection;
+        var sameSurface = surface == _previousWheelSurface;
+        var sameBurst = sameDirection && _previousWheelSurface is not null && now - _previousWheelMs < StageWheelQuietMs;
+        if (!sameDirection || !sameSurface || !sameBurst)
+            _wheelRemainder = 0;
+        if (!sameBurst)
+            _changedStageInWheelBurst = false;
+        _previousWheelDirection = direction;
+        _previousWheelMs = now;
+        _previousWheelSurface = surface;
+        var initial = InspectVertical(direction);
+        if (initial == VerticalStep.None)
+            return false;
+        if (_changedStageInWheelBurst)
+            return true;
+        RecordConversationInput();
+        if (initial == VerticalStep.History && SoleScrollableHistoryCard() is { } entry &&
+            ScrollBody(entry.Body, delta))
+        {
+            _wheelRemainder = 0;
+            return true;
+        }
+        var total = (long)_wheelRemainder + delta;
+        // WPF wheel messages normally carry one or a small number of notches.
+        // Bound processing of malformed input rather than loop on an arbitrary delta.
+        _wheelRemainder = (int)Math.Clamp(total, -WheelUnit * 16L, WheelUnit * 16L);
+        var movedHistory = false;
+        while (Math.Abs(_wheelRemainder) >= WheelUnit)
+        {
+            _wheelRemainder -= Math.Sign(_wheelRemainder) * WheelUnit;
+            var step = InspectVertical(direction);
+            if (step == VerticalStep.None)
+                break;
+            if (step != VerticalStep.History)
+            {
+                if (!movedHistory && ApplyVerticalStage(step))
+                    _changedStageInWheelBurst = true;
+                break;
+            }
+            NavigateHistory(direction, recordInput: false);
+            movedHistory = true;
+            if (Math.Abs(_wheelRemainder) >= WheelUnit)
+                Conversation.UpdateLayout();
+        }
+        return true;
+    }
+}
