@@ -201,6 +201,46 @@ internal static class CloudConversationLabels
         role == "user" ? "依頼（発信者の個人名は提供元で未確認）" : Role(thread, role);
 }
 
+// Compact status describes the verified local reader state, not Work thinking
+// or a complete history. Keep this separate from Dot reply/unread state.
+internal sealed record CloudSyncStatus(string Phase, string Summary, string Details, bool NeedsAttention)
+{
+    public static CloudSyncStatus ConnectionRetry { get; } = new("connection_retry",
+        "Chat／Work：接続を再確認中", "クラウド会話の接続を再確認中", true);
+
+    public static CloudSyncStatus FromView(CloudReadView view)
+    {
+        var historyRunning = view.States.Count(state => state.Loading);
+        var historyFailed = view.States.Count(state => state.ReadFailed && !state.Loading);
+        var phase = view.CatalogRunning ? (view.CatalogComplete ? "recent" : "initial") :
+            view.CatalogReadFailed || view.RecentScanState == "failed" ? "retry" :
+            !view.CatalogComplete ? "continuation" : "complete";
+        var label = phase switch
+        {
+            "recent" => "更新確認中",
+            "initial" => "一覧同期中",
+            "retry" => "一覧取得失敗・再試行待ち",
+            "continuation" => "一覧の続き取得待ち",
+            _ => view.RecentScanState == "bounded" ? "一覧取得済・最近の更新は一部確認" : "一覧取得完了"
+        };
+        var history = historyRunning > 0 ? $"履歴取得中 {historyRunning} 件" : null;
+        var failed = historyFailed > 0 ? $"履歴取得失敗 {historyFailed} 件" : null;
+        var pending = view.PendingRefreshCount > 0 ? $"履歴未照合 {view.PendingRefreshCount} 件" : null;
+        var summary = string.Join("\n", new[] { $"Chat／Work：{label}（{view.Catalog.Length} 件）",
+            history, failed, pending }.Where(value => value is not null));
+        var details = string.Join("\n", new[] { summary,
+            $"会話名未取得 {view.Catalog.Count(c => c.Metadata.Title is null)} 件、" +
+            $"最新発言日時未確認 {view.Catalog.Count(c => c.Metadata.LatestMessageAt is null)} 件、" +
+            $"プロジェクト未確認・名称未取得 {view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
+                c.Metadata.ProjectId is not null && c.Metadata.ProjectName is null)} 件",
+            view.CatalogNotice }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        // Opening a new busy/error phase can show the status once, but each
+        // progress count/revision must not override an explicit dismissal.
+        return new(phase + (historyRunning > 0 ? ":history" : "") + (historyFailed > 0 ? ":failed" : ""),
+            summary, details, phase != "complete" || historyRunning > 0 || historyFailed > 0 || view.PendingRefreshCount > 0);
+    }
+}
+
 // A summary has a view-only key and never participates in message receipts.
 internal static class ConversationHistory
 {

@@ -38,6 +38,7 @@ public sealed class CloudReadSession(ChatStore store)
         public CatalogProgress? CatalogProgress { get; set; }
         public bool CatalogRunning { get; set; }
         public bool CatalogComplete { get; set; }
+        public bool CatalogReadFailed { get; set; }
         public string? CatalogNotice { get; set; }
         public string? RecentScanState { get; set; }
         public long RefreshSequence { get; set; }
@@ -56,6 +57,7 @@ public sealed class CloudReadSession(ChatStore store)
     private sealed class HistoryWindow
     {
         public bool Loading { get; set; }
+        public bool ReadFailed { get; set; }
         public bool Initialized { get; set; }
         public string? Cursor { get; set; }
         public string? Notice { get; set; }
@@ -121,10 +123,10 @@ public sealed class CloudReadSession(ChatStore store)
                 s.Windows.OrderBy(p => p.Key, StringComparer.Ordinal)
                     .Select(p => new CloudThreadHistoryState(p.Key, p.Value.Loading,
                         !p.Value.Initialized || p.Value.Cursor is not null, p.Value.Notice,
-                        p.Value.Initialized)).ToArray(),
+                        p.Value.Initialized, p.Value.ReadFailed)).ToArray(),
                 unread.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
                 s.Revision, s.PendingChanges.Count, s.RecentScanState,
-                outside.OrderBy(item => item.ThreadId, StringComparer.Ordinal).ToArray());
+                outside.OrderBy(item => item.ThreadId, StringComparer.Ordinal).ToArray(), s.CatalogReadFailed);
         }
     }
 
@@ -139,6 +141,7 @@ public sealed class CloudReadSession(ChatStore store)
             if (s.CatalogRunning) return;
             scan = s.CatalogProgress ??= new();
             s.CatalogRunning = true;
+            s.CatalogReadFailed = false;
             s.CatalogComplete = false;
             s.RecentScanState = null;
             s.CatalogNotice = scan.Pages == 0 ? null : "前回の一覧取得位置から再開中";
@@ -196,13 +199,14 @@ public sealed class CloudReadSession(ChatStore store)
         catch (UnauthorizedAccessException) { Detach(session); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            lock (gate) if (active == s) s.CatalogNotice = "一覧同期を中断しました。";
+            lock (gate) if (active == s) { s.CatalogReadFailed = true; s.CatalogNotice = "一覧同期を中断しました。"; }
             throw;
         }
         catch (Exception error) when (error is ValidationException or ConflictException or IOException or TimeoutException or HttpRequestException)
         {
             lock (gate) if (active == s && s.CatalogProgress == scan)
             {
+                s.CatalogReadFailed = true;
                 // Never discard confirmed visible rows on a temporary failure.
                 // A corrupt/cyclic cursor or three failures at the same
                 // boundary restart the walk, not the user's cached identity.
@@ -212,6 +216,17 @@ public sealed class CloudReadSession(ChatStore store)
                     ? "一覧同期が完了していません。先頭から再確認します。"
                     : "一覧同期が完了していません。取得位置から再確認します。";
             }
+        }
+        catch (Exception)
+        {
+            // Unexpected execution failures must not be reported as a normal
+            // continuation or cause an immediate, unbounded retry loop.
+            lock (gate) if (active == s)
+            {
+                s.CatalogReadFailed = true;
+                s.CatalogNotice = "一覧同期の処理が失敗しました。再確認します。";
+            }
+            throw;
         }
         finally { lock (gate) if (active == s) { s.CatalogRunning = false; s.Revision++; } }
     }
@@ -252,6 +267,7 @@ public sealed class CloudReadSession(ChatStore store)
             s = RequireActive(session);
             if (!s.CatalogComplete || s.CatalogRunning) return;
             s.CatalogRunning = true;
+            s.CatalogReadFailed = false;
             s.CatalogNotice = "最近の会話更新を確認中";
             s.RecentScanState = "running";
             s.Revision++;
@@ -298,12 +314,23 @@ public sealed class CloudReadSession(ChatStore store)
         catch (UnauthorizedAccessException) { Detach(session); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            lock (gate) if (active == s) { s.RecentScanState = "failed"; s.CatalogNotice = "最近の会話更新確認を中断しました。"; }
+            lock (gate) if (active == s) { s.CatalogReadFailed = true; s.RecentScanState = "failed"; s.CatalogNotice = "最近の会話更新確認を中断しました。"; }
             throw;
         }
         catch (Exception error) when (error is ValidationException or ConflictException or IOException or TimeoutException or HttpRequestException)
         {
-            lock (gate) if (active == s) { s.RecentScanState = "failed"; s.CatalogNotice = "最近の会話更新を確認できません。再確認します。"; }
+            lock (gate) if (active == s) { s.CatalogReadFailed = true; s.RecentScanState = "failed"; s.CatalogNotice = "最近の会話更新を確認できません。再確認します。"; }
+        }
+        catch (Exception)
+        {
+            // Unexpected execution failures must not be reported as a normal
+            // continuation or cause an immediate, unbounded retry loop.
+            lock (gate) if (active == s)
+            {
+                s.CatalogReadFailed = true;
+                s.CatalogNotice = "一覧同期の処理が失敗しました。再確認します。";
+            }
+            throw;
         }
         finally { lock (gate) if (active == s) { s.CatalogRunning = false; s.Revision++; } }
     }
@@ -369,6 +396,7 @@ public sealed class CloudReadSession(ChatStore store)
                 catchup = window.PendingCatchup;
             }
             window.Loading = true;
+            window.ReadFailed = false;
             window.Notice = !window.Initialized && window.Visible.Count > 0
                 ? "保存済み履歴（現在の連続範囲は未確認）" : null;
             s.Revision++;
@@ -435,13 +463,14 @@ public sealed class CloudReadSession(ChatStore store)
         catch (UnauthorizedAccessException) { Detach(session); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            lock (gate) if (active == s) window.Notice = NoticeFor(window, "履歴同期を中断しました。");
+            lock (gate) if (active == s) { window.ReadFailed = true; window.Notice = NoticeFor(window, "履歴同期を中断しました。"); }
             throw;
         }
         catch (Exception error) when (error is ValidationException or ConflictException or IOException or TimeoutException or HttpRequestException)
         {
             lock (gate) if (active == s)
             {
+                window.ReadFailed = true;
                 // An unavailable cursor may be stale. Never spin forever
                 // on one opaque cursor; leave the durable candidate intact.
                 if (error is ValidationException or ConflictException ||

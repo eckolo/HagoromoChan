@@ -56,8 +56,9 @@ public sealed class CloudReaderMcpHandler : IDisposable
             };
             return result is null ? Error(key, -32601, "Method not found.") : new { jsonrpc = "2.0", id = key, result };
         }
+        catch (KeyNotFoundException) { return Error(key, -32602, "Reader operation is unknown, expired or cancelled."); }
         catch (Exception e) when (e is ValidationException or JsonException or ArgumentException or FormatException or
-                                  InvalidOperationException or KeyNotFoundException)
+                                  InvalidOperationException)
         { return Error(key, -32602, "Invalid reader operation or parameters."); }
         catch (UnauthorizedAccessException) { return Error(key, -32001, "Reader session is not authorized."); }
         catch (ConflictException) { return Error(key, -32000, "Reader registration or result conflicts."); }

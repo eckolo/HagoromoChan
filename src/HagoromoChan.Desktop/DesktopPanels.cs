@@ -261,6 +261,7 @@ internal sealed partial class DesktopPanels
     public TextBlock QueueText { get; } = Label("", 12);
     public TextBlock ConnectionErrorText { get; } = Label("", 12);
     public TextBlock StatusDetail { get; } = Label("", 12);
+    public TextBlock CloudStatus { get; } = Label("", 12);
     public TextBlock RuntimeSummary { get; } = Label("", 12);
     public TextBlock RuntimeDetail { get; } = Label("", 12);
     public Button RuntimeToggleButton { get; } = SymbolButton(DisclosureStateGlyph(false), "接続状態の詳細を開く");
@@ -464,6 +465,10 @@ internal sealed partial class DesktopPanels
         _statusContent.Children.Add(QueueText);
         _statusContent.Children.Add(ConnectionErrorText);
         _statusContent.Children.Add(StatusDetail);
+        CloudStatus.Foreground = White;
+        CloudStatus.Visibility = Visibility.Collapsed;
+        CloudStatus.TextWrapping = TextWrapping.Wrap;
+        _statusContent.Children.Add(CloudStatus);
         var actions = new WrapPanel();
         RelayRetryButton.Visibility = Visibility.Collapsed;
         UnreadButton.Visibility = Visibility.Collapsed;
@@ -694,7 +699,7 @@ internal sealed partial class DesktopPanels
     }
 
     public void CopyStatus() => Copy(string.Join(Environment.NewLine,
-        new[] { ConnectionText.Text, QueueText.Text, ConnectionErrorText.Text, StatusDetail.Text, RuntimeDetail.Text }));
+        new[] { ConnectionText.Text, QueueText.Text, ConnectionErrorText.Text, StatusDetail.Text, CloudStatus.Text, RuntimeDetail.Text }));
 
     public void SetRuntimeDetails(bool expanded, string text, string summary)
     {

@@ -25,6 +25,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudConversationChecks.DisjointCacheDoesNotFakeContinuity", "Disjoint saved history cannot pretend to be a continuous current history page", CloudConversationChecks.DisjointCacheDoesNotFakeContinuity),
     ("Core.CloudConversationChecks.LateCloudReadAfterScopeChange", "Late cloud read results cannot change the new authorization session", CloudConversationChecks.LateCloudReadAfterScopeChange),
     ("Core.CloudConversationChecks.CloudReaderMailboxContract", "Reader mailbox scopes exact operations, deduplicates replies and rejects late data", CloudConversationChecks.CloudReaderMailboxContract),
+    ("Core.CloudConversationChecks.CloudSyncStatusPresentation", "Compact cloud status distinguishes enumeration, failure, continuation and history progress", CloudConversationChecks.CloudSyncStatusPresentation),
     ("Core.CloudConversationChecks.CloudReaderMailboxDeadline", "Reader mailbox expires unanswered operations without accepting stale data", CloudConversationChecks.CloudReaderMailboxDeadline),
     ("Core.CloudConversationChecks.CloudReaderChunkedResult", "Bounded exact cloud result fragments validate the digest, scope, expiry, retries and complete Japanese JSON", CloudConversationChecks.CloudReaderChunkedResult),
     ("Core.CloudConversationChecks.IndependentReaderProtocol", "Dedicated verified reader event and exact MCP results remain isolated from Dot", CloudConversationChecks.IndependentReaderProtocol),

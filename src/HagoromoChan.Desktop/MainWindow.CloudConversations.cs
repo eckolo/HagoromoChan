@@ -10,7 +10,7 @@ public partial class MainWindow
     private Guid? _suspendedCloudSession;
     private long _cloudGeneration;
     private long? _cloudRevision;
-    private string? _cloudCatalogNotice;
+    private CloudSyncStatus? _cloudSyncStatus;
 
     // Independent from Dot polling: slow external reads cannot delay reply
     // reconciliation or local sends. This loop never requests account access.
@@ -53,16 +53,7 @@ public partial class MainWindow
                         _suspendedCloudSession = null;
                     }
                     _cloudRevision = view.Revision > 0 ? view.Revision : null;
-                    _cloudCatalogNotice = string.Join("・", new[]
-                    {
-                        $"クラウド一覧 {view.Catalog.Length} 件（{(view.CatalogComplete ? "列挙終端確認" : view.CatalogRunning ? "列挙中" : "列挙未完")}）",
-                        $"会話名未取得 {view.Catalog.Count(c => c.Metadata.Title is null)} 件、" +
-                            $"最新発言日時未確認 {view.Catalog.Count(c => c.Metadata.LatestMessageAt is null)} 件、" +
-                            $"プロジェクト未確認・名称未取得 {view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
-                                c.Metadata.ProjectId is not null && c.Metadata.ProjectName is null)} 件",
-                        view.CatalogNotice,
-                        view.PendingRefreshCount > 0 ? $"履歴の更新候補 {view.PendingRefreshCount} 件（未確認）" : null
-                    }.Where(value => !string.IsNullOrWhiteSpace(value)));
+                    SetCloudSyncStatus(CloudSyncStatus.FromView(view));
                     if (sameSession && _panels.CloudUnreadIds.Any(id => !prior.Contains(id)))
                         _compactSuppressed = false;
                     // Do not present a different conversation or resolve a
@@ -83,6 +74,13 @@ public partial class MainWindow
         }
     }
 
+    private void SetCloudSyncStatus(CloudSyncStatus? status)
+    {
+        if (status is { NeedsAttention: true } && _cloudSyncStatus?.Phase != status.Phase)
+            _compactSuppressed = false;
+        _cloudSyncStatus = status;
+    }
+
     private static bool IsTransientCloudTransport(Exception error) => error switch
     {
         HttpRequestException e => e.StatusCode is null || (int)e.StatusCode >= 500,
@@ -97,7 +95,7 @@ public partial class MainWindow
         _suspendedCloudSession = session;
         _cloudSession = null;
         _cloudRevision = null; // force a complete revalidation, never a 204
-        _cloudCatalogNotice = "クラウド会話の接続を再確認中";
+        SetCloudSyncStatus(CloudSyncStatus.ConnectionRetry);
         _panels.SuspendCloudHistory(++_cloudGeneration, session);
         _reactions.SetUnread(_panels.CombinedUnreadCount > 0, Environment.TickCount64);
         RefreshStatus();
@@ -109,7 +107,7 @@ public partial class MainWindow
         _cloudSession = null;
         _suspendedCloudSession = null;
         _cloudRevision = null;
-        _cloudCatalogNotice = null;
+        SetCloudSyncStatus(null);
         _panels.ClearCloudHistory(++_cloudGeneration);
         _reactions.SetUnread(_panels.CombinedUnreadCount > 0, Environment.TickCount64);
         RefreshStatus();

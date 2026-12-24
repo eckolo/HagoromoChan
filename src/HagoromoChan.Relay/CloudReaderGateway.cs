@@ -22,6 +22,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
         public CloudReaderMailbox Mailbox { get; } = mailbox;
         public Task? Enumeration { get; set; }
         public DateTimeOffset NextScan { get; set; }
+        public int ConsecutiveScanFailures { get; set; }
         public Dictionary<Guid, (int Attempts, DateTimeOffset After)> Delivered { get; } = [];
     }
 
@@ -103,11 +104,15 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
                 // failed provider call. Only the coordinator reports coverage.
                 _ = completed.Exception;
                 s.Enumeration = null;
-                // Failed initial coverage retries with backoff. Once active,
-                // only a bounded recent update-window operation is scheduled.
+                // Continue a successful bounded enumeration without treating
+                // it as a failure. Use a bounded increasing backoff after
+                // actual failures; a one-off expiry need not hide the list
+                // for another ten minutes. Normal recent checks stay at 5m.
                 var status = coordinator.View();
-                s.NextScan = status.RecentScanState == "full_rescan_requested"
-                    ? now : now.AddMinutes(status.CatalogComplete && status.RecentScanState != "failed" ? 5 : 10);
+                var failed = status.CatalogReadFailed || completed.IsFaulted || completed.IsCanceled;
+                s.ConsecutiveScanFailures = failed
+                    ? Math.Min(5, s.ConsecutiveScanFailures + 1) : 0;
+                s.NextScan = now + ScanDelay(status with { CatalogReadFailed = failed }, s.ConsecutiveScanFailures);
             }
             if (s.Enumeration is null && now >= s.NextScan) StartScan(s);
             var pending = s.Mailbox.PendingOperations();
@@ -122,6 +127,15 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
             s.Delivered[request.RequestId] = (attempts, DateTimeOffset.MaxValue);
             return (s.Subscription, new(s.Session, request.RequestId));
         }
+    }
+
+    public static TimeSpan ScanDelay(CloudReadView status, int consecutiveFailures)
+    {
+        if (status.CatalogReadFailed || status.RecentScanState == "failed")
+            return TimeSpan.FromMinutes(Math.Min(10, 1 << Math.Clamp(consecutiveFailures - 1, 0, 4)));
+        if (status.RecentScanState == "full_rescan_requested" || !status.CatalogComplete)
+            return TimeSpan.Zero;
+        return TimeSpan.FromMinutes(5);
     }
 
     public void WakeFailed(CloudReaderWake wake, bool retryable, bool callbackExpired = false)

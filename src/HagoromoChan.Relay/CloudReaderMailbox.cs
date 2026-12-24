@@ -67,7 +67,10 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
         Provider = provider;
         AccountScope = accountScope;
         time = timeProvider ?? TimeProvider.System;
-        lifetime = requestLifetime ?? TimeSpan.FromMinutes(2);
+        // The independently scheduled reader wake can queue behind another task.
+        // Keep a bounded five-minute lifetime; exact session/operation checks
+        // and cancellation still apply throughout.
+        lifetime = requestLifetime ?? TimeSpan.FromMinutes(5);
         if (lifetime <= TimeSpan.Zero || lifetime > TimeSpan.FromMinutes(10))
             throw new ArgumentOutOfRangeException(nameof(requestLifetime));
     }

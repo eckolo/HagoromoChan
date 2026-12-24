@@ -71,7 +71,8 @@ public sealed record CloudConversationCatalogReceipt(
 // Local read-only view state supplied by an authorized synchronization
 // controller. It does not convey permission to send to the conversation.
 public sealed record CloudThreadHistoryState(
-    string ThreadId, bool Loading, bool HasMoreOlder, string? Notice, bool VerifiedRange = true);
+    string ThreadId, bool Loading, bool HasMoreOlder, string? Notice, bool VerifiedRange = true,
+    bool ReadFailed = false);
 
 public sealed record CloudSavedHistoryRange(CloudCachedMessage[] Messages, string? PreviousNextOlderCursor,
     bool PreviouslyExhausted, bool HasMoreCached);
@@ -85,7 +86,7 @@ public sealed record CloudReadView(Guid? SessionId, string? Provider, string? Ac
     bool CatalogRunning, bool CatalogComplete, string? CatalogNotice,
     CloudConversationThread[] Catalog, CloudCachedMessage[] History,
     CloudThreadHistoryState[] States, string[]? UnreadIds = null, long Revision = 0, int PendingRefreshCount = 0, string? RecentScanState = null,
-    CloudUnreadOutsideRange[]? UnreadOutsideRange = null);
+    CloudUnreadOutsideRange[]? UnreadOutsideRange = null, bool CatalogReadFailed = false);
 
 public sealed record CloudReadHistoryRequest(Guid SessionId, string ThreadId, string? BeforeMessageId);
 public sealed record CloudReadMarkRequest(Guid SessionId, string[] MessageIds);

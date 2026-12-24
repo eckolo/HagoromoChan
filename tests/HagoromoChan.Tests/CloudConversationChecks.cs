@@ -792,9 +792,54 @@ internal static class CloudConversationChecks
         public DateTimeOffset Now { get; set; } = Epoch;
         public override DateTimeOffset GetUtcNow() => Now;
     }
+    public static void CloudSyncStatusPresentation()
+    {
+        var view = new CloudReadView(Guid.NewGuid(), "chatgpt", "fixture-owner", true, false, null,
+            [new("t", Meta("one") with { Title = null, LatestMessageAt = null, LatestExcerpt = null })], [], []);
+        var initial = CloudSyncStatus.FromView(view);
+        Require(initial.NeedsAttention && initial.Summary.Contains("一覧同期中（1 件）") &&
+            initial.Details.Contains("会話名未取得 1 件"), "Initial progress is visible without expanding details.");
+        var failedView = view with { CatalogRunning = false, CatalogReadFailed = true };
+        var interrupted = CloudSyncStatus.FromView(failedView);
+        Require(interrupted.NeedsAttention && interrupted.Summary.Contains("失敗・再試行待ち") &&
+            interrupted.Phase != initial.Phase, "Failure must not appear to be running or complete.");
+        Require(CloudReaderGateway.ScanDelay(failedView, 1) == TimeSpan.FromMinutes(1) &&
+            CloudReaderGateway.ScanDelay(failedView, 5) == TimeSpan.FromMinutes(10),
+            "A failed scan retries with bounded backoff starting at one minute.");
+        var continued = CloudSyncStatus.FromView(view with { CatalogRunning = false });
+        Require(continued.Summary.Contains("続き取得待ち") && !continued.Summary.Contains("失敗"),
+            "A bounded continuation is not a failure.");
+        var updating = CloudSyncStatus.FromView(view with { CatalogComplete = true, PendingRefreshCount = 3,
+            States = [new("t", true, true, null)] });
+        Require(updating.Summary.Contains("更新確認中") && updating.Summary.Contains("履歴取得中 1 件") &&
+            updating.Summary.Contains("履歴未照合 3 件"), "Catalog and history operations remain independent.");
+        var complete = view with { CatalogRunning = false, CatalogComplete = true };
+        Require(CloudReaderGateway.ScanDelay(view with { CatalogRunning = false }, 0) == TimeSpan.Zero &&
+            CloudReaderGateway.ScanDelay(complete, 0) == TimeSpan.FromMinutes(5),
+            "A bounded successful initial pass resumes promptly; normal recent scans do not spin.");
+        Require(!CloudSyncStatus.FromView(complete).NeedsAttention &&
+            CloudSyncStatus.FromView(complete).Summary.Contains("一覧取得完了"),
+            "Only completed enumeration displays list completion, not full metadata/history.");
+        var failedHistory = CloudSyncStatus.FromView(complete with { States = [new("t", false, true,
+            "履歴の取得範囲を確定できません。", true, true)] });
+        Require(failedHistory.NeedsAttention && failedHistory.Summary.Contains("履歴取得失敗 1 件"),
+            "History errors are visible even if catalog enumeration is complete.");
+        Require(CloudSyncStatus.FromView(complete with { RecentScanState = "bounded" }).Summary.Contains("一部確認"),
+            "Bounded recent coverage does not imply complete fresh metadata.");
+    }
+
     public static void CloudReaderMailboxDeadline()
     {
         var clock = new ReaderClock();
+        using (var delayed = new CloudReaderMailbox("chatgpt", "fixture-owner", clock))
+        {
+            var request = delayed.ReadPageAsync(null, CancellationToken.None);
+            var pending = delayed.PendingOperations().Single();
+            Require(pending.ExpiresAt == clock.Now.AddMinutes(5), "Default wake processing has a bounded five-minute lifetime.");
+            clock.Now += TimeSpan.FromMinutes(3);
+            Require(delayed.Complete(new(pending, "available", new([], null), null)) && request.GetAwaiter().GetResult().Conversations.Length == 0,
+                "A delayed but exact authorized response must still be accepted before its deadline.");
+        }
         using var mailbox = new CloudReaderMailbox("chatgpt", "fixture-owner", clock,
             requestLifetime: TimeSpan.FromMinutes(1));
         var task = mailbox.ReadPageAsync(null, CancellationToken.None);
@@ -1011,12 +1056,20 @@ internal static class CloudConversationChecks
             .Deserialize<CloudReaderOperation>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         Require(operation.Kind == "catalog" && operation.AccountScope == scope,
             "Wake exposes only exact pending operation through the authorized reader.");
-        var outcome = new CloudReaderOutcome(operation, "available", new([Meta("mcp-fixture")], null), null);
+        // A current provider catalog can include an independently versioned
+        // project, a control-bearing title, and an omitted optional rescan flag.
+        // Exercise the actual camel-case MCP object, including the exact
+        // operation echoed with new capability fields.
+        var metadata = Meta("mcp-fixture") with { Title = "試験会話\n", ProjectNameUpdatedAt = Epoch.AddTicks(1234567) };
+        var outcome = new CloudReaderOutcome(operation, "available", new([metadata], null), null);
         var wrong = await Call("tools/call", new { name = names[1],
             arguments = new { session_id = Guid.NewGuid(), outcome } });
         Require(wrong.TryGetProperty("error", out _), "Another session must not complete actual pending operation.");
+        var webJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var camelOutcome = JsonSerializer.SerializeToElement(new { operation, state = "available",
+            catalog = new { conversations = new[] { metadata }, nextCursor = (string?)null }, history = (object?)null }, webJson);
         var completed = await Call("tools/call", new { name = names[1],
-            arguments = new { session_id = first.SessionId, outcome } });
+            arguments = new { session_id = first.SessionId, outcome = camelOutcome } });
         Require(completed.GetProperty("result").GetProperty("structuredContent").GetProperty("first_completion").GetBoolean(),
             "Verified response was accepted.");
         var duplicate = await Call("tools/call", new { name = names[1],
@@ -1025,6 +1078,8 @@ internal static class CloudConversationChecks
             "Identical callback retry not reapplied.");
         for (int i = 0; i < 100 && !coordinator.View().CatalogComplete; i++) await Task.Delay(5);
         var thread = coordinator.View().Catalog.Single();
+        Require(thread.Metadata.Title is null && thread.Metadata.ProjectNameUpdatedAt == metadata.ProjectNameUpdatedAt,
+            "An invalid optional title cannot prevent identity or independent project evidence from being displayed.");
         var history = coordinator.RequestHistoryAsync(first.SessionId, thread.ThreadId, null, CancellationToken.None);
         await dispatcher.DispatchOnceAsync(CancellationToken.None);
         var next = verifier.Wakes.Last();
