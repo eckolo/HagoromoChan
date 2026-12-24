@@ -55,3 +55,15 @@ public sealed record CloudConversationCatalogReceipt(
 // controller. It does not convey permission to send to the conversation.
 public sealed record CloudThreadHistoryState(
     string ThreadId, bool Loading, bool HasMoreOlder, string? Notice);
+
+public sealed record CloudReadView(Guid? SessionId, string? Provider, string? AccountScope,
+    bool CatalogRunning, bool CatalogComplete, string? CatalogNotice,
+    CloudConversationThread[] Catalog, CloudCachedMessage[] History,
+    CloudThreadHistoryState[] States);
+
+public sealed record CloudReadHistoryRequest(Guid SessionId, string ThreadId, string? BeforeMessageId);
+
+public static class CloudReadHttp
+{
+    public const string Prefix = "/api/cloud-conversations";
+}

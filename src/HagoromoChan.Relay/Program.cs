@@ -78,6 +78,7 @@ builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId, bodyRetrievalEnabled: true,
     attachmentDeliveryEnabled: prepareAttachments);
 builder.Services.AddSingleton(store);
+builder.Services.AddSingleton<CloudReadSession>();
 if (prepareAttachments)
     builder.Services.AddSingleton<AttachmentPreparation>();
 builder.Services.AddSingleton<WebhookClient>();
@@ -158,6 +159,7 @@ app.MapPost("/api/retry", (ChatStore store) =>
 });
 
 app.MapCloudImportRoutes();
+app.MapCloudReadRoutes();
 
 app.MapPost("/mcp", async (HttpRequest request, McpHandler handler, CancellationToken cancellationToken) =>
 {

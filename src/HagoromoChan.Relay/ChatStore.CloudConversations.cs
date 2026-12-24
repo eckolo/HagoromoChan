@@ -318,6 +318,35 @@ public sealed partial class ChatStore
         }
     }
 
+    // Exact source IDs from a validated remote page, scoped to its conversation.
+    public CloudCachedMessage[] ReadCloudHistoryEntries(CloudConversationIdentity identity, IReadOnlyList<string> sourceIds)
+    {
+        ValidateCloudIdentity(identity);
+        ArgumentNullException.ThrowIfNull(sourceIds);
+        if (sourceIds.Count > 100) throw new ValidationException("Cloud history page is too large.");
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var tx = connection.BeginTransaction();
+            var thread = FindCloudThread(identity, tx) ?? throw new KeyNotFoundException();
+            var result = new List<CloudCachedMessage>();
+            foreach (var sourceId in sourceIds.Distinct(StringComparer.Ordinal))
+            {
+                using var cmd = connection.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "SELECT " + CloudMessageColumns +
+                    " FROM cloud_history WHERE thread_id=$thread AND source_message_id=$source";
+                cmd.Parameters.AddWithValue("$thread", thread.ThreadId);
+                cmd.Parameters.AddWithValue("$source", RequireCloudKey(sourceId, "Source message ID"));
+                using var row = cmd.ExecuteReader();
+                if (!row.Read()) throw new KeyNotFoundException();
+                result.Add(ReadCloudMessage(row));
+            }
+            tx.Commit();
+            return result.ToArray();
+        }
+    }
+
     // Use a keyset anchored to a concrete cached ID, not an offset; adding
     // newer or older pages must not shift or duplicate the previously read row.
     public CloudHistoryCachePage ReadCloudHistory(CloudConversationIdentity identity,

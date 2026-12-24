@@ -102,6 +102,12 @@ internal sealed partial class DesktopPanels
         else DraftChanged?.Invoke();
     }
 
+    internal void ClearCloudHistory(long generation) =>
+        UpdateCloudHistory(generation, "disconnected", "disconnected", [], [], [], []);
+
+    internal void ReleaseCloudHistoryRequest(string threadId, string? beforeMessageId) =>
+        _cloudPageRequests.Remove((threadId, beforeMessageId));
+
     private void ReprojectCombinedHistory()
     {
         var cloudRows = ConversationHistory.Project([], _cloudUnread, true, null, _cloudThreads, _cloudHistory);

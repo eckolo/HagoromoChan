@@ -27,6 +27,19 @@ internal sealed class RelayClient : IDisposable
         _tokenPath = Path.Combine(dataDirectory, "relay.token");
     }
 
+    public Task<CloudReadView> GetCloudViewAsync(CancellationToken cancellationToken) =>
+        SendAsync<CloudReadView>(HttpMethod.Get, CloudReadHttp.Prefix + "/view", null, cancellationToken);
+
+    public async Task RequestCloudHistoryAsync(CloudReadHistoryRequest selection, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, CloudReadHttp.Prefix + "/history");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+            await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
+        request.Content = JsonContent.Create(selection);
+        using var result = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        result.EnsureSuccessStatusCode();
+    }
+
     public Task<RelayStatus> GetStatusAsync(CancellationToken cancellationToken) =>
         SendAsync<RelayStatus>(HttpMethod.Get, "/api/status", null, cancellationToken);
 

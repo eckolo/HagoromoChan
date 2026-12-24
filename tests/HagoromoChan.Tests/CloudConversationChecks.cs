@@ -1,3 +1,9 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using HagoromoChan.Contracts;
 using HagoromoChan.Desktop;
 using HagoromoChan.Relay;
@@ -215,6 +221,138 @@ internal static class CloudConversationChecks
         Require(store.ListCloudConversations("chatgpt","fixture-owner").Single(x =>
             x.Metadata.Identity.ConversationId == "unresolved").ThreadId == incomplete.ThreadId,
             "Metadata resolution must keep the discovered identity.");
+    }
+
+    private sealed class AuthorizedReader(string scope) : IAuthorizedCloudReader
+    {
+        public string Provider => "chatgpt";
+        public string AccountScope => scope;
+        public Func<string?, Task<CloudConversationCatalogPage>> Catalog { get; set; } =
+            _ => Task.FromResult(new CloudConversationCatalogPage([], null));
+        public Func<CloudConversationIdentity, string?, Task<CloudReaderHistoryPage>> History { get; set; } =
+            (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor, [], null));
+        public Task<CloudConversationCatalogPage> ReadPageAsync(string? cursor, CancellationToken ct) => Catalog(cursor);
+        public Task<CloudReaderHistoryPage> ReadHistoryAsync(CloudConversationIdentity id, string? cursor,
+            CancellationToken ct) => History(id, cursor);
+    }
+
+    public static void AuthorizedReadSession()
+    {
+        using var store = new ChatStore(":memory:");
+        var existing = store.UpsertCloudConversation(Meta("cached"));
+        store.ApplyCloudHistory(existing.Metadata.Identity, [Entry("existing", 1)]);
+        var hidden = store.UpsertCloudConversation(Meta("not-observed"));
+        var reader = new AuthorizedReader("fixture-owner");
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        Require(sync.View().Catalog.Length == 0, "An account label alone cannot expose stored content.");
+        reader.Catalog = cursor => Task.FromResult(cursor is null
+            ? new CloudConversationCatalogPage([Meta("cached")], "empty")
+            : cursor == "empty" ? new([], "end") : new([Meta("new", "work")], null));
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var first = sync.View();
+        Require(first.SessionId == session && first.CatalogComplete && first.Catalog.Length == 2 &&
+            first.History.Length == 0 && first.Catalog.All(t => t.ThreadId != hidden.ThreadId),
+            "Expose only observed catalog identities; no history sweep.");
+        Throws<KeyNotFoundException>(() => sync.RequestHistoryAsync(session, hidden.ThreadId, null,
+            CancellationToken.None).GetAwaiter().GetResult());
+        reader.History = (id, cursor) => Task.FromResult(cursor switch
+        {
+            null => new CloudReaderHistoryPage(id, null, [Entry("r3", 3)], "older"),
+            "older" => new(id, cursor, [], "after-empty"),
+            "after-empty" => new(id, cursor, [Entry("r0", 0), Entry("existing", 1)], null),
+            _ => throw new InvalidOperationException()
+        });
+        var thread = first.Catalog.Single(t => t.ThreadId == existing.ThreadId);
+        sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        var newest = sync.View();
+        Require(newest.History.Select(m => m.Entry.SourceMessageId).SequenceEqual(["existing", "r3"]) &&
+            newest.States.Single().HasMoreOlder, "Selection loads cached and newest verified page.");
+        Throws<ValidationException>(() => sync.RequestHistoryAsync(session, thread.ThreadId, "false-anchor",
+            CancellationToken.None).GetAwaiter().GetResult());
+        sync.RequestHistoryAsync(session, thread.ThreadId, newest.History.First().MessageId,
+            CancellationToken.None).GetAwaiter().GetResult();
+        var older = sync.View();
+        Require(older.History.Select(m => m.Entry.SourceMessageId).SequenceEqual(["r0", "existing", "r3"]) &&
+            !older.States.Single().HasMoreOlder, "Empty remote page follows real cursor and overlap deduplicates.");
+        reader.History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(Key("wrong"), cursor,
+            [Entry("wrong", 5)], null));
+        sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().History.Length == 3 && sync.View().States.Single().Notice is not null,
+            "Mismatched reply does not enter cache or falsely complete the request.");
+        reader.History = (id, cursor) => Task.FromException<CloudReaderHistoryPage>(new UnauthorizedAccessException());
+        sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().SessionId is null && sync.View().History.Length == 0, "Revocation clears projection immediately.");
+        Require(store.ReadCloudHistory(existing.Metadata.Identity).Messages.Length == 3 &&
+            store.ReadMessages().Messages.Count == 0 && store.GetStatus().QueuedCount == 0,
+            "Revocation retains only scoped durable cache and never touches Dot.");
+    }
+
+    public static void LateCloudReadAfterScopeChange()
+    {
+        using var store = new ChatStore(":memory:");
+        var sync = new CloudReadSession(store);
+        var oldReader = new AuthorizedReader("fixture-owner");
+        var pending = new TaskCompletionSource<CloudConversationCatalogPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        oldReader.Catalog = _ => pending.Task;
+        var old = sync.AttachAuthorizedReader(oldReader);
+        var task = sync.EnumerateAsync(old, CancellationToken.None);
+        Require(sync.View().CatalogRunning, "Catalog running is shown while the provider awaits.");
+        var current = sync.AttachAuthorizedReader(new AuthorizedReader("other"));
+        pending.SetResult(new([Meta("stale")], null));
+        task.GetAwaiter().GetResult();
+        Require(sync.View().SessionId == current && sync.View().Catalog.Length == 0 &&
+            store.ListCloudConversations("chatgpt", "fixture-owner").Length == 0,
+            "Late catalog response must not change cache after scope change.");
+        Throws<UnauthorizedAccessException>(() => sync.EnumerateAsync(old, CancellationToken.None).GetAwaiter().GetResult());
+        sync.Detach(old);
+        Require(sync.View().SessionId == current, "Stale disconnect cannot revoke new session.");
+    }
+
+    public static void CloudReadLoopback() => CloudReadLoopbackAsync().GetAwaiter().GetResult();
+    private static async Task CloudReadLoopbackAsync()
+    {
+        using var store = new ChatStore(":memory:");
+        var sync = new CloudReadSession(store);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(sync);
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        await using var app = builder.Build();
+        app.MapCloudReadRoutes();
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false })
+                { BaseAddress = new Uri(app.Urls.Single()) };
+            var empty = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
+            Require(empty?.SessionId is null && empty?.Catalog.Length == 0,
+                "Local HTTP cannot activate authorization or expose persisted records.");
+            using var denied = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/history",
+                new CloudReadHistoryRequest(Guid.NewGuid(), "invented-thread", null));
+            Require(denied.StatusCode == HttpStatusCode.Forbidden, "Fake session cannot request history.");
+            var reader = new AuthorizedReader("fixture-owner")
+            {
+                Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([Meta("http")], null)),
+                History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor, [Entry("http-msg", 1)], null))
+            };
+            var id = sync.AttachAuthorizedReader(reader);
+            await sync.EnumerateAsync(id, CancellationToken.None);
+            var catalog = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
+            Require(catalog?.SessionId == id && catalog.Catalog.Length == 1 && catalog.History.Length == 0,
+                "Authorized catalog has metadata only on the local entry point.");
+            using var accepted = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/history",
+                new CloudReadHistoryRequest(id, catalog!.Catalog.Single().ThreadId, null));
+            Require(accepted.StatusCode == HttpStatusCode.NoContent, "History read through the local entry point.");
+            var detail = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
+            Require(detail?.History.Single().Entry.SourceMessageId == "http-msg" &&
+                detail.States.Single().HasMoreOlder == false, "Actual scoped history returned through HTTP.");
+            sync.Detach(id);
+            var detached = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
+            Require(detached?.SessionId is null && detached?.History.Length == 0,
+                "Detached local view contains no old conversation bodies.");
+        }
+        finally { await app.StopAsync(); }
     }
 
     public static void ProjectionOrderingAndSelection()

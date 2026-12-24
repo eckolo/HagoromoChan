@@ -117,6 +117,7 @@ public partial class MainWindow : Window
         _panels.RuntimeToggleButton.Click += (_, _) => ToggleConnectionDetails();
         MessageInput.PreviewKeyDown += MessageInput_PreviewKeyDown;
         _panels.DraftChanged += RefreshComposer;
+        _panels.CloudHistoryRequested += RequestCloudHistory;
         _panels.SaveHistoryAttachmentRequested += SaveHistoryAttachment;
         _panels.LoadAttachmentPreviewRequested += LoadHistoryAttachmentPreview;
         WireAttachmentInput();
@@ -156,7 +157,7 @@ public partial class MainWindow : Window
             StartDesktopRetreat();
             await RestorePendingAsync();
             RefreshStatus();
-            await PollAsync(_lifetime.Token);
+            await Task.WhenAll(PollAsync(_lifetime.Token), PollCloudAsync(_lifetime.Token));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {

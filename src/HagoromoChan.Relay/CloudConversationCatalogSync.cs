@@ -68,7 +68,7 @@ public sealed class CloudConversationCatalogSync(ChatStore store)
                 ProjectResolved(item)));
     }
 
-    private static CloudConversationMetadata NormalizeOptionalMetadata(CloudConversationMetadata item)
+    internal static CloudConversationMetadata NormalizeOptionalMetadata(CloudConversationMetadata item)
     {
         static string? KnownLabel(string? value) => !string.IsNullOrWhiteSpace(value) &&
             value.Length <= 4096 && !value.Any(char.IsControl) ? value : null;
