@@ -216,29 +216,41 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
         var phase = view.CatalogRunning ? (view.CatalogComplete ? "recent" : "initial") :
             view.CatalogReadFailed || view.RecentScanState == "failed" ? "retry" :
             !view.CatalogComplete ? "continuation" : "complete";
-        var label = phase switch
+        string? label = phase switch
         {
             "recent" => "更新確認中",
             "initial" => "一覧同期中",
             "retry" => "一覧取得失敗\n再試行待ち",
             "continuation" => "一覧続行待ち",
-            _ => view.RecentScanState == "bounded" ? "一覧取得済\n最近の更新は\n一部確認" : "一覧取得完了"
+            _ => null
         };
         var history = historyRunning > 0 ? $"履歴取得中 {historyRunning} 件" : null;
         var failed = historyFailed > 0 ? $"履歴取得失敗 {historyFailed} 件" : null;
         var pending = view.PendingRefreshCount > 0 ? $"履歴未照合 {view.PendingRefreshCount} 件" : null;
-        var summary = string.Join("\n", new[] { "Chat／Work", label, $"取得済 {view.Catalog.Length} 件",
-            history, failed, pending }.Where(value => value is not null));
-        var details = string.Join("\n", new[] { summary,
-            $"会話名未取得\n{view.Catalog.Count(c => c.Metadata.Title is null)} 件",
-            $"発言日時未確認\n{view.Catalog.Count(c => c.Metadata.LatestMessageAt is null)} 件",
-            $"プロジェクト未確認\n{view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
-                c.Metadata.ProjectId is not null && c.Metadata.ProjectName is null)} 件",
+        var missingTitles = view.Catalog.Count(c => c.Metadata.Title is null);
+        var missingProjects = view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
+            c.Metadata.ProjectId is not null && c.Metadata.ProjectName is null);
+        var missingTimes = view.Catalog.Count(c => c.Metadata.LatestMessageAt is null);
+        // Only show outstanding work, never the cumulative number received.
+        // A complete, quiet reader must not keep the ordinary status window
+        // visible merely because its authenticated session is alive.
+        var titles = view.CatalogComplete && missingTitles > 0 ? $"会話名未取得\n{missingTitles} 件" : null;
+        var active = new[] { label, history, failed, pending, titles }.Where(value => value is not null).ToArray();
+        var summary = active.Length == 0 ? "" : string.Join("\n", new[] { "Chat／Work" }.Concat(active));
+        // Detail is explicitly requested; missing latest message time can be
+        // normal for unopened conversations, so it never keeps compact open.
+        var details = string.Join("\n", new[] {
+            summary.Length != 0 ? summary : "Chat／Work",
+            phase == "complete" ? "一覧取得完了" : null,
+            view.RecentScanState == "bounded" ? "最近の更新は一部確認" : null,
+            !view.CatalogComplete && missingTitles > 0 ? $"会話名未取得\n{missingTitles} 件" : null,
+            missingTimes > 0 ? $"発言日時未確認\n{missingTimes} 件" : null,
+            missingProjects > 0 ? $"プロジェクト未確認\n{missingProjects} 件" : null,
             view.CatalogNotice }.Where(value => !string.IsNullOrWhiteSpace(value)));
         // Opening a new busy/error phase can show the status once, but each
         // progress count/revision must not override an explicit dismissal.
-        return new(phase + (historyRunning > 0 ? ":history" : "") + (historyFailed > 0 ? ":failed" : ""),
-            summary, details, phase != "complete" || historyRunning > 0 || historyFailed > 0 || view.PendingRefreshCount > 0);
+        return new(phase + (historyRunning > 0 ? ":history" : "") + (historyFailed > 0 ? ":failed" : "") +
+            (titles is not null ? ":metadata" : ""), summary, details, active.Length != 0);
     }
 }
 

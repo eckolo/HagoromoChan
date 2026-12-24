@@ -640,7 +640,8 @@ public partial class MainWindow : Window
         _panels.CloudStatus.Text = _cloudSyncStatus is { } cloudStatus
             ? (_expandedStatus ? cloudStatus.Details : cloudStatus.Summary) : "";
         _panels.CloudStatus.ToolTip = _cloudSyncStatus?.Details;
-        _panels.CloudStatus.Visibility = _cloudSyncStatus is null ? Visibility.Collapsed : Visibility.Visible;
+        _panels.CloudStatus.Visibility = string.IsNullOrWhiteSpace(_panels.CloudStatus.Text)
+            ? Visibility.Collapsed : Visibility.Visible;
         if (_compactSuppressed && !_expandedStatus)
         {
             _panels.SetVisible(_panels.Status, false);
@@ -668,7 +669,7 @@ public partial class MainWindow : Window
             (_runtime is null || !_runtime.RelayReady || !_runtime.TunnelReady);
         var shouldShow = _expandedStatus || runtimeProblem || _connectionProblem || _status is { Subscribed: false } || waiting || _sending
             || _preferencesSaveBlocked || details.Length != 0 || !string.IsNullOrEmpty(ConnectionErrorText.Text)
-            || unread > 0 || _cloudSyncStatus is not null;
+            || unread > 0 || _panels.CloudStatus.Visibility == Visibility.Visible;
         if (_sending && string.IsNullOrEmpty(QueueText.Text))
             QueueText.Text = "送信受付を確認中…";
         else if (!_sending && QueueText.Text == "送信受付を確認中…")

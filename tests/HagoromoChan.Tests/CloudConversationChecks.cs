@@ -797,7 +797,7 @@ internal static class CloudConversationChecks
         var view = new CloudReadView(Guid.NewGuid(), "chatgpt", "fixture-owner", true, false, null,
             [new("t", Meta("one") with { Title = null, LatestMessageAt = null, LatestExcerpt = null })], [], []);
         var initial = CloudSyncStatus.FromView(view);
-        Require(initial.NeedsAttention && initial.Summary.Contains("Chat／Work\n一覧同期中\n取得済 1 件") &&
+        Require(initial.NeedsAttention && initial.Summary == "Chat／Work\n一覧同期中" &&
             initial.Details.Contains("会話名未取得\n1 件"), "Initial progress is visible without expanding details.");
         var failedView = view with { CatalogRunning = false, CatalogReadFailed = true };
         var interrupted = CloudSyncStatus.FromView(failedView);
@@ -817,14 +817,25 @@ internal static class CloudConversationChecks
         Require(CloudReaderGateway.ScanDelay(view with { CatalogRunning = false }, 0) == TimeSpan.Zero &&
             CloudReaderGateway.ScanDelay(complete, 0) == TimeSpan.FromMinutes(5),
             "A bounded successful initial pass resumes promptly; normal recent scans do not spin.");
-        Require(!CloudSyncStatus.FromView(complete).NeedsAttention &&
-            CloudSyncStatus.FromView(complete).Summary.Contains("一覧取得完了"),
-            "Only completed enumeration displays list completion, not full metadata/history.");
+        Require(CloudSyncStatus.FromView(complete).NeedsAttention &&
+            CloudSyncStatus.FromView(complete).Summary.Contains("会話名未取得\n1 件") &&
+            !CloudSyncStatus.FromView(complete).Summary.Contains("取得済"),
+            "Completed enumeration still displays unresolved titles, not a cumulative count.");
+        var quiet = complete with { Catalog = [new("t", Meta("one"))] };
+        var idle = CloudSyncStatus.FromView(quiet);
+        Require(!idle.NeedsAttention && idle.Summary.Length == 0 && idle.Details.Contains("一覧取得完了") &&
+            !idle.Details.Contains("取得済") && !idle.Details.Contains("0 件"),
+            "A quiet completed reader hides the compact status and never displays total received or zero counts.");
+        var unopened = quiet with { Catalog = [new("t", Meta("one") with { LatestMessageAt = null, LatestExcerpt = null })] };
+        Require(CloudSyncStatus.FromView(unopened).Summary.Length == 0 &&
+            CloudSyncStatus.FromView(unopened).Details.Contains("発言日時未確認"),
+            "Unopened history timestamp is a detail, not permanent compact work.");
         var failedHistory = CloudSyncStatus.FromView(complete with { States = [new("t", false, true,
             "履歴の取得範囲を確定できません。", true, true)] });
         Require(failedHistory.NeedsAttention && failedHistory.Summary.Contains("履歴取得失敗 1 件"),
             "History errors are visible even if catalog enumeration is complete.");
-        Require(CloudSyncStatus.FromView(complete with { RecentScanState = "bounded" }).Summary.Contains("一部確認"),
+        Require(CloudSyncStatus.FromView(quiet with { RecentScanState = "bounded" }).Summary.Length == 0 &&
+            CloudSyncStatus.FromView(quiet with { RecentScanState = "bounded" }).Details.Contains("一部確認"),
             "Bounded recent coverage does not imply complete fresh metadata.");
     }
 
