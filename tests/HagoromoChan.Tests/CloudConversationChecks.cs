@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
@@ -676,6 +678,117 @@ internal static class CloudConversationChecks
         Throws<KeyNotFoundException>(() => mailbox.Complete(new(op, "available", new([], null), null)));
     }
 
+    public static void CloudReaderChunkedResult()
+    {
+        var clock = new ReaderClock();
+        using var mailbox = new CloudReaderMailbox("chatgpt", "fixture-owner", clock, TimeSpan.FromMinutes(1));
+        var identity = Key("chunk");
+        var task = mailbox.ReadHistoryAsync(identity, null, CancellationToken.None);
+        var op = mailbox.PendingOperations().Single();
+        var text = new string('あ', 44000) + "\n" + string.Concat(Enumerable.Repeat("🧵\\\r\n", 2000));
+        var result = new CloudReaderOutcome(op, "available", null, new(identity, null,
+            [Entry("long", 1) with { Text = text }, Entry("small", 2)], null));
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(result, json);
+        var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var pageSize = CloudReaderMailbox.ResultChunkBytes;
+        byte[] Page(int offset) => bytes.AsSpan(offset, Math.Min(pageSize, bytes.Length - offset)).ToArray();
+        Require(op.ResultChunkVersion == 1 && bytes.Length > ConversationTextLimits.LegacyHttpRequestBytes,
+            "A long Japanese and supplemental-character JSON result exceeds the wire limit.");
+        Throws<ValidationException>(() => mailbox.StageResult(op.RequestId, bytes.Length, digest, pageSize, Page(pageSize)));
+        Throws<KeyNotFoundException>(() => mailbox.StageResult(Guid.NewGuid(), bytes.Length, digest, 0, Page(0)));
+        var first = mailbox.StageResult(op.RequestId, bytes.Length, digest, 0, Page(0));
+        Require(!first.Completed && !task.IsCompleted && first.ReceivedBytes == pageSize && mailbox.PendingOperations().Length == 1,
+            "First exact fragment never completes a reader page or moves its cursor.");
+        Require(mailbox.StageResult(op.RequestId, bytes.Length, digest, 0, Page(0)) == first,
+            "Exact first fragment retry is harmless.");
+        var changed = Page(0); changed[0] ^= 1;
+        Throws<ConflictException>(() => mailbox.StageResult(op.RequestId, bytes.Length, digest, 0, changed));
+        Throws<ConflictException>(() => mailbox.StageResult(op.RequestId, bytes.Length, new string('0', 64), 0, Page(0)));
+        Throws<ConflictException>(() => mailbox.Complete(result));
+        CloudReaderChunkReceipt? receipt = null;
+        for (var offset = pageSize; offset < bytes.Length; offset += pageSize)
+            receipt = mailbox.StageResult(op.RequestId, bytes.Length, digest, offset, Page(offset));
+        Require(receipt is { Completed: true, FirstCompletion: true } &&
+            task.GetAwaiter().GetResult().Entries.SequenceEqual(result.History!.Entries),
+            "Complete digest and scoped JSON reproduce every original character exactly.");
+        var last = (bytes.Length - 1) / pageSize * pageSize;
+        Require(mailbox.StageResult(op.RequestId, bytes.Length, digest, last, Page(last)) is
+            { Completed: true, FirstCompletion: false }, "Exact last retry cannot duplicate completion.");
+        Require(!mailbox.Complete(result), "An exact full outcome can only reproduce the same completion receipt.");
+
+        // Bad digest and incorrect operation cannot be made complete; an
+        // explicit unavailable result ends the staged operation without reading.
+        var bad = mailbox.ReadHistoryAsync(identity, null, CancellationToken.None);
+        var badOp = mailbox.PendingOperations().Single();
+        var badBytes = JsonSerializer.SerializeToUtf8Bytes(result with { Operation = badOp }, json);
+        for (var offset = 0; offset < badBytes.Length; offset += pageSize)
+        {
+            var fragment = badBytes.AsSpan(offset, Math.Min(pageSize, badBytes.Length - offset)).ToArray();
+            if (offset + fragment.Length == badBytes.Length)
+                Throws<ValidationException>(() => mailbox.StageResult(badOp.RequestId, badBytes.Length, new string('0', 64), offset, fragment));
+            else mailbox.StageResult(badOp.RequestId, badBytes.Length, new string('0', 64), offset, fragment);
+        }
+        Require(!bad.IsCompleted, "A bad digest must not complete the operation.");
+        mailbox.Complete(new(badOp, "unavailable", null, null));
+        Throws<IOException>(() => bad.GetAwaiter().GetResult());
+
+        var different = mailbox.ReadHistoryAsync(identity, null, CancellationToken.None);
+        var differentOp = mailbox.PendingOperations().Single();
+        var wrongBytes = JsonSerializer.SerializeToUtf8Bytes(result with
+            { History = new(identity, null, [Entry("short", 1)], null) }, json); // original operation, not differentOp
+        Throws<ValidationException>(() => mailbox.StageResult(differentOp.RequestId, wrongBytes.Length,
+            Convert.ToHexStringLower(SHA256.HashData(wrongBytes)), 0, wrongBytes));
+        mailbox.Complete(new(differentOp, "unavailable", null, null));
+        Throws<IOException>(() => different.GetAwaiter().GetResult());
+        foreach (var invalid in new[] { new byte[] { 0xff }, Encoding.UTF8.GetBytes("{\"operation\":null,\"operation\":null}") })
+        {
+            var invalidTask = mailbox.ReadHistoryAsync(identity, null, CancellationToken.None);
+            var invalidOp = mailbox.PendingOperations().Single();
+            Throws<ValidationException>(() => mailbox.StageResult(invalidOp.RequestId, invalid.Length,
+                Convert.ToHexStringLower(SHA256.HashData(invalid)), 0, invalid));
+            mailbox.Complete(new(invalidOp, "unavailable", null, null));
+            Throws<IOException>(() => invalidTask.GetAwaiter().GetResult());
+        }
+
+        // Expiry and cancellation discard staged bytes rather than
+        // transferring them to a newer operation, even for the same identity.
+        var expiring = mailbox.ReadHistoryAsync(identity, null, CancellationToken.None);
+        var expiringOp = mailbox.PendingOperations().Single();
+        mailbox.StageResult(expiringOp.RequestId, bytes.Length, digest, 0, Page(0));
+        clock.Now += TimeSpan.FromMinutes(2);
+        Require(mailbox.PendingOperations().Length == 0, "Expiry removes partial staging.");
+        Throws<TimeoutException>(() => expiring.GetAwaiter().GetResult());
+        Throws<KeyNotFoundException>(() => mailbox.StageResult(expiringOp.RequestId, bytes.Length, digest, 0, Page(0)));
+        using var cts = new CancellationTokenSource();
+        var cancelled = mailbox.ReadHistoryAsync(identity, null, cts.Token);
+        var cancelledOp = mailbox.PendingOperations().Single();
+        mailbox.StageResult(cancelledOp.RequestId, bytes.Length, digest, 0, Page(0));
+        cts.Cancel();
+        Throws<OperationCanceledException>(() => cancelled.GetAwaiter().GetResult());
+        Throws<KeyNotFoundException>(() => mailbox.StageResult(cancelledOp.RequestId, bytes.Length, digest, 0, Page(0)));
+
+        // Reservation caps include completed and pending stages, with
+        // temporary bytes released on definitive failure or expiration.
+        var cap1 = mailbox.ReadHistoryAsync(identity, null, CancellationToken.None);
+        var cap2 = mailbox.ReadHistoryAsync(identity, null, CancellationToken.None);
+        var cap3 = mailbox.ReadHistoryAsync(identity, null, CancellationToken.None);
+        var ops = mailbox.PendingOperations();
+        var buffer = new byte[pageSize]; var zeroDigest = new string('0', 64);
+        mailbox.StageResult(ops[0].RequestId, CloudReaderMailbox.MaxResultBytes, zeroDigest, 0, buffer);
+        mailbox.StageResult(ops[1].RequestId, CloudReaderMailbox.MaxResultBytes, zeroDigest, 0, buffer);
+        Throws<ValidationException>(() => mailbox.StageResult(ops[2].RequestId, CloudReaderMailbox.MaxResultBytes, zeroDigest, 0, buffer));
+        mailbox.Complete(new(ops[0], "unavailable", null, null));
+        mailbox.StageResult(ops[2].RequestId, CloudReaderMailbox.MaxResultBytes, zeroDigest, 0, buffer);
+        mailbox.Dispose();
+        foreach (var pending in new[] { cap1, cap2, cap3 })
+        {
+            try { pending.GetAwaiter().GetResult(); throw new InvalidOperationException("Revoked request completed."); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        Throws<UnauthorizedAccessException>(() => mailbox.StageResult(ops[2].RequestId, CloudReaderMailbox.MaxResultBytes, zeroDigest, 0, buffer));
+    }
+
     private sealed class FixtureReaderWebhook : WebhookClient
     {
         public bool Reject { get; set; }
@@ -701,6 +814,7 @@ internal static class CloudConversationChecks
             .ToDictionary(t => t.GetProperty("name").GetString()!);
         var get = tools["get_pending_cloud_read"].GetProperty("annotations");
         var complete = tools["complete_cloud_read"].GetProperty("annotations");
+        var stage = tools["stage_cloud_read_chunk"].GetProperty("annotations");
         Require(get.GetProperty("readOnlyHint").GetBoolean() &&
             !get.GetProperty("destructiveHint").GetBoolean() &&
             get.GetProperty("idempotentHint").GetBoolean() &&
@@ -711,6 +825,11 @@ internal static class CloudConversationChecks
             complete.GetProperty("idempotentHint").GetBoolean() &&
             !complete.GetProperty("openWorldHint").GetBoolean(),
             "Completing an operation is a local write with repeat-safe arguments, not read-only.");
+        Require(!stage.GetProperty("readOnlyHint").GetBoolean() &&
+            !stage.GetProperty("destructiveHint").GetBoolean() &&
+            stage.GetProperty("idempotentHint").GetBoolean() &&
+            !stage.GetProperty("openWorldHint").GetBoolean(),
+            "Chunk staging is a local repeat-safe write.");
     }
 
     public static void IndependentReaderProtocol() => IndependentReaderProtocolAsync().GetAwaiter().GetResult();
@@ -740,7 +859,7 @@ internal static class CloudConversationChecks
         CheckReaderToolAnnotations(advertised);
         var names = advertised.GetProperty("result").GetProperty("tools").EnumerateArray()
             .Select(t => t.GetProperty("name").GetString()).ToArray();
-        Require(names.SequenceEqual(["get_pending_cloud_read", "complete_cloud_read"]),
+        Require(names.SequenceEqual(["get_pending_cloud_read", "complete_cloud_read", "stage_cloud_read_chunk"]),
             "Reader MCP advertises no ordinary message, reply or send tool.");
         var events = await Call("events/list", new { });
         Require(events.GetProperty("result").GetProperty("events").EnumerateArray().Single()
@@ -838,6 +957,7 @@ internal static class CloudConversationChecks
         var sharedEvents = Names(await Call("events/list", new { }), "events");
         Require(sharedTools.SequenceEqual(ordinaryTools) && sharedEvents.SequenceEqual(ordinaryEvents) &&
             sharedTools.Contains("get_pending_cloud_read") && sharedTools.Contains("complete_cloud_read") &&
+            sharedTools.Contains("stage_cloud_read_chunk") &&
             sharedEvents.Contains(CloudReaderMcpHandler.EventName),
             "Normal refresh discovers the same tool/event definitions whether reader permission is on or off.");
         Require((await Call("events/subscribe", Subscribe(store.ChannelId))).TryGetProperty("error", out _) &&
@@ -886,6 +1006,49 @@ internal static class CloudConversationChecks
         await historyRead;
         Require(coordinator.View().History.Select(m => m.Entry).SequenceEqual([incomplete, unknown]) &&
             coordinator.View().UnreadIds!.Length == 0, "Ordinary shared route publishes evidence without false finality or unread.");
+
+        var longRead = coordinator.RequestHistoryAsync(wake.SessionId, selected.ThreadId, null, CancellationToken.None);
+        await dispatcher.DispatchOnceAsync(CancellationToken.None);
+        var longWake = verifier.Wakes.Last();
+        var longPending = await Call("tools/call", new { name = "get_pending_cloud_read",
+            arguments = new { session_id = longWake.SessionId, operation_id = longWake.OperationId } });
+        var longOp = longPending.GetProperty("result").GetProperty("structuredContent").GetProperty("operation")
+            .Deserialize<CloudReaderOperation>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var longEntry = Entry("large-real-body", 3) with { Text = new string('あ', 44000) + "\r\n🧵" };
+        var longOutcome = new CloudReaderOutcome(longOp, "available", null,
+            new(selected.Metadata.Identity, null, [incomplete, unknown, longEntry], null));
+        var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var directRpc = JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc = "2.0", id = 1, method = "tools/call",
+            @params = new { name = "complete_cloud_read", arguments = new { session_id = longWake.SessionId, outcome = longOutcome } } }, jsonOptions);
+        var bodyBytes = JsonSerializer.SerializeToUtf8Bytes(longOutcome, jsonOptions);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(bodyBytes));
+        Require(directRpc.Length > ConversationTextLimits.LegacyHttpRequestBytes && longOp.ResultChunkVersion == 1,
+            "The actual default JSON-RPC encoding of a Japanese body cannot use the legacy envelope.");
+        object Chunk(Guid session, int offset)
+        {
+            var bytes = bodyBytes.AsSpan(offset, Math.Min(CloudReaderMailbox.ResultChunkBytes, bodyBytes.Length - offset)).ToArray();
+            return new { name = "stage_cloud_read_chunk", arguments = new { session_id = session, operation_id = longOp.RequestId,
+                total_bytes = bodyBytes.Length, sha256 = hash, offset,
+                data_base64url = Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_') } };
+        }
+        Require((await Call("tools/call", Chunk(Guid.NewGuid(), 0))).TryGetProperty("error", out _),
+            "Chunk tool cannot accept a different session.");
+        for (var offset = 0; offset < bodyBytes.Length; offset += CloudReaderMailbox.ResultChunkBytes)
+        {
+            var args = Chunk(longWake.SessionId, offset);
+            var envelope = JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = args }, jsonOptions);
+            Require(envelope.Length < ConversationTextLimits.LegacyHttpRequestBytes, "Every actual encoded fragment fits the stdio/HTTP limit.");
+            var response = (await Call("tools/call", args)).GetProperty("result").GetProperty("structuredContent");
+            var last = offset + CloudReaderMailbox.ResultChunkBytes >= bodyBytes.Length;
+            Require(response.GetProperty("completed").GetBoolean() == last, "Only the final validated fragment completes.");
+            if (!last) Require(!longRead.IsCompleted && coordinator.View().History.Length == 2,
+                "Partial JSON cannot advance cache or unread.");
+            var repeat = (await Call("tools/call", args)).GetProperty("result").GetProperty("structuredContent");
+            Require(!repeat.GetProperty("first_completion").GetBoolean(), "Exact MCP fragment retry is idempotent.");
+        }
+        await longRead;
+        Require(coordinator.View().History.Single(m => m.Entry.SourceMessageId == longEntry.SourceMessageId).Entry == longEntry,
+            "The shared MCP path retains the complete long body with the original identity.");
 
         Require((await Call("tools/call", new { name = "reply", arguments = new { request_id = message.Id, text = "normal final" } }))
             .TryGetProperty("result", out _), "Existing Dot reply path remains usable while shared reader is active.");

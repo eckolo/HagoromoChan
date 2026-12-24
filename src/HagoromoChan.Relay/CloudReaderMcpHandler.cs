@@ -72,7 +72,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
             name.ValueKind != JsonValueKind.String) return false;
         return method switch
         {
-            "tools/call" => name.GetString() is "get_pending_cloud_read" or "complete_cloud_read",
+            "tools/call" => name.GetString() is "get_pending_cloud_read" or "complete_cloud_read" or "stage_cloud_read_chunk",
             "events/subscribe" or "events/unsubscribe" => name.GetString() == EventName,
             _ => false
         };
@@ -117,6 +117,28 @@ public sealed class CloudReaderMcpHandler : IDisposable
                     required = new[] { "session_id", "outcome" }, additionalProperties = false
                 },
                 annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+            },
+            new
+            {
+                name = "stage_cloud_read_chunk",
+                description = "Stage one fixed-size byte fragment of the exact available cloud read outcome when operation.resultChunkVersion is 1. " +
+                    "Serialize the same outcome object as UTF-8 JSON (not the JSON-RPC envelope), compute total bytes and lowercase SHA-256, then send 144 KiB decoded fragments in sequence, last fragment may be shorter. Use unpadded base64url. " +
+                    "No history or catalog is completed until the last fragment, full digest, exact operation and complete evidence validate. Retry only identical fragments. For unavailable or not_authorized use complete_cloud_read.",
+                inputSchema = new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        session_id = UuidSchema(), operation_id = UuidSchema(),
+                        total_bytes = new { type = "integer", minimum = 1, maximum = CloudReaderMailbox.MaxResultBytes },
+                        sha256 = new { type = "string", minLength = 64, maxLength = 64, pattern = "^[0-9a-f]{64}$" },
+                        offset = new { type = "integer", minimum = 0, maximum = CloudReaderMailbox.MaxResultBytes },
+                        data_base64url = new { type = "string", minLength = 1, maxLength = CloudReaderMailbox.ResultChunkBytes / 3 * 4 }
+                    },
+                    required = new[] { "session_id", "operation_id", "total_bytes", "sha256", "offset", "data_base64url" },
+                    additionalProperties = false
+                },
+                annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
             }
         };
 
@@ -152,6 +174,24 @@ public sealed class CloudReaderMcpHandler : IDisposable
         {
             ExactKeys(args, "session_id", "operation_id");
             return ToolResult(new { operation = gateway.Pending(session, Guid.Parse(String(args, "operation_id"))) });
+        }
+        if (name == "stage_cloud_read_chunk")
+        {
+            ExactKeys(args, "session_id", "operation_id", "total_bytes", "sha256", "offset", "data_base64url");
+            var data = String(args, "data_base64url");
+            if (data.Length > CloudReaderMailbox.ResultChunkBytes / 3 * 4 || data.Length % 4 == 1 ||
+                data.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) ||
+                !args.GetProperty("total_bytes").TryGetInt32(out var total) ||
+                !args.GetProperty("offset").TryGetInt32(out var offset))
+                throw new ValidationException("Invalid cloud result fragment encoding.");
+            var bytes = Convert.FromBase64String(data.Replace('-', '+').Replace('_', '/').PadRight(
+                (data.Length + 3) / 4 * 4, '='));
+            if (Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_') != data)
+                throw new ValidationException("Noncanonical cloud result fragment.");
+            var receipt = gateway.StageResult(session, Guid.Parse(String(args, "operation_id")),
+                total, String(args, "sha256"), offset, bytes);
+            return ToolResult(new { received_bytes = receipt.ReceivedBytes, total_bytes = receipt.TotalBytes,
+                completed = receipt.Completed, first_completion = receipt.FirstCompletion });
         }
         if (name == "complete_cloud_read")
         {

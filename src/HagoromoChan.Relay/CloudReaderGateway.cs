@@ -82,6 +82,13 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
         }
     }
 
+    public CloudReaderChunkReceipt StageResult(Guid session, Guid operation,
+        int total, string sha256, int offset, byte[] bytes)
+    {
+        lock (gate)
+            return Require(session).Mailbox.StageResult(operation, total, sha256, offset, bytes);
+    }
+
     public (Subscription Subscription, CloudReaderWake Wake)? NextWake()
     {
         lock (gate)

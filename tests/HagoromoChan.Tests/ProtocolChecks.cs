@@ -39,7 +39,7 @@ public static class ProtocolChecks
             var handler = new McpHandler(store, webhooks, null, preparation);
             var read = new HashSet<string> { "get_context", "get_pending_work_retrieval", "get_pending_cloud_read" };
             var write = new HashSet<string> { "reply", "send_message", "move_message_to_thread", "import_cloud_answer",
-                "complete_work_retrieval", "complete_work_discovery", "complete_work_answer_choices", "complete_cloud_read" };
+                "complete_work_retrieval", "complete_work_discovery", "complete_work_answer_choices", "complete_cloud_read", "stage_cloud_read_chunk" };
             if (body) read.Add("get_message_chunk");
             if (attachments) read.Add("get_attachment_chunk");
             if (attachments && attachmentStage) write.Add("stage_attachment_chunk");

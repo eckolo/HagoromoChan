@@ -24,6 +24,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudConversationChecks.LateCloudReadAfterScopeChange", "Late cloud read results cannot change the new authorization session", CloudConversationChecks.LateCloudReadAfterScopeChange),
     ("Core.CloudConversationChecks.CloudReaderMailboxContract", "Reader mailbox scopes exact operations, deduplicates replies and rejects late data", CloudConversationChecks.CloudReaderMailboxContract),
     ("Core.CloudConversationChecks.CloudReaderMailboxDeadline", "Reader mailbox expires unanswered operations without accepting stale data", CloudConversationChecks.CloudReaderMailboxDeadline),
+    ("Core.CloudConversationChecks.CloudReaderChunkedResult", "Bounded exact cloud result fragments validate the digest, scope, expiry, retries and complete Japanese JSON", CloudConversationChecks.CloudReaderChunkedResult),
     ("Core.CloudConversationChecks.IndependentReaderProtocol", "Dedicated verified reader event and exact MCP results remain isolated from Dot", CloudConversationChecks.IndependentReaderProtocol),
     ("Core.CloudConversationChecks.SharedReaderProtocol", "Explicit shared plugin mode retains normal and Work subscriptions while routing reader requests independently", CloudConversationChecks.SharedReaderProtocol),
     ("Core.CloudConversationChecks.ReaderGrantNormalStartup", "Normal profile startup enables local reader binding by default without changing Dot authentication", CloudConversationChecks.ReaderGrantNormalStartup),

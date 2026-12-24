@@ -34,8 +34,9 @@
 | Write | `move_message_to_thread`, `import_cloud_answer` | 所属を変更する、または指定回答を保存する |
 | Write | `complete_work_retrieval`, `complete_work_discovery`, `complete_work_answer_choices`, `complete_cloud_read` | 指定操作の取得結果・候補を反映する |
 | Write | `stage_attachment_chunk` | 添付の断片を保存する。送信自体ではない |
+| Write | `stage_cloud_read_chunk` | 認可されたクラウド読取結果の断片を一時保持し、完全な結果だけを指定操作へ反映する。元会話への送信ではない |
 
-上記は機能有効時の最大構成（Read 5・Write 9、添付・長文取得の能力によって公開範囲が変わる）。提供元の履歴を読む行為と、その結果をSSPへ書き込む行為を区別する。ChatGPT側がイベント登録・変更用に生成する `subscribe_to_events` と `update_subscription` は購読状態を変更する操作であり、アプリ自身の14ツールの定義とは別に扱う。
+上記は機能有効時の最大構成（Read 5・Write 10、添付・長文取得の能力によって公開範囲が変わる）。提供元の履歴を読む行為と、その結果をSSPへ書き込む行為を区別する。ChatGPT側がイベント登録・変更用に生成する `subscribe_to_events` と `update_subscription` は購読状態を変更する操作であり、アプリ自身の15ツールの定義とは別に扱う。
 
 Events は操作の呼出しではなく発生した状態を通知するため、`tools/list` ではなく `events/list` に宣言し、Read/Writeのツール注釈を混ぜない。
 
