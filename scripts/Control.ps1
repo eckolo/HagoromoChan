@@ -1,7 +1,7 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][ValidateSet('Stop','Restart','RestartDesktop','RestartTunnel','Status')][string]$Action)
+param([Parameter(Mandatory=$true)][ValidateSet('Stop','Restart','RestartDesktop','RestartTunnel','Status')][string]$Action, [ValidateScript({ $_ -cmatch '\A[a-z0-9][a-z0-9-]{0,39}\z' })][string]$Profile)
 . (Join-Path $PSScriptRoot 'Runtime.ps1')
-$root = Get-HagoromoRoot
+$root = Get-HagoromoRoot $Profile
 if (-not (Test-Path -LiteralPath $root)) {
     if ($Action -eq 'Status') { Write-Output 'Not installed.'; return }
     throw 'Managed runtime is missing.'
@@ -25,7 +25,7 @@ if ($Action -eq 'Status') {
 }
 if (-not $running) {
     if ($Action -eq 'Stop') { Write-Host 'Managed application is already stopped.'; return }
-    if ($Action -eq 'Restart') { Start-HagoromoInstalled $root; return }
+    if ($Action -eq 'Restart') { Start-HagoromoInstalled $root $Profile; return }
     throw 'Managed application is not running.'
 }
 $argument = switch ($Action) {
@@ -34,7 +34,7 @@ $argument = switch ($Action) {
     RestartDesktop { '--restart-desktop' }
     RestartTunnel { '--restart-tunnel' }
 }
-Invoke-HagoromoControl $root $argument
+Invoke-HagoromoControl $root $argument $Profile
 if ($Action -eq 'Stop') {
     $lock = Wait-HagoromoStopped $root
     try { Assert-HagoromoChildrenStopped $root } finally { $lock.Dispose() }

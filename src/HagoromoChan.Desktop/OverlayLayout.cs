@@ -102,6 +102,18 @@ internal static class OverlayLayout
             left >= right ? OverlaySide.Left : OverlaySide.Right);
     }
 
+    // Prepared candidates are private to the layout pass. The caller moves the
+    // native window only once, using the returned final placement.
+    public static OverlayPlacement PrepareFinalConversation(OverlayPlacement preferred, OverlayPlacement? expanded,
+        Func<OverlayPlacement, bool> prepare, Action discardTrial)
+    {
+        if (!prepare(preferred) || expanded is not { } fallback || fallback.Bounds.Height <= preferred.Bounds.Height)
+            return preferred;
+        discardTrial();
+        prepare(fallback);
+        return fallback;
+    }
+
     // Keep the status frame in the mascot's own width, including after resize
     // or monitor changes. No discontinuous corridor-based width threshold.
     public static int StatusWidth(ScreenRect area, ScreenRect mascot) =>

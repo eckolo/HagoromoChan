@@ -64,13 +64,75 @@ internal static class RuntimeControlChecks
         }
     }
 
-    public static void PipeCommands() => RunPipeCommands().GetAwaiter().GetResult();
+    public static void CommandProtocol() => RunCommandProtocol().GetAwaiter().GetResult();
 
-    private static async Task RunPipeCommands()
+    private static async Task RunCommandProtocol()
     {
-        foreach (var (command, accepted) in new[] {
-            (RuntimeCommand.Stop, true), (RuntimeCommand.RestartDesktop, false),
-            (RuntimeCommand.Restart, true), (RuntimeCommand.RestartTunnel, true) })
+        foreach (var (command, wireByte) in new (RuntimeCommand, byte)[] {
+            (RuntimeCommand.Stop, 1), (RuntimeCommand.Restart, 2),
+            (RuntimeCommand.RestartDesktop, 3), (RuntimeCommand.RestartTunnel, 4) })
+        {
+            using var onClient = new ScriptedConnection([1]);
+            True(await RuntimeControl.ExchangeCommandAsync(onClient, command, default), "Accepted reply expected.");
+            True(onClient.ToArray().SequenceEqual(new byte[] { wireByte }), "Command byte must remain stable.");
+            RuntimeCommand? enqueued = null;
+            var admission = new RuntimeCommandAdmission(value => { enqueued = value; return true; });
+            await CheckReceive(onClient.ToArray(), admission, 1);
+            True(enqueued == command, "The received command must reach the queue unmodified.");
+        }
+
+        var queueAccepts = false;
+        var attempts = 0;
+        var busy = new RuntimeCommandAdmission(_ => { attempts++; return queueAccepts; });
+        await CheckReceive([], busy, 0);
+        await CheckReceive([255], busy, 0);
+        True(attempts == 0, "An empty or unknown request must not reach the queue.");
+        await CheckReceive([2], busy, 0); // Queue refuses; the next request can still be offered.
+        queueAccepts = true;
+        await CheckReceive([2], busy, 1);
+        await CheckReceive([3], busy, 0);
+        True(attempts == 2, "No request reaches the queue while a command is in progress.");
+        busy.Complete();
+        await CheckReceive([3], busy, 1);
+        True(attempts == 3, "Queue admission resumes after completion.");
+
+        foreach (var response in new byte[][] { [], [0], [2] })
+        {
+            using var client = new ScriptedConnection(response);
+            True(!await RuntimeControl.ExchangeCommandAsync(client, RuntimeCommand.Stop, default),
+                "Missing, refused and malformed acknowledgements are not success.");
+        }
+    }
+
+    private static async Task CheckReceive(byte[] request, RuntimeCommandAdmission admission, byte acknowledgement)
+    {
+        using var server = new ScriptedConnection(request);
+        await RuntimeControl.ReceiveCommandAsync(server, admission, default);
+        True(server.ToArray().SequenceEqual(new byte[] { acknowledgement }), "Expected one acknowledgement byte.");
+    }
+
+    private sealed class ScriptedConnection(byte[] input) : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            // Test input is a single request or acknowledgement. Output stays in the base MemoryStream.
+            cancellationToken.ThrowIfCancellationRequested();
+            var count = Math.Min(input.Length, buffer.Length);
+            input.AsSpan(0, count).CopyTo(buffer.Span);
+            input = input.AsSpan(count).ToArray();
+            return ValueTask.FromResult(count);
+        }
+    }
+
+    public static void WindowsPipeTransport()
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows is required.");
+        RunWindowsPipeTransport().GetAwaiter().GetResult();
+    }
+
+    private static async Task RunWindowsPipeTransport()
+    {
+        foreach (var accepted in new[] { true, false })
         {
             var pipeName = "HagoromoChan-test-" + Guid.NewGuid().ToString("N");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -79,16 +141,17 @@ internal static class RuntimeControlChecks
             async Task Serve()
             {
                 await server.WaitForConnectionAsync(timeout.Token);
-                var bytes = new byte[1];
-                True(await server.ReadAsync(bytes, timeout.Token) == 1 &&
-                    bytes[0] == (byte)command, "Expected bounded control command.");
-                await server.WriteAsync(new byte[] { accepted ? (byte)1 : (byte)0 }, timeout.Token);
-                await server.FlushAsync(timeout.Token);
+                var admission = new RuntimeCommandAdmission(command =>
+                {
+                    True(command == RuntimeCommand.Restart, "Expected control command over the real pipe.");
+                    return accepted;
+                });
+                await RuntimeControl.ReceiveCommandAsync(server, admission, timeout.Token);
             }
             var serve = Serve();
-            var reply = await RuntimeControl.SendAsync(pipeName, command, timeout.Token);
-            await serve;
-            True(reply == accepted, "Control acknowledgement preserved.");
+            var client = RuntimeControl.SendAsync(pipeName, RuntimeCommand.Restart, timeout.Token);
+            await Task.WhenAll(serve, client);
+            True(await client == accepted, "The real pipe preserves acceptance and refusal.");
         }
     }
 

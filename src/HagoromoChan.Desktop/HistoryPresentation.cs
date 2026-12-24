@@ -12,8 +12,22 @@ internal sealed class HistoryPresentation
     private readonly HashSet<string> _manual = new(StringComparer.Ordinal);
     private readonly HashSet<string> _open = new(StringComparer.Ordinal);
 
+    internal sealed record LayoutSnapshot(HashSet<string> Protected, HashSet<string> Open, string? Oldest);
+
+    internal LayoutSnapshot CaptureLayout() => new(_protected, new(_open, StringComparer.Ordinal), OldestProtectedId);
+
+    internal void RestoreLayout(LayoutSnapshot snapshot)
+    {
+        _protected = snapshot.Protected;
+        _open.Clear();
+        _open.UnionWith(snapshot.Open);
+        OldestProtectedId = snapshot.Oldest;
+    }
+
     public static int NormalizePreviewLines(int value) =>
         value is >= MinimumPreviewLines and <= MaximumPreviewLines ? value : DefaultPreviewLines;
+
+    public string? OldestProtectedId { get; private set; }
 
     public bool IsCollapsed(string id) => _manual.Contains(id) ||
         (!_protected.Contains(id) && !_open.Contains(id));
@@ -36,11 +50,13 @@ internal sealed class HistoryPresentation
     {
         var previous = _protected;
         var next = new HashSet<string>(StringComparer.Ordinal);
+        OldestProtectedId = null;
         foreach (var id in newestFirst)
         {
-            var size = height(id, previous.Contains(id) && _manual.Contains(id));
+            var size = height(id, _manual.Contains(id));
             if (next.Count > 0 && Math.Max(size, minimumCard) > budget) break;
             next.Add(id); // the latest always remains readable through native scroll
+            OldestProtectedId = id;
             budget -= size;
             if (budget <= 0) break;
         }
@@ -65,4 +81,200 @@ internal sealed class HistoryPresentation
         _manual.IntersectWith(ids);
         _open.IntersectWith(ids);
     }
+}
+
+internal enum HistoryIdleStage { Normal, Dimmed, Hidden }
+
+internal sealed class HistoryIdlePresentation
+{
+    public const int DefaultMinutes = 3;
+    public static IReadOnlyList<int> Choices { get; } = Array.AsReadOnly(new[] { 2, DefaultMinutes, 5, 0 });
+    public int Minutes { get; private set; } = DefaultMinutes;
+    public HistoryIdleStage Stage { get; private set; }
+    private HistoryIdleStage _elapsedStage;
+
+    public static int NormalizeMinutes(int minutes) => Choices.Contains(minutes) ? minutes : DefaultMinutes;
+
+    public void Configure(int minutes)
+    {
+        Minutes = NormalizeMinutes(minutes);
+        Restart();
+    }
+
+    public void Restart() => Stage = _elapsedStage = HistoryIdleStage.Normal;
+
+    public void Interact()
+    {
+        // Pausing the countdown does not fetch old pages. Navigation does.
+        _elapsedStage = HistoryIdleStage.Normal;
+        if (Stage == HistoryIdleStage.Dimmed) Restart();
+    }
+
+    public bool Advance(TimeSpan idle, bool protectHistory = false)
+    {
+        if (Minutes == 0) return false;
+        var next = idle >= TimeSpan.FromMinutes(Minutes) ? HistoryIdleStage.Hidden :
+            idle >= TimeSpan.FromMinutes(Minutes - 1) ? HistoryIdleStage.Dimmed : HistoryIdleStage.Normal;
+        var historyStage = protectHistory || Stage == HistoryIdleStage.Hidden ? Stage : next;
+        var changed = next != _elapsedStage || Stage != historyStage;
+        _elapsedStage = next;
+        Stage = historyStage;
+        return changed;
+    }
+
+    public HistoryIdleStage RowStage(int index, int protectedStart) =>
+        index >= protectedStart ? HistoryIdleStage.Normal : Stage;
+
+    public HistoryIdleStage ComposerStage(bool protectInput, bool hasHistoryScope, IEnumerable<HistoryIdleStage> offered)
+    {
+        if (protectInput || Minutes == 0) return HistoryIdleStage.Normal;
+        // Lower enum values have higher display priority. Ignore rows not
+        // offered by the current layout, including unread in other views.
+        return offered.DefaultIfEmpty(hasHistoryScope && Stage == HistoryIdleStage.Hidden
+            ? HistoryIdleStage.Hidden : _elapsedStage).Min();
+    }
+
+    public static int ProtectedStart(IReadOnlyList<HistoryRow> view, IReadOnlySet<string> unread)
+    {
+        // Work only with the active projection, not other thread details.
+        // In the grouped view an unread preview also protects its summary.
+        var unreadThreads = view.Where(row => row.ThreadId is not null &&
+            !row.IsSummary && unread.Contains(row.Id)).Select(row => row.ThreadId).ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < view.Count; i++)
+        {
+            var row = view[i];
+            if (row.IsSummary ? unreadThreads.Contains(row.ThreadId) : unread.Contains(row.Id))
+                return i;
+        }
+        return view.Count; // without unread, there is no protected suffix
+    }
+}
+
+internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage? Message,
+    string? ThreadId, string? Title, string? Excerpt)
+{
+    public bool IsSummary => Message is null;
+    public bool ShowsThreadTitle => Title is not null;
+    public bool IsStandaloneThreadCard { get; init; }
+}
+
+// A summary has a view-only key and never participates in message receipts.
+internal static class ConversationHistory
+{
+    public static HistoryRow[] Project(IReadOnlyList<HagoromoChan.Contracts.ChatMessage> source,
+        IReadOnlySet<string> unread, bool chronological, string? openedThread)
+    {
+        var ordered = source.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).ToArray();
+        var groups = ordered.Where(m => m.Thread is not null)
+            .GroupBy(m => m.Thread!.ThreadId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.Ordinal);
+        var titles = groups.ToDictionary(g => g.Key, g =>
+            g.Value.OrderByDescending(m => m.Sequence).Select(m => m.ThreadTitle)
+                .FirstOrDefault(t => !string.IsNullOrWhiteSpace(t))
+            ?? Excerpt(g.Value.MinBy(m => m.Thread!.Position)!.Text), StringComparer.Ordinal);
+
+        HistoryRow MessageRow(HagoromoChan.Contracts.ChatMessage m) =>
+            new(m.Id, m, m.Thread?.ThreadId, m.Thread is { } member ? titles[member.ThreadId] : null, null);
+
+        if (openedThread is not null)
+            return groups.TryGetValue(openedThread, out var detail)
+                ? detail.OrderBy(m => m.Thread!.Position).Select(MessageRow).ToArray() : [];
+        if (chronological)
+            return ordered.Select(MessageRow).ToArray();
+
+        var latest = groups.ToDictionary(g => g.Value[^1].Id, g => g.Key, StringComparer.Ordinal);
+        var rows = new List<HistoryRow>();
+        foreach (var message in ordered)
+        {
+            if (message.Thread is not { } member)
+                rows.Add(MessageRow(message));
+            else if (groups[member.ThreadId].Length == 1)
+                rows.Add(MessageRow(message) with { IsStandaloneThreadCard = true });
+            else if (latest.TryGetValue(message.Id, out var thread))
+            {
+                rows.Add(new HistoryRow("thread:" + thread, null, thread, titles[thread], Excerpt(message.Text)));
+                rows.AddRange(groups[thread].Where(m => unread.Contains(m.Id)).Select(MessageRow));
+            }
+        }
+        return rows.ToArray();
+    }
+
+    private static string Excerpt(string text)
+    {
+        var line = text.Trim().Split(['\r', '\n', '\u2028', '\u2029'], 2)[0].Trim();
+        var info = new System.Globalization.StringInfo(line);
+        return info.LengthInTextElements > 64 ? info.SubstringByTextElements(0, 64) + "…" : line;
+    }
+}
+
+// Layout supplies only the final visible candidate. Selecting a destination
+// swaps its buffered draft; passive movement cannot redirect a nonempty one.
+internal sealed class ConversationDrafts
+{
+    private readonly Dictionary<string, string> _buffers = new(StringComparer.Ordinal);
+    public bool ReplyEnabled { get; private set; }
+    public string? Candidate { get; private set; }
+    public string? Target { get; private set; }
+    public string Text => _buffers.GetValueOrDefault(Target ?? "") ?? "";
+    public string? LabelTarget => ReplyEnabled ? Target ?? Candidate : Candidate;
+
+    public void Write(string text)
+    {
+        var key = Target ?? "";
+        if (text.Length == 0)
+        {
+            _buffers.Remove(key);
+        }
+        else _buffers[key] = text;
+    }
+
+    public void Restore(HagoromoChan.Contracts.ThreadDestination destination, string text, bool select = true)
+    {
+        var key = destination.StartNew ? "" : destination.ThreadId ?? "";
+        if (select)
+        {
+            Target = key.Length == 0 ? null : key;
+            Candidate = Target;
+            ReplyEnabled = Target is not null;
+        }
+        if (text.Length == 0) _buffers.Remove(key);
+        else _buffers[key] = text;
+    }
+
+    public bool ClearAccepted(HagoromoChan.Contracts.ThreadDestination destination, string sentText)
+    {
+        var key = destination.StartNew ? "" : destination.ThreadId ?? "";
+        return _buffers.TryGetValue(key, out var current) && current == sentText && _buffers.Remove(key);
+    }
+
+    public void Observe(string? candidate, bool explicitOpen = false)
+    {
+        Candidate = candidate;
+        if (explicitOpen && candidate is not null)
+        {
+            ReplyEnabled = true;
+            Target = candidate;
+        }
+    }
+
+    public void ReleaseEmptyReply(bool hasAttachments = false)
+    {
+        if (ReplyEnabled && Text.Length == 0 && !hasAttachments) Toggle();
+    }
+
+    public void Toggle()
+    {
+        if (ReplyEnabled)
+        {
+            ReplyEnabled = false;
+            Target = null;
+            return;
+        }
+        if (Candidate is null) return;
+        ReplyEnabled = true;
+        Target = Candidate;
+    }
+
+    public HagoromoChan.Contracts.ThreadDestination Destination =>
+        Target is null ? new(true, null) : new(false, Target);
 }

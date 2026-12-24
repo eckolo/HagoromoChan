@@ -16,6 +16,26 @@ namespace HagoromoChan.Desktop;
 
 public partial class MainWindow : Window
 {
+    private string? _sendFeedback;
+    private DesktopPanels.SendPresentation? _sendPresentation;
+    private string OversizeDraftFeedback(string text) =>
+        _status?.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion
+        ? "未送信：送信内容のJSONが1 MiBを超えています。下書きは全文保持しています。"
+        : $"未送信：現在の接続の上限は {ConversationTextLimits.LegacyCodeUnitLimit:N0} UTF-16単位です。" +
+          $"（下書き: {text.Length:N0}、全文保持）";
+
+    private SendMessageRequest DescribeDraft(string requestId)
+    {
+        var destination = _panels.DraftDestination;
+        var lastAssistant = destination.StartNew ? null : _messages.LastOrDefault(item =>
+            item.Message.Role == "assistant" && item.Message.Thread?.ThreadId == destination.ThreadId);
+        return new SendMessageRequest(requestId, _panels.DraftText, lastAssistant?.Message.Id) { Thread = destination };
+    }
+
+    private bool DraftFitsConnection() => !ConversationTextLimits.ExceedsLegacyLimit(_panels.DraftText) ||
+        (_status?.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion &&
+         ConversationTextLimits.CanSend(DescribeDraft("00000000-0000-0000-0000-000000000001"), _status));
+
     private async Task RestorePendingAsync()
     {
         try
@@ -24,7 +44,7 @@ public partial class MainWindow : Window
             _storageBlocked = false;
             if (_pending is not null)
             {
-                _panels.SetDraftText(_pending.Text);
+                _panels.RestoreDraft(_pending.Thread ?? new ThreadDestination(true, null), _pending.Text);
                 ShowSendFeedback("前回の送信結果を確認しています。未受理の場合は再試行できます。");
             }
             else
@@ -56,6 +76,7 @@ public partial class MainWindow : Window
                     var status = await _relay.GetStatusAsync(cancellationToken);
                     ShowStatus(status);
                     await ReadMessagesAsync(cancellationToken);
+                    await ReadThreadChangesAsync(cancellationToken);
                 }
                 finally
                 {
@@ -118,6 +139,48 @@ public partial class MainWindow : Window
         RefreshComposer();
     }
 
+    private async Task ReadThreadChangesAsync(CancellationToken cancellationToken)
+    {
+        var changed = false;
+        Dictionary<string, MessageDisplay>? byId = null;
+        while (await _relay.GetThreadChangesAsync(_threadCursor, cancellationToken) is { } page)
+        {
+            if (page.Changes is null || page.NextCursor < _threadCursor ||
+                (page.HasMore && page.NextCursor <= _threadCursor))
+                throw new InvalidDataException("スレッド変更の続きの位置を読み取れません。");
+            var previous = _threadCursor;
+            foreach (var move in page.Changes)
+            {
+                if (move.ChangeSequence <= previous || move.ChangeSequence > page.NextCursor ||
+                    move.Thread is not { Position: > 0 } || move.OriginalThread is null)
+                    throw new InvalidDataException("スレッド変更の順序または所属が無効です。");
+                previous = move.ChangeSequence;
+            }
+            if (previous != page.NextCursor)
+                throw new InvalidDataException("スレッド変更の末尾がカーソルと一致しません。");
+
+            foreach (var move in page.Changes)
+            {
+                // A message committed after the main scan will already carry
+                // its new membership when the next main page returns it.
+                byId ??= _messages.ToDictionary(item => item.Message.Id, StringComparer.Ordinal);
+                if (!byId.TryGetValue(move.MessageId, out var display)) continue;
+                var current = display.Message;
+                if (current.Thread != move.Thread || current.ThreadTitle != move.Title ||
+                    current.OriginalThread != move.OriginalThread)
+                {
+                    display.Message = current with { Thread = move.Thread, ThreadTitle = move.Title,
+                        OriginalThread = move.OriginalThread };
+                    changed = true;
+                }
+            }
+            _threadCursor = page.NextCursor;
+            if (!page.HasMore) break;
+        }
+        // Membership changes never enter the append, unread, or reaction paths.
+        if (changed) RefreshHistory();
+    }
+
     private bool AddMessage(ChatMessage message)
     {
         if (!_seenSequences.Add(message.Sequence))
@@ -138,7 +201,19 @@ public partial class MainWindow : Window
     private bool MatchesPending(ChatMessage message) =>
         _pending is not null && message.Role == "user"
         && string.Equals(message.Id, _pending.RequestId, StringComparison.OrdinalIgnoreCase)
-        && message.Text == _pending.Text && message.InReplyTo == _pending.InReplyTo;
+        && message.Text == _pending.Text && message.InReplyTo == _pending.InReplyTo
+        && (message.Attachments ?? []).SequenceEqual(_pending.AttachmentPreparation?.Files ?? [])
+        && MatchesSendDestination(_pending.Thread,
+            message.OriginalThread is { } original ? original.Membership : message.Thread);
+
+    private static bool MatchesSendDestination(ThreadDestination? destination, ThreadMembership? original) =>
+        destination switch
+        {
+            null => original is null,
+            { StartNew: true } => original is { Position: 1 },
+            { ThreadId: { } id } => original?.ThreadId == id,
+            _ => false
+        };
 
     private async Task SendMessageAsync()
     {
@@ -167,19 +242,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_pending is null && (!_historyLoaded || string.IsNullOrWhiteSpace(_panels.DraftText)))
+        if (_pending is null && (!_historyLoaded ||
+            (string.IsNullOrWhiteSpace(_panels.DraftText) && SelectedAttachments.Count == 0)))
         {
             return;
         }
 
-        if (_pending is null && _panels.DraftText.Length > 32768)
+        if (_pending is null && (AttachmentReselectionRequired || !DraftFitsConnection() ||
+            (SelectedAttachments.Count > 0 && !CanSendAttachments)))
         {
-            ShowSendFeedback("送信できる文字数は32768文字までです。下書きを調整してください。");
+            ShowSendFeedback(null);
             return;
         }
 
         _sending = true;
         RefreshComposer();
+        var firstAttempt = false;
         try
         {
             if (_pendingAccepted)
@@ -190,14 +268,23 @@ public partial class MainWindow : Window
 
             if (_pending is null)
             {
-                var lastAssistant = _messages.LastOrDefault(item => item.Message.Role == "assistant");
-                var request = new SendMessageRequest(Guid.NewGuid().ToString("D"), _panels.DraftText,
-                    lastAssistant?.Message.Id);
+                var request = DescribeDraft(Guid.NewGuid().ToString("D"));
+                var presentation = _panels.CaptureSendPresentation();
+                var selected = SelectedAttachments.ToArray();
+                if (selected.Length != 0)
+                {
+                    // This staging operation does not send a message. Persist
+                    // exact attachment IDs and the request before committing.
+                    var prepared = await _relay.PrepareAttachmentsAsync(selected, _lifetime.Token);
+                    request = request with { AttachmentPreparation = prepared };
+                }
 
                 // Persist the request ID and exact text before any network side effect.
                 await _pendingStore.SaveAsync(request, _lifetime.Token);
                 _pending = request;
+                _sendPresentation = presentation;
                 _reactionRequestId = request.RequestId;
+                firstAttempt = true;
             }
 
             await _relayGate.WaitAsync(_lifetime.Token);
@@ -217,8 +304,6 @@ public partial class MainWindow : Window
 
                 NotifyLocalAcceptance();
                 FinishAcceptedMessage();
-                RefreshHistory();
-                _panels.SelectLatest();
                 // The regular polling loop remains responsible for authoritative queue counts.
             }
             finally
@@ -231,6 +316,33 @@ public partial class MainWindow : Window
         }
         catch (Exception error) when (IsRecoverable(error))
         {
+            // On the first attempt, these statuses are explicit rejection before
+            // acceptance. Do not unlock an older, possibly accepted pending request.
+            var expiredAttachment = _pending?.AttachmentPreparation is not null &&
+                error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Gone };
+            if (expiredAttachment || (firstAttempt && error is HttpRequestException { StatusCode:
+                System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.RequestEntityTooLarge }))
+            {
+                try
+                {
+                    _pendingStore.Clear();
+                    if (expiredAttachment && _pending?.Thread is { } destination && SelectedAttachments.Count == 0)
+                        _attachmentReselect.Add(destination);
+                    _pending = null;
+                    _sendPresentation = null;
+                    _reactions.Fail(Environment.TickCount64);
+                    ShowSendFeedback((expiredAttachment
+                        ? "未送信：添付の準備期限が切れました。添付メニューから選び直すか、添付なしにしてください。"
+                        : "未送信：中継に拒否されました。下書きは全文残っています。") +
+                        Environment.NewLine + DescribeError(error));
+                    return;
+                }
+                catch (Exception clearError) when (clearError is IOException or UnauthorizedAccessException)
+                {
+                    // The pending identity remains authoritative until storage is reconciled.
+                }
+            }
+
             if (_pending is null || error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict })
                 _reactions.Fail(Environment.TickCount64);
             var guidance = _pending is null
@@ -247,19 +359,31 @@ public partial class MainWindow : Window
 
     private void FinishAcceptedMessage()
     {
+        if (_pending is not { } accepted) return;
+        var sentDestination = accepted.Thread ?? new ThreadDestination(true, null);
+        var presentation = _sendPresentation;
         try
         {
             _pendingStore.Clear();
             _pending = null;
             _pendingAccepted = false;
-            _panels.SetDraftText("");
+            _sendPresentation = null;
+            if (accepted.AttachmentPreparation is not null)
+                DiscardDraftAttachments(sentDestination);
+            _panels.ClearAcceptedDraft(sentDestination, accepted.Text);
             ShowSendFeedback(null);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             ShowSendFeedback("送信は受理されました。確認済みデータの整理を再試行してください。" +
                 Environment.NewLine + error.Message);
+            return;
         }
+
+        // Both POST success and acceptance recovered by polling use the
+        // same presentation path after the authoritative row is available.
+        RefreshHistory();
+        _panels.ShowAcceptedMessage(accepted.RequestId, presentation);
     }
 
     private void RefreshComposer()
@@ -289,7 +413,10 @@ public partial class MainWindow : Window
         SendButton.ToolTip = sendDescription;
         System.Windows.Automation.AutomationProperties.SetName(SendButton, sendDescription);
         SendButton.IsEnabled = !_closing && !_exitRequested && !_controlRequest && !_sending && (_storageBlocked || _pending is not null
-            || (_historyLoaded && !string.IsNullOrWhiteSpace(_panels.DraftText)));
+            || (_historyLoaded && (!string.IsNullOrWhiteSpace(_panels.DraftText) || SelectedAttachments.Count > 0)
+                && DraftFitsConnection() && !AttachmentReselectionRequired && (SelectedAttachments.Count == 0 || CanSendAttachments)));
+        RefreshAttachmentButton();
+        RefreshSendFeedback();
         if (_initialized)
         {
             _panels.RequestArrange();
@@ -299,7 +426,11 @@ public partial class MainWindow : Window
 
     private void ShowStatus(RelayStatus status)
     {
+        var capabilityChanged = _status?.BodyRetrievalProtocol != status.BodyRetrievalProtocol ||
+            _status?.AttachmentReceiveProtocol != status.AttachmentReceiveProtocol;
         _status = status;
+        if (capabilityChanged)
+            RefreshComposer();
         _connectionProblem = false;
         ConnectionText.Text = status.Subscribed ? "購読有効（ローカル中継）" : "羽衣ちゃんの購読待ち";
         ConnectionIndicator.Fill = new SolidColorBrush(status.Subscribed
@@ -325,14 +456,29 @@ public partial class MainWindow : Window
 
     private void ShowSendFeedback(string? message)
     {
-        SendFeedbackText.Text = message;
-        SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+        _sendFeedback = message;
+        RefreshSendFeedback();
         RefreshStatus();
+    }
+
+    private void RefreshSendFeedback()
+    {
+        var draft = _panels.DraftText;
+        var oversize = _pending is null && !DraftFitsConnection()
+            ? OversizeDraftFeedback(draft) : null;
+        var unavailableAttachment = _pending is null && SelectedAttachments.Count > 0 && !CanSendAttachments
+            ? "未送信：現在の購読は添付に対応していません。本文と添付の下書きは残っています。" : null;
+        var needsReselect = AttachmentReselectionRequired
+            ? "未送信：添付メニューでファイルを選び直すか、添付なしにしてください。" : null;
+        var message = oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
+        SendFeedbackText.Text = message;
+        SendFeedbackText.ToolTip = message;
+        SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static bool IsRecoverable(Exception error) =>
         error is HttpRequestException or IOException or UnauthorizedAccessException
-            or JsonException or OperationCanceledException;
+            or InvalidDataException or JsonException or OperationCanceledException;
 
     private static string DescribeError(Exception error) => error switch
     {
@@ -464,11 +610,7 @@ public partial class MainWindow : Window
     private void OpenUnread()
     {
         _compactSuppressed = false;
-        var messages = _messages.Select(item => item.Message);
-        var answer = messages.FirstOrDefault(message => _preferences.UnreadIds.Contains(message.Id))
-            ?? messages.LastOrDefault();
-        if (answer is not null)
-            ChangeConversationByUser(() => _panels.OpenUnreadMessage(answer.Id));
+        ChangeConversationByUser(_panels.OpenUnread);
         RefreshStatus();
     }
 
@@ -572,12 +714,16 @@ public partial class MainWindow : Window
         return $"管理: {phase}\nDesktop: PID {state.DesktopPid?.ToString() ?? "不明"}\n"
             + $"Relay: {(state.RelayReady ? "応答あり" : "未準備")} (PID {state.RelayPid?.ToString() ?? "なし"})\n"
             + $"Tunnel: {tunnel} (PID {state.TunnelPid?.ToString() ?? "なし"})\n"
+            + $"プロファイル: {state.Profile ?? "既定"}\n"
+            + (state.SettingsBaseFile is null ? "" : $"共通設定: {state.SettingsBaseFile}\n")
+            + (state.SettingsProfileFile is null ? "" : $"差分設定: {state.SettingsProfileFile}\n")
+            + $"DB: {System.IO.Path.Combine(_runtimeDirectory, "conversations.db")}\n"
             + $"購読: {subscription}\nクラウド側の購読・Dot実行状態は別途確認"
             + (string.IsNullOrWhiteSpace(state.Problem) ? "" : "\n" + state.Problem);
     }
 
     private sealed class MessageDisplay(ChatMessage message)
     {
-        public ChatMessage Message { get; } = message;
+        public ChatMessage Message { get; set; } = message;
     }
 }

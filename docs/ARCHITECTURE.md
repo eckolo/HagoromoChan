@@ -33,12 +33,12 @@ flowchart LR
 
 起動・接続の既存手順は [README](../README.md) にある。将来の構成変更は合意したマイルストーンで実施し、ここを更新する。
 
-## M08 管理実行環境（v1.0.4）
+## 起動と実行環境
 
-単一の [Launcher](../src/HagoromoChan.Launcher/) が Desktop、Relay、公式トンネルとstdioのプロセス寿命を管理する。起動・停止・更新と通常の送受信を分離する。詳細は [M08設計](design/M08-runtime-management.md)・[実機確認](operations/M08-verification.md)。通常の管理起動・会話往復のユーザー実機成功報告とv1.0.4の全般的な受入に基づき統合する。異常系・ログオン等の個別未検査は検証手順とM08個別記録に維持する。
+単一の [Launcher](../src/HagoromoChan.Launcher/) が Desktop、Relay、公式トンネルとstdioのプロセス寿命を管理する。起動・停止・更新と通常の送受信を分離する。詳細は [起動・終了と実行環境の仕様](design/runtime-management.md)を参照。
 
-## M04 能動発言（v1.0）
+## 能動発言
 
 対応するWindows側依頼のない発言を `send_message(channel_id, message_id, text)` で受け取り、既存SQLite schema v2へ `proactive_` + UUIDのIDで保存する。roleはassistant、in_reply_toはnull、内部request_idは専用名前空間のIDであり、実際のユーザー依頼やoutboxを作成しない。既存のreplyは元の依頼との関連付けを維持する。Desktopは既存のポーリング、履歴・新着機構で双方を受信し、能動発言を履歴見出しで区別する。M09との結合に利用するChatMessageの公開契約は変更していない。
 
-詳細は [M04設計](design/M04-proactive-messages.md) と [実機確認](operations/M04-verification.md)。対応するWindows依頼のない能動発言の受信・会話継続と回帰35/35の成功報告に基づき統合する。日次定例の無操作実行は完了判定外であり、未確認の実行・再配送を保証しない。購読障害復旧はM06、演出連携はM09の対象とする。
+詳細は[能動発言の仕様](design/proactive-messages.md)を参照。

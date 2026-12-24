@@ -1,6 +1,6 @@
 # M09 検証手順と実施記録 v0.12
 
-- 対象: [M09](../milestones/M09.md)、[設計案](../design/M09-character-reactions.md)
+- 対象: [M09](../milestones/M09.md)、[設計案](../design/character-reactions.md)
 - 最終検証対象: `29315b272b9a52be8dd4c8c5bb4b341f01f33477`（v0.12、M04およびMGMT-17を含むmain取り込み後）。
 - 本文のA/W番号は確認項目。今回実施した範囲を次に記録する。
 

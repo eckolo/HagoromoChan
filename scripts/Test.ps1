@@ -1,9 +1,18 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([switch]$List, [ValidateNotNullOrEmpty()][string]$TestName)
+param(
+    [switch]$List,
+    [ValidateNotNullOrEmpty()][string]$TestName,
+    [ValidateSet('Trace', 'Debug', 'Information', 'Warning', 'Error', 'Critical', 'None')][string]$LogLevel = 'Trace'
+)
 if ($List -and $TestName) {
     throw 'Choose either a listing mode or one exact test name.'
 }
+
+# Standard .NET severity order. Only explicitly leveled test diagnostics
+# are filtered; test results and errors written to stderr are independent.
+$logSeverity = @{ Trace = 0; Debug = 1; Information = 2; Warning = 3; Error = 4; Critical = 5; None = 6 }
+$minimumLogSeverity = $logSeverity[$LogLevel]
 
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 ignores this; PS7 must leave native exits to the runner.
@@ -92,7 +101,7 @@ try {
     foreach ($check in $checks) {
         $name = $check.name
         if ($check.platform -eq 'Windows' -and $env:OS -ne 'Windows_NT') {
-            $results += "SKIP $name (requires an interactive Windows desktop)"
+            $results += "SKIP $name (requires Windows)"
             $unsupported = $true
             if ($TestName) { $failed = $true }
             continue
@@ -132,7 +141,10 @@ try {
             # Only stdout is parsed. Native stderr remains visible and does
             # not become a terminating PowerShell error on 5.1.
             & $dotnet @testArguments | ForEach-Object {
-                Write-Host $_
+                $isDiagnostic = $_ -cmatch '^(TRACE|DEBUG|INFORMATION|WARNING|ERROR|CRITICAL) '
+                if (-not $isDiagnostic -or $logSeverity[$Matches[1]] -ge $minimumLogSeverity) {
+                    Write-Host $_
+                }
                 if ($_ -cmatch '^TEST-FAIL ([A-Za-z][A-Za-z0-9.-]*): (.*)$') {
                     $id = $Matches[1]
                     if (($check.selectionPrefix -and $id.StartsWith($check.selectionPrefix, [StringComparison]::Ordinal)) -or

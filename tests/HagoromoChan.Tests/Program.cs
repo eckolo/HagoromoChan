@@ -17,6 +17,15 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudImportChecks.WorkWakeDurable", "Work subscription and signing rotation survive restart independently", CloudImportChecks.WorkWakeDurable),
     ("Core.CloudImportChecks.DefaultMcp", "default MCP advertises scoped import and preserves the legacy tools", CloudImportChecks.DefaultMcp),
     ("Core.Persistence", "Messages and channel binding persist across a restart", Persistence),
+    ("Core.AttachmentStorageChecks.PersistenceAndBinding", "Attachment snapshot stays intact, scoped and idempotent across restart", AttachmentStorageChecks.PersistenceAndBinding),
+    ("Core.AttachmentPreviewChecks.HeadersAndBudget", "Preview requires matching bounded PNG or JPEG dimensions", AttachmentPreviewChecks.HeadersAndBudget),
+    ("Core.AttachmentDraftSelectionChecks.PickerAndDropShareSelection", "Attachment picker and drop append without duplicates or partial overflow", AttachmentDraftSelectionChecks.PickerAndDropShareSelection),
+    ("Core.AttachmentStorageChecks.ExpiryAndMemoryBudget", "Prepared attachments expire and share a bounded memory budget", AttachmentStorageChecks.ExpiryAndMemoryBudget),
+    ("Core.AttachmentStorageChecks.CommitAndNegotiateDelivery", "Attachment commits are atomic and wait for a capable subscriber", AttachmentStorageChecks.CommitAndNegotiateDelivery),
+    ("Core.AttachmentStorageChecks.AuthorizedMcpRead", "MCP reads bounded exact file bytes only for the active subscribed request", AttachmentStorageChecks.AuthorizedMcpRead),
+    ("Core.AttachmentStorageChecks.MappedIncomingAttachments", "MCP staged files attach only to their destination and survive safe reply/send retries", AttachmentStorageChecks.MappedIncomingAttachments),
+    ("Core.AttachmentStorageChecks.AttachmentPendingReplay", "Pending attachment-only sends preserve destination across reload without a text-only fallback", AttachmentStorageChecks.AttachmentPendingReplay),
+    ("Core.AttachmentStorageChecks.InvalidSnapshotsAndRollback", "Attachment rejection preserves the message and delivery transaction boundary", AttachmentStorageChecks.InvalidSnapshotsAndRollback),
     ("Core.Idempotency", "Identical sends and replies are idempotent, conflicting retries fail", Idempotency),
     ("Core.Validation", "Invalid messages and reply destinations are rejected atomically", Validation),
     ("Core.Pagination", "Paged cursors preserve every message without repeating it", Pagination),
@@ -25,10 +34,17 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ExpiredSubscription", "Expired and revoked subscriptions stop delivery", ExpiredSubscription),
     ("Core.SubscriptionBinding", "Pending messages cannot be redirected to another subscriber", SubscriptionBinding),
     ("Core.ReplyBeforeReceipt", "A reply racing webhook receipt never regresses or gets sent again", ReplyBeforeReceipt),
+    ("Core.MessageBodyChecks.BoundedLosslessPages", "MCP body pages preserve the source within the serialized byte budget", MessageBodyChecks.BoundedLosslessPages),
+    ("Core.MessageBodyChecks.ReferenceWorkflow", "Long message reference keeps one event, one history row and its normal reply", MessageBodyChecks.ReferenceWorkflow),
+    ("Core.MessageBodyChecks.LoopbackSubmission", "Loopback HTTP preserves a long draft and rejects unsupported or oversized submissions", MessageBodyChecks.LoopbackSubmission),
+    ("Core.MessageBodyChecks.ExistingSubscriptionNegotiation", "Normal restart, opt-in and withdrawal preserve the existing subscription and queued messages", MessageBodyChecks.ExistingSubscriptionNegotiation),
     ("Core.ContextSnapshot", "Context includes the request and only messages known at its creation", ContextSnapshot),
     ("Core.ManualRetries", "Manual retry resets transient failures while preserving terminal failures", ManualRetries),
     ("Core.LateFailureAfterManualRetry", "A late failure cannot undo manual retry, including after restart", LateFailureAfterManualRetry),
     ("Core.LateFailureAfterRenewal", "A late failure using an old key cannot undo verified renewal", LateFailureAfterRenewal),
+    ("Core.HistoryPresentationChecks.ThreadedHistoryAndDrafts", "Grouped history, detail, chronology and thread-specific drafts", HistoryPresentationChecks.ThreadedHistoryAndDrafts),
+    ("Core.ThreadMembership", "Thread membership survives restart without changing reply pairing", ThreadMembershipPersistence),
+    ("Core.ThreadMovement", "Thread moves persist and replay without changing history or reply identity", ThreadMovement),
     ("Core.GenerationMigration", "Schema v1 upgrades preserve messages and pending delivery state", GenerationMigration),
     ("Core.ConcurrentRetries", "Concurrent retries commit one user message and one answer", ConcurrentRetries),
     ("Core.ProtocolChecks.RunAll", "MCP protocol, signatures, secure callbacks and two-turn conversation", ProtocolChecks.RunAll),
@@ -36,13 +52,20 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ProactiveChecks.ValidityAndConcurrentRetry", "Standalone input validation and concurrent retries are safe", ProactiveChecks.ValidityAndConcurrentRetry),
     ("Core.ProactiveChecks.McpTool", "MCP standalone message tool is isolated from existing replies", ProactiveChecks.McpTool),
     ("Core.ProactiveChecks.DesktopUnread", "Standalone messages share unread persistence without duplicate notifications", ProactiveChecks.DesktopUnread),
+    ("Core.MotionPreview.Contract", "One-shot timing and explicit buffer options", MotionPreviewChecks.Contract),
+    ("Core.MotionPreview.Definitions", "All registered motion clips share validated timelines", MotionPreviewChecks.FirstClassDefinitions),
+    ("Core.MotionPreview.Catalog", "Documented preview commands match their definitions", MotionPreviewChecks.Catalog),
     ("Core.CharacterReactionTests.Inbox", "Initial history, partial reads and duplicate replies do not replay reactions", CharacterReactionTests.Inbox),
     ("Core.CharacterReactionTests.Playback", "Character reactions preserve priority, interaction suspension and expiration", CharacterReactionTests.Playback),
     ("Core.CharacterReactionTests.ConversationGestures", "Opening and dismissing preserve finite gestures and drop stale queued visibility", CharacterReactionTests.ConversationGestures),
     ("Core.CharacterReactionTests.CloseDuringMessage", "Short press and menus hold finite playback, drag and motion-off cancel", CharacterReactionTests.CloseDuringMessage),
+    ("Core.CharacterReactionTests.LocalMascotActions", "Local mascot gestures use shared playback without delaying input", CharacterReactionTests.LocalMascotActions),
     ("Core.CharacterReactionTests.Unread", "Unread rest follows reconciled IDs and yields only at valid phases", CharacterReactionTests.Unread),
     ("Core.CharacterReactionTests.Waiting", "Thinking and direct gaze respect boundaries, restart and settle matching replies", CharacterReactionTests.Waiting),
     ("Core.CharacterReactionTests.ActionBoundariesAndShutdown", "Indexed idle expressions and bounded idempotent shutdown", CharacterReactionTests.ActionBoundariesAndShutdown),
+    ("Core.CharacterReactionTests.StandardIdleSelection", "Quiet intervals, weights, cooldowns and no-op slots", CharacterReactionTests.StandardIdleSelection),
+    ("Core.CharacterReactionTests.StandardIdlePlayback", "Standard idle shares playback and yields to activity, arrivals and shutdown", CharacterReactionTests.StandardIdlePlayback),
+    ("Core.CharacterReactionTests.UnreadIdleBlink", "Unread blink preserves pose, gaze schedule, arrivals and custom packs", CharacterReactionTests.UnreadIdleBlink),
     ("Core.CharacterReactionTests.MotionPreferences", "System, app-only and disabled motion preferences preserve prior choices", CharacterReactionTests.MotionPreferences),
     ("Core.CursorGazeTests.Proximity", "Nearby cursors hold the gaze across distance and DPI boundaries", CursorGazeTests.Proximity),
     ("Core.CursorGazeTests.PanelActivity", "Panel input immediately redirects the gaze and repeated interaction extends it", CursorGazeTests.PanelActivity),
@@ -51,7 +74,8 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.DesktopUiChecks.Preferences", "Desktop unread checkpoints and preferences survive restart", DesktopUiChecks.Preferences),
     ("Core.DesktopUiChecks.CheckpointIdentity", "Desktop checkpoint detects a replaced history and ignores unconfirmed pages", DesktopUiChecks.CheckpointIdentity),
     ("Core.HistoryPresentationChecks.RecentRange", "Manual collapse admits more recent cards without automatic collapse feeding back", HistoryPresentationChecks.RecentRange),
-    ("Core.HistoryPresentationChecks.PreviewPreferences", "History preview lines persist and invalid values use the default", HistoryPresentationChecks.PreviewPreferences),
+    ("Core.HistoryPresentationChecks.IdleDisplay", "History idle warning, contiguous unread suffix, return and off setting", HistoryPresentationChecks.IdleDisplay),
+    ("Core.HistoryPresentationChecks.PreviewPreferences", "History display preferences persist and invalid values use defaults", HistoryPresentationChecks.PreviewPreferences),
     ("Core.ConversationUiChecks.DraftHeightAndLosslessPages", "Long bubble draft grows, then pages losslessly within chrome and DPI budgets", ConversationUiChecks.DraftHeightAndLosslessPages),
     ("Core.TerminalMaskChecks.Run", "Terminal mask distinguishes fixed-grid crop from raster mismatch", TerminalMaskChecks.Run),
     ("Core.ConversationUiChecks.BubbleBodyAndFinalLine", "Bubble chrome, device-pixel budgets and final-line page boundaries", ConversationUiChecks.BubbleBodyAndFinalLine),
@@ -63,11 +87,15 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ConversationUiChecks.RetainedHistoryCards", "History navigation retains surviving cards", ConversationUiChecks.RetainedHistoryCards),
     ("Core.ConversationUiChecks.NearbyAuxiliaryWindows", "Auxiliary surfaces remain adjacent to the mascot", ConversationUiChecks.NearbyAuxiliaryWindows),
     ("Core.ConversationUiChecks.MascotStatusWidth", "Status width follows mascot size without obscuring open conversation", ConversationUiChecks.MascotStatusWidth),
+    ("Core.RuntimeProfileChecks.Resolve", "Runtime profiles inherit and overlay settings consistently", RuntimeProfileChecks.Resolve),
     ("Core.RuntimeControlChecks.SnapshotIdentity", "Runtime snapshots are scoped to the current session and time", RuntimeControlChecks.SnapshotIdentity),
-    ("Core.RuntimeControlChecks.PipeCommands", "Current-user runtime control pipe transmits bounded commands and acknowledgements", RuntimeControlChecks.PipeCommands),
+    ("Core.RuntimeControlChecks.CommandProtocol", "Runtime control validates commands and acknowledgements without an OS pipe", RuntimeControlChecks.CommandProtocol),
     ("Core.RuntimeControlChecks.WindowsArgumentQuoting", "Windows argument quoting handles spaces, Japanese paths, quotes and trailing separators", RuntimeControlChecks.WindowsArgumentQuoting),
     ("Core.RuntimeControlChecks.TunnelStdioCommandQuoting", "Tunnel stdio command preserves Windows paths through the inner parser", RuntimeControlChecks.TunnelStdioCommandQuoting)
 };
+
+(string Id, string Name, Action Run) windowsControl =
+    ("WindowsRuntime.ControlPipe", "Current-user control pipe transmits commands and acknowledgements on Windows", RuntimeControlChecks.WindowsPipeTransport);
 
 if (tests.Select(test => test.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != tests.Length)
     throw new InvalidOperationException("Duplicate Core test IDs.");
@@ -80,7 +108,7 @@ if (args is ["--list"])
 var selectedTests = tests;
 if (args is ["--test-name", var testId])
 {
-    selectedTests = tests.Where(test => string.Equals(test.Id, testId, StringComparison.Ordinal)).ToArray();
+    selectedTests = tests.Append(windowsControl).Where(test => string.Equals(test.Id, testId, StringComparison.Ordinal)).ToArray();
     if (selectedTests.Length != 1)
     {
         Console.Error.WriteLine($"Unknown Core test: {testId}. Use --list.");
@@ -433,6 +461,150 @@ static void LateFailureAfterRenewal()
     Equal(0, resumed.Attempts);
     store.MarkDeliveryFailed(resumed.EventId, "callback_expired", DateTimeOffset.MaxValue, 0);
     Equal(resumed.EventId, store.GetNextDelivery(DateTimeOffset.UtcNow)!.EventId);
+}
+
+static void ThreadMembershipPersistence()
+{
+    var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".db");
+    var legacy = Request("legacy");
+    var root = Request("first topic") with { Thread = new ThreadDestination(true, null) };
+    var second = Request("second topic") with { Thread = new ThreadDestination(true, null) };
+    string id;
+    string secondId;
+    try
+    {
+        using (var store = new ChatStore(path))
+        {
+            True(store.AddUserMessage(legacy).Thread is null, "Legacy send became threaded");
+            var first = store.AddUserMessage(root);
+            id = first.Thread?.ThreadId ?? throw new InvalidOperationException("No thread on root");
+            secondId = store.AddUserMessage(second).Thread?.ThreadId ?? throw new InvalidOperationException("No second thread");
+            True(id != secondId && first.Thread?.Position == 1, "Root identity or position is incorrect");
+            True(store.AddUserMessage(root) == first, "Repeating the root created a different assignment");
+            Throws<ConflictException>(() => store.AddUserMessage(root with { Thread = new ThreadDestination(false, secondId) }));
+            var drafts = new HagoromoChan.Desktop.ConversationDrafts();
+            drafts.Observe(id); // The old passive candidate path does not select a destination.
+            True(drafts.Destination.StartNew, "A passive offer should not implicitly redirect a new draft");
+            drafts.Observe(id, explicitOpen: true); // Shared by manual entry and local send acceptance.
+            var followup = Request("continued") with { Thread = drafts.Destination };
+            var storedFollowup = store.AddUserMessage(followup);
+            True(storedFollowup.Thread == new ThreadMembership(id, 2),
+                "A second send before the first reply must be stored in the accepted thread, not create a new one");
+            var response = store.AddReply(root.RequestId, "answer");
+            True(response.InReplyTo == root.RequestId && response.Thread == new ThreadMembership(id, 3), "Reply pair and membership did not both persist");
+            True(store.AddReply(root.RequestId, "answer") == response, "Repeating the answer allocated another position");
+            Throws<ValidationException>(() => store.AddUserMessage(Request("unknown") with
+                { Thread = new ThreadDestination(false, Guid.NewGuid().ToString("D")) }));
+            var proactiveId = Guid.NewGuid().ToString("D");
+            var proactive = store.AddProactiveMessage(proactiveId, "proactive", new ThreadDestination(false, secondId));
+            True(proactive.InReplyTo is null && proactive.Thread == new ThreadMembership(secondId, 2),
+                "Proactive membership created a reply pair or used the wrong thread");
+            True(store.AddProactiveMessage(proactiveId, "proactive", new ThreadDestination(false, secondId)) == proactive,
+                "Proactive retry duplicated the message or membership");
+            True(store.ReadMessages().Messages.Count == 6, "Rejected destination or retry added an extra message");
+        }
+        using (var legacySchema = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            legacySchema.Open();
+            using var command = legacySchema.CreateCommand();
+            command.CommandText = """
+                DROP TABLE message_reply_titles;
+                DROP TABLE message_thread_moves;
+                DROP TABLE message_thread_positions;
+                DROP VIEW messages_with_threads;
+                CREATE VIEW messages_with_threads AS
+                    SELECT m.*, t.thread_id, t.thread_position FROM messages m
+                    LEFT JOIN message_thread_members t ON t.message_id = m.id;
+                PRAGMA user_version = 3;
+                """;
+            command.ExecuteNonQuery();
+        }
+        var rename = Request("rename") with { Thread = new ThreadDestination(false, id) };
+        using (var store = new ChatStore(path))
+        {
+            True(store.GetRequest(root.RequestId).Thread == new ThreadMembership(id, 1), "Membership was not restored");
+            Equal("first topic", store.GetRequest(root.RequestId).ThreadTitle);
+            True(store.GetRequest(second.RequestId).Thread == new ThreadMembership(secondId, 1), "Second thread was not restored");
+            True(store.GetContext(root.RequestId)[^1].Thread?.ThreadId == id, "Context lost membership");
+            True(store.GetRequest(legacy.RequestId).Thread is null, "Reopen changed legacy membership");
+            store.AddUserMessage(rename);
+            store.AddReply(rename.RequestId, "renamed", "保存後の題名");
+        }
+        using (var store = new ChatStore(path))
+        {
+            Equal("保存後の題名", store.GetRequest(root.RequestId).ThreadTitle);
+            Equal("second topic", store.GetRequest(second.RequestId).ThreadTitle);
+            Equal(8, store.ReadMessages().Messages.Count);
+            Equal(rename.RequestId, store.AddReply(rename.RequestId, "renamed", "保存後の題名").InReplyTo);
+            Throws<ConflictException>(() => store.AddReply(rename.RequestId, "renamed", "different title"));
+            Equal(8, store.ReadMessages().Messages.Count);
+        }
+    }
+    finally
+    {
+        File.Delete(path);
+    }
+}
+
+static void ThreadMovement()
+{
+    WithDatabase(path =>
+    {
+        var start = new ThreadDestination(true, null);
+        var request = Request("real message identity") with { Thread = start };
+        var op = Guid.NewGuid().ToString("D");
+        var op2 = Guid.NewGuid().ToString("D");
+        var operationForPending = Guid.NewGuid().ToString("D");
+        var looseOp = Guid.NewGuid().ToString("D");
+        ChatMessage original;
+        ChatMessage reply;
+        ChatMessage legacy;
+        string a, b;
+        long historyCursor;
+        using (var store = new ChatStore(path))
+        {
+            original = store.AddUserMessage(request);
+            a = original.Thread!.ThreadId;
+            b = store.AddUserMessage(Request("second") with { Thread = start }).Thread!.ThreadId;
+            Throws<ValidationException>(() => store.MoveMessageToThread(operationForPending, original.Id, b));
+            reply = store.AddReply(request.RequestId, "the answer");
+            legacy = store.AddProactiveMessage(Guid.NewGuid().ToString("D"), "unthreaded");
+            historyCursor = store.ReadMessages().NextCursor;
+            Equal(0, store.ReadThreadChanges().Changes.Count);
+            var moved = store.MoveMessageToThread(op, original.Id, b);
+            Equal(new ThreadMembership(b, 2), moved.Thread);
+            Equal(moved, store.MoveMessageToThread(op, original.Id, b));
+            Throws<ConflictException>(() => store.MoveMessageToThread(op, reply.Id, b));
+            Throws<KeyNotFoundException>(() => store.MoveMessageToThread(op2, "partial ID", b));
+            Throws<ValidationException>(() => store.MoveMessageToThread(op2, original.Id, Guid.NewGuid().ToString("D")));
+            Equal(1, store.ReadThreadChanges().Changes.Count);
+            Equal(0, store.ReadMessages(historyCursor).Messages.Count);
+        }
+        using (var store = new ChatStore(path))
+        {
+            var moved = store.MoveMessageToThread(op2, original.Id, a);
+            Equal(new ThreadMembership(a, 3), moved.Thread);
+            var loose = store.MoveMessageToThread(looseOp, legacy.Id, b);
+            Equal(new ThreadMembership(b, 3), loose.Thread);
+            Equal(new ThreadMembership(b, 2), store.MoveMessageToThread(op, original.Id, b).Thread);
+            Equal(new ThreadMembership(a, 3), store.GetRequest(original.Id).Thread);
+            Equal(new OriginalThreadMembership(original.Thread), store.GetRequest(original.Id).OriginalThread);
+            Equal(reply, store.AddReply(original.Id, "the answer"));
+            Equal(original.Sequence, store.GetRequest(original.Id).Sequence);
+            Equal(original.CreatedAt, store.GetRequest(original.Id).CreatedAt);
+            Equal(original.Text, store.GetRequest(original.Id).Text);
+            Equal(original.InReplyTo, store.GetRequest(original.Id).InReplyTo);
+            var page = store.ReadThreadChanges(0, 2);
+            True(page.HasMore, "Expected more than one change page.");
+            True(page.Changes.All(c => c.Thread == moved.Thread), "Sync uses the current authoritative membership.");
+            var last = store.ReadThreadChanges(page.NextCursor, 2);
+            True(!last.HasMore && last.Changes.Count == 1, "Change cursor repeated or skipped a record.");
+            Equal(new OriginalThreadMembership(null), last.Changes.Single().OriginalThread);
+            Equal(0, store.ReadThreadChanges(last.NextCursor).Changes.Count);
+            Equal(0, store.ReadMessages(historyCursor).Messages.Count);
+            Equal(4, store.ReadMessages().Messages.Count);
+        }
+    });
 }
 
 static void GenerationMigration()

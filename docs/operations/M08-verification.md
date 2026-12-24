@@ -1,6 +1,6 @@
 # M08 v1.0 Windows実機確認手順
 
-対象: [M08](../milestones/M08.md) / [設計](../design/M08-runtime-management.md)。候補版の検査であり成功記録ではない。
+対象: [M08](../milestones/M08.md) / [設計](../design/runtime-management.md)。候補版の検査であり成功記録ではない。
 
 ## 1. 初回移行
 

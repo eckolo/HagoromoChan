@@ -6,7 +6,6 @@ namespace HagoromoChan.Relay;
 
 public sealed partial class ChatStore : IDisposable
 {
-    private const int MaximumTextLength = 32768;
     private const int MaximumPageSize = 100;
     private const string DeliveryFailureMessage = "メッセージの配信に失敗しました。再試行を待っています。";
     private readonly object gate = new();
@@ -14,16 +13,21 @@ public sealed partial class ChatStore : IDisposable
     private bool disposed;
 
     public string ChannelId { get; }
+    public bool BodyRetrievalEnabled { get; }
 
-    public ChatStore(string databasePath, string channelId = "hagoromo-mini")
+    public ChatStore(string databasePath, string channelId = "hagoromo-mini", bool bodyRetrievalEnabled = false,
+        bool attachmentDeliveryEnabled = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(channelId);
         ChannelId = channelId;
+        BodyRetrievalEnabled = bodyRetrievalEnabled;
+        AttachmentDeliveryEnabled = attachmentDeliveryEnabled;
 
         if (databasePath != ":memory:")
         {
             databasePath = Path.GetFullPath(databasePath);
+            attachmentFolder = databasePath + ".attachments";
             Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
         }
 
@@ -52,10 +56,15 @@ public sealed partial class ChatStore : IDisposable
         }
     }
 
-    public ChatMessage AddUserMessage(SendMessageRequest request)
+    public ChatMessage AddUserMessage(SendMessageRequest request) =>
+        request.AttachmentPreparation is null ? SaveUserMessage(request, [])
+            : throw new ValidationException("添付は専用の確定操作が必要です。本文だけでは送信しません。");
+
+    private ChatMessage SaveUserMessage(SendMessageRequest request, PreparedAttachment[] attachments, bool requireAttachmentPeer = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         var requestId = ValidateRequestId(request.RequestId);
+        var threadIntent = NormalizeThreadDestination(request.Thread);
 
         lock (gate)
         {
@@ -64,13 +73,30 @@ public sealed partial class ChatStore : IDisposable
             var existing = FindMessage(requestId, transaction);
             if (existing is not null)
             {
-                if (existing.Text != request.Text || existing.InReplyTo != request.InReplyTo)
+                if (existing.Role != "user" || existing.Text != request.Text || existing.InReplyTo != request.InReplyTo ||
+                    ReadThreadIntent(requestId, transaction) != threadIntent ||
+                    !ReadAttachmentList(requestId, transaction).SequenceEqual(attachments.Select(item => item.Descriptor)))
                     throw new ConflictException("同じ送信IDに異なる内容が指定されています。");
                 transaction.Commit();
                 return existing;
             }
 
-            ValidateText(request.Text);
+            var savedSubscription = ReadSavedSubscription(transaction);
+            if (requireAttachmentPeer && !CanDeliverAttachments(savedSubscription, DateTimeOffset.UtcNow))
+                throw new ValidationException("添付を受け取れる購読が有効ではありません。下書きを残してください。");
+            if (BodyRetrievalEnabled && ConversationTextLimits.ExceedsLegacyLimit(request.Text))
+            {
+                if (savedSubscription is not { Active: true } ||
+                    savedSubscription.Subscription.RefreshBefore <= DateTimeOffset.UtcNow ||
+                    savedSubscription.Subscription.BodyRetrievalProtocol != ConversationTextLimits.BodyRetrievalVersion)
+                    throw new ValidationException("長文を受け取れる購読が有効ではありません。下書きを残してください。");
+                if (!ConversationTextLimits.FitsExtendedRequest(request))
+                    throw new ValidationException("送信内容のJSONが1 MiBを超えています。原文を残して量を調整してください。");
+            }
+            else if (attachments.Length == 0 || request.Text != "")
+            {
+                ValidateText(request.Text);
+            }
 
             if (request.InReplyTo is not null)
             {
@@ -82,10 +108,11 @@ public sealed partial class ChatStore : IDisposable
             var createdAt = DateTimeOffset.UtcNow;
             var message = InsertMessage(requestId, "user", request.Text, request.InReplyTo,
                 requestId, createdAt, transaction);
+            message = AssignThread(message, threadIntent, transaction);
+            SaveAttachmentList(requestId, attachments, transaction);
 
             // Keep the destination after expiration or unsubscribe, so queued messages
             // cannot silently move to a different dot when a connection is replaced.
-            var savedSubscription = ReadSavedSubscription(transaction);
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
@@ -97,71 +124,213 @@ public sealed partial class ChatStore : IDisposable
             command.Parameters.AddWithValue("$subscriptionId", (object?)savedSubscription?.Subscription.Id ?? DBNull.Value);
             command.Parameters.AddWithValue("$createdAt", Timestamp(createdAt));
             command.ExecuteNonQuery();
+            if (ConversationTextLimits.ExceedsLegacyLimit(request.Text))
+            {
+                command.CommandText = "INSERT INTO extended_message_body(request_id) VALUES ($requestId);";
+                command.ExecuteNonQuery();
+            }
             transaction.Commit();
             return message;
         }
     }
 
-    public ChatMessage AddReply(string requestId, string text)
+    public ChatMessage AddReply(string requestId, string text, string? threadTitle = null) =>
+        SaveAssistantMessage(new AssistantMessageTarget(ValidateRequestId(requestId), true), text,
+            threadTitle: threadTitle);
+
+    public ChatMessage AddProactiveMessage(string messageId, string text, ThreadDestination? thread = null) =>
+        SaveAssistantMessage(new AssistantMessageTarget(ValidateProactiveId(messageId), false), text,
+            destination: thread);
+
+    internal ChatMessage AddReceivedAssistantMessage(string id, bool completesRequest, IncomingConversationText text,
+        Guid[] ids, PreparedAttachment[]? attachments) =>
+        SaveAssistantMessage(new AssistantMessageTarget(
+            completesRequest ? ValidateRequestId(id) : ValidateProactiveId(id), completesRequest),
+            text.Body, text.Destination, text.Title, text, ids, attachments);
+
+    private readonly record struct AssistantMessageTarget(string Id, bool CompletesRequest)
     {
-        requestId = ValidateRequestId(requestId);
+        public string MessageId => (CompletesRequest ? "reply_" : "proactive_") + Id;
+        public string? ParentId => CompletesRequest ? Id : null;
+        public string CorrelationId => ParentId ?? MessageId;
+    }
+
+    private ChatMessage SaveAssistantMessage(AssistantMessageTarget target, string text,
+        ThreadDestination? destination = null, string? threadTitle = null,
+        IncomingConversationText? incoming = null, Guid[]? ids = null, PreparedAttachment[]? attachments = null)
+    {
+        var intent = NormalizeThreadDestination(destination);
+        if (threadTitle is not null &&
+            (threadTitle.Length > 256 || string.IsNullOrWhiteSpace(threadTitle) ||
+             threadTitle.Any(IsTitleControl) || new StringInfo(threadTitle).LengthInTextElements > 40))
+            throw new ValidationException("スレッド名は制御文字を含まない、1行40文字以内で指定してください。",
+                "invalid_thread_title");
 
         lock (gate)
         {
             ThrowIfDisposed();
             using var transaction = connection.BeginTransaction();
-            var request = FindMessage(requestId, transaction);
-            if (request?.Role != "user")
+            var request = target.ParentId is { } requestId ? FindMessage(requestId, transaction) : null;
+            if (target.CompletesRequest && request?.Role != "user")
                 throw new KeyNotFoundException("指定された送信メッセージが見つかりません。");
 
-            var replyId = "reply_" + requestId;
-            var existing = FindMessage(replyId, transaction);
+            var messageId = target.MessageId;
+            var existing = FindMessage(messageId, transaction);
             if (existing is not null)
             {
-                if (existing.Text != text)
-                    throw new ConflictException("このメッセージには既に別の回答が届いています。");
+                // Legacy local replies inherited their parent before wire intents were introduced.
+                var matchesIntent = incoming is not null
+                    ? MatchesReceivedIntent(messageId, intent!, incoming.IsEnvelope, transaction)
+                    : target.CompletesRequest || ReadThreadIntent(messageId, transaction) == intent;
+                if (existing.Role != "assistant" || existing.InReplyTo != target.ParentId ||
+                    existing.Text != text || ReadRequestedTitle(messageId, transaction) != threadTitle ||
+                    !matchesIntent || !IncomingAttachmentRetryMatches(messageId, ids, attachments, transaction))
+                    throw new ConflictException(target.CompletesRequest
+                        ? "このメッセージには既に別の回答が届いています。"
+                        : "同じ発言IDに異なる内容が指定されています。");
                 transaction.Commit();
                 return existing;
             }
 
-            ValidateText(text);
+            if (text != "" || ids is not { Length: > 0 })
+                ValidateText(text);
+            // Only the old local reply endpoint may infer a thread from the parent.
+            var effectiveIntent = incoming is null && target.CompletesRequest
+                ? request?.Thread?.ThreadId : intent;
+            if (threadTitle is not null && effectiveIntent is null)
+                throw new ValidationException("無所属の発言への回答では題名を設定できません。", "invalid_thread_title");
 
-            var reply = InsertMessage(replyId, "assistant", text, requestId, requestId,
+            var message = InsertMessage(messageId, "assistant", text, target.ParentId, target.CorrelationId,
                 DateTimeOffset.UtcNow, transaction);
+            message = AssignThread(message, effectiveIntent, transaction, receivedFromMcp: incoming is not null);
+            SaveIncomingAttachmentList(messageId, ids, attachments, transaction);
+            if (threadTitle is not null)
+                message = SaveRequestedTitle(message, threadTitle, transaction);
             transaction.Commit();
-            return reply;
+            return message;
         }
     }
 
-    // A proactive assistant message has no corresponding user request. Its
-    // internal correlation key is its own namespaced ID, never a user GUID.
-    // Keep schema v2 and the existing reply/outbox invariants intact.
-    public ChatMessage AddProactiveMessage(string messageId, string text)
+    private static bool IsTitleControl(char c) => char.IsControl(c) || c is '\u2028' or '\u2029';
+
+    // Preserve the on-disk table and existing retry records. Its historical key name holds
+    // any assistant message ID; no old reply records or schema versions need rewriting.
+    private ChatMessage SaveRequestedTitle(ChatMessage message, string title, SqliteTransaction transaction)
     {
-        if (!Guid.TryParseExact(messageId, "D", out var parsed) || parsed == Guid.Empty)
-            throw new ValidationException("発言IDには有効なGUIDを指定してください。");
-        ValidateText(text);
-        var id = "proactive_" + parsed.ToString("D");
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO message_reply_titles(reply_id, title) VALUES ($message, $title);
+            UPDATE message_threads SET title = $title WHERE id = $thread;
+            """;
+        command.Parameters.AddWithValue("$message", message.Id);
+        command.Parameters.AddWithValue("$title", title);
+        command.Parameters.AddWithValue("$thread", message.Thread!.ThreadId);
+        command.ExecuteNonQuery();
+        return message with { ThreadTitle = title };
+    }
+
+    private string? ReadRequestedTitle(string messageId, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT title FROM message_reply_titles WHERE reply_id = $message;";
+        command.Parameters.AddWithValue("$message", messageId);
+        return (string?)command.ExecuteScalar();
+    }
+
+    private static string ValidateProactiveId(string messageId) =>
+        Guid.TryParseExact(messageId, "D", out var id) && id != Guid.Empty
+            ? id.ToString("D")
+            : throw new ValidationException("発言IDには有効なGUIDを指定してください。");
+
+    public ThreadMoveReceipt MoveMessageToThread(string operationId, string messageId, string threadId)
+    {
+        operationId = ValidateRequestId(operationId);
+        var destination = NormalizeThreadDestination(new ThreadDestination(false, threadId))!;
+        if (string.IsNullOrWhiteSpace(messageId) || messageId.Length > 80 || messageId.Any(char.IsControl))
+            throw new ValidationException("正確な発言IDを一つ指定してください。");
 
         lock (gate)
         {
             ThrowIfDisposed();
             using var transaction = connection.BeginTransaction();
-            var existing = FindMessage(id, transaction);
-            if (existing is not null)
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.Parameters.AddWithValue("$operation", operationId);
+            command.Parameters.AddWithValue("$message", messageId);
+            command.Parameters.AddWithValue("$thread", destination);
+            command.CommandText = """
+                SELECT change_sequence, message_id, destination, destination_position
+                FROM message_thread_moves WHERE operation_id = $operation;
+                """;
+            ThreadMoveReceipt? previous = null;
+            using (var row = command.ExecuteReader())
             {
-                if (existing.Role != "assistant" || existing.InReplyTo is not null ||
-                    existing.Text != text)
-                    throw new ConflictException("同じ発言IDに異なる内容が指定されています。");
+                if (row.Read())
+                {
+                    if (row.GetString(1) != messageId || row.GetString(2) != destination)
+                        throw new ConflictException("同じ操作IDに異なる対象または宛先が指定されています。");
+                    previous = new ThreadMoveReceipt(row.GetInt64(0), messageId,
+                        new ThreadMembership(destination, row.GetInt64(3)));
+                }
+            }
+            if (previous is not null)
+            {
                 transaction.Commit();
-                return existing;
+                return previous;
             }
 
-            // Do not insert an outbox entry or synthesize a user request.
-            var message = InsertMessage(id, "assistant", text, null, id,
-                DateTimeOffset.UtcNow, transaction);
+            var message = FindMessage(messageId, transaction)
+                ?? throw new KeyNotFoundException("指定した発言が見つかりません。");
+            if (message.Role == "user" && FindMessage("reply_" + messageId, transaction) is null)
+                throw new ValidationException("回答待ちの発言は移動できません。");
+            if (message.Thread?.ThreadId == destination)
+                throw new ValidationException("発言はすでに指定のスレッドにあります。");
+
+            var position = NextThreadPosition(destination, transaction);
+            command.Parameters.AddWithValue("$position", position);
+            command.Parameters.AddWithValue("$priorThread", (object?)message.Thread?.ThreadId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$priorPosition", (object?)message.Thread?.Position ?? DBNull.Value);
+            command.CommandText = """
+                INSERT INTO message_thread_members(message_id, thread_id, thread_position)
+                VALUES ($message, $thread, $position)
+                ON CONFLICT(message_id) DO UPDATE SET thread_id = excluded.thread_id,
+                    thread_position = excluded.thread_position;
+                INSERT INTO message_thread_moves(operation_id, message_id, destination, destination_position,
+                    prior_thread, prior_position)
+                VALUES ($operation, $message, $thread, $position, $priorThread, $priorPosition)
+                RETURNING change_sequence;
+                """;
+            var change = Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
             transaction.Commit();
-            return message;
+            return new ThreadMoveReceipt(change, messageId, new ThreadMembership(destination, position));
+        }
+    }
+
+    public ThreadChangePage ReadThreadChanges(long after = 0, int limit = 100)
+    {
+        if (after < 0) throw new ValidationException("変更カーソルが無効です。");
+        ValidateLimit(limit);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT event.change_sequence, event.message_id, m.thread_id, m.thread_position, m.thread_title,
+                    m.original_thread, m.original_position
+                FROM message_thread_moves event JOIN messages_with_threads m ON m.id = event.message_id
+                WHERE event.change_sequence > $after ORDER BY event.change_sequence LIMIT $limit;
+                """;
+            command.Parameters.AddWithValue("$after", after);
+            command.Parameters.AddWithValue("$limit", limit + 1);
+            using var row = command.ExecuteReader();
+            var changes = new List<ThreadChange>();
+            while (changes.Count < limit && row.Read())
+                changes.Add(new ThreadChange(row.GetInt64(0), row.GetString(1),
+                    new ThreadMembership(row.GetString(2), row.GetInt64(3)), row.GetString(4),
+                    new OriginalThreadMembership(row.IsDBNull(5) ? null : new ThreadMembership(row.GetString(5), row.GetInt64(6)))));
+            return new ThreadChangePage(changes, changes.Count == 0 ? after : changes[^1].ChangeSequence, row.Read());
         }
     }
 
@@ -176,8 +345,8 @@ public sealed partial class ChatStore : IDisposable
             ThrowIfDisposed();
             using var command = connection.CreateCommand();
             command.CommandText = """
-                SELECT sequence, id, role, text, in_reply_to, created_at
-                FROM messages WHERE sequence > $after ORDER BY sequence LIMIT $limit;
+                SELECT sequence, id, role, text, in_reply_to, created_at, thread_id, thread_position, thread_title, first_move, original_thread, original_position
+                FROM messages_with_threads WHERE sequence > $after ORDER BY sequence LIMIT $limit;
                 """;
             command.Parameters.AddWithValue("$after", after);
             command.Parameters.AddWithValue("$limit", limit + 1);
@@ -189,6 +358,19 @@ public sealed partial class ChatStore : IDisposable
             var hasMore = messages.Count > limit;
             if (hasMore)
                 messages.RemoveAt(messages.Count - 1);
+            reader.Close();
+            if (AttachmentDeliveryEnabled && messages.Count > 0)
+            {
+                using var tx = connection.BeginTransaction();
+                for (int i = 0; i < messages.Count; i++)
+                {
+                    var files = ReadAttachmentList(messages[i].Id, tx);
+                    if (files.Length > 0)
+                        messages[i] = messages[i] with { Attachments = files.Select(file =>
+                            new MessageAttachment(Guid.Parse(file.Id), file.Name, file.Length, file.Sha256)).ToArray() };
+                }
+                tx.Commit();
+            }
             var nextCursor = messages.Count == 0 ? after : messages[^1].Sequence;
             return new MessagePage(messages, nextCursor, hasMore);
         }
@@ -207,7 +389,7 @@ public sealed partial class ChatStore : IDisposable
         }
     }
 
-    public IReadOnlyList<ChatMessage> GetContext(string requestId, int limit = 12)
+    public IReadOnlyList<ChatMessage> GetContext(string requestId, int limit = 12, bool withinThread = false)
     {
         ValidateLimit(limit);
         lock (gate)
@@ -215,10 +397,13 @@ public sealed partial class ChatStore : IDisposable
             var request = GetRequest(requestId);
             using var command = connection.CreateCommand();
             command.CommandText = """
-                SELECT sequence, id, role, text, in_reply_to, created_at
-                FROM messages WHERE sequence <= $sequence ORDER BY sequence DESC LIMIT $limit;
+                SELECT sequence, id, role, text, in_reply_to, created_at, thread_id, thread_position, thread_title, first_move, original_thread, original_position
+                FROM messages_with_threads WHERE sequence <= $sequence
+                    AND ($thread IS NULL OR thread_id = $thread)
+                ORDER BY sequence DESC LIMIT $limit;
                 """;
             command.Parameters.AddWithValue("$sequence", request.Sequence);
+            command.Parameters.AddWithValue("$thread", (object?)(withinThread ? request.Thread?.ThreadId : null) ?? DBNull.Value);
             command.Parameters.AddWithValue("$limit", limit);
             using var reader = command.ExecuteReader();
             var messages = new List<ChatMessage>();
@@ -264,7 +449,25 @@ public sealed partial class ChatStore : IDisposable
                 """;
             var lastError = command.ExecuteScalar() as string;
             return new RelayStatus(ChannelId, subscribed, subscription?.Subscription.RefreshBefore,
-                queued, awaitingReply, lastError);
+                queued, awaitingReply, lastError)
+            {
+                BodyRetrievalProtocol = BodyRetrievalEnabled && subscribed ? subscription?.Subscription.BodyRetrievalProtocol : null,
+                AttachmentReceiveProtocol = CanDeliverAttachments(subscription, DateTimeOffset.UtcNow)
+                    ? AttachmentProtocolVersion : null
+            };
+        }
+    }
+
+    public bool CanAcceptExtendedBodies()
+    {
+        if (!BodyRetrievalEnabled)
+            return false;
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            var saved = ReadSavedSubscription();
+            return saved is { Active: true } && saved.Subscription.RefreshBefore > DateTimeOffset.UtcNow &&
+                saved.Subscription.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion;
         }
     }
 
@@ -320,6 +523,30 @@ public sealed partial class ChatStore : IDisposable
             command.Parameters.AddWithValue("$refreshBefore", Timestamp(subscription.RefreshBefore));
             command.ExecuteNonQuery();
 
+            // Keep compatibility with older builds by storing optional metadata separately.
+            command.CommandText = "DELETE FROM subscription_body_protocol;";
+            command.ExecuteNonQuery();
+            if (BodyRetrievalEnabled && subscription.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion)
+            {
+                command.CommandText = """
+                    INSERT INTO subscription_body_protocol(singleton, subscription_id, refresh_before, protocol)
+                    VALUES (1, $id, $refreshBefore, $protocol);
+                    """;
+                command.Parameters.AddWithValue("$protocol", ConversationTextLimits.BodyRetrievalVersion);
+                command.ExecuteNonQuery();
+            }
+
+            command.CommandText = "DELETE FROM subscription_attachment_protocol;";
+            command.ExecuteNonQuery();
+            if (AttachmentDeliveryEnabled && subscription.AttachmentReceiveProtocol == AttachmentProtocolVersion)
+            {
+                command.CommandText = """
+                    INSERT INTO subscription_attachment_protocol(singleton, subscription_id, refresh_before, protocol)
+                    VALUES (1, $id, $refreshBefore, 1);
+                    """;
+                command.ExecuteNonQuery();
+            }
+
             if (saved is not null && saved.Subscription.Id == subscription.Id &&
                 saved.Subscription.CallbackUrl == subscription.CallbackUrl)
             {
@@ -370,13 +597,22 @@ public sealed partial class ChatStore : IDisposable
 
             using var command = connection.CreateCommand();
             command.CommandText = """
-                SELECT o.event_id, o.attempts, o.generation, m.sequence, m.id, m.role, m.text, m.in_reply_to, m.created_at
-                FROM outbox o JOIN messages m ON m.id = o.request_id
+                SELECT o.event_id, o.attempts, o.generation, m.sequence, m.id, m.role, m.text, m.in_reply_to, m.created_at, m.thread_id, m.thread_position, m.thread_title, m.first_move, m.original_thread, m.original_position
+                FROM outbox o JOIN messages_with_threads m ON m.id = o.request_id
                 WHERE o.delivered = 0 AND o.subscription_id = $subscriptionId AND o.next_attempt <= $now
+                  AND ($bodyProtocol = 1 OR NOT EXISTS
+                    (SELECT 1 FROM extended_message_body body WHERE body.request_id = o.request_id))
+                  AND ($attachmentProtocol = 1 OR NOT EXISTS
+                    (SELECT 1 FROM message_attachments file WHERE file.message_id = o.request_id))
                   AND NOT EXISTS (SELECT 1 FROM messages reply
                     WHERE reply.request_id = o.request_id AND reply.role = 'assistant')
                 ORDER BY m.sequence LIMIT 1;
                 """;
+            var bodyProtocol = BodyRetrievalEnabled &&
+                saved.Subscription.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion;
+            var attachmentProtocol = CanDeliverAttachments(saved, now);
+            command.Parameters.AddWithValue("$attachmentProtocol", attachmentProtocol ? 1 : 0);
+            command.Parameters.AddWithValue("$bodyProtocol", bodyProtocol ? 1 : 0);
             command.Parameters.AddWithValue("$subscriptionId", saved.Subscription.Id);
             command.Parameters.AddWithValue("$now", Timestamp(now));
             string eventId;
@@ -393,7 +629,18 @@ public sealed partial class ChatStore : IDisposable
                 message = ReadMessage(reader, 3);
             }
 
-            return new PendingDelivery(eventId, message, saved.Subscription, attempts, GetContext(message.Id), generation);
+            string[] attachmentIds = [];
+            if (attachmentProtocol)
+            {
+                using var tx = connection.BeginTransaction();
+                attachmentIds = ReadAttachmentList(message.Id, tx).Select(item => item.Id).ToArray();
+                tx.Commit();
+            }
+            return new PendingDelivery(eventId, message, saved.Subscription, attempts,
+                GetContext(message.Id, withinThread: true), generation, bodyProtocol)
+            {
+                AttachmentIds = attachmentIds
+            };
         }
     }
 
@@ -487,7 +734,8 @@ public sealed partial class ChatStore : IDisposable
     {
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version;";
-        if (Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) > 2)
+        var version = Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        if (version > 5)
             throw new InvalidOperationException("このデータベースには新しいバージョンのアプリが必要です。");
 
         using var transaction = connection.BeginTransaction();
@@ -507,6 +755,39 @@ public sealed partial class ChatStore : IDisposable
                 created_at TEXT NOT NULL,
                 UNIQUE (request_id, role)
             );
+            CREATE TABLE IF NOT EXISTS message_threads (
+                id TEXT PRIMARY KEY NOT NULL,
+                root_message_id TEXT NOT NULL UNIQUE REFERENCES messages(id),
+                title TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS message_thread_members (
+                message_id TEXT PRIMARY KEY NOT NULL REFERENCES messages(id),
+                thread_id TEXT NOT NULL REFERENCES message_threads(id),
+                thread_position INTEGER NOT NULL CHECK (thread_position > 0),
+                UNIQUE (thread_id, thread_position)
+            );
+            CREATE TABLE IF NOT EXISTS message_thread_intents (
+                message_id TEXT PRIMARY KEY NOT NULL REFERENCES messages(id),
+                destination TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS message_reply_titles (
+                reply_id TEXT PRIMARY KEY NOT NULL REFERENCES messages(id),
+                title TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS message_thread_positions (
+                thread_id TEXT PRIMARY KEY NOT NULL REFERENCES message_threads(id),
+                last_position INTEGER NOT NULL CHECK (last_position > 0)
+            );
+            CREATE TABLE IF NOT EXISTS message_thread_moves (
+                change_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                operation_id TEXT NOT NULL UNIQUE,
+                message_id TEXT NOT NULL REFERENCES messages(id),
+                destination TEXT NOT NULL REFERENCES message_threads(id),
+                destination_position INTEGER NOT NULL,
+                prior_thread TEXT REFERENCES message_threads(id),
+                prior_position INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS thread_moves_by_message ON message_thread_moves(message_id, change_sequence);
             CREATE TABLE IF NOT EXISTS outbox (
                 event_id TEXT PRIMARY KEY,
                 request_id TEXT NOT NULL UNIQUE REFERENCES messages(id),
@@ -526,6 +807,30 @@ public sealed partial class ChatStore : IDisposable
                 secret TEXT NOT NULL,
                 refresh_before TEXT NOT NULL,
                 active INTEGER NOT NULL CHECK (active IN (0, 1))
+            );
+            CREATE TABLE IF NOT EXISTS subscription_body_protocol (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                subscription_id TEXT NOT NULL,
+                refresh_before TEXT NOT NULL,
+                protocol INTEGER NOT NULL CHECK (protocol = 1)
+            );
+            CREATE TABLE IF NOT EXISTS subscription_attachment_protocol (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                subscription_id TEXT NOT NULL,
+                refresh_before TEXT NOT NULL,
+                protocol INTEGER NOT NULL CHECK (protocol = 1)
+            );
+            CREATE TABLE IF NOT EXISTS message_attachments (
+                id TEXT PRIMARY KEY NOT NULL,
+                message_id TEXT NOT NULL REFERENCES messages(id),
+                position INTEGER NOT NULL CHECK(position >= 0),
+                display_name TEXT NOT NULL,
+                byte_length INTEGER NOT NULL CHECK(byte_length >= 0),
+                sha256 TEXT NOT NULL,
+                UNIQUE(message_id, position)
+            );
+            CREATE TABLE IF NOT EXISTS extended_message_body (
+                request_id TEXT PRIMARY KEY REFERENCES messages(id)
             );
             CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(delivered, next_attempt);
             INSERT INTO metadata(singleton, channel_id) VALUES (1, $channelId)
@@ -551,8 +856,25 @@ public sealed partial class ChatStore : IDisposable
             command.CommandText = "ALTER TABLE outbox ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;";
             command.ExecuteNonQuery();
         }
-        command.CommandText = "PRAGMA user_version = 2;";
-        command.ExecuteNonQuery();
+        if (version < 5)
+        {
+            command.CommandText = """
+                INSERT OR IGNORE INTO message_thread_positions(thread_id, last_position)
+                    SELECT thread_id, MAX(thread_position) FROM message_thread_members GROUP BY thread_id;
+                DROP VIEW IF EXISTS messages_with_threads;
+                CREATE VIEW messages_with_threads AS
+                    SELECT m.*, t.thread_id, t.thread_position, h.title AS thread_title,
+                        f.change_sequence AS first_move, f.prior_thread AS original_thread,
+                        f.prior_position AS original_position FROM messages m
+                    LEFT JOIN message_thread_members t ON t.message_id = m.id
+                    LEFT JOIN message_threads h ON h.id = t.thread_id
+                    LEFT JOIN message_thread_moves f ON f.change_sequence = (
+                        SELECT change_sequence FROM message_thread_moves
+                        WHERE message_id = m.id ORDER BY change_sequence LIMIT 1);
+                PRAGMA user_version = 5;
+                """;
+            command.ExecuteNonQuery();
+        }
         transaction.Commit();
     }
 
@@ -581,7 +903,7 @@ public sealed partial class ChatStore : IDisposable
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            SELECT sequence, id, role, text, in_reply_to, created_at FROM messages WHERE id = $id;
+            SELECT sequence, id, role, text, in_reply_to, created_at, thread_id, thread_position, thread_title, first_move, original_thread, original_position FROM messages_with_threads WHERE id = $id;
             """;
         command.Parameters.AddWithValue("$id", id);
         using var reader = command.ExecuteReader();
@@ -592,18 +914,122 @@ public sealed partial class ChatStore : IDisposable
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT id, callback_url, secret, refresh_before, active FROM subscription WHERE singleton = 1;";
+        command.CommandText = """
+            SELECT s.id, s.callback_url, s.secret, s.refresh_before, s.active, b.protocol, f.protocol
+            FROM subscription s LEFT JOIN subscription_body_protocol b ON b.singleton = s.singleton
+                AND b.subscription_id = s.id AND b.refresh_before = s.refresh_before
+            LEFT JOIN subscription_attachment_protocol f ON f.singleton = s.singleton
+                AND f.subscription_id = s.id AND f.refresh_before = s.refresh_before
+            WHERE s.singleton = 1;
+            """;
         using var reader = command.ExecuteReader();
         if (!reader.Read())
             return null;
         return new SavedSubscription(new Subscription(reader.GetString(0), reader.GetString(1), reader.GetString(2),
-            ParseTimestamp(reader.GetString(3))), reader.GetBoolean(4));
+            ParseTimestamp(reader.GetString(3)))
+        {
+            BodyRetrievalProtocol = reader.IsDBNull(5) ? null : reader.GetInt32(5),
+            AttachmentReceiveProtocol = reader.IsDBNull(6) ? null : reader.GetInt32(6)
+        }, reader.GetBoolean(4));
     }
 
     private static ChatMessage ReadMessage(SqliteDataReader reader, int offset = 0) =>
         new(reader.GetInt64(offset), reader.GetString(offset + 1), reader.GetString(offset + 2),
             reader.GetString(offset + 3), reader.IsDBNull(offset + 4) ? null : reader.GetString(offset + 4),
-            ParseTimestamp(reader.GetString(offset + 5)));
+            ParseTimestamp(reader.GetString(offset + 5)))
+        {
+            Thread = reader.IsDBNull(offset + 6)
+                ? null : new ThreadMembership(reader.GetString(offset + 6), reader.GetInt64(offset + 7)),
+            ThreadTitle = reader.IsDBNull(offset + 8) ? null : reader.GetString(offset + 8),
+            OriginalThread = reader.IsDBNull(offset + 9) ? null : new OriginalThreadMembership(
+                reader.IsDBNull(offset + 10) ? null : new ThreadMembership(
+                    reader.GetString(offset + 10), reader.GetInt64(offset + 11)))
+        };
+
+    private const string NewThreadIntent = "new";
+
+    private static string? NormalizeThreadDestination(ThreadDestination? destination)
+    {
+        if (destination is null) return null;
+        if (destination.StartNew && destination.ThreadId is null) return NewThreadIntent;
+        if (!destination.StartNew && Guid.TryParseExact(destination.ThreadId, "D", out var id) && id != Guid.Empty)
+            return id.ToString("D");
+        throw new ValidationException("新しいスレッドか、有効な宛先IDを一つ指定してください。", "invalid_thread_id");
+    }
+
+    private string? ReadThreadIntent(string messageId, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT destination FROM message_thread_intents WHERE message_id = $message;";
+        command.Parameters.AddWithValue("$message", messageId);
+        return (string?)command.ExecuteScalar();
+    }
+
+    private const string ReceivedIntentPrefix = "wire:";
+
+    private bool MatchesReceivedIntent(string messageId, string intent, bool isEnvelope, SqliteTransaction transaction)
+    {
+        var recorded = ReadThreadIntent(messageId, transaction);
+        if (recorded?.StartsWith(ReceivedIntentPrefix, StringComparison.Ordinal) == true)
+            return recorded == ReceivedIntentPrefix + intent;
+        // Already delivered legacy plain text can be retried without moving
+        // it or allocating another ID after upgrading the receiver.
+        return !isEnvelope;
+    }
+
+    private ChatMessage AssignThread(ChatMessage message, string? intent, SqliteTransaction transaction,
+        bool receivedFromMcp = false)
+    {
+        if (intent is null) return message;
+        var threadId = intent == NewThreadIntent ? Guid.NewGuid().ToString("D") : intent;
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$message", message.Id);
+        command.Parameters.AddWithValue("$thread", threadId);
+        if (intent == NewThreadIntent)
+        {
+            var firstLine = message.Text.Trim().Split(['\r', '\n', '\u2028', '\u2029'], 2)[0];
+            var line = new string(firstLine.Where(c => !IsTitleControl(c)).ToArray()).Trim();
+            if (line.Length == 0) line = "新規";
+            var title = new StringInfo(line);
+            command.Parameters.AddWithValue("$title",
+                title.LengthInTextElements <= 40 ? line : title.SubstringByTextElements(0, 40) + "…");
+            command.CommandText = "INSERT INTO message_threads(id, root_message_id, title) VALUES ($thread, $message, $title);";
+            command.ExecuteNonQuery();
+        }
+        var position = NextThreadPosition(threadId, transaction);
+        command.Parameters.AddWithValue("$position", position);
+        command.CommandText = """
+            INSERT INTO message_thread_members(message_id, thread_id, thread_position)
+            VALUES ($message, $thread, $position);
+            """;
+        command.ExecuteNonQuery();
+        command.Parameters.AddWithValue("$intent", receivedFromMcp ? ReceivedIntentPrefix + intent : intent);
+        command.CommandText = "INSERT INTO message_thread_intents(message_id, destination) VALUES ($message, $intent);";
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT title FROM message_threads WHERE id = $thread;";
+        return message with
+        {
+            Thread = new ThreadMembership(threadId, position),
+            ThreadTitle = (string?)command.ExecuteScalar()
+        };
+    }
+
+    private long NextThreadPosition(string threadId, SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.Parameters.AddWithValue("$thread", threadId);
+        command.CommandText = """
+            INSERT INTO message_thread_positions(thread_id, last_position)
+            SELECT id, 1 FROM message_threads WHERE id = $thread
+            ON CONFLICT(thread_id) DO UPDATE SET last_position = last_position + 1
+            RETURNING last_position;
+            """;
+        return command.ExecuteScalar() is long position ? position :
+            throw new ValidationException("指定されたスレッドは見つかりません。", "thread_not_found");
+    }
 
     private static string ValidateRequestId(string requestId)
     {
@@ -614,8 +1040,8 @@ public sealed partial class ChatStore : IDisposable
 
     private static void ValidateText(string text)
     {
-        if (string.IsNullOrWhiteSpace(text) || text.Length > MaximumTextLength)
-            throw new ValidationException($"本文には1文字以上{MaximumTextLength}文字以下のテキストを指定してください。");
+        if (string.IsNullOrWhiteSpace(text) || ConversationTextLimits.ExceedsLegacyLimit(text))
+            throw new ValidationException($"本文には1文字以上{ConversationTextLimits.LegacyCodeUnitLimit} UTF-16単位以下のテキストを指定してください。", "invalid_body");
     }
 
     private static void ValidateLimit(int limit)

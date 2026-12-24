@@ -5,8 +5,15 @@ using System.Text.Json;
 using HagoromoChan.Contracts;
 using HagoromoChan.Relay;
 
-var settings = new RelaySettings();
-if (args.Contains("--mcp-stdio", StringComparer.Ordinal))
+RelaySettings settings;
+try { settings = new RelaySettings(); }
+catch (Exception error) when (error is ArgumentException or InvalidDataException)
+{
+    Console.Error.WriteLine(error.Message);
+    Environment.ExitCode = 2;
+    return;
+}
+if (args is ["--mcp-stdio"])
 {
     // The tunnel runtime key is not needed by the stdio adapter.
     Environment.SetEnvironmentVariable("CONTROL_PLANE_API_KEY", null);
@@ -14,7 +21,29 @@ if (args.Contains("--mcp-stdio", StringComparer.Ordinal))
     await StdioProxy.RunAsync(settings);
     return;
 }
-if (args.Length != 0)
+var managedSession = Environment.GetEnvironmentVariable(RuntimeControl.SessionVariable);
+bool prepareAttachments;
+if (!string.IsNullOrEmpty(managedSession) &&
+    args is [RuntimeControl.ManagedAttachmentSetting, "on" or "off"])
+{
+    // The Launcher passes its resolved settings, not a second user-facing switch.
+    prepareAttachments = args[1] == "on";
+}
+else if (args.Length == 0 && string.IsNullOrEmpty(managedSession))
+{
+    try
+    {
+        var localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HagoromoChan");
+        prepareAttachments = RuntimeProfile.Resolve(localRoot, null, null).AttachmentsEnabled;
+    }
+    catch (Exception error) when (error is ArgumentException or InvalidDataException)
+    {
+        Console.Error.WriteLine(error.Message);
+        Environment.ExitCode = 2;
+        return;
+    }
+}
+else
 {
     Console.Error.WriteLine("Usage: HagoromoChan.Relay [--mcp-stdio]");
     Environment.ExitCode = 2;
@@ -41,15 +70,19 @@ var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>
 {
     server.Listen(IPAddress.Loopback, RelaySettings.Port);
-    server.Limits.MaxRequestBodySize = 256 * 1024;
+    server.Limits.MaxRequestBodySize = ConversationTextLimits.LegacyHttpRequestBytes;
 });
 builder.Logging.ClearProviders();
 builder.Logging.AddSimpleConsole(options => options.SingleLine = true);
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
-using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId);
+using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId, bodyRetrievalEnabled: true,
+    attachmentDeliveryEnabled: prepareAttachments);
 builder.Services.AddSingleton(store);
+if (prepareAttachments)
+    builder.Services.AddSingleton<AttachmentPreparation>();
 builder.Services.AddSingleton<WebhookClient>();
-builder.Services.AddSingleton<McpHandler>();
+builder.Services.AddSingleton(service => new McpHandler(store, service.GetRequiredService<WebhookClient>(),
+    service.GetRequiredService<ILogger<McpHandler>>(), prepareAttachments ? service.GetRequiredService<AttachmentPreparation>() : null));
 builder.Services.AddHostedService<EventDispatcher>();
 builder.Services.AddHostedService<WorkWakeDispatcher>();
 var app = builder.Build();
@@ -80,6 +113,9 @@ app.Use(async (context, next) =>
     context.Response.Headers.CacheControl = "no-store";
     try
     {
+        MessageSubmission.ApplyBodyLimit(context, store);
+        if (prepareAttachments)
+            AttachmentPreparationRoutes.ApplyBodyLimit(context, store);
         await next(context);
     }
     catch (ValidationException exception)
@@ -99,13 +135,22 @@ app.Use(async (context, next) =>
     }
 });
 
-var managedSession = Environment.GetEnvironmentVariable(RuntimeControl.SessionVariable);
 app.MapGet("/health", () => Results.Json(new { service = "HagoromoChan", status = "ok", managedSession }));
 app.MapGet("/api/status", (ChatStore store) => store.GetStatus());
 app.MapGet("/api/messages", (long? after, int? limit, ChatStore store) =>
     store.ReadMessages(after ?? 0, limit ?? 100));
-app.MapPost("/api/messages", (SendMessageRequest request, ChatStore store) =>
-    Results.Json(store.AddUserMessage(request), statusCode: StatusCodes.Status200OK));
+app.MapGet("/api/thread-changes", (long? after, int? limit, ChatStore store) =>
+    store.ReadThreadChanges(after ?? 0, limit ?? 100));
+MessageSubmission.MapRoutes(app);
+if (prepareAttachments)
+{
+    AttachmentPreparationRoutes.MapRoutes(app);
+    app.MapGet("/api/messages/{messageId}/attachments/{attachmentId:guid}", (string messageId, Guid attachmentId) =>
+    {
+        var item = store.OpenMessageAttachment(messageId, attachmentId);
+        return Results.Stream(item.Original, "application/octet-stream");
+    });
+}
 app.MapPost("/api/retry", (ChatStore store) =>
 {
     store.RetryFailedDeliveries();

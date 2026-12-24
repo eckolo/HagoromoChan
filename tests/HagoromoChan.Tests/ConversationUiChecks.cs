@@ -179,6 +179,21 @@ internal static class ConversationUiChecks
         Equal(OverlaySide.Above, portrait.Side);
         True(portrait.Bounds.Bottom < 750, "Vertical fallback keeps mascot available.");
 
+        var full = portrait with { Bounds = portrait.Bounds with { Y = 10, Height = 980 } };
+        var measured = new List<OverlayPlacement>();
+        var resets = 0;
+        var accepted = OverlayLayout.PrepareFinalConversation(portrait, full,
+            candidate => { measured.Add(candidate); return candidate == portrait; }, () => resets++);
+        Equal(full, accepted);
+        True(measured.SequenceEqual(new[] { portrait, full }) && resets == 1,
+            "Only the final plan is published after bounded private measurement.");
+        measured.Clear();
+        accepted = OverlayLayout.PrepareFinalConversation(portrait, full,
+            candidate => { measured.Add(candidate); return false; }, () => resets++);
+        Equal(portrait, accepted);
+        True(measured.SequenceEqual(new[] { portrait }) && resets == 1,
+            "A fitting preferred zone requires neither a retry nor a rollback.");
+
         foreach (var dpi in new[] { 1.0, 1.25, 1.5, 2.0, 3.0, 4.0 })
         {
             var size = OverlayLayout.MascotPixels(530, 780, 260, dpi, area);

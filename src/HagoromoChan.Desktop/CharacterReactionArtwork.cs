@@ -11,6 +11,7 @@ internal sealed class CharacterReactionArtwork
     private readonly BundledReactionDrawing? _bundled;
     private readonly CharacterReactionPack? _pack;
     private readonly Dictionary<BitmapSource, DrawingImage> _packImages = new();
+    private readonly Dictionary<string, bool> _idleArtwork = new(StringComparer.Ordinal);
     private double _displayScale = 1;
 
     public CharacterReactionArtwork(BitmapSource original, string dataDirectory, bool bundledArtwork)
@@ -41,6 +42,27 @@ internal sealed class CharacterReactionArtwork
         : Frame("frozen", 0);
     public string? Warning { get; }
 
+    public bool HasStandardIdleArtwork(string action)
+    {
+        if (_bundled is null) return false;
+        if (_idleArtwork.TryGetValue(action, out var available)) return available;
+        try
+        {
+            // Loading an indexed frame validates the entire atlas. Probe the final
+            // closed-eye frame for the shared single/double-blink definition.
+            _ = Frame(action, 0, cell: 1);
+            available = true;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or NotSupportedException or FormatException
+            or System.Runtime.InteropServices.COMException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Idle artwork unavailable: {0} ({1})", action, error.GetType().Name);
+            available = false;
+        }
+        return _idleArtwork[action] = available;
+    }
+
     public void SetDisplayScale(double physicalPixelsPerArtworkPixel)
     {
         if (!double.IsFinite(physicalPixelsPerArtworkPixel) || physicalPixelsPerArtworkPixel <= 0)
@@ -54,14 +76,17 @@ internal sealed class CharacterReactionArtwork
 
     // progress covers a complete action (or one cycle of an idle/wait loop).
     // Gaze uses screen coordinates, so (0, -1) looks straight up.
-    public ImageSource Frame(string action, double progress, double gazeX = 0, double gazeY = -1)
+    public ImageSource Frame(string action, double progress, double gazeX = 0, double gazeY = -1, int cell = -1)
     {
         progress = double.IsFinite(progress) ? Math.Clamp(progress, 0, 1) : 0;
         gazeX = double.IsFinite(gazeX) ? Math.Clamp(gazeX, -1, 1) : 0;
         gazeY = double.IsFinite(gazeY) ? Math.Clamp(gazeY, -1, 1) : -1;
-        if (_pack is null) return _bundled?.Frame(action, progress, gazeX, gazeY) ?? _original;
+        var local = LocalMotionCells.Contains(action);
+        if (_pack is null)
+            return (local ? _bundled?.LocalFrame(action, cell) :
+                _bundled?.Frame(action, progress, gazeX, gazeY, cell)) ?? _original;
 
-        var bitmap = _pack.Select(action, progress, gazeX, gazeY);
+        var bitmap = local ? _pack.SelectLocalCell(action, cell) : _pack.Select(action, progress, gazeX, gazeY);
         if (_packImages.TryGetValue(bitmap, out var result)) return result;
         double width = _original.PixelWidth, height = _original.PixelHeight;
         var size = Math.Min(1 / _displayScale, Math.Min(width / bitmap.PixelWidth, height / bitmap.PixelHeight));

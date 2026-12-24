@@ -61,6 +61,16 @@ internal static class DesktopUiChecks
         var longFirst = new HistoryPageIdentity("long", 0, 50);
         var longLast = new HistoryPageIdentity("long", 50, 70);
         var shortPage = new HistoryPageIdentity("short", 0, 40);
+        var threaded = new HistoryPageIdentity("threaded", 0, 40, "topic");
+        var threadedPages = new[] { threaded };
+        var threadedUnread = new HashSet<string> { threaded.Id };
+        var threadedLayout = threadedPages.ToHashSet();
+        foreach (var gesture in new[] { HistoryReadGesture.Activation, HistoryReadGesture.Navigation })
+            Equal(0, HistoryReadPolicy.Targets(gesture, true, false, [], threadedPages, threadedLayout, threadedUnread).Length);
+        Equal(0, HistoryReadPolicy.Targets(HistoryReadGesture.ThreadOpen, true, false, [], threadedPages,
+            threadedLayout, threadedUnread, "other-topic").Length);
+        Equal(threaded.Id, HistoryReadPolicy.Targets(HistoryReadGesture.ThreadOpen, false, false,
+            threadedPages, threadedPages, threadedLayout, threadedUnread, "topic").Single());
         var pending = new HistoryPageIdentity("pending-question", 0, 20);
         var clipped = new HistoryPageIdentity("clipped", 0, 60);
         var offered = new[] { longLast, shortPage, pending, clipped };

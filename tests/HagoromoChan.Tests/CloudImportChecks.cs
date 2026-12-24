@@ -243,7 +243,7 @@ internal static class CloudImportChecks
 
         var names = (await Call("tools/list", new { })).GetProperty("result").GetProperty("tools").EnumerateArray()
             .Select(tool => tool.GetProperty("name").GetString()).ToHashSet();
-        Must(names.SetEquals(new[] { "get_context", "reply", "send_message", "import_cloud_answer", "get_pending_work_retrieval", "complete_work_retrieval", "complete_work_discovery", "complete_work_answer_choices" }),
+        Must(names.SetEquals(new[] { "get_context", "reply", "send_message", "move_message_to_thread", "import_cloud_answer", "get_pending_work_retrieval", "complete_work_retrieval", "complete_work_discovery", "complete_work_answer_choices" }),
             "Normal MCP advertises the new tool without dropping a legacy tool");
 
         async Task<JsonElement> Import(string source, string id, string body) =>

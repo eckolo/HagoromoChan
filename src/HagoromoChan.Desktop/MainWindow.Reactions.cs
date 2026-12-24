@@ -18,6 +18,14 @@ public partial class MainWindow
     private bool _animationUnavailable;
     private bool _gazeSampling;
     private bool _reactionsClosed;
+    private bool _mascotFirstFrame;
+
+    private void ObserveInitialMascotFrame()
+    {
+        if (!_initialized || !_mascotFirstFrame) return;
+        _reactions.ObserveStartup(_initialized, _mascotFirstFrame, Environment.TickCount64);
+        RenderReactions(this, EventArgs.Empty);
+    }
 
     private void StartReactions()
     {
@@ -52,7 +60,7 @@ public partial class MainWindow
     private void RefreshReactionSuspension()
     {
         if (!_initialized || _reactionsClosed || _localExitQueued) return;
-        var suspended = _pointerDown || _contextMenu is { IsOpen: true };
+        var suspended = _pointerDown;
         _reactions.Suspend(suspended, Environment.TickCount64, dragging: _dragging);
         if (!AnimationsEnabled || suspended)
         {
@@ -63,7 +71,9 @@ public partial class MainWindow
             if (AnimationsEnabled)
                 RenderReactions(this, EventArgs.Empty);
             else
+            {
                 MascotImage.Source = RestingSilhouette.Source;
+            }
             return;
         }
         RenderReactions(this, EventArgs.Empty);
@@ -81,7 +91,11 @@ public partial class MainWindow
     private void ObservePanelCursorActivity()
     {
         if (_reactionTimer.IsEnabled)
-            _cursorGaze.NotePanelInteraction(Environment.TickCount64);
+        {
+            var now = Environment.TickCount64;
+            _cursorGaze.NotePanelInteraction(now);
+            _reactions.ObservePanelInput(now);
+        }
     }
 
     private void NotifyLocalAcceptance()
@@ -122,6 +136,10 @@ public partial class MainWindow
             if (waiting)
                 _reactions.ObserveWindow(target?.X ?? 0, target?.Y ?? 0, now);
 
+            var leftPressed = System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed;
+            var historyHeld = leftPressed && System.Windows.Input.Mouse.Captured is DependencyObject capture &&
+                (Window.GetWindow(capture) == _panels.Conversation || Window.GetWindow(capture) == _panels.Status);
+            _reactions.ObservePanelInputHeld(_imeComposing || _compositionJustEnded || historyHeld);
             var frame = _reactions.Sample(now);
             if (_localExitQueued && _reactions.ShutdownReady)
             {
@@ -130,27 +148,16 @@ public partial class MainWindow
             }
 
             var direction = (X: frame.GazeX, Y: frame.GazeY);
-            var action = frame.Pose switch
-            {
-                ReactionPose.Idle => "idle",
-                ReactionPose.Unread => "unread",
-                ReactionPose.Wave => "waving",
-                ReactionPose.Farewell or ReactionPose.Shutdown => "farewell",
-                ReactionPose.Review => "review",
-                ReactionPose.Thinking => "thinking",
-                ReactionPose.Jump => "jumping",
-                ReactionPose.Failed => "failed",
-                ReactionPose.Look => frame.DirectGaze ? "look" : "waiting",
-                _ => "frozen"
-            };
             var progress = frame.ArtworkProgress;
-            if (frame.Pose == ReactionPose.Unread && CharacterReactionState.ShowsUnreadGlance(progress)
+            if (frame.LooksAtUnread
                 && _lastBounds is { } bounds)
                 direction = _panels.UnreadDirection(bounds);
 
-            var image = _reactionArtwork.Frame(action, progress, direction.X, direction.Y);
+            var image = _reactionArtwork.Frame(frame.Artwork, progress, direction.X, direction.Y, frame.ArtworkCell);
             if (!ReferenceEquals(image, MascotImage.Source)) MascotImage.Source = image;
-            var interval = frame.AllowsGaze ? 100 : 50;
+            // The same playback result supplies its cadence; short drawn frames
+            // need a tick within the shortest exposure without changing other poses.
+            var interval = frame.SamplingIntervalMs;
             if (_reactionTimer.Interval.TotalMilliseconds != interval)
                 _reactionTimer.Interval = TimeSpan.FromMilliseconds(interval);
         }

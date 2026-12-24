@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private readonly SemaphoreSlim _relayGate = new(1, 1);
     private SendMessageRequest? _pending;
     private long _cursor;
+    private long _threadCursor;
     private bool _historyLoaded;
     private bool _sending;
     private bool _pendingAccepted;
@@ -99,7 +100,8 @@ public partial class MainWindow : Window
 
         var artwork = MascotArtwork.Load(dataDirectory, out var assetWarning, out var bundledArtwork);
         _reactionArtwork = new CharacterReactionArtwork(artwork, dataDirectory, bundledArtwork);
-        _reactions = new CharacterReactionState(_reactionArtwork.UsesCustomPack);
+        _reactions = new CharacterReactionState(_reactionArtwork.UsesCustomPack,
+            idleArtworkAvailable: _reactionArtwork.HasStandardIdleArtwork);
         _assetWarning = _reactionArtwork.Warning ?? assetWarning;
         _reactionArtwork.SetDisplayScale(Math.Min(1, (double)_preferences.Height / artwork.PixelHeight));
         MascotImage.Source = _reactionArtwork.RestingImage;
@@ -111,9 +113,13 @@ public partial class MainWindow : Window
 
         _panels = new DesktopPanels(this, DismissSurfaces, OpenUnread, MarkRead, OpenComposer);
         _panels.SetHistoryPreviewLines(_preferences.HistoryPreviewLines);
+        _panels.SetHistoryAutoHideMinutes(_preferences.HistoryAutoHideMinutes);
         _panels.RuntimeToggleButton.Click += (_, _) => ToggleConnectionDetails();
         MessageInput.PreviewKeyDown += MessageInput_PreviewKeyDown;
         _panels.DraftChanged += RefreshComposer;
+        _panels.SaveHistoryAttachmentRequested += SaveHistoryAttachment;
+        _panels.LoadAttachmentPreviewRequested += LoadHistoryAttachmentPreview;
+        WireAttachmentInput();
         MessageInput.LostKeyboardFocus += MessageInput_LostKeyboardFocus;
         SendButton.Click += SendButton_Click;
         RelayRetryButton.Click += RelayRetryButton_Click;
@@ -128,6 +134,11 @@ public partial class MainWindow : Window
         TextCompositionManager.AddPreviewTextInputUpdateHandler(MessageInput, (_, _) => BeginComposition());
         TextCompositionManager.AddPreviewTextInputHandler(MessageInput, (_, _) => EndComposition());
         Loaded += MainWindow_Loaded;
+        ContentRendered += (_, _) =>
+        {
+            _mascotFirstFrame = true;
+            ObserveInitialMascotFrame();
+        };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(CheckPlacement));
     }
 
@@ -140,7 +151,9 @@ public partial class MainWindow : Window
             RestorePosition();
             _initialized = true;
             StartReactions();
+            ObserveInitialMascotFrame();
             _placementTimer.Start();
+            StartDesktopRetreat();
             await RestorePendingAsync();
             RefreshStatus();
             await PollAsync(_lifetime.Token);
@@ -175,6 +188,7 @@ public partial class MainWindow : Window
             {
                 _exitRequested = true;
                 _placementTimer.Stop();
+                StopDesktopRetreat();
                 RefreshComposer();
                 // Only the supervisor's actual stop signal starts the farewell.
                 // Keep rendering while it owns the ordered stop.
@@ -202,6 +216,7 @@ public partial class MainWindow : Window
         _localExitQueued = true;
         _exitRequested = true;
         _placementTimer.Stop();
+        StopDesktopRetreat();
         RefreshComposer();
         if (_contextMenu is { IsOpen: true } menu)
             menu.IsOpen = false;
@@ -265,6 +280,7 @@ public partial class MainWindow : Window
         _exitDeadline = null;
         StopReactions();
         _placementTimer.Stop();
+        StopDesktopRetreat();
         _panels.PrepareForShutdown();
         if (_contextMenu is { IsOpen: true } menu)
             menu.IsOpen = false;
@@ -288,6 +304,10 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         try { _relay.Dispose(); }
-        finally { base.OnClosed(e); }
+        finally
+        {
+            ClearClipboardDraftFiles();
+            base.OnClosed(e);
+        }
     }
 }

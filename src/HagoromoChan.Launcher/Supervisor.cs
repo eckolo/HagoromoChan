@@ -16,7 +16,7 @@ internal sealed class Supervisor : IDisposable
         { Timeout = TimeSpan.FromSeconds(1) };
     private readonly CancellationTokenSource _controlLifetime = new();
     private readonly Channel<RuntimeCommand> _commands = Channel.CreateBounded<RuntimeCommand>(1);
-    private int _commandPending;
+    private readonly RuntimeCommandAdmission _commandAdmission;
     private string _session = Guid.NewGuid().ToString("N");
     private ChildProcess? _desktop, _relay, _tunnel;
     private EventWaitHandle? _desktopStop, _relayStop;
@@ -27,8 +27,13 @@ internal sealed class Supervisor : IDisposable
     private bool _relayFailureHandled;
     private bool _disposed;
 
-    internal Supervisor(string root, string app)
+    private readonly RuntimeProfile _settings;
+
+    internal Supervisor(RuntimeProfile settings, string app)
     {
+        _commandAdmission = new(_commands.Writer.TryWrite);
+        _settings = settings;
+        var root = settings.Root;
         _root = root; _app = app; _logs = Path.Combine(root, "logs");
         _pipe = RuntimeControl.PipeName(root);
         Directory.CreateDirectory(_logs);
@@ -66,7 +71,7 @@ internal sealed class Supervisor : IDisposable
                                 break;
                         }
                     }
-                    finally { Interlocked.Exchange(ref _commandPending, 0); }
+                    finally { _commandAdmission.Complete(); }
                 }
                 else if (_desktop is not { Alive: true })
                 {
@@ -111,17 +116,7 @@ internal sealed class Supervisor : IDisposable
             requestDeadline.CancelAfter(TimeSpan.FromSeconds(3));
             try
             {
-                var request = new byte[1];
-                var count = await pipe.ReadAsync(request, requestDeadline.Token).ConfigureAwait(false);
-                var accepted = false;
-                if (count == 1 && Enum.IsDefined((RuntimeCommand)request[0]) &&
-                    Interlocked.CompareExchange(ref _commandPending, 1, 0) == 0)
-                {
-                    accepted = _commands.Writer.TryWrite((RuntimeCommand)request[0]);
-                    if (!accepted) Interlocked.Exchange(ref _commandPending, 0);
-                }
-                await pipe.WriteAsync(new byte[] { accepted ? (byte)1 : (byte)0 }, requestDeadline.Token).ConfigureAwait(false);
-                await pipe.FlushAsync(requestDeadline.Token).ConfigureAwait(false);
+                await RuntimeControl.ReceiveCommandAsync(pipe, _commandAdmission, requestDeadline.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
             catch (IOException) { }
@@ -138,7 +133,8 @@ internal sealed class Supervisor : IDisposable
             Preflight();
             Log("Starting Relay.");
             _relayStop = CreateStopEvent("relay", out var relayEvent);
-            _relay = ChildProcess.Start(Path.Combine(_app, "Relay", "HagoromoChan.Relay.exe"), [],
+            _relay = ChildProcess.Start(Path.Combine(_app, "Relay", "HagoromoChan.Relay.exe"),
+                [RuntimeControl.ManagedAttachmentSetting, _settings.AttachmentsEnabled ? "on" : "off"],
                 Path.Combine(_app, "Relay"), ChildEnvironment(relayEvent), Path.Combine(_logs, "relay.log"));
             var timer = Stopwatch.StartNew();
             do
@@ -399,7 +395,12 @@ internal sealed class Supervisor : IDisposable
                 _desktop is { Alive: true } ? _desktop.Pid : null,
                 _relay is { Alive: true } ? _relay.Pid : null, _relayReady,
                 _tunnel is { Alive: true } ? _tunnel.Pid : null, _tunnelReady,
-                _tunnelState, _problem, DateTimeOffset.UtcNow);
+                _tunnelState, _problem, DateTimeOffset.UtcNow)
+            {
+                Profile = _settings.Name,
+                SettingsBaseFile = _settings.BaseFile,
+                SettingsProfileFile = _settings.ProfileFile
+            };
             var destination = Path.Combine(_root, RuntimeControl.StatusFile);
             var temporary = destination + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(snapshot));

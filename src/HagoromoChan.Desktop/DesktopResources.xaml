@@ -15,7 +15,7 @@
                 SnapsToDevicePixels="True">
             <ContentPresenter ContentSource="Content" RecognizesAccessKey="True"
                               Margin="{TemplateBinding Padding}"
-                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"
                               TextElement.Foreground="{TemplateBinding Foreground}" />
         </Border>
         <ControlTemplate.Triggers>
