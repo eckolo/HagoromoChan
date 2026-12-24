@@ -21,3 +21,28 @@
 - 長文対応になった通知には `body_retrieval_version: 1` が付く。本文が参照になったときだけ `body_total_code_units` が付き、本文欄には原文を載せない。短文の本文と返信先は従来どおり。受信側は `get_context` と対象IDを照合し、必要な参照にだけ `get_message_chunk` を使用する。
 - 長文対応のローカル送信上限は、UTF-8でエンコードしたJSON全体で1 MiB。通常接続に受信能力がない間は、32,768 UTF-16単位を超えた下書きを切らずに保持し、送信できない理由を表示する。1 MiBはChatGPTのイベント上限でも処理上限でもない。現在の自動取得運用は、参照1件につき60,000 UTF-16単位、48ページ、120秒まで。読み切れない場合は原文を残し、部分本文の指示は実行せず、その旨を返信する。
 - 実機確認は通常の手順で候補を導入し、短文の既存経路と原文保持を先に確認する。実サービス側で長文取得のツールと購読引数が使えると確認し、同じ接続を受信対応に更新してから、合成長文の冒頭・中間・末尾、取得失敗時の扱い、履歴と返信の1件性を確認する。接続の再作成や会話データの初期化はしない。
+
+## MCP公開契約（Read・Write・Events）
+
+分類は名称の語感や「クラウド上の読取機能」であるかではなく、当該ツールが中継側に生じさせる処理で決める。参照・取得は Read（`annotations.readOnlyHint: true`）、発言や結果・添付・所属を保存／変更する操作は Write（`false`）とする。分類ヒントの欠落を許容しない。通信の再試行や認可・期限の検査は実処理の目的とは別とし、`idempotentHint`、`destructiveHint`、`openWorldHint` も処理の契約と照合する。既存の所属を変更する移動は変更を伴うため保守的に destructive として扱うが、発言本文を削除する機能ではない。
+
+| 分類 | 公開名 | 責務 |
+| --- | --- | --- |
+| Read | `get_context`, `get_message_chunk`, `get_attachment_chunk` | 元の依頼・本文・添付を認可範囲内で参照する |
+| Read | `get_pending_work_retrieval`, `get_pending_cloud_read` | 待機中の操作を参照する。結果を登録しない |
+| Write | `reply`, `send_message` | 返信・能動発言を保存する |
+| Write | `move_message_to_thread`, `import_cloud_answer` | 所属を変更する、または指定回答を保存する |
+| Write | `complete_work_retrieval`, `complete_work_discovery`, `complete_work_answer_choices`, `complete_cloud_read` | 指定操作の取得結果・候補を反映する |
+| Write | `stage_attachment_chunk` | 添付の断片を保存する。送信自体ではない |
+
+上記は機能有効時の最大構成（Read 5・Write 9、添付・長文取得の能力によって公開範囲が変わる）。提供元の履歴を読む行為と、その結果をSSPへ書き込む行為を区別する。ChatGPT側がイベント登録・変更用に生成する `subscribe_to_events` と `update_subscription` は購読状態を変更する操作であり、アプリ自身の14ツールの定義とは別に扱う。
+
+Events は操作の呼出しではなく発生した状態を通知するため、`tools/list` ではなく `events/list` に宣言し、Read/Writeのツール注釈を混ぜない。
+
+| イベント名 | 対応チャネル | 発生条件・データ |
+| --- | --- | --- |
+| `message.created` | `hagoromo-mini` | 利用者がSSPへ発言を保存・配送依頼。依頼ID・本文または参照・文脈 |
+| `work.retrieval.requested` | `hagoromo-work-retrieval` | 旧Workの明示取得・候補一覧などの操作が待機。操作IDのみ（チャネルを除く） |
+| `cloud.read.requested` | `hagoromo-cloud-reader` | 認可されたクラウド会話同期の読取操作が待機。セッションID・操作IDのみ（チャネルを除く） |
+
+旧Workの明示操作とクラウド同期は現時点で責務・認可・購読・応答契約が異なる。類似の名前を理由に既存購読の識別子を変更・統合しない。公開名、分類、引数の実処理との対応、イベント名・固有チャネル・配送種別・必須データ、異なるチャネルの拒否を、機能の有効／無効を含む通常回帰検査で確認する。定義変更時も既存の送受信・購読を維持し、ChatGPT側のRefreshによる実分類と中継の宣言を区別して確認する。

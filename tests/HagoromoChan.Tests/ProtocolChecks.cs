@@ -16,9 +16,100 @@ public static class ProtocolChecks
         ProductionVerifierRejectsLoopbackAsync().GetAwaiter().GetResult();
         FailedVerificationLeavesStoreUnboundAsync().GetAwaiter().GetResult();
         TwoConversationRoundsAndUnsubscribeAsync().GetAwaiter().GetResult();
+        AllAdvertisedToolClassificationsAsync().GetAwaiter().GetResult();
+        AllAdvertisedEventClassificationsAsync().GetAwaiter().GetResult();
         InvalidProtocolRequestsHaveExpectedErrorsAsync().GetAwaiter().GetResult();
         ThreadRoutingAsync().GetAwaiter().GetResult();
         AssistantMessageParityAsync().GetAwaiter().GetResult();
+    }
+
+    private static async Task AllAdvertisedToolClassificationsAsync()
+    {
+        // The schema itself determines the plugin UI's Read/Write category.
+        // Cover every capability combination, including optional attachment
+        // read and staging, rather than sampling only the default tools.
+        foreach (var body in new[] { false, true })
+        foreach (var attachments in new[] { false, true })
+        foreach (var attachmentStage in new[] { false, true })
+        {
+            using var store = new ChatStore(":memory:", bodyRetrievalEnabled: body,
+                attachmentDeliveryEnabled: attachments);
+            using var webhooks = new TestWebhookClient();
+            using var preparation = attachmentStage ? new AttachmentPreparation() : null;
+            var handler = new McpHandler(store, webhooks, null, preparation);
+            var read = new HashSet<string> { "get_context", "get_pending_work_retrieval", "get_pending_cloud_read" };
+            var write = new HashSet<string> { "reply", "send_message", "move_message_to_thread", "import_cloud_answer",
+                "complete_work_retrieval", "complete_work_discovery", "complete_work_answer_choices", "complete_cloud_read" };
+            if (body) read.Add("get_message_chunk");
+            if (attachments) read.Add("get_attachment_chunk");
+            if (attachments && attachmentStage) write.Add("stage_attachment_chunk");
+
+            var tools = Result(await CallAsync(handler, "tools/list")).GetProperty("tools")
+                .EnumerateArray().ToDictionary(tool => tool.GetProperty("name").GetString()!);
+            True(tools.Keys.ToHashSet().SetEquals(read.Concat(write)),
+                "All tool names must match the intended operation and capability set.");
+            foreach (var (name, tool) in tools)
+            {
+                var annotations = tool.GetProperty("annotations");
+                Equal(read.Contains(name), annotations.GetProperty("readOnlyHint").GetBoolean());
+                // Moving an existing message changes its original membership;
+                // keep that explicit rather than presenting it as additive.
+                Equal(name == "move_message_to_thread", annotations.GetProperty("destructiveHint").GetBoolean());
+                True(annotations.GetProperty("idempotentHint").GetBoolean(),
+                    "Exact retry has no extra effect: " + name);
+                True(!annotations.GetProperty("openWorldHint").GetBoolean(),
+                    "The relay operation is local: " + name);
+                True(!string.IsNullOrWhiteSpace(tool.GetProperty("description").GetString()),
+                    "Tool description must state the operation: " + name);
+            }
+        }
+    }
+
+    private static async Task AllAdvertisedEventClassificationsAsync()
+    {
+        using var store = new ChatStore(":memory:", bodyRetrievalEnabled: true, attachmentDeliveryEnabled: true);
+        using var webhooks = new TestWebhookClient();
+        using var preparation = new AttachmentPreparation();
+        var handler = new McpHandler(store, webhooks, null, preparation);
+        var specs = Result(await CallAsync(handler, "events/list")).GetProperty("events")
+            .EnumerateArray().ToDictionary(e => e.GetProperty("name").GetString()!);
+        var expected = new (string Name, string Channel, string[] Payload)[]
+        {
+            ("message.created", "hagoromo-mini", ["request_id", "channel_id", "text", "in_reply_to", "context"]),
+            ("work.retrieval.requested", "hagoromo-work-retrieval", ["channel_id", "operation_id"]),
+            ("cloud.read.requested", "hagoromo-cloud-reader", ["channel_id", "session_id", "operation_id"])
+        };
+        True(specs.Keys.ToHashSet().SetEquals(expected.Select(e => e.Name)),
+            "Every wire event retains its distinct public event identity.");
+        var tools = Result(await CallAsync(handler, "tools/list")).GetProperty("tools").EnumerateArray()
+            .Select(t => t.GetProperty("name").GetString()!).ToHashSet();
+        True(!tools.Overlaps(specs.Keys), "Subscription events are not Read/Write callable tools.");
+        foreach (var (name, channel, payload) in expected)
+        {
+            var spec = specs[name];
+            True(spec.GetProperty("delivery").EnumerateArray().Single().GetString() == "webhook",
+                "Each event uses authenticated webhook delivery.");
+            string? Channel(JsonElement schema) => schema.GetProperty("properties").GetProperty("channel_id")
+                .GetProperty("enum").EnumerateArray().Single().GetString();
+            Equal(channel, Channel(spec.GetProperty("inputSchema")));
+            Equal(channel, Channel(spec.GetProperty("payloadSchema")));
+            True(spec.GetProperty("payloadSchema").GetProperty("required").EnumerateArray()
+                .Select(e => e.GetString()!).ToHashSet().SetEquals(payload),
+                "Event payload must match its distinct consumer contract: " + name);
+            True(!spec.TryGetProperty("annotations", out _), "Read/Write annotations belong to tools, not Events.");
+            // No cross-event filter can subscribe by accident.
+            foreach (var wrong in expected.Where(e => e.Channel != channel))
+            {
+                var mismatch = await CallAsync(handler, "events/subscribe", new
+                {
+                    name, arguments = new { channel_id = wrong.Channel },
+                    delivery = new { mode = "webhook", url = CallbackUrl, secret = TestSecret }
+                });
+                True(mismatch.TryGetProperty("error", out _), "Reject mismatched event/channel before registering.");
+            }
+        }
+        True(store.GetSubscription() is null && store.GetWorkWakeRegistration() is null,
+            "Invalid subscriptions cannot alter existing routing.");
     }
 
     private static async Task AssistantMessageParityAsync()
