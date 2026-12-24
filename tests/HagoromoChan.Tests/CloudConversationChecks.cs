@@ -719,6 +719,77 @@ internal static class CloudConversationChecks
             "Only observed overlap is displayed; saved but unverified earlier IDs remain cached.");
     }
 
+    public static void OlderPageTimestampTies()
+    {
+        // The authenticated cursor defines the page chain; an opaque source
+        // ID is only a presentation tiebreaker, never proof of chronology.
+        foreach (var id in new[] { "a", "z" })
+        {
+            using var store = new ChatStore(":memory:");
+            var meta = Meta("tie") with { LatestMessageAt = null, LatestExcerpt = null };
+            var reader = new AuthorizedReader("fixture-owner")
+            {
+                Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([meta], null)),
+                History = (key, cursor) => Task.FromResult(new CloudReaderHistoryPage(key, cursor,
+                    cursor is null ? [Entry("b", 3)] : [Entry(id, 3)], cursor is null ? "older" : null))
+            };
+            var sync = new CloudReadSession(store);
+            var session = sync.AttachAuthorizedReader(reader);
+            sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+            var thread = sync.View().Catalog.Single();
+            sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+            var before = sync.View();
+            var observation = store.ReadCloudObservation(meta.Identity);
+            sync.RequestHistoryAsync(session, thread.ThreadId, before.History.Single().MessageId, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            var after = sync.View();
+            Require(after.History.Select(m => m.Entry.SourceMessageId).ToHashSet().SetEquals(["b", id]) &&
+                after.States.Single() is { VerifiedRange: true, HasMoreOlder: false, Notice: null },
+                "Exact older cursor with an unordered timestamp tie must accept either opaque ID: " + id);
+            Require(store.ReadCloudObservation(meta.Identity) == observation &&
+                store.ReadCloudUnread(meta.Identity).Length == 0, "Older timestamp tie cannot advance latest observation or unread.");
+        }
+
+        foreach (var (entry, next, accept) in new (CloudHistoryEntry, string?, bool)[]
+        {
+            (Entry("a", 4), null, false),
+            (Entry("a", 3, order: 6), null, false),
+            (Entry("a", 3, order: 5), null, false),
+            (Entry("z", 3, order: 4), null, true),
+            (Entry("z", 3), null, true),
+            (Entry("a", 3), "older", false)
+        })
+        {
+            using var store = new ChatStore(":memory:");
+            var meta = Meta("tie-known") with { LatestMessageAt = null, LatestExcerpt = null };
+            var reader = new AuthorizedReader("fixture-owner")
+            {
+                Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([meta], null)),
+                History = (key, cursor) => Task.FromResult(new CloudReaderHistoryPage(key, cursor,
+                    cursor is null ? [Entry("b", 3), Entry("c", 3, order: 5)] : [entry],
+                    cursor is null ? "older" : next))
+            };
+            var sync = new CloudReadSession(store);
+            var session = sync.AttachAuthorizedReader(reader);
+            sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+            var thread = sync.View().Catalog.Single();
+            sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+            var before = sync.View();
+            var observation = store.ReadCloudObservation(meta.Identity);
+            sync.RequestHistoryAsync(session, thread.ThreadId, before.History.First().MessageId, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            var after = sync.View();
+            Require(after.History.Length == (accept ? 3 : 2) &&
+                after.States.Single().HasMoreOlder != accept &&
+                (after.States.Single().Notice is null) == accept,
+                "Explicit time/order contradiction or cyclic cursor must be rejected; incomparable ties follow the exact cursor.");
+            Require(store.ReadCloudObservation(meta.Identity) == observation &&
+                store.ReadCloudUnread(meta.Identity).Length == 0, "Older page must preserve the latest observation and unread.");
+            Require(store.ReadCloudSavedRange(meta.Identity)!.PreviouslyExhausted == accept,
+                "Only an accepted terminal page changes the persisted terminal.");
+        }
+    }
+
     public static void LateCloudReadAfterScopeChange()
     {
         using var store = new ChatStore(":memory:");

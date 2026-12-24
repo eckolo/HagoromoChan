@@ -439,8 +439,19 @@ public sealed class CloudReadSession(ChatStore store)
                     {
                         var known = window.Visible.Values.Select(m => m.Entry.SourceMessageId)
                             .ToHashSet(StringComparer.Ordinal);
-                        if (page.Entries.Any(e => e is not null && !known.Contains(e.SourceMessageId) &&
-                            CompareHistoryOrder(e, oldest.Entry) >= 0))
+                        // The exact authenticated provider cursor proves page
+                        // membership, not an ordering of opaque IDs at equal
+                        // timestamps. Reject actual chronology contradictions;
+                        // an unavailable order must not hide a known boundary
+                        // order on another row at the same timestamp.
+                        var oldestKnownOrder = window.Visible.Values
+                            .Where(m => m.Entry.CreatedAt == oldest.Entry.CreatedAt)
+                            .Select(m => m.Entry.SourceOrder).Min();
+                        if (page.Entries.Any(e => !known.Contains(e.SourceMessageId) &&
+                            (e.CreatedAt > oldest.Entry.CreatedAt ||
+                             e.CreatedAt == oldest.Entry.CreatedAt &&
+                             e.SourceOrder.HasValue && oldestKnownOrder.HasValue &&
+                             e.SourceOrder.Value >= oldestKnownOrder.Value)))
                             throw new ValidationException("Older page crosses the verified history boundary.");
                     }
                     // Older history does not advance the actual latest
@@ -641,14 +652,6 @@ public sealed class CloudReadSession(ChatStore store)
 
     private static string NoticeFor(HistoryWindow window, string notice) =>
         !window.Initialized && window.Visible.Count > 0 ? "保存済み履歴（現在の連続範囲は未確認）。" + notice : notice;
-
-    private static int CompareHistoryOrder(CloudHistoryEntry left, CloudHistoryEntry right)
-    {
-        var time = left.CreatedAt.CompareTo(right.CreatedAt);
-        if (time != 0) return time;
-        var order = (left.SourceOrder ?? -1).CompareTo(right.SourceOrder ?? -1);
-        return order != 0 ? order : StringComparer.Ordinal.Compare(left.SourceMessageId, right.SourceMessageId);
-    }
 
     private static bool ValidCursor(string? cursor) => cursor is null || cursor.Length is >= 1 and <= 8192;
     private static IEnumerable<CloudCachedMessage> Ordered(IEnumerable<CloudCachedMessage> entries) =>
