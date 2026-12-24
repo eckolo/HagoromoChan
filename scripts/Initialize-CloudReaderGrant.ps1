@@ -62,7 +62,11 @@ try {
         $writer = [IO.StreamWriter]::new($stream, [Text.UTF8Encoding]::new($false))
         try { $writer.Write(($grant | ConvertTo-Json -Compress)) } finally { $writer.Dispose() }
     } finally { $stream.Dispose() }
-    if ($existing) { [IO.File]::Replace($target, $path, $null) }
+    # Windows PowerShell converts a plain $null string argument to an empty
+    # path. Pass a genuine CLR null for the optional backup filename.
+    if ($existing) {
+        [IO.File]::Replace($target, $path, [System.Management.Automation.Language.NullString]::Value)
+    }
 } finally {
     if ($existing -and (Test-Path -LiteralPath $target)) { Remove-Item -LiteralPath $target }
 }
