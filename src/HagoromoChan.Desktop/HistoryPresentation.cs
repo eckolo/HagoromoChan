@@ -163,6 +163,36 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public bool CloudBodyUnavailable => CloudEntry is { BodyComplete: false };
 }
 
+// The provider's role does not identify the individual who authored a
+// request: a Dot (or another authorized client) can send a user-role message.
+// Keep role, actual author provenance, and conversation type distinct.
+internal static class CloudConversationLabels
+{
+    public static string Kind(CloudConversationThread thread) =>
+        thread.Metadata.Kind == "work" ? "Work" : "Chat";
+
+    public static string Project(CloudConversationThread thread)
+    {
+        var metadata = thread.Metadata;
+        return !metadata.ProjectKnown ? "プロジェクト：所属未確認" :
+            metadata.ProjectId is null ? "プロジェクトなし" :
+            "プロジェクト：" + (metadata.ProjectName ?? "名称未取得");
+    }
+
+    public static string Subtitle(CloudConversationThread thread) =>
+        Kind(thread) + "　" + Project(thread);
+
+    public static string Role(CloudConversationThread thread, string role) => role switch
+    {
+        "user" => "依頼",
+        "assistant" => Kind(thread) + "回答",
+        _ => "お知らせ"
+    };
+
+    public static string RoleExplanation(CloudConversationThread thread, string role) =>
+        role == "user" ? "依頼（発信者の個人名は提供元で未確認）" : Role(thread, role);
+}
+
 // A summary has a view-only key and never participates in message receipts.
 internal static class ConversationHistory
 {

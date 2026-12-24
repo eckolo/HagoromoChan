@@ -1622,6 +1622,25 @@ internal static class Program
                 "Verified external answer contributes to the same unread count.");
             Require(OfferedHistory().Contains(latestCloud.MessageId) && Destination().ThreadId == cloudId &&
                 editor.Text == "クラウド下書き", "History arrival must not redirect or overwrite the cloud draft.");
+            var externalCard = live[latestCloud.MessageId]!;
+            var externalCardType = externalCard.GetType();
+            var externalTitle = (TextBlock)externalCardType.GetProperty("Header")!.GetValue(externalCard)!;
+            var externalProject = (TextBlock)externalCardType.GetProperty("CloudSubtitle")!.GetValue(externalCard)!;
+            var externalRole = (TextBlock)externalCardType.GetProperty("Metadata")!.GetValue(externalCard)!;
+            var composerProject = (TextBlock)type.GetField("_composerCloudMetadata", Flags)!.GetValue(panels)!;
+            Require(externalTitle.Text == "クラウド会話" && externalRole.Text.StartsWith("Work回答") &&
+                externalProject.Text == "Work　プロジェクト：試験プロジェクト" &&
+                !externalRole.Text.Contains("プロジェクト") &&
+                composerProject.Text == externalProject.Text &&
+                !ReferenceEquals(VisualTreeHelper.GetParent(composerProject), VisualTreeHelper.GetParent(composerTitleText)),
+                "External message, title, and project must use separate labels, including the composer subtitle.");
+            var externalFrame = (FrameworkElement)externalCardType.GetProperty("Card")!.GetValue(externalCard)!;
+            var roleY = externalRole.TranslatePoint(new Point(), externalFrame).Y;
+            var titleY = externalTitle.TranslatePoint(new Point(), externalFrame).Y;
+            var projectY = externalProject.TranslatePoint(new Point(), externalFrame).Y;
+            Require(titleY < projectY && projectY < roleY && externalProject.ActualHeight > 0,
+                "The external title, project, then role rows must actually be laid out separately.");
+
             Invoke("NavigateHistory", -1, true);
             Layout("older boundary requests the preceding page");
             Require(requests.Last() == (cloudId, latestCloud.MessageId), "Up at the loaded boundary requests the exact older anchor.");
@@ -1635,6 +1654,14 @@ internal static class Program
             Layout("older page added and title changed without changing draft");
             Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き" &&
                 composerTitleText.Text == "改名後の会話", "Rename/paging must use the same cloud thread.");
+            Invoke("RevealMessage", oldCloud.MessageId);
+            Layout("external request role has no invented sender");
+            var requestCard = live[oldCloud.MessageId]!;
+            var requestLabel = (TextBlock)requestCard.GetType().GetProperty("Metadata")!.GetValue(requestCard)!;
+            Require(requestLabel.Text.StartsWith("依頼") && !requestLabel.Text.Contains("あなた") &&
+                !requestLabel.Text.Contains("羽衣ちゃん") && requestLabel.ToolTip?.ToString()?.Contains("個人名は提供元で未確認") == true,
+                "A user-role external request may be sent by Dot: do not attribute it to the desktop owner.");
+
             Phase("Transient cloud transport recovery preserves only verified same-session navigation");
             var cloudSession = Guid.NewGuid();
             Invoke("RevealMessage", oldCloud.MessageId);

@@ -1343,6 +1343,23 @@ internal static class CloudConversationChecks
         Require(rows[0].CloudThread?.Metadata.Title is null && rows[0].Message is null,
             "Metadata-only rows are not fabricated messages.");
         Require(rows[^1].CloudThread?.Metadata.ProjectName == "試験プロジェクト", "Project is separate display metadata.");
+        Require(CloudConversationLabels.Subtitle(newOne) == "Work　プロジェクト：試験プロジェクト" &&
+            CloudConversationLabels.Subtitle(old) == "Chat　プロジェクト：試験プロジェクト" &&
+            CloudConversationLabels.Project(newOne with { Metadata = newOne.Metadata with { ProjectName = null } }) == "プロジェクト：名称未取得" &&
+            CloudConversationLabels.Project(newOne with { Metadata = newOne.Metadata with { ProjectKnown = false, ProjectId = null, ProjectName = null } }) == "プロジェクト：所属未確認" &&
+            CloudConversationLabels.Project(newOne with { Metadata = newOne.Metadata with { ProjectId = null, ProjectName = null } }) == "プロジェクトなし",
+            "Project state is separately labeled, with genuinely unknown metadata distinguished from no project.");
+        Require(CloudConversationLabels.Role(newOne, "user") == "依頼" &&
+            CloudConversationLabels.RoleExplanation(newOne, "user").Contains("個人名は提供元で未確認") &&
+            CloudConversationLabels.Role(newOne, "assistant") == "Work回答" &&
+            CloudConversationLabels.Role(old, "assistant") == "Chat回答",
+            "External roles identify request versus answer, without attributing a request to the desktop owner or Dot.");
+        foreach (var scale in new[] { 1.0, 1.25, 1.5, 2.0 })
+        foreach (var side in Enum.GetValues<OverlaySide>())
+            Require(BubbleLayout.CloudHistoryChrome(side, 6, scale) >= BubbleLayout.HistoryChrome(side, 6, scale) +
+                BubbleLayout.CloudHistoryTitle + BubbleLayout.CloudMetadataHeight,
+                "The independent cloud heading rows must have a full physical-pixel layout budget.");
+
         Require(ConversationHistory.Project([dot], new HashSet<string>(), true, null, catalog).Single().Id == "dot-local",
             "Chronology shows actual messages, not fake empty histories.");
         store.ApplyCloudHistory(newOne.Metadata.Identity,[Entry("r1",1,"user"),Entry("r2",2)]);

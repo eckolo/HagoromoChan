@@ -197,15 +197,6 @@ internal sealed partial class DesktopPanels
         return state is { HasMoreOlder: false } ? "取得できる履歴はありません。" : "クラウド履歴は未取得です。";
     }
 
-    private static string CloudMetadataLabel(CloudConversationThread thread)
-    {
-        var m = thread.Metadata;
-        var kind = m.Kind == "work" ? "Work" : "Chat";
-        var project = !m.ProjectKnown ? "プロジェクト未確認" :
-            m.ProjectId is null ? null : m.ProjectName ?? "プロジェクト名を同期中";
-        return project is null ? kind : kind + " · " + project;
-    }
-
     private bool CanRequestOlderCloudPage
     {
         get
