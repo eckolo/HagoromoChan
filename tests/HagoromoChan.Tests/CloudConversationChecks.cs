@@ -518,6 +518,25 @@ internal static class CloudConversationChecks
         }
     }
 
+    // Verify actual serialized MCP metadata, not merely implementation names.
+    private static void CheckReaderToolAnnotations(JsonElement result)
+    {
+        var tools = result.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .ToDictionary(t => t.GetProperty("name").GetString()!);
+        var get = tools["get_pending_cloud_read"].GetProperty("annotations");
+        var complete = tools["complete_cloud_read"].GetProperty("annotations");
+        Require(get.GetProperty("readOnlyHint").GetBoolean() &&
+            !get.GetProperty("destructiveHint").GetBoolean() &&
+            get.GetProperty("idempotentHint").GetBoolean() &&
+            !get.GetProperty("openWorldHint").GetBoolean(),
+            "Pending operation inspection must be advertised as read-only, local and repeatable.");
+        Require(!complete.GetProperty("readOnlyHint").GetBoolean() &&
+            !complete.GetProperty("destructiveHint").GetBoolean() &&
+            complete.GetProperty("idempotentHint").GetBoolean() &&
+            !complete.GetProperty("openWorldHint").GetBoolean(),
+            "Completing an operation is a local write with repeat-safe arguments, not read-only.");
+    }
+
     public static void IndependentReaderProtocol() => IndependentReaderProtocolAsync().GetAwaiter().GetResult();
     private static async Task IndependentReaderProtocolAsync()
     {
@@ -542,6 +561,7 @@ internal static class CloudConversationChecks
                 new JsonSerializerOptions(JsonSerializerDefaults.Web));
         }
         var advertised = await Call("tools/list", new { });
+        CheckReaderToolAnnotations(advertised);
         var names = advertised.GetProperty("result").GetProperty("tools").EnumerateArray()
             .Select(t => t.GetProperty("name").GetString()).ToArray();
         Require(names.SequenceEqual(["get_pending_cloud_read", "complete_cloud_read"]),
@@ -626,7 +646,9 @@ internal static class CloudConversationChecks
         }
         static string[] Names(JsonElement result, string collection) => result.GetProperty("result").GetProperty(collection)
             .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToArray();
-        var ordinaryTools = Names(await Call("tools/list", new { }), "tools");
+        var ordinaryDefinitions = await Call("tools/list", new { });
+        CheckReaderToolAnnotations(ordinaryDefinitions);
+        var ordinaryTools = Names(ordinaryDefinitions, "tools");
         var ordinaryEvents = Names(await Call("events/list", new { }), "events");
         object Subscribe(string channel) => new { name = CloudReaderMcpHandler.EventName,
             arguments = new { channel_id = channel }, delivery = new { mode = "webhook", url = callback, secret } };
@@ -634,7 +656,9 @@ internal static class CloudConversationChecks
         Require(disabled.TryGetProperty("error", out _) && coordinator.View().SessionId is null && verifier.VerifyCount == 0,
             "Ordinary bearer and a subscribe call alone cannot provision shared cloud reading.");
         enabled = true;
-        var sharedTools = Names(await Call("tools/list", new { }), "tools");
+        var sharedDefinitions = await Call("tools/list", new { });
+        CheckReaderToolAnnotations(sharedDefinitions);
+        var sharedTools = Names(sharedDefinitions, "tools");
         var sharedEvents = Names(await Call("events/list", new { }), "events");
         Require(sharedTools.SequenceEqual(ordinaryTools) && sharedEvents.SequenceEqual(ordinaryEvents) &&
             sharedTools.Contains("get_pending_cloud_read") && sharedTools.Contains("complete_cloud_read") &&

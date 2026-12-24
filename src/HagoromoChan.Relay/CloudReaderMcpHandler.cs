@@ -89,7 +89,8 @@ public sealed class CloudReaderMcpHandler : IDisposable
                 {
                     type = "object", properties = new { session_id = UuidSchema(), operation_id = UuidSchema() },
                     required = new[] { "session_id", "operation_id" }, additionalProperties = false
-                }
+                },
+                annotations = new { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }
             },
             new
             {
@@ -114,7 +115,8 @@ public sealed class CloudReaderMcpHandler : IDisposable
                         }
                     },
                     required = new[] { "session_id", "outcome" }, additionalProperties = false
-                }
+                },
+                annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
             }
         };
 
