@@ -56,12 +56,19 @@
             const raw=await io.readTitle({threadId:item.id,includeTurns:false,includeOutputs:false,maxOutputCharsPerItem:0});
             queueState.nextTitleAttemptAt=timeNow()+60000;
             item.lastAttemptAt=timeNow(); item.nextTryAt=timeNow()+600000;
-            const errorText=raw?.structuredContent?.error??raw?.content?.[0]?.text??"";
-            if(/rate.limit|too many|retry.after/i.test(errorText)&&!json(raw)?.thread){queueState.nextTitleAttemptAt=timeNow()+300000;break;}
             const t=json(raw);
-            if(!t||t.thread?.id!==item.id||t.thread.kind!=="chatgpt"||t.thread.isWork!==(item.kind==="work")||!Array.isArray(t.turns)||t.turns.length!==0||!Number.isFinite(t.thread.updatedAt)||t.thread.updatedAt<item.requiredRevision||typeof t.thread.title!=="string"||!t.thread.title.trim())continue;
+            if(!t?.thread){
+              const errorText=JSON.stringify(raw?.structuredContent??raw?.content??null);
+              item.lastFailureCategory=/rate.?limit|too many|retry.after|429/i.test(errorText)?"rate_limited":"provider_unavailable";
+              if(item.lastFailureCategory==="rate_limited"){queueState.nextTitleAttemptAt=timeNow()+300000;break;}
+              continue;
+            }
+            if(t.thread.id!==item.id||t.thread.kind!=="chatgpt"||t.thread.isWork!==(item.kind==="work")){item.lastFailureCategory="identity_or_kind_mismatch";continue;}
+            if(!Array.isArray(t.turns)||t.turns.length!==0){item.lastFailureCategory="metadata_only_contract_failed";continue;}
+            if(!Number.isFinite(t.thread.updatedAt)||t.thread.updatedAt<item.requiredRevision){item.lastFailureCategory="source_revision_stale";continue;}
+            if(typeof t.thread.title!=="string"||!t.thread.title.trim()){item.lastFailureCategory="title_absent";continue;}
             const name=t.thread.title.trim();
-            if(/[\u0000-\u001f\u007f-\u009f]/.test(name))continue;
+            if(/[\u0000-\u001f\u007f-\u009f]/.test(name)){item.lastFailureCategory="title_invalid";continue;}
             metadata.titles[item.id]={title:name,update_time:t.thread.updatedAt,source:"desktop_read_thread_metadata_only"};
             delete queueState.pending[item.id];queueState.revision++;
             const row=outcome.catalog.conversations.find(x=>x.identity.conversationId===item.id);
