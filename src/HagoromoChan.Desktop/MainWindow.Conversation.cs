@@ -222,6 +222,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_pending is null && _panels.DraftTargetsCloud && !_storageBlocked)
+        {
+            ShowSendFeedback(null);
+            return;
+        }
         if (_storageBlocked)
         {
             _sending = true;
@@ -413,7 +418,7 @@ public partial class MainWindow : Window
         SendButton.ToolTip = sendDescription;
         System.Windows.Automation.AutomationProperties.SetName(SendButton, sendDescription);
         SendButton.IsEnabled = !_closing && !_exitRequested && !_controlRequest && !_sending && (_storageBlocked || _pending is not null
-            || (_historyLoaded && (!string.IsNullOrWhiteSpace(_panels.DraftText) || SelectedAttachments.Count > 0)
+            || (_historyLoaded && !_panels.DraftTargetsCloud && (!string.IsNullOrWhiteSpace(_panels.DraftText) || SelectedAttachments.Count > 0)
                 && DraftFitsConnection() && !AttachmentReselectionRequired && (SelectedAttachments.Count == 0 || CanSendAttachments)));
         RefreshAttachmentButton();
         RefreshSendFeedback();
@@ -470,7 +475,9 @@ public partial class MainWindow : Window
             ? "未送信：現在の購読は添付に対応していません。本文と添付の下書きは残っています。" : null;
         var needsReselect = AttachmentReselectionRequired
             ? "未送信：添付メニューでファイルを選び直すか、添付なしにしてください。" : null;
-        var message = oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
+        var cloudUnavailable = _pending is null && _panels.DraftTargetsCloud
+            ? "クラウド会話は閲覧のみ対応しています。下書きは保持します。" : null;
+        var message = cloudUnavailable ?? oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
         SendFeedbackText.Text = message;
         SendFeedbackText.ToolTip = message;
         SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;

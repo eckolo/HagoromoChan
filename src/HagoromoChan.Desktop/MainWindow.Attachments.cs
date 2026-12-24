@@ -24,7 +24,7 @@ public partial class MainWindow
     private bool CanSendAttachments => _status?.AttachmentReceiveProtocol == 1;
 
     private const int MaxDraftAttachments = 5;
-    private bool CanEditAttachmentDraft => !_sending && _pending is null && !_closing;
+    private bool CanEditAttachmentDraft => !_sending && _pending is null && !_closing && !_panels.DraftTargetsCloud;
     private bool CanAddAttachment => CanEditAttachmentDraft && CanSendAttachments;
 
     private void WireAttachmentInput()

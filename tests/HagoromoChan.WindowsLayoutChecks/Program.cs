@@ -1586,6 +1586,89 @@ internal static class Program
             Require(composerTitleText.Text.Length == 0 && Invoke("ComposerShortcutThread") is null,
                 "A blank title with only unthreaded rows must not open a thread.");
 
+            Phase("Cloud metadata-only thread, read-only destination and paged history");
+            var cloudId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+            var cloudIdentity = new CloudConversationIdentity("chatgpt", "owner-fixture", "opaque-fixture");
+            var cloudMetadata = new CloudConversationMetadata(cloudIdentity, "work", "クラウド会話",
+                true, "project-fixture", "試験プロジェクト", DateTimeOffset.UnixEpoch.AddMinutes(4),
+                DateTimeOffset.UnixEpoch.AddMinutes(3), "最新の抜粋");
+            var external = new CloudConversationThread(cloudId, cloudMetadata);
+            var requests = new List<(string ThreadId, string? Before)>();
+            Action<string, string?> requestObserver = (threadId, before) => requests.Add((threadId, before));
+            type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [requestObserver]);
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("metadata-only cloud thread appears in the existing list");
+            Require(Invoke("IsOfferedHistoryRow", "thread:" + cloudId) is true,
+                "The metadata-only conversation must have a real summary card.");
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("metadata-only cloud thread opens in the existing detail");
+            Require(Destination().ThreadId == cloudId &&
+                (bool)type.GetProperty("DraftTargetsCloud", Flags)!.GetValue(panels)! &&
+                composerTitleText.Text == "クラウド会話" &&
+                ((TextBlock)type.GetField("_composerCloudMetadata", Flags)!.GetValue(panels)!).Text.Contains("試験プロジェクト") &&
+                requests.SequenceEqual(new[] { (cloudId, (string?)null) }),
+                "Opening the cloud summary must preserve the destination, title, project and issue only one initial read.");
+            Invoke("SetDraftText", "クラウド下書き");
+            var latestCloud = new CloudCachedMessage("cloud-fixture-latest", cloudId,
+                new("remote-latest", "assistant", "クラウド履歴", DateTimeOffset.UnixEpoch.AddMinutes(3),
+                    DateTimeOffset.UnixEpoch.AddMinutes(3), 2, true, true));
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                new[] { latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true, null) },
+                new[] { latestCloud.MessageId });
+            Layout("cloud history returned from the simulated reader");
+            Require(OfferedHistory().Contains(latestCloud.MessageId) && Destination().ThreadId == cloudId &&
+                editor.Text == "クラウド下書き", "History arrival must not redirect or overwrite the cloud draft.");
+            Invoke("NavigateHistory", -1, true);
+            Layout("older boundary requests the preceding page");
+            Require(requests.Last() == (cloudId, latestCloud.MessageId), "Up at the loaded boundary requests the exact older anchor.");
+            var oldCloud = new CloudCachedMessage("cloud-fixture-old", cloudId,
+                new("remote-old", "user", "以前の質問", DateTimeOffset.UnixEpoch.AddMinutes(2),
+                    DateTimeOffset.UnixEpoch.AddMinutes(2), 1, true, false));
+            var renamedCloud = external with { Metadata = cloudMetadata with { Title = "改名後の会話" } };
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Layout("older page added and title changed without changing draft");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き" &&
+                composerTitleText.Text == "改名後の会話", "Rename/paging must use the same cloud thread.");
+            Invoke("UpdateCloudHistory", 2L, "chatgpt", "other-owner", Array.Empty<CloudConversationThread>(),
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Layout("a stale prior-account callback is ignored");
+            Require(Destination().ThreadId != cloudId && editor.Text != "クラウド下書き" &&
+                !OfferedHistory().Any(id => id.StartsWith("cloud-fixture", StringComparison.Ordinal)),
+                "An obsolete account snapshot must not show its history or draft.");
+            bool foreignRejected = false;
+            try
+            {
+                var foreign = renamedCloud with
+                {
+                    Metadata = renamedCloud.Metadata with
+                    {
+                        Identity = cloudIdentity with { AccountScope = "other-owner" }
+                    }
+                };
+                Invoke("UpdateCloudHistory", 3L, "chatgpt", "other-owner", new[] { foreign },
+                    Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException)
+            {
+                foreignRejected = true;
+            }
+            Require(foreignRejected, "A local thread UUID cannot be rebound to another account.");
+            Invoke("UpdateCloudHistory", 3L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("returning to the authorized original account");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き",
+                "The original scoped cloud draft remains available.");
+            type.GetEvent("CloudHistoryRequested", Flags)!.GetRemoveMethod(true)!.Invoke(panels, [requestObserver]);
+            Console.WriteLine("PASS cloud thread view: metadata, lazy history and scope guard");
+
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

@@ -50,3 +50,8 @@ public sealed record CloudConversationCatalogReceipt(
     // display metadata can still be incomplete on a discovered conversation.
     public int MetadataPending => DistinctConversations - MetadataComplete;
 }
+
+// Local read-only view state supplied by an authorized synchronization
+// controller. It does not convey permission to send to the conversation.
+public sealed record CloudThreadHistoryState(
+    string ThreadId, bool Loading, bool HasMoreOlder, string? Notice);

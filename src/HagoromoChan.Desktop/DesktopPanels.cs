@@ -289,6 +289,12 @@ internal sealed partial class DesktopPanels
         };
         DockPanel.SetDock(_composerLeadingAction, Dock.Left);
         _composerTitleBar.Children.Add(_composerLeadingAction);
+        _composerCloudMetadata.MaxWidth = 105;
+        _composerCloudMetadata.TextTrimming = TextTrimming.CharacterEllipsis;
+        _composerCloudMetadata.VerticalAlignment = VerticalAlignment.Center;
+        _composerCloudMetadata.Visibility = Visibility.Collapsed;
+        DockPanel.SetDock(_composerCloudMetadata, Dock.Right);
+        _composerTitleBar.Children.Add(_composerCloudMetadata);
         _composerTitle.Click += (_, _) => NavigateThreadTitle(ComposerThreadLabelTarget, showHistory: true);
         _composerTitleText.TextTrimming = TextTrimming.CharacterEllipsis;
         _composerTitleText.TextWrapping = TextWrapping.NoWrap;
@@ -635,7 +641,8 @@ internal sealed partial class DesktopPanels
         var id = _openedThread is not null
             ? _history.FirstOrDefault(row => _unread.Contains(row.Id))?.Id
             : null;
-        id ??= _allMessages.FirstOrDefault(m => _unread.Contains(m.Id))?.Id;
+        id ??= (_cloudThreads.Length == 0 ? _allMessages.AsEnumerable() : _historyById.Values.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence))
+            .FirstOrDefault(m => _unread.Contains(m.Id))?.Id;
         if (id is not null) OpenUnreadMessage(id);
     }
 
@@ -688,27 +695,22 @@ internal sealed partial class DesktopPanels
     public void UpdateHistory(IReadOnlyList<ChatMessage> messages, IEnumerable<string> unread)
     {
         var unreadSet = unread.ToHashSet(StringComparer.Ordinal);
-        if (_allMessages.SequenceEqual(messages) && _unread.SetEquals(unreadSet))
+        if (_allMessages.SequenceEqual(messages) && _dotUnread.SetEquals(unreadSet))
             return;
         _allMessages = messages.ToArray();
-        _historyById = _allMessages.ToDictionary(message => message.Id, StringComparer.Ordinal);
-        _historyPresentation.KeepOnly(_historyById.Keys.ToHashSet(StringComparer.Ordinal));
-        _unread = unreadSet;
-        ProjectHistory();
-        UnreadButton.Content = $"新着 {_unread.Count}";
-        UnreadButton.Visibility = _unread.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (ConversationOpen) RequestArrange();
+        _dotUnread = unreadSet;
+        ReprojectCombinedHistory();
     }
 
     private void ProjectHistory()
     {
         var previous = _history.FirstOrDefault(row => row.Id == _anchorId);
-        if (_openedThread is not null && !_allMessages.Any(m => m.Thread?.ThreadId == _openedThread))
+        if (_openedThread is not null && !ContainsThread(_openedThread))
         {
             _openedThread = null;
             _anchorId = _returnAnchor;
         }
-        _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread);
+        _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads, _cloudHistory);
         _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);
         // A moved final message can empty the source while a draft still
         // targets it. Its label must not fall back to “new” or change routing.
@@ -741,7 +743,7 @@ internal sealed partial class DesktopPanels
             CloseThread();
             if (showHistory && !HistoryOpen) SetConversation(_visibility with { History = true }, false);
         }
-        else if (threadId is not null && _allMessages.Any(m => m.Thread?.ThreadId == threadId))
+        else if (threadId is not null && ContainsThread(threadId))
             OpenThread(threadId, showHistory: showHistory);
     }
 
@@ -754,6 +756,7 @@ internal sealed partial class DesktopPanels
         // Explicitly opening the thread counts even when the same card was
         // already visible as a still-unread preview in the grouped list.
         QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
+        RequestCloudHistory(id, older: false);
         VisibilityChanged?.Invoke();
     }
 
@@ -878,14 +881,29 @@ internal sealed partial class DesktopPanels
     private void RefreshThreadChrome()
     {
         var id = ComposerThreadLabelTarget;
-        var title = _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
+        var title = CloudThread(id) is { } cloudTitle ? cloudTitle.Metadata.Title ?? "会話名を同期中"
+            : _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
         if (title is null && id is not null)
-            title = _knownThreadTitles.GetValueOrDefault(id) ?? "スレッド";
+            title = _knownCloudDestinations.ContainsKey(id) && CloudThread(id) is null
+                ? "外部会話（接続未確認）" : _knownThreadTitles.GetValueOrDefault(id) ?? "スレッド";
         var label = title ?? "";
         if (_composerTitleText.Text != label) _composerTitleText.Text = label;
         var replying = _drafts.Target is not null && _drafts.ReplyEnabled;
         var inDetail = _openedThread is not null;
-        var canOpen = id is not null && _allMessages.Any(m => m.Thread?.ThreadId == id);
+        var cloud = CloudThread(id);
+        if (cloud is not null)
+        {
+            _composerCloudMetadata.Text = CloudMetadataLabel(cloud);
+            _composerCloudMetadata.ToolTip = _composerCloudMetadata.Text;
+            _composerCloudMetadata.Visibility = Visibility.Visible;
+            _knownThreadTitles[id!] = cloud.Metadata.Title ?? "会話名を同期中";
+        }
+        else
+        {
+            _composerCloudMetadata.Visibility = Visibility.Collapsed;
+            _composerCloudMetadata.Text = "";
+        }
+        var canOpen = ContainsThread(id);
         _composerTitle.IsHitTestVisible = inDetail || canOpen;
         _composerTitle.Cursor = inDetail || canOpen ? Cursors.Hand : Cursors.Arrow;
         DescribeButton(_composerTitle, inDetail ? "スレッド一覧に戻る" : canOpen ? label + "を開く" : "新規");
@@ -1054,7 +1072,12 @@ internal sealed partial class DesktopPanels
         if (recordInput) RecordConversationInput();
         if (SoleScrollableHistoryCard() is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
-        if (target < 0 || target >= _history.Length) return;
+        if (target < 0)
+        {
+            RequestCloudHistory(_openedThread, older: true);
+            return;
+        }
+        if (target >= _history.Length) return;
         var before = VisibleHistoryPages();
         _historyIdle.Restart();
         var selected = _anchorId = _history[target].Id;
@@ -1119,7 +1142,7 @@ internal sealed partial class DesktopPanels
             var targets = HistoryReadPolicy.Targets(gesture, active, composerFocused, before, offered,
                 laidOut, _unread, openThreadId);
             if (targets.Length > 0)
-                _markRead(targets);
+                MarkCombinedHistoryRead(targets);
         }));
     }
 
@@ -1419,7 +1442,7 @@ internal sealed partial class DesktopPanels
         {
             ClearHistory();
             _historyMaximum = 0;
-            _historyUnavailable.Visibility = HistoryOpen && _history.Length != 0
+            _historyUnavailable.Visibility = HistoryOpen && (_history.Length != 0 || OpenedCloudNotice() is not null)
                 ? Visibility.Visible : Visibility.Collapsed;
             UpdateHistoryArrows();
             return;
@@ -1532,7 +1555,7 @@ internal sealed partial class DesktopPanels
                 _liveHistory[id] = card;
             }
             SetHistoryCardOpacity(card.Card, first + i);
-            card.Metadata.Text = HistoryMetadata(message) + (row.ShowsThreadTitle ? "　｜　" : "");
+            card.Metadata.Text = HistoryMetadata(message, row.CloudThread) + (row.ShowsThreadTitle ? "　｜　" : "");
             card.Header.Text = row.Title ?? "";
             card.HeaderAction.Visibility = row.ShowsThreadTitle ? Visibility.Visible : Visibility.Collapsed;
             if (row.ShowsThreadTitle)
@@ -1579,7 +1602,21 @@ internal sealed partial class DesktopPanels
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         var excerpt = Label(row.Excerpt ?? "", 12);
         excerpt.TextTrimming = TextTrimming.CharacterEllipsis;
-        content.Children.Add(title);
+        if (row.CloudThread is { } cloud)
+        {
+            var header = new DockPanel();
+            var meta = Label(CloudMetadataLabel(cloud), 10);
+            meta.MaxWidth = 105;
+            meta.TextTrimming = TextTrimming.CharacterEllipsis;
+            meta.ToolTip = meta.Text;
+            meta.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(meta, Dock.Right);
+            header.Children.Add(meta);
+            header.Children.Add(title);
+            title.ToolTip = title.Text;
+            content.Children.Add(header);
+        }
+        else content.Children.Add(title);
         content.Children.Add(excerpt);
         var summary = new DockPanel { ClipToBounds = true };
         var direction = Label("›", 19);
@@ -1602,11 +1639,12 @@ internal sealed partial class DesktopPanels
         return frame;
     }
 
-    private static string HistoryMetadata(ChatMessage message)
+    private static string HistoryMetadata(ChatMessage message, CloudConversationThread? cloud = null)
     {
         var role = message.Role == "user" ? "あなた" : message.Role == "assistant"
-            ? "羽衣ちゃん" : "お知らせ";
-        return $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
+            ? cloud is null ? "羽衣ちゃん" : "ChatGPT" : "お知らせ";
+        return $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}" +
+            (cloud is not null ? "　" + CloudMetadataLabel(cloud) : "");
     }
 
     internal event Action<string, MessageAttachment>? SaveHistoryAttachmentRequested;
@@ -1627,7 +1665,7 @@ internal sealed partial class DesktopPanels
         DockPanel.SetDock(back, Dock.Left);
         header.Children.Add(back);
         var copy = SymbolButton("⧉", "この発言の全文をコピー", () => Copy(message.Text));
-        var read = SymbolButton("✓", "この回答を既読にする", () => _markRead([message.Id]));
+        var read = SymbolButton("✓", "この回答を既読にする", () => MarkCombinedHistoryRead([message.Id]));
         read.Visibility = Visibility.Collapsed;
         var disclosure = SymbolButton(DisclosureStateGlyph(false), "全文を表示", () =>
         {
@@ -2032,7 +2070,7 @@ internal sealed partial class DesktopPanels
         else if (_composerBubble is not null)
             _composerBubble.Visibility = Visibility.Collapsed;
 
-        _historyUnavailable.Text = "右クリックで入力を閉じると履歴を表示できます。";
+        _historyUnavailable.Text = OpenedCloudNotice() ?? "右クリックで入力を閉じると履歴を表示できます。";
         RenderHistory(bodyWidth, available, zone.Side, scale, dpi);
         UpdateHistoryComposerShortcut();
         _navFrame.Width = Math.Min(width, NavWidth);

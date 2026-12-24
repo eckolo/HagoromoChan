@@ -1,0 +1,171 @@
+using System.Windows;
+using HagoromoChan.Contracts;
+
+namespace HagoromoChan.Desktop;
+
+internal sealed partial class DesktopPanels
+{
+    private CloudConversationThread[] _cloudThreads = [];
+    private CloudCachedMessage[] _cloudHistory = [];
+    private CloudThreadHistoryState[] _cloudStates = [];
+    private long _cloudViewGeneration;
+    private string? _cloudViewProvider;
+    private string? _cloudViewScope;
+    private HashSet<string> _dotUnread = new(StringComparer.Ordinal);
+    private HashSet<string> _cloudUnread = new(StringComparer.Ordinal);
+    // Preserve the closed/removed external destination boundary for any
+    // outstanding draft. A disconnected external destination is not Dot.
+    private readonly Dictionary<string, CloudConversationIdentity> _knownCloudDestinations = new(StringComparer.Ordinal);
+    private readonly HashSet<(string ThreadId, string? Before)> _cloudPageRequests = [];
+    private readonly System.Windows.Controls.TextBlock _composerCloudMetadata = Label("", 10);
+
+    internal event Action<string, string?>? CloudHistoryRequested;
+    internal event Action<IReadOnlyList<string>>? CloudHistoryRead;
+    internal bool DraftTargetsCloud => _drafts.Destination.ThreadId is { } id &&
+        _knownCloudDestinations.ContainsKey(id);
+
+    private CloudConversationThread? CloudThread(string? id) =>
+        id is null ? null : _cloudThreads.FirstOrDefault(t => t.ThreadId == id);
+
+    private bool ContainsThread(string? id) =>
+        id is not null && (_allMessages.Any(message => message.Thread?.ThreadId == id) ||
+            CloudThread(id) is not null);
+
+    // The controller supplies only the current authorized scope. Reject a
+    // mixed snapshot before changing view state; discarded scope is not
+    // shown even if a stale history callback arrives.
+    internal void UpdateCloudHistory(long generation, string provider, string accountScope,
+        IReadOnlyList<CloudConversationThread> catalog,
+        IReadOnlyList<CloudCachedMessage> cache, IReadOnlyList<CloudThreadHistoryState> states,
+        IEnumerable<string> unread)
+    {
+        if (generation <= 0 || string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(accountScope))
+            throw new ArgumentException("Cloud view scope is invalid.");
+        if (generation < _cloudViewGeneration) return; // late snapshot from a prior authorized view
+        if (generation == _cloudViewGeneration &&
+            (_cloudViewProvider != provider || _cloudViewScope != accountScope))
+            throw new ArgumentException("Cloud view changed scope without a new generation.");
+        var threads = catalog.ToDictionary(t => t.ThreadId, StringComparer.Ordinal);
+        if (catalog.Any(t => t.Metadata.Identity.Provider != provider || t.Metadata.Identity.AccountScope != accountScope) ||
+            cache.Any(m => !threads.ContainsKey(m.ThreadId)) ||
+            states.Any(s => !threads.ContainsKey(s.ThreadId)) ||
+            cache.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).Count() != cache.Count ||
+            cache.Any(item => _allMessages.Any(dot => dot.Id == item.MessageId)) ||
+            states.Select(s => s.ThreadId).Distinct(StringComparer.Ordinal).Count() != states.Count ||
+            catalog.Any(t => _allMessages.Any(m => m.Thread?.ThreadId == t.ThreadId)) ||
+            catalog.Any(t => _knownCloudDestinations.TryGetValue(t.ThreadId, out var known) && known != t.Metadata.Identity))
+            throw new ArgumentException("Cloud history snapshot has an invalid conversation scope.");
+        var scopeChanged = generation != _cloudViewGeneration;
+        var detachedDraft = false;
+        if (scopeChanged)
+        {
+            _cloudViewGeneration = generation;
+            _cloudViewProvider = provider;
+            _cloudViewScope = accountScope;
+            _cloudPageRequests.Clear();
+            // Old draft survives in its own buffer, but it cannot become
+            // the new account's visible or sendable draft.
+            if (DraftTargetsCloud && !threads.ContainsKey(_drafts.Destination.ThreadId!))
+            {
+                _drafts.Observe(null);
+                _drafts.Toggle();
+                detachedDraft = true;
+            }
+            foreach (var id in _knownCloudDestinations.Keys.Where(id => !threads.ContainsKey(id)))
+                _knownThreadTitles.Remove(id);
+        }
+        var knownMessageIds = cache.Select(m => m.MessageId).ToHashSet(StringComparer.Ordinal);
+        var unreadSet = unread.Where(knownMessageIds.Contains).ToHashSet(StringComparer.Ordinal);
+        if (!scopeChanged && _cloudThreads.SequenceEqual(catalog) && _cloudHistory.SequenceEqual(cache) &&
+            _cloudStates.SequenceEqual(states) && _cloudUnread.SetEquals(unreadSet)) return;
+        // A new/updated authorized view releases only finished requests.
+        var previous = _cloudStates.ToDictionary(s => s.ThreadId, StringComparer.Ordinal);
+        foreach (var state in states)
+            if (!state.Loading && previous.GetValueOrDefault(state.ThreadId) != state)
+                _cloudPageRequests.RemoveWhere(r => r.ThreadId == state.ThreadId);
+        // Advancing to an older cached boundary also releases an old anchor.
+        foreach (var group in cache.GroupBy(m => m.ThreadId))
+        {
+            var oldest = group.OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
+                .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).First().MessageId;
+            if (OldestCloudMessage(group.Key) != oldest)
+                _cloudPageRequests.RemoveWhere(r => r.ThreadId == group.Key && r.Before is not null);
+        }
+        foreach (var thread in catalog) _knownCloudDestinations[thread.ThreadId] = thread.Metadata.Identity;
+        _cloudPageRequests.RemoveWhere(r => !threads.ContainsKey(r.ThreadId));
+        _cloudThreads = catalog.ToArray();
+        _cloudHistory = cache.ToArray();
+        _cloudStates = states.ToArray();
+        _cloudUnread = unreadSet;
+        ReprojectCombinedHistory();
+        if (detachedDraft) RefreshDraftSurface();
+        else DraftChanged?.Invoke();
+    }
+
+    private void ReprojectCombinedHistory()
+    {
+        var cloudRows = ConversationHistory.Project([], _cloudUnread, true, null, _cloudThreads, _cloudHistory);
+        _historyById = _allMessages.Concat(cloudRows.Select(r => r.Message!))
+            .ToDictionary(message => message.Id, StringComparer.Ordinal);
+        _historyPresentation.KeepOnly(_historyById.Keys.ToHashSet(StringComparer.Ordinal));
+        _unread = _dotUnread.Concat(_cloudUnread).ToHashSet(StringComparer.Ordinal);
+        ProjectHistory();
+        UnreadButton.Content = $"新着 {_unread.Count}";
+        UnreadButton.Visibility = _unread.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (ConversationOpen) RequestArrange();
+    }
+
+    private string? OpenedCloudNotice()
+    {
+        if (CloudThread(_openedThread) is not { } thread) return null;
+        var state = _cloudStates.FirstOrDefault(s => s.ThreadId == thread.ThreadId);
+        if (state?.Loading == true) return "クラウド履歴を同期中";
+        if (!string.IsNullOrWhiteSpace(state?.Notice)) return state.Notice;
+        if (_cloudHistory.Any(m => m.ThreadId == thread.ThreadId)) return null;
+        return state is { HasMoreOlder: false } ? "取得できる履歴はありません。" : "クラウド履歴は未取得です。";
+    }
+
+    private static string CloudMetadataLabel(CloudConversationThread thread)
+    {
+        var m = thread.Metadata;
+        var kind = m.Kind == "work" ? "Work" : "Chat";
+        var project = !m.ProjectKnown ? "プロジェクト未確認" :
+            m.ProjectId is null ? null : m.ProjectName ?? "プロジェクト名を同期中";
+        return project is null ? kind : kind + " · " + project;
+    }
+
+    private bool CanRequestOlderCloudPage
+    {
+        get
+        {
+            if (CloudHistoryRequested is null || CloudThread(_openedThread) is not { } opened) return false;
+            var state = _cloudStates.FirstOrDefault(s => s.ThreadId == opened.ThreadId);
+            if (state is { Loading: true } or { HasMoreOlder: false }) return false;
+            return !_cloudPageRequests.Contains((opened.ThreadId, OldestCloudMessage(opened.ThreadId)));
+        }
+    }
+
+    private string? OldestCloudMessage(string threadId) =>
+        _cloudHistory.Where(m => m.ThreadId == threadId)
+            .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
+            .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).FirstOrDefault()?.MessageId;
+
+    private bool RequestCloudHistory(string? threadId, bool older)
+    {
+        if (CloudHistoryRequested is null || CloudThread(threadId) is not { } thread) return false;
+        var before = older ? OldestCloudMessage(thread.ThreadId) : null;
+        if (older && !CanRequestOlderCloudPage) return false;
+        if (_cloudStates.Any(s => s.ThreadId == thread.ThreadId && s.Loading)) return false;
+        if (!_cloudPageRequests.Add((thread.ThreadId, before))) return false;
+        CloudHistoryRequested.Invoke(thread.ThreadId, before);
+        return true;
+    }
+
+    private void MarkCombinedHistoryRead(IReadOnlyList<string> ids)
+    {
+        var local = ids.Where(id => _allMessages.Any(message => message.Id == id)).ToArray();
+        var external = ids.Where(_cloudUnread.Contains).ToArray();
+        if (local.Length > 0) _markRead(local);
+        if (external.Length > 0) CloudHistoryRead?.Invoke(external);
+    }
+}
