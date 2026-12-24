@@ -70,14 +70,36 @@
             }
             if(t.thread.id!==item.id||t.thread.kind!=="chatgpt"||t.thread.isWork!==(item.kind==="work")){item.lastFailureCategory="identity_or_kind_mismatch";continue;}
             if(!Array.isArray(t.turns)||t.turns.length!==0){item.lastFailureCategory="metadata_only_contract_failed";continue;}
-            if(!Number.isFinite(t.thread.updatedAt)||t.thread.updatedAt<item.requiredRevision){item.lastFailureCategory="source_revision_stale";item.lastObservedRevision=Number.isFinite(t.thread.updatedAt)?t.thread.updatedAt:null;item.lastObservedTitlePresent=typeof t.thread.title==="string"&&!!t.thread.title.trim();continue;}
-            if(typeof t.thread.title!=="string"||!t.thread.title.trim()){item.lastFailureCategory="title_absent";continue;}
-            const name=t.thread.title.trim();
+            let sourceRevision=t.thread.updatedAt, sourceTitle=t.thread.title, titleSource="desktop_read_thread_metadata_only";
+            if(!Number.isFinite(sourceRevision)||sourceRevision<item.requiredRevision){
+              item.lastFailureCategory="source_revision_stale";
+              item.lastObservedRevision=Number.isFinite(sourceRevision)?sourceRevision:null;
+              item.lastObservedTitlePresent=typeof sourceTitle==="string"&&!!sourceTitle.trim();
+              // A separately indexed title hit can attest the actual required revision.
+              // Never infer equivalence from a timestamp tolerance or content hit.
+              if(io.searchTitle&&item.lastObservedTitlePresent&&!/[\u0000-\u001f\u007f-\u009f]/.test(sourceTitle.trim())&&timeNow()+60000<Date.parse(op.expiresAt)){
+                const query=[...sourceTitle.trim()].slice(0,120).join("");
+                let cursor=null, hit=null;
+                for(let page=0;page<2;page++){
+                  const result=json(await io.searchTitle({query,sources:["conversation"],...(cursor?{cursor}:{})}));
+                  if(!result||!Array.isArray(result.results))break;
+                  const matches=result.results.filter(h=>h.kind==="conversation"&&h.match_kind==="title"&&h.conversation_id===item.id&&h.is_archived===false&&h.is_work===(item.kind==="work")&&Number.isFinite(h.update_time)&&h.update_time>=item.requiredRevision&&typeof h.title==="string"&&!!h.title.trim()&&!/[\u0000-\u001f\u007f-\u009f]/.test(h.title.trim()));
+                  if(matches.length===1){hit=matches[0];break;}
+                  if(matches.length>1||typeof result.next_cursor!=="string"||!result.next_cursor||result.next_cursor===cursor)break;
+                  cursor=result.next_cursor;
+                }
+                item.lastTitleFallback=hit?"verified_title_hit":"no_verified_current_title_hit";
+                if(hit){sourceRevision=hit.update_time;sourceTitle=hit.title;titleSource="global_search_title_hit";}
+              }
+              if(!Number.isFinite(sourceRevision)||sourceRevision<item.requiredRevision)continue;
+            }
+            if(typeof sourceTitle!=="string"||!sourceTitle.trim()){item.lastFailureCategory="title_absent";continue;}
+            const name=sourceTitle.trim();
             if(/[\u0000-\u001f\u007f-\u009f]/.test(name)){item.lastFailureCategory="title_invalid";continue;}
-            metadata.titles[item.id]={title:name,update_time:t.thread.updatedAt,source:"desktop_read_thread_metadata_only"};
+            metadata.titles[item.id]={title:name,update_time:sourceRevision,source:titleSource};
             delete queueState.pending[item.id];queueState.revision++;
             const row=outcome.catalog.conversations.find(x=>x.identity.conversationId===item.id);
-            if(row&&t.thread.updatedAt===epochSeconds(row.sourceUpdatedAt))row.title=name;
+            if(row&&sourceRevision===epochSeconds(row.sourceUpdatedAt))row.title=name;
           }
           stats.titles=outcome.catalog.conversations.filter(c=>c.title).length;
         }
