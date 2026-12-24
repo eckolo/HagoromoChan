@@ -54,7 +54,7 @@ public sealed record CloudConversationCatalogReceipt(
 // Local read-only view state supplied by an authorized synchronization
 // controller. It does not convey permission to send to the conversation.
 public sealed record CloudThreadHistoryState(
-    string ThreadId, bool Loading, bool HasMoreOlder, string? Notice);
+    string ThreadId, bool Loading, bool HasMoreOlder, string? Notice, bool VerifiedRange = true);
 
 public sealed record CloudReadView(Guid? SessionId, string? Provider, string? AccountScope,
     bool CatalogRunning, bool CatalogComplete, string? CatalogNotice,

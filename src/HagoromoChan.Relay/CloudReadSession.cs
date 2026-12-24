@@ -76,7 +76,8 @@ public sealed class CloudReadSession(ChatStore store)
                     .SelectMany(p => Ordered(p.Value.Visible.Values)).ToArray(),
                 s.Windows.OrderBy(p => p.Key, StringComparer.Ordinal)
                     .Select(p => new CloudThreadHistoryState(p.Key, p.Value.Loading,
-                        !p.Value.Initialized || p.Value.Cursor is not null, p.Value.Notice)).ToArray());
+                        !p.Value.Initialized || p.Value.Cursor is not null, p.Value.Notice,
+                        p.Value.Initialized)).ToArray());
         }
     }
 
@@ -174,8 +175,10 @@ public sealed class CloudReadSession(ChatStore store)
             if (beforeMessageId is not null && window.Initialized && window.Cursor is null) return;
             cursor = beforeMessageId is not null && window.Initialized ? window.Cursor : null;
             window.Loading = true;
-            window.Notice = null;
+            window.Notice = !window.Initialized && window.Visible.Count > 0
+                ? "保存済み履歴（現在の連続範囲は未確認）" : null;
         }
+        var latest = cursor is null;
         try
         {
             // A short or empty page may have a continuation. Follow empty
@@ -192,24 +195,48 @@ public sealed class CloudReadSession(ChatStore store)
                     if (active != s || !s.Windows.TryGetValue(threadId, out var current) || current != window) return;
                     if (page is null || page.Identity != thread.Metadata.Identity ||
                         page.RequestedCursor != cursor || page.Entries is null || page.Entries.Length > 100 ||
+                        page.Entries.Any(e => e is null) ||
                         !ValidCursor(page.NextOlderCursor) ||
                         (page.NextOlderCursor is { } next && (!visited.Add(next) ||
-                         beforeMessageId is not null && window.OlderCursors.Contains(next))))
+                         !latest && window.OlderCursors.Contains(next))))
                         throw new ValidationException("Invalid scoped history response.");
+                    // Empty continuation pages locate the next actual range.
+                    // Do not publish a new boundary or discard the old one
+                    // until a nonempty page or explicit terminal is received.
+                    if (page.Entries.Length == 0 && page.NextOlderCursor is { } emptyNext)
+                    {
+                        cursor = emptyNext;
+                        continue;
+                    }
+                    if (!latest && Ordered(window.Visible.Values).FirstOrDefault() is { } oldest)
+                    {
+                        var known = window.Visible.Values.Select(m => m.Entry.SourceMessageId)
+                            .ToHashSet(StringComparer.Ordinal);
+                        if (page.Entries.Any(e => e is not null && !known.Contains(e.SourceMessageId) &&
+                            CompareHistoryOrder(e, oldest.Entry) >= 0))
+                            throw new ValidationException("Older page crosses the verified history boundary.");
+                    }
                     // Validate all entries and apply atomically in the store.
                     store.ApplyCloudHistory(thread.Metadata.Identity, page.Entries);
-                    // Fetch exactly the returned IDs rather than guessing
-                    // which page the local sort happens to place them in.
-                    Merge(window, store.ReadCloudHistoryEntries(thread.Metadata.Identity,
-                        page.Entries.Select(e => e.SourceMessageId).ToArray()));
+                    var verified = store.ReadCloudHistoryEntries(thread.Metadata.Identity,
+                        page.Entries.Select(e => e.SourceMessageId).ToArray());
+                    // Never concatenate a saved preview (or a disjoint older
+                    // refresh) with a new current page. Only the provider's
+                    // successive pages establish the visible continuous range.
+                    // Persisted historical IDs remain available for deduplication.
+                    if (latest)
+                    {
+                        window.Visible.Clear();
+                        window.OlderCursors.Clear();
+                    }
+                    Merge(window, verified);
                     s.Observed[threadId] = store.ListCloudConversations(s.Provider, s.Scope)
                         .Single(t => t.ThreadId == threadId);
-                    if (beforeMessageId is null) window.OlderCursors.Clear();
-                    if (page.NextOlderCursor is { } following) window.OlderCursors.Add(following);
+                    foreach (var visitedCursor in visited) window.OlderCursors.Add(visitedCursor);
                     window.Cursor = page.NextOlderCursor;
                     window.Initialized = true;
-                    cursor = page.NextOlderCursor;
-                    if (page.Entries.Length > 0 || cursor is null) return;
+                    window.Notice = null;
+                    return;
                 }
             }
             throw new ValidationException("History page budget exhausted.");
@@ -217,18 +244,29 @@ public sealed class CloudReadSession(ChatStore store)
         catch (UnauthorizedAccessException) { Detach(session); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            lock (gate) if (active == s) window.Notice = "履歴同期を中断しました。";
+            lock (gate) if (active == s) window.Notice = NoticeFor(window, "履歴同期を中断しました。");
             throw;
         }
         catch (Exception error) when (error is ValidationException or ConflictException or IOException or TimeoutException or HttpRequestException)
         {
-            lock (gate) if (active == s) window.Notice = "履歴の取得範囲を確定できません。再取得できます。";
+            lock (gate) if (active == s) window.Notice = NoticeFor(window, "履歴の取得範囲を確定できません。再取得できます。");
         }
         finally { lock (gate) if (active == s) window.Loading = false; }
     }
 
     private Active RequireActive(Guid session) => active is { } s && s.Id == session
         ? s : throw new UnauthorizedAccessException("Cloud read session is no longer authorized.");
+
+    private static string NoticeFor(HistoryWindow window, string notice) =>
+        !window.Initialized && window.Visible.Count > 0 ? "保存済み履歴（現在の連続範囲は未確認）。" + notice : notice;
+
+    private static int CompareHistoryOrder(CloudHistoryEntry left, CloudHistoryEntry right)
+    {
+        var time = left.CreatedAt.CompareTo(right.CreatedAt);
+        if (time != 0) return time;
+        var order = (left.SourceOrder ?? -1).CompareTo(right.SourceOrder ?? -1);
+        return order != 0 ? order : StringComparer.Ordinal.Compare(left.SourceMessageId, right.SourceMessageId);
+    }
 
     private static bool ValidCursor(string? cursor) => cursor is null || cursor.Length is >= 1 and <= 8192;
     private static IEnumerable<CloudCachedMessage> Ordered(IEnumerable<CloudCachedMessage> entries) =>

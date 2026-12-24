@@ -125,7 +125,8 @@ internal sealed partial class DesktopPanels
     {
         if (CloudThread(_openedThread) is not { } thread) return null;
         var state = _cloudStates.FirstOrDefault(s => s.ThreadId == thread.ThreadId);
-        if (state?.Loading == true) return "クラウド履歴を同期中";
+        if (state?.Loading == true) return state.VerifiedRange || string.IsNullOrWhiteSpace(state.Notice)
+            ? "クラウド履歴を同期中" : state.Notice + "・同期中";
         if (!string.IsNullOrWhiteSpace(state?.Notice)) return state.Notice;
         if (_cloudHistory.Any(m => m.ThreadId == thread.ThreadId)) return null;
         return state is { HasMoreOlder: false } ? "取得できる履歴はありません。" : "クラウド履歴は未取得です。";

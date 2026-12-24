@@ -266,8 +266,9 @@ internal static class CloudConversationChecks
         var thread = first.Catalog.Single(t => t.ThreadId == existing.ThreadId);
         sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
         var newest = sync.View();
-        Require(newest.History.Select(m => m.Entry.SourceMessageId).SequenceEqual(["existing", "r3"]) &&
-            newest.States.Single().HasMoreOlder, "Selection loads cached and newest verified page.");
+        Require(newest.History.Select(m => m.Entry.SourceMessageId).SequenceEqual(["r3"]) &&
+            newest.States.Single().HasMoreOlder && newest.States.Single().VerifiedRange,
+            "Selection replaces the provisional cache with the current verified page.");
         Throws<ValidationException>(() => sync.RequestHistoryAsync(session, thread.ThreadId, "false-anchor",
             CancellationToken.None).GetAwaiter().GetResult());
         sync.RequestHistoryAsync(session, thread.ThreadId, newest.History.First().MessageId,
@@ -286,6 +287,55 @@ internal static class CloudConversationChecks
         Require(store.ReadCloudHistory(existing.Metadata.Identity).Messages.Length == 3 &&
             store.ReadMessages().Messages.Count == 0 && store.GetStatus().QueuedCount == 0,
             "Revocation retains only scoped durable cache and never touches Dot.");
+    }
+
+    public static void DisjointCacheDoesNotFakeContinuity()
+    {
+        using var store = new ChatStore(":memory:");
+        var cached = store.UpsertCloudConversation(Meta("gap"));
+        store.ApplyCloudHistory(cached.Metadata.Identity, [Entry("m1", 1), Entry("m2", 2), Entry("m3", 3)]);
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([Meta("gap")], null))
+        };
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var tcs = new TaskCompletionSource<CloudReaderHistoryPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        reader.History = (_, _) => tcs.Task;
+        var first = sync.RequestHistoryAsync(session, cached.ThreadId, null, CancellationToken.None);
+        var preview = sync.View();
+        Require(preview.History.Length == 3 && preview.States.Single() is
+            { Loading: true, VerifiedRange: false } && preview.States.Single().Notice is not null,
+            "Saved history before read is explicitly provisional, not a verified current range.");
+        tcs.SetResult(new(cached.Metadata.Identity, null, [Entry("m9", 9), Entry("m10", 10)], "C1"));
+        first.GetAwaiter().GetResult();
+        var newest = sync.View();
+        Require(newest.History.Select(m => m.Entry.SourceMessageId).SequenceEqual(["m9", "m10"]) &&
+            newest.States.Single() is { VerifiedRange: true, HasMoreOlder: true },
+            "Disjoint old cache must not be projected as adjacent to the current page.");
+        Throws<ValidationException>(() => sync.RequestHistoryAsync(session, cached.ThreadId,
+            preview.History.First().MessageId, CancellationToken.None).GetAwaiter().GetResult());
+        reader.History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+            [Entry("m7", 7), Entry("m8", 8)], "C2"));
+        sync.RequestHistoryAsync(session, cached.ThreadId, newest.History.First().MessageId, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        var older = sync.View();
+        Require(older.History.Select(m => m.Entry.SourceMessageId).SequenceEqual(["m7", "m8", "m9", "m10"]),
+            "Older paging inserts before the actual provider boundary, not inside a disjoint window.");
+        reader.History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+            [Entry("late-between", 9, order: 1)], null));
+        sync.RequestHistoryAsync(session, cached.ThreadId, older.History.First().MessageId, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        Require(sync.View().History.Length == 4 && sync.View().States.Single().HasMoreOlder &&
+            sync.View().States.Single().Notice is not null, "An unexpected newer row cannot falsely end older paging.");
+        reader.History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+            [Entry("m3", 3), Entry("m4", 4), Entry("m5", 5), Entry("m6", 6)], "C3"));
+        sync.RequestHistoryAsync(session, cached.ThreadId, older.History.First().MessageId, CancellationToken.None)
+            .GetAwaiter().GetResult();
+        Require(sync.View().History.First().Entry.SourceMessageId == "m3" &&
+            store.ReadCloudHistory(cached.Metadata.Identity).Messages.Any(m => m.Entry.SourceMessageId == "m1"),
+            "Only observed overlap is displayed; saved but unverified earlier IDs remain cached.");
     }
 
     public static void LateCloudReadAfterScopeChange()
@@ -307,6 +357,69 @@ internal static class CloudConversationChecks
         Throws<UnauthorizedAccessException>(() => sync.EnumerateAsync(old, CancellationToken.None).GetAwaiter().GetResult());
         sync.Detach(old);
         Require(sync.View().SessionId == current, "Stale disconnect cannot revoke new session.");
+    }
+
+    public static void CloudReaderMailboxContract()
+    {
+        using var store = new ChatStore(":memory:");
+        using var mailbox = new CloudReaderMailbox("chatgpt", "fixture-owner");
+        var coordinator = new CloudReadSession(store);
+        var session = coordinator.AttachAuthorizedReader(mailbox);
+        var enumeration = coordinator.EnumerateAsync(session, CancellationToken.None);
+        var first = mailbox.PendingOperations().Single();
+        Require(first.Kind == "catalog" && first.Identity is null && first.Cursor is null,
+            "Catalog request is bound to the reader without history details.");
+        var foreign = new CloudReaderOutcome(first, "available",
+            new([Meta("other", scope: "foreign")], null), null);
+        Throws<ValidationException>(() => mailbox.Complete(foreign));
+        Throws<ValidationException>(() => mailbox.Complete(new(first with { AccountScope = "other" },
+            "available", new([], null), null)));
+        var response = new CloudReaderOutcome(first, "available", new([Meta("mailbox")], null), null);
+        Require(mailbox.Complete(response) && !mailbox.Complete(response with
+            { Catalog = new([Meta("mailbox")], null) }), "Exact duplicate response completes once.");
+        Throws<ConflictException>(() => mailbox.Complete(response with { Catalog = new([Meta("conflict")], null) }));
+        enumeration.GetAwaiter().GetResult();
+        var thread = coordinator.View().Catalog.Single();
+        var history = coordinator.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None);
+        var requested = mailbox.PendingOperations().Single();
+        Require(requested.Kind == "history" && requested.Identity == thread.Metadata.Identity &&
+            requested.Cursor is null, "History operation is exactly scoped to the selected conversation.");
+        Throws<ValidationException>(() => mailbox.Complete(new(requested, "available", null,
+            new(Key("another"), null, [Entry("wrong", 0)], null))));
+        mailbox.Complete(new(requested, "available", null,
+            new(thread.Metadata.Identity, null, [Entry("result", 1)], null)));
+        history.GetAwaiter().GetResult();
+        Require(coordinator.View().History.Single().Entry.SourceMessageId == "result",
+            "Mailbox-backed reader connects through the real coordinator and cache.");
+        using var cts = new CancellationTokenSource();
+        var cancelled = mailbox.ReadPageAsync(null, cts.Token);
+        var abandoned = mailbox.PendingOperations().Single();
+        cts.Cancel();
+        Throws<OperationCanceledException>(() => cancelled.GetAwaiter().GetResult());
+        Throws<KeyNotFoundException>(() => mailbox.Complete(new(abandoned, "available", new([], null), null)));
+        var inFlight = coordinator.EnumerateAsync(session, CancellationToken.None);
+        mailbox.Dispose();
+        inFlight.GetAwaiter().GetResult();
+        Require(coordinator.View().SessionId is null && coordinator.View().History.Length == 0,
+            "Connection revocation with an in-flight request hides the old authorization.");
+    }
+
+    private sealed class ReaderClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = Epoch;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+    public static void CloudReaderMailboxDeadline()
+    {
+        var clock = new ReaderClock();
+        using var mailbox = new CloudReaderMailbox("chatgpt", "fixture-owner", clock,
+            requestLifetime: TimeSpan.FromMinutes(1));
+        var task = mailbox.ReadPageAsync(null, CancellationToken.None);
+        var op = mailbox.PendingOperations().Single();
+        clock.Now += TimeSpan.FromMinutes(2);
+        Require(mailbox.PendingOperations().Length == 0, "Expired work cannot be delivered.");
+        Throws<TimeoutException>(() => task.GetAwaiter().GetResult());
+        Throws<KeyNotFoundException>(() => mailbox.Complete(new(op, "available", new([], null), null)));
     }
 
     public static void CloudReadLoopback() => CloudReadLoopbackAsync().GetAwaiter().GetResult();
