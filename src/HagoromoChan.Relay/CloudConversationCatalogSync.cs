@@ -32,7 +32,7 @@ public sealed class CloudConversationCatalogSync(ChatStore store)
             cancellationToken.ThrowIfCancellationRequested();
             var page = await reader.ReadPageAsync(cursor, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (page is null || page.Conversations is null || page.Conversations.Length > 100 ||
+            if (page is null || page.Conversations is null || page.Conversations.Length > 100 || page.RequiresFullRescan ||
                 page.NextCursor is { } next &&
                 (next.Length is < 1 or > 8192 || !cursors.Add(next)))
                 throw new ValidationException("Cloud catalog page or continuation cursor is invalid.");

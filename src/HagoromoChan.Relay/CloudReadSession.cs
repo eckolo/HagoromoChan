@@ -35,12 +35,22 @@ public sealed class CloudReadSession(ChatStore store)
         public Dictionary<string, CloudConversationThread> Observed { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, HistoryWindow> Windows { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, DateTimeOffset> PendingChanges { get; } = new(StringComparer.Ordinal);
+        public CatalogProgress? CatalogProgress { get; set; }
         public bool CatalogRunning { get; set; }
         public bool CatalogComplete { get; set; }
         public string? CatalogNotice { get; set; }
         public string? RecentScanState { get; set; }
         public long RefreshSequence { get; set; }
         public Dictionary<string, long> LastRefreshAttempt { get; } = new(StringComparer.Ordinal);
+    }
+
+    private sealed class CatalogProgress
+    {
+        public HashSet<string> Seen { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> Cursors { get; } = new(StringComparer.Ordinal);
+        public string? Cursor { get; set; }
+        public int Pages { get; set; }
+        public int ConsecutiveFailures { get; set; }
     }
 
     private sealed class HistoryWindow
@@ -120,59 +130,68 @@ public sealed class CloudReadSession(ChatStore store)
 
     public async Task EnumerateAsync(Guid session, CancellationToken cancellationToken)
     {
+        const int pagesPerPass = 8;
         Active s;
+        CatalogProgress scan;
         lock (gate)
         {
             s = RequireActive(session);
             if (s.CatalogRunning) return;
+            scan = s.CatalogProgress ??= new();
             s.CatalogRunning = true;
             s.CatalogComplete = false;
-            s.CatalogNotice = null;
+            s.RecentScanState = null;
+            s.CatalogNotice = scan.Pages == 0 ? null : "前回の一覧取得位置から再開中";
             s.Revision++;
         }
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var cursors = new HashSet<string>(StringComparer.Ordinal);
-        string? cursor = null;
         try
         {
-            for (var i = 0; i < 10_000; i++)
+            for (var i = 0; i < pagesPerPass; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var page = await s.Reader.ReadPageAsync(cursor, cancellationToken);
+                var page = await s.Reader.ReadPageAsync(scan.Cursor, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 lock (gate)
                 {
-                    if (active != s) return;
+                    if (active != s || s.CatalogProgress != scan) return;
                     if (page is null || page.Conversations is null || page.Conversations.Length > 100 ||
-                        !ValidCursor(page.NextCursor) ||
-                        (page.NextCursor is { } next && !cursors.Add(next)) ||
+                        page.RequiresFullRescan || !ValidCursor(page.NextCursor) ||
+                        (page.NextCursor is { } next && scan.Cursors.Contains(next)) ||
                         page.Conversations.Any(m => m?.Identity is not { } id ||
                             id.Provider != s.Provider || id.AccountScope != s.Scope))
                         throw new ValidationException("Invalid scoped catalog response.");
                     foreach (var item in page.Conversations)
                     {
                         var saved = ObserveCatalogItem(s, item);
-                        seen.Add(saved.ThreadId);
+                        scan.Seen.Add(saved.ThreadId);
                     }
                     s.Revision++;
-                    cursor = page.NextCursor;
-                    if (cursor is null)
+                    scan.Pages++;
+                    scan.ConsecutiveFailures = 0;
+                    scan.Cursor = page.NextCursor;
+                    if (scan.Cursor is null)
                     {
                         // An exhausted authorized catalog defines the currently
                         // visible set, not a deletion from the persistent cache.
-                        foreach (var id in s.Observed.Keys.Where(id => !seen.Contains(id)).ToArray())
+                        foreach (var id in s.Observed.Keys.Where(id => !scan.Seen.Contains(id)).ToArray())
                         {
                             s.Observed.Remove(id);
                             s.Windows.Remove(id);
                             s.PendingChanges.Remove(id);
                             s.LastRefreshAttempt.Remove(id);
                         }
+                        s.CatalogProgress = null;
                         s.CatalogComplete = true;
+                        s.CatalogNotice = null;
                         return;
                     }
+                    scan.Cursors.Add(scan.Cursor);
+                    if (scan.Pages >= 10_000)
+                        throw new ValidationException("Catalog page budget exhausted.");
                 }
             }
-            throw new ValidationException("Catalog page budget exhausted.");
+            lock (gate) if (active == s && s.CatalogProgress == scan)
+                s.CatalogNotice = "一覧取得を継続します（取得済み範囲を保持）";
         }
         catch (UnauthorizedAccessException) { Detach(session); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -182,7 +201,17 @@ public sealed class CloudReadSession(ChatStore store)
         }
         catch (Exception error) when (error is ValidationException or ConflictException or IOException or TimeoutException or HttpRequestException)
         {
-            lock (gate) if (active == s) s.CatalogNotice = "一覧同期が完了していません。再取得できます。";
+            lock (gate) if (active == s && s.CatalogProgress == scan)
+            {
+                // Never discard confirmed visible rows on a temporary failure.
+                // A corrupt/cyclic cursor or three failures at the same
+                // boundary restart the walk, not the user's cached identity.
+                if (error is ValidationException or ConflictException || ++scan.ConsecutiveFailures >= 3)
+                    s.CatalogProgress = null;
+                s.CatalogNotice = s.CatalogProgress is null
+                    ? "一覧同期が完了していません。先頭から再確認します。"
+                    : "一覧同期が完了していません。取得位置から再確認します。";
+            }
         }
         finally { lock (gate) if (active == s) { s.CatalogRunning = false; s.Revision++; } }
     }
@@ -246,8 +275,16 @@ public sealed class CloudReadSession(ChatStore store)
                             id.Provider != s.Provider || id.AccountScope != s.Scope))
                         throw new ValidationException("Invalid recent catalog response.");
                     foreach (var item in page.Conversations) ObserveCatalogItem(s, item);
-                    cursor = page.NextCursor;
                     s.Revision++;
+                    if (page.RequiresFullRescan)
+                    {
+                        s.CatalogProgress = null;
+                        s.CatalogComplete = false;
+                        s.RecentScanState = "full_rescan_requested";
+                        s.CatalogNotice = "一覧全体を再確認します（取得済み範囲を保持）";
+                        return;
+                    }
+                    cursor = page.NextCursor;
                     if (cursor is null) break;
                 }
             }

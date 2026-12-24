@@ -8,7 +8,7 @@ namespace HagoromoChan.Relay;
 
 public sealed record CloudReaderOperation(Guid RequestId, string Provider, string AccountScope,
     string Kind, CloudConversationIdentity? Identity, string? Cursor, DateTimeOffset ExpiresAt,
-    int? HistoryEvidenceVersion = null, int? ResultChunkVersion = null, int? CatalogMetadataVersion = null);
+    int? HistoryEvidenceVersion = null, int? ResultChunkVersion = null, int? CatalogMetadataVersion = null, int? FullCatalogRescanVersion = null);
 
 public sealed record CloudReaderChunkReceipt(int ReceivedBytes, int TotalBytes, bool Completed, bool FirstCompletion);
 
@@ -116,7 +116,7 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
             }
             var operation = new CloudReaderOperation(Guid.NewGuid(), Provider, AccountScope, kind,
                 identity, cursor, time.GetUtcNow() + lifetime, kind == "history" ? 2 : null, 1,
-                kind is "catalog" or "catalog_recent" ? 1 : null);
+                kind is "catalog" or "catalog_recent" ? 1 : null, kind == "catalog_recent" ? 1 : null);
             item = new(operation, cancellationToken);
             pending.Add(operation.RequestId, item);
         }
@@ -284,6 +284,7 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
         var op = result.Operation;
         if (op.Kind is "catalog" or "catalog_recent" && result.Catalog is { Conversations: { Length: <= 100 } } catalog &&
             result.History is null && ValidCursor(catalog.NextCursor) &&
+            (!catalog.RequiresFullRescan || op.Kind == "catalog_recent" && op.FullCatalogRescanVersion == 1) &&
             catalog.Conversations.All(m => m?.Identity is { } id &&
                 id.Provider == Provider && id.AccountScope == AccountScope))
             return result with { Catalog = catalog with { Conversations = catalog.Conversations.ToArray() } };
@@ -302,7 +303,7 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
     private static bool Same(CloudReaderOutcome prior, CloudReaderOutcome next) =>
         prior.Operation == next.Operation && prior.State == next.State &&
         (prior.Catalog is null ? next.Catalog is null : next.Catalog is { } catalog &&
-            prior.Catalog.NextCursor == catalog.NextCursor &&
+            prior.Catalog.NextCursor == catalog.NextCursor && prior.Catalog.RequiresFullRescan == catalog.RequiresFullRescan &&
             prior.Catalog.Conversations.SequenceEqual(catalog.Conversations)) &&
         (prior.History is null ? next.History is null : next.History is { } history &&
             prior.History.Identity == history.Identity && prior.History.RequestedCursor == history.RequestedCursor &&

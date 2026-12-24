@@ -105,7 +105,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
                         {
                             type = "object",
                             description = "Echo operation exactly. state available, unavailable or not_authorized. " +
-                                "For available catalog or catalog_recent supply only catalog {conversations,nextCursor} or history {identity,requestedCursor,entries,nextOlderCursor}. If operation.catalogMetadataVersion is 1, projectNameUpdatedAt is optional authoritative project-resource update time, not the conversation update time. " +
+                                "For available catalog or catalog_recent supply only catalog {conversations,nextCursor} or history {identity,requestedCursor,entries,nextOlderCursor}. If operation.catalogMetadataVersion is 1, projectNameUpdatedAt is optional authoritative project-resource update time, not the conversation update time. If operation.fullCatalogRescanVersion is 1, a catalog_recent page can request a fresh full enumeration with requiresFullRescan:true; it must not claim deletion or full coverage. " +
                                 "If operation.historyEvidenceVersion is 2, for an omitted body use bodyComplete:false, text empty, and bodyPreview only when the provider returned that exact excerpt. For unknown assistant finality set finalAssistantAnswer:false, finalityKnown:false. For unavailable/not_authorized both pages null. Do not fabricate source fields.",
                             properties = new { operation = new { type = "object" },
                                 state = new { type = "string", @enum = new[] { "available", "unavailable", "not_authorized" } },

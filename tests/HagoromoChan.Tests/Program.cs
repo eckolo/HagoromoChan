@@ -21,6 +21,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudConversationChecks.UnreadOutsideRestoredWindow", "Unread outside a restored history window is scoped, counted and not read until loaded", CloudConversationChecks.UnreadOutsideRestoredWindow),
     ("Core.CloudConversationChecks.UnknownObservationDoesNotReplayHistory", "Initial unknown observation and older backfill never manufacture unread", CloudConversationChecks.UnknownObservationDoesNotReplayHistory),
     ("Core.CloudConversationChecks.AuthorizedReadSession", "Authorized cloud reader enumerates scoped visible identities and reads exact history pages", CloudConversationChecks.AuthorizedReadSession),
+    ("Core.CloudConversationChecks.CatalogResumeAndAuthorizedRescan", "Catalog resumes exact cursor and a recent rescan request cannot pretend full coverage", CloudConversationChecks.CatalogResumeAndAuthorizedRescan),
     ("Core.CloudConversationChecks.DisjointCacheDoesNotFakeContinuity", "Disjoint saved history cannot pretend to be a continuous current history page", CloudConversationChecks.DisjointCacheDoesNotFakeContinuity),
     ("Core.CloudConversationChecks.LateCloudReadAfterScopeChange", "Late cloud read results cannot change the new authorization session", CloudConversationChecks.LateCloudReadAfterScopeChange),
     ("Core.CloudConversationChecks.CloudReaderMailboxContract", "Reader mailbox scopes exact operations, deduplicates replies and rejects late data", CloudConversationChecks.CloudReaderMailboxContract),

@@ -606,6 +606,68 @@ internal static class CloudConversationChecks
             "Revocation retains only scoped durable cache and never touches Dot.");
     }
 
+    public static void CatalogResumeAndAuthorizedRescan()
+    {
+        using var store = new ChatStore(":memory:");
+        var reader = new AuthorizedReader("fixture-owner");
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        var calls = new List<string?>();
+        var transient = true;
+        reader.Catalog = cursor =>
+        {
+            calls.Add(cursor);
+            if (cursor == "p2" && transient) throw new IOException("temporary list failure");
+            return Task.FromResult(cursor switch
+            {
+                null => new CloudConversationCatalogPage([Meta("a")], "p2"),
+                "p2" => new CloudConversationCatalogPage([], "p3"),
+                "p3" => new CloudConversationCatalogPage([Meta("b")], null),
+                _ => throw new InvalidOperationException("Unexpected cursor.")
+            });
+        };
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var partial = sync.View();
+        var a = partial.Catalog.Single();
+        Require(!partial.CatalogComplete && partial.CatalogNotice?.Contains("取得位置") == true &&
+            calls.SequenceEqual(new string?[] { null, "p2" }),
+            "Transient failure preserves confirmed partial coverage and its exact boundary.");
+        transient = false;
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().CatalogComplete &&
+            calls.SequenceEqual(new string?[] { null, "p2", "p2", "p3" }) &&
+            sync.View().Catalog.Length == 2 && sync.View().Catalog.Any(t => t.ThreadId == a.ThreadId),
+            "Resume follows exact provider cursor through an empty page and retains identities.");
+
+        // The authorized provider may now know a full enumeration is
+        // required. A recent page is not the scope's terminal proof.
+        reader.Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([Meta("a")], null, RequiresFullRescan: true));
+        sync.RefreshRecentAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(!sync.View().CatalogComplete && sync.View().RecentScanState == "full_rescan_requested" &&
+            sync.View().Catalog.Length == 2, "Rescan request retains the observed catalog without claiming enumeration complete.");
+        reader.Catalog = cursor => Task.FromResult(cursor is null
+            ? new CloudConversationCatalogPage([Meta("a"), Meta("c")], "end")
+            : new CloudConversationCatalogPage([], null));
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().CatalogComplete && sync.View().Catalog.Length == 2 &&
+            sync.View().Catalog.Any(t => t.ThreadId == a.ThreadId) &&
+            sync.View().Catalog.All(t => t.Metadata.Identity.ConversationId != "b") &&
+            store.ListCloudConversations("chatgpt", "fixture-owner").Length == 3,
+            "Only a completed full rescan changes the visible set; durable identities and ordinary behavior remain.");
+
+        var loop = true;
+        reader.Catalog = cursor => Task.FromResult(cursor is null ? new CloudConversationCatalogPage([Meta("a")], "loop") :
+            loop ? new CloudConversationCatalogPage([], "loop") : new CloudConversationCatalogPage([], null));
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(!sync.View().CatalogComplete && sync.View().Catalog.Length == 2 &&
+            sync.View().CatalogNotice?.Contains("先頭") == true,
+            "Invalid cyclic cursor resets traversal, not the previously observed rows.");
+        loop = false;
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().CatalogComplete && sync.View().Catalog.Single().ThreadId == a.ThreadId,
+            "A fresh terminal scan recovers without replacing a stable identity.");
+    }
+
     public static void DisjointCacheDoesNotFakeContinuity()
     {
         using var store = new ChatStore(":memory:");
@@ -693,6 +755,7 @@ internal static class CloudConversationChecks
         Throws<ValidationException>(() => mailbox.Complete(foreign));
         Throws<ValidationException>(() => mailbox.Complete(new(first with { AccountScope = "other" },
             "available", new([], null), null)));
+        Throws<ValidationException>(() => mailbox.Complete(new(first, "available", new([], null, RequiresFullRescan: true), null)));
         var response = new CloudReaderOutcome(first, "available", new([Meta("mailbox")], null), null);
         Require(mailbox.Complete(response) && !mailbox.Complete(response with
             { Catalog = new([Meta("mailbox")], null) }), "Exact duplicate response completes once.");
@@ -1319,8 +1382,20 @@ internal static class CloudConversationChecks
         gateway.NextWake();
         clock.Now += TimeSpan.FromMinutes(10);
         var recentWake = gateway.NextWake()!.Value.Wake;
-        Require(gateway.Pending(recentWake.SessionId, recentWake.OperationId)?.Kind == "catalog_recent",
+        var recent = gateway.Pending(recentWake.SessionId, recentWake.OperationId)!;
+        Require(recent.Kind == "catalog_recent" && recent.FullCatalogRescanVersion == 1,
             "A completed initial scan schedules a bounded recent check, not another initial sweep.");
+        gateway.Complete(recentWake.SessionId, new(recent, "available", new([Meta("visible")], null, RequiresFullRescan: true), null));
+        CloudReaderWake? rescan = null;
+        for (var i = 0; i < 100 && rescan is null; i++)
+        {
+            rescan = gateway.NextWake()?.Wake;
+            if (rescan is null) Thread.Sleep(5);
+        }
+        Require(rescan is { } actualRescan && actualRescan.SessionId == wake.SessionId &&
+            gateway.Pending(actualRescan.SessionId, actualRescan.OperationId) is { Kind: "catalog", Cursor: null } &&
+            coordinator.View().Catalog.Length == 1,
+            "An explicitly authorized full rescan starts on the existing session without waiting, restarting or discarding observed rows.");
         grantValid = false;
         Require(gateway.NextWake() is null && coordinator.View().SessionId is null &&
             coordinator.View().Catalog.Length == 0, "Local grant removal independently revokes projection.");

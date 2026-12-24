@@ -106,7 +106,8 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
                 // Failed initial coverage retries with backoff. Once active,
                 // only a bounded recent update-window operation is scheduled.
                 var status = coordinator.View();
-                s.NextScan = now.AddMinutes(status.CatalogComplete && status.RecentScanState != "failed" ? 5 : 10);
+                s.NextScan = status.RecentScanState == "full_rescan_requested"
+                    ? now : now.AddMinutes(status.CatalogComplete && status.RecentScanState != "failed" ? 5 : 10);
             }
             if (s.Enumeration is null && now >= s.NextScan) StartScan(s);
             var pending = s.Mailbox.PendingOperations();

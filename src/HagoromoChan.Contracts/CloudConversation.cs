@@ -55,7 +55,10 @@ public sealed record CloudHistoryCachePage(
 // batch. This cache receipt never asserts remote history completeness.
 public sealed record CloudHistoryCacheReceipt(int Added, int Updated, int Unchanged);
 
-public sealed record CloudConversationCatalogPage(CloudConversationMetadata[] Conversations, string? NextCursor);
+public sealed record CloudConversationCatalogPage(CloudConversationMetadata[] Conversations, string? NextCursor,
+    // Only a recent observation can request a new full enumeration. This
+    // never declares the missing conversations deleted or fully enumerated.
+    bool RequiresFullRescan = false);
 public sealed record CloudConversationCatalogReceipt(
     int Pages, int Observations, int DistinctConversations, bool EnumerationComplete,
     int TitlesKnown, int LatestMessageTimesKnown, int ProjectsKnown, int MetadataComplete)
