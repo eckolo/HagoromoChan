@@ -1769,6 +1769,27 @@ internal static class Program
             Require(Equals(anchor.GetValue(panels), hiddenCloud.MessageId) && OfferedHistory().Contains(hiddenCloud.MessageId) &&
                 cloudReads.Count == 0 && (int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1,
                 "The same real unread is now locatable once without consuming it.");
+            Phase("Large cloud catalog with missing latest-message metadata");
+            Invoke("CloseThread");
+            var missingTimes = Enumerable.Range(1, 388).Select(i => new CloudConversationThread($"fixture-provisional-{i}",
+                cloudMetadata with { Identity = cloudIdentity with { ConversationId = $"missing-time-{i}" },
+                    Title = null, LatestMessageAt = null, LatestExcerpt = null,
+                    SourceUpdatedAt = DateTimeOffset.UnixEpoch.AddMinutes(10 + i) })).ToArray();
+            var wholeCatalog = missingTimes.Append(renamedCloud).ToArray();
+            Invoke("UpdateCloudHistory", 10L, "chatgpt", "owner-fixture", wholeCatalog,
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("unopened recent conversation is directly visible without reading its history");
+            var recentUnknown = missingTimes[^1].ThreadId;
+            Require(Invoke("IsOfferedHistoryRow", "thread:" + recentUnknown) is true,
+                "Recent provisional list ordering must keep metadata-only cloud conversations accessible.");
+            var catalogProjection = (Array)type.GetField("_history", Flags)!.GetValue(panels)!;
+            Require(catalogProjection.Cast<object>().Count(row => row.GetType().GetProperty("CloudThread")!.GetValue(row) is not null) == 389,
+                "The full metadata catalog, not only conversations with history, must enter SSP thread-list projection.");
+            Invoke("NavigateThreadTitle", recentUnknown, true);
+            Layout("unopened provisional conversation remains directly selectable");
+            Require(Destination().ThreadId == recentUnknown && requests.Last() == (recentUnknown, (string?)null),
+                "A metadata-only list row opens the exact external conversation and requests only its history.");
             type.GetEvent("CloudHistoryRead", Flags)!.GetRemoveMethod(true)!.Invoke(panels, [observeCloudRead]);
             type.GetEvent("CloudHistoryRequested", Flags)!.GetRemoveMethod(true)!.Invoke(panels, [requestObserver]);
             Console.WriteLine("PASS cloud thread view: metadata, lazy history and scope guard");

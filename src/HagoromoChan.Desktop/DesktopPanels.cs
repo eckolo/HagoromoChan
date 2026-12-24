@@ -1630,8 +1630,9 @@ internal sealed partial class DesktopPanels
             : row.Excerpt ?? "", 12);
         excerpt.TextTrimming = TextTrimming.CharacterEllipsis;
         excerpt.TextWrapping = TextWrapping.NoWrap;
-        title.ToolTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved
+        var titleTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved
             ? title.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : title.Text;
+        title.ToolTip = row.CloudSortTimeProvisional ? titleTip + "\n最新発言日時未確認（更新日時による仮の一覧順）" : titleTip;
         if (row.CloudThread is { } cloud)
         {
             var meta = Label(CloudConversationLabels.Subtitle(cloud), 10);

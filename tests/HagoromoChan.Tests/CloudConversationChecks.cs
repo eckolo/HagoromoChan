@@ -797,17 +797,17 @@ internal static class CloudConversationChecks
         var view = new CloudReadView(Guid.NewGuid(), "chatgpt", "fixture-owner", true, false, null,
             [new("t", Meta("one") with { Title = null, LatestMessageAt = null, LatestExcerpt = null })], [], []);
         var initial = CloudSyncStatus.FromView(view);
-        Require(initial.NeedsAttention && initial.Summary.Contains("一覧同期中（1 件）") &&
-            initial.Details.Contains("会話名未取得 1 件"), "Initial progress is visible without expanding details.");
+        Require(initial.NeedsAttention && initial.Summary.Contains("Chat／Work\n一覧同期中\n取得済 1 件") &&
+            initial.Details.Contains("会話名未取得\n1 件"), "Initial progress is visible without expanding details.");
         var failedView = view with { CatalogRunning = false, CatalogReadFailed = true };
         var interrupted = CloudSyncStatus.FromView(failedView);
-        Require(interrupted.NeedsAttention && interrupted.Summary.Contains("失敗・再試行待ち") &&
+        Require(interrupted.NeedsAttention && interrupted.Summary.Contains("失敗\n再試行待ち") &&
             interrupted.Phase != initial.Phase, "Failure must not appear to be running or complete.");
         Require(CloudReaderGateway.ScanDelay(failedView, 1) == TimeSpan.FromMinutes(1) &&
             CloudReaderGateway.ScanDelay(failedView, 5) == TimeSpan.FromMinutes(10),
             "A failed scan retries with bounded backoff starting at one minute.");
         var continued = CloudSyncStatus.FromView(view with { CatalogRunning = false });
-        Require(continued.Summary.Contains("続き取得待ち") && !continued.Summary.Contains("失敗"),
+        Require(continued.Summary.Contains("続行待ち") && !continued.Summary.Contains("失敗"),
             "A bounded continuation is not a failure.");
         var updating = CloudSyncStatus.FromView(view with { CatalogComplete = true, PendingRefreshCount = 3,
             States = [new("t", true, true, null)] });
@@ -1775,14 +1775,33 @@ internal static class CloudConversationChecks
         var dot = new ChatMessage(1, "dot-local", "assistant", "Dot", null, Epoch);
         var catalog = store.ListCloudConversations("chatgpt", "fixture-owner");
         var rows = ConversationHistory.Project([dot], new HashSet<string>(), false, null, catalog);
-        Require(rows.Select(r => r.Id).SequenceEqual(["thread:" + unknown.ThreadId,
-            "thread:" + old.ThreadId, "dot-local", "thread:" + newOne.ThreadId]), "Shared timeline uses actual dates, not scan order.");
-        Require(rows[0].CloudThread?.Metadata.Title is null && rows[0].Message is null,
-            "Metadata-only rows are not fabricated messages.");
-        Require(rows[0].Title == "会話名未取得（unknown）" &&
+        Require(rows.Select(r => r.Id).SequenceEqual(["thread:" + old.ThreadId, "dot-local",
+            "thread:" + unknown.ThreadId, "thread:" + newOne.ThreadId]),
+            "Actual message times retain their order; a missing time has only a provisional list key.");
+        var unresolved = rows.Single(r => r.ThreadId == unknown.ThreadId);
+        Require(unresolved.CloudThread?.Metadata.Title is null && unresolved.Message is null &&
+            unresolved.CloudThread?.Metadata.LatestMessageAt is null && unresolved.CloudSortTimeProvisional &&
+            unresolved.Excerpt == "", "Metadata-only rows are not fabricated messages or unavailable-history excerpts.");
+        Require(unresolved.Title == "会話名未取得（unknown）" &&
             CloudConversationLabels.Title(newOne) == newOne.Metadata.Title,
             "Unknown title is explicitly distinguished by a stable source-ID suffix, not a fabricated conversation name.");
 
+        // Model the production coverage: 387 metadata-only conversations
+        // and two known message times. Unknown conversations must be
+        // discoverable at their provisional recent positions, not all at the
+        // far oldest edge. No fabricated timestamps or message rows.
+        var many = Enumerable.Range(1, 387).Select(i => new CloudConversationThread($"unknown-{i}",
+            Meta($"unknown-{i}") with { LatestMessageAt = null, LatestExcerpt = null,
+                SourceUpdatedAt = Epoch.AddMinutes(i) })).Append(old).Append(newOne).ToArray();
+        var manyRows = ConversationHistory.Project([dot], new HashSet<string>(), false, null, many);
+        Require(manyRows.Count(r => r.CloudThread is not null) == 389 &&
+            manyRows.Count(r => r.CloudSortTimeProvisional && r.Message is null && r.Excerpt == "") == 387 &&
+            manyRows[^1].ThreadId == "unknown-387" && manyRows[^1].CloudThread!.Metadata.LatestMessageAt is null &&
+            manyRows.Where(r => !r.CloudSortTimeProvisional).Select(r => r.Id).SequenceEqual(
+                ["thread:" + old.ThreadId, "dot-local", "thread:" + newOne.ThreadId]),
+            "A full list includes all discovered identities and retains the exact known-time order without claiming unknown dates.");
+        Require(ConversationHistory.Project([dot], new HashSet<string>(), true, null, many).Single().Id == "dot-local",
+            "A provisional list order never introduces chronological messages.");
         Require(rows[^1].CloudThread?.Metadata.ProjectName == "試験プロジェクト", "Project is separate display metadata.");
         Require(CloudConversationLabels.Subtitle(newOne) == "Work　プロジェクト：試験プロジェクト" &&
             CloudConversationLabels.Subtitle(old) == "Chat　プロジェクト：試験プロジェクト" &&

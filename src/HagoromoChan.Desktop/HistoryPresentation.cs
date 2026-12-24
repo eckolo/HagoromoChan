@@ -161,6 +161,7 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public CloudConversationThread? CloudThread { get; init; }
     public CloudHistoryEntry? CloudEntry { get; init; }
     public int CloudUnreadOutsideRangeCount { get; init; }
+    public bool CloudSortTimeProvisional { get; init; }
     public bool CloudBodyUnavailable => CloudEntry is { BodyComplete: false };
 }
 
@@ -206,7 +207,7 @@ internal static class CloudConversationLabels
 internal sealed record CloudSyncStatus(string Phase, string Summary, string Details, bool NeedsAttention)
 {
     public static CloudSyncStatus ConnectionRetry { get; } = new("connection_retry",
-        "Chat／Work：接続を再確認中", "クラウド会話の接続を再確認中", true);
+        "Chat／Work\n接続を再確認中", "クラウド会話の接続を再確認中", true);
 
     public static CloudSyncStatus FromView(CloudReadView view)
     {
@@ -219,19 +220,19 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
         {
             "recent" => "更新確認中",
             "initial" => "一覧同期中",
-            "retry" => "一覧取得失敗・再試行待ち",
-            "continuation" => "一覧の続き取得待ち",
-            _ => view.RecentScanState == "bounded" ? "一覧取得済・最近の更新は一部確認" : "一覧取得完了"
+            "retry" => "一覧取得失敗\n再試行待ち",
+            "continuation" => "一覧続行待ち",
+            _ => view.RecentScanState == "bounded" ? "一覧取得済\n最近の更新は\n一部確認" : "一覧取得完了"
         };
         var history = historyRunning > 0 ? $"履歴取得中 {historyRunning} 件" : null;
         var failed = historyFailed > 0 ? $"履歴取得失敗 {historyFailed} 件" : null;
         var pending = view.PendingRefreshCount > 0 ? $"履歴未照合 {view.PendingRefreshCount} 件" : null;
-        var summary = string.Join("\n", new[] { $"Chat／Work：{label}（{view.Catalog.Length} 件）",
+        var summary = string.Join("\n", new[] { "Chat／Work", label, $"取得済 {view.Catalog.Length} 件",
             history, failed, pending }.Where(value => value is not null));
         var details = string.Join("\n", new[] { summary,
-            $"会話名未取得 {view.Catalog.Count(c => c.Metadata.Title is null)} 件、" +
-            $"最新発言日時未確認 {view.Catalog.Count(c => c.Metadata.LatestMessageAt is null)} 件、" +
-            $"プロジェクト未確認・名称未取得 {view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
+            $"会話名未取得\n{view.Catalog.Count(c => c.Metadata.Title is null)} 件",
+            $"発言日時未確認\n{view.Catalog.Count(c => c.Metadata.LatestMessageAt is null)} 件",
+            $"プロジェクト未確認\n{view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
                 c.Metadata.ProjectId is not null && c.Metadata.ProjectName is null)} 件",
             view.CatalogNotice }.Where(value => !string.IsNullOrWhiteSpace(value)));
         // Opening a new busy/error phase can show the status once, but each
@@ -364,20 +365,27 @@ internal static class ConversationHistory
         foreach (var thread in catalog)
         {
             var cloudRows = Rows(thread);
-            var newest = cloudRows.LastOrDefault()?.Message;
+            var newestRow = cloudRows.LastOrDefault();
+            var newest = newestRow?.Message;
             var time = thread.Metadata.LatestMessageAt;
             if (newest is not null && (!time.HasValue || newest.CreatedAt > time.Value))
                 time = newest.CreatedAt;
+            // Missing actual message times used to push every unopened remote
+            // conversation before all local rows. Use the provider revision as
+            // a provisional list key only, never as an actual message time,
+            // unread watermark, or a fabricated message.
+            var provisional = !time.HasValue;
             var summary = new HistoryRow("thread:" + thread.ThreadId, null, thread.ThreadId,
-                Title(thread), newest is not null && newest.CreatedAt == time
-                    ? Excerpt(newest.Text) : thread.Metadata.LatestExcerpt ?? "履歴未取得")
+                Title(thread), newest is not null && newest.CreatedAt == time && newestRow?.CloudBodyUnavailable == false
+                    ? Excerpt(newest.Text) : thread.Metadata.LatestExcerpt ?? "")
             {
                 CloudThread = thread,
+                CloudSortTimeProvisional = provisional,
                 CloudUnreadOutsideRangeCount = outside.FirstOrDefault(item => item.ThreadId == thread.ThreadId)?.Count ?? 0
             };
             var block = new List<HistoryRow> { summary };
             block.AddRange(cloudRows.Where(r => unread.Contains(r.Id)));
-            blocks.Add((time, long.MaxValue, summary.Id, block.ToArray()));
+            blocks.Add((time ?? thread.Metadata.SourceUpdatedAt, long.MaxValue, summary.Id, block.ToArray()));
         }
         return blocks.OrderBy(b => b.Time).ThenBy(b => b.Tie).ThenBy(b => b.Id, StringComparer.Ordinal)
             .SelectMany(b => b.Rows).ToArray();
