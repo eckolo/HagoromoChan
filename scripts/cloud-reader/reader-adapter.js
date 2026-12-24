@@ -70,7 +70,7 @@
             }
             if(t.thread.id!==item.id||t.thread.kind!=="chatgpt"||t.thread.isWork!==(item.kind==="work")){item.lastFailureCategory="identity_or_kind_mismatch";continue;}
             if(!Array.isArray(t.turns)||t.turns.length!==0){item.lastFailureCategory="metadata_only_contract_failed";continue;}
-            if(!Number.isFinite(t.thread.updatedAt)||t.thread.updatedAt<item.requiredRevision){item.lastFailureCategory="source_revision_stale";continue;}
+            if(!Number.isFinite(t.thread.updatedAt)||t.thread.updatedAt<item.requiredRevision){item.lastFailureCategory="source_revision_stale";item.lastObservedRevision=Number.isFinite(t.thread.updatedAt)?t.thread.updatedAt:null;item.lastObservedTitlePresent=typeof t.thread.title==="string"&&!!t.thread.title.trim();continue;}
             if(typeof t.thread.title!=="string"||!t.thread.title.trim()){item.lastFailureCategory="title_absent";continue;}
             const name=t.thread.title.trim();
             if(/[\u0000-\u001f\u007f-\u009f]/.test(name)){item.lastFailureCategory="title_invalid";continue;}
@@ -89,10 +89,11 @@
     const pagePath="history-cursor-"+d.session_id+"-"+op.identity.conversationId+".json";
     const cursors=await readJson(pagePath,{});
     if(op.cursor!==null&&Object.hasOwn(cursors,op.cursor))before=cursors[op.cursor];
-    let page=null;
+    let page=null, rawHistory=null;
     for(const n of op.cursor===null?[10,2,0]:[before]){
       before=n;
-      page=json(await io.history({conversation_id:op.identity.conversationId,before_turns:n,after_turns:0,...(op.cursor===null?{}:{cursor:op.cursor})}));
+      rawHistory=await io.history({conversation_id:op.identity.conversationId,before_turns:n,after_turns:0,...(op.cursor===null?{}:{cursor:op.cursor})});
+      page=json(rawHistory);
       if(!page||page.truncated===false)break;
     }
     const m=page?.messages;
@@ -104,7 +105,15 @@
       outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:m.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:page.previous_cursor}};
       stats={rows:m.length,completeBodies:m.filter(x=>!x.content_omitted).length,unknownFinality:m.filter(x=>x.role==="assistant").length,hasOlder:page.previous_cursor!==null,before_turns:before};
       if(page.previous_cursor!==null){cursors[page.previous_cursor]=before;cursorRecord={path:pagePath,value:cursors};}
+    }else{
+      const code=String(rawHistory?.structuredContent?.error_code??"").toUpperCase();
+      const category=!page?(/^(FORBIDDEN|PERMISSION_DENIED|UNAUTHORIZED|ACCESS_DENIED)$/.test(code)?"provider_access_denied":/^(RATE_LIMITED|RESOURCE_EXHAUSTED|TOO_MANY_REQUESTS)$/.test(code)?"provider_rate_limited":/^(NOT_FOUND)$/.test(code)?"provider_not_found":"provider_unavailable"):page.conversation_id!==op.identity.conversationId?"provider_identity_mismatch":page.truncated===true?"provider_page_truncated":"provider_page_contract_invalid";
+      stats={historyFailureCategory:category,before_turns:before};
     }
+    if(io.encode)stats.historyTargetDigest=io.encode.sha256(io.encode.utf8(op.identity.conversationId));
+  }else if(op.kind==="history"){
+    stats={historyFailureCategory:"unsupported_history_evidence_version"};
+    if(io.encode)stats.historyTargetDigest=io.encode.sha256(io.encode.utf8(op.identity.conversationId));
   }
   if(timeNow()>=Date.parse(op.expiresAt))return {status:"expired",kind:op.kind};
   // The bound below uses the conservative escaped JSON size, not guessed
@@ -125,7 +134,7 @@
     }
   }
   if(!response){
-    if(large)args.outcome={operation:op,state:"unavailable",catalog:null,history:null};
+    if(large){args.outcome={operation:op,state:"unavailable",catalog:null,history:null};if(op.kind==="history")stats.historyFailureCategory="result_size_or_chunk_transport_unavailable";}
     let r=await io.complete(args);if(retryable(r))r=await io.complete(args);
     response=json(r);
   }
