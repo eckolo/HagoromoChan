@@ -134,7 +134,8 @@ internal sealed class Supervisor : IDisposable
             Log("Starting Relay.");
             _relayStop = CreateStopEvent("relay", out var relayEvent);
             _relay = ChildProcess.Start(Path.Combine(_app, "Relay", "HagoromoChan.Relay.exe"),
-                [RuntimeControl.ManagedAttachmentSetting, _settings.AttachmentsEnabled ? "on" : "off"],
+                [RuntimeControl.ManagedAttachmentSetting, _settings.AttachmentsEnabled ? "on" : "off",
+                    RuntimeControl.ManagedCloudConversationsSetting, _settings.CloudConversationsEnabled switch { true => "on", false => "off", null => "inherit" }],
                 Path.Combine(_app, "Relay"), ChildEnvironment(relayEvent), Path.Combine(_logs, "relay.log"));
             var timer = Stopwatch.StartNew();
             do

@@ -141,7 +141,7 @@ public sealed class McpHandler
                 "Never use it instead of reply for a request, and retry with the same message_id and exact text. " +
                 "For an explicitly selected answer from a registered cloud Chat or Work, use import_cloud_answer. " +
                 "Do not import automatically or treat an imported answer as a Dot reply." +
-                (SharedCloudReaderEnabled ? " Cloud reader operations are independently scoped; only process the exact cloud.read.requested event using the dedicated reader tools. Never use reply/send_message for reader results." : "")
+                " Cloud reader operations require local authorization and a verified reader subscription; only process the exact cloud.read.requested event using the dedicated reader tools. Never use reply/send_message for reader results."
         };
     }
 
@@ -309,7 +309,7 @@ public sealed class McpHandler
             },
             annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
         });
-        if (SharedCloudReaderEnabled) tools.AddRange(CloudReaderMcpHandler.ToolDefinitions());
+        tools.AddRange(CloudReaderMcpHandler.ToolDefinitions());
         return new { tools };
     }
 
@@ -826,7 +826,7 @@ public sealed class McpHandler
                     }
                 }
             };
-        if (SharedCloudReaderEnabled) events.AddRange(CloudReaderMcpHandler.EventDefinitions());
+        events.AddRange(CloudReaderMcpHandler.EventDefinitions());
         return new { events = events.ToArray() };
     }
 

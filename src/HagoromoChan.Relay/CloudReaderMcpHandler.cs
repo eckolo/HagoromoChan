@@ -84,7 +84,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
             new
             {
                 name = "get_pending_cloud_read",
-                description = "Read the precise pending catalog, recent-catalog or history operation for the session and operation IDs in a verified reader wake.",
+                description = "Read the precise pending catalog, recent-catalog or history operation for the session and operation IDs in a verified reader wake. Requires an enabled local cloud-conversation setting and verified subscription.",
                 inputSchema = new
                 {
                     type = "object", properties = new { session_id = UuidSchema(), operation_id = UuidSchema() },
@@ -94,7 +94,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
             new
             {
                 name = "complete_cloud_read",
-                description = "Return the exact operation and verified evidence once; use unavailable if the provider cannot establish complete records.",
+                description = "Return the exact operation and verified evidence once; use unavailable if the provider cannot establish complete records. Requires the authorized, active reader session.",
                 inputSchema = new
                 {
                     type = "object", properties = new

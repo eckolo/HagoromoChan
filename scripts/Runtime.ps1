@@ -16,7 +16,7 @@ function Read-HagoromoSettings([string]$Path) {
                 throw "Invalid setting in $Path."
             }
             $result = $property.Value
-        } elseif ($property.Name -ieq 'AttachmentsEnabled' -and $property.Value -isnot [bool]) {
+        } elseif ($property.Name -iin @('AttachmentsEnabled','CloudConversationsEnabled') -and $property.Value -isnot [bool]) {
             throw "Invalid setting in $Path."
         }
         # Other keys may belong to a newer version. They do not select a data directory.

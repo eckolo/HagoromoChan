@@ -23,7 +23,14 @@ if (args is ["--mcp-stdio"] or ["--cloud-reader-stdio"])
 }
 var managedSession = Environment.GetEnvironmentVariable(RuntimeControl.SessionVariable);
 bool prepareAttachments;
+bool? enableCloudConversations = null;
 if (!string.IsNullOrEmpty(managedSession) &&
+    args is [RuntimeControl.ManagedAttachmentSetting, "on" or "off", RuntimeControl.ManagedCloudConversationsSetting, "on" or "off" or "inherit"])
+{
+    prepareAttachments = args[1] == "on";
+    enableCloudConversations = args[3] switch { "on" => true, "off" => false, _ => null };
+}
+else if (!string.IsNullOrEmpty(managedSession) &&
     args is [RuntimeControl.ManagedAttachmentSetting, "on" or "off"])
 {
     // The Launcher passes its resolved settings, not a second user-facing switch.
@@ -34,7 +41,9 @@ else if (args.Length == 0 && string.IsNullOrEmpty(managedSession))
     try
     {
         var localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HagoromoChan");
-        prepareAttachments = RuntimeProfile.Resolve(localRoot, null, null).AttachmentsEnabled;
+        var profile = RuntimeProfile.Resolve(localRoot, null, Environment.GetEnvironmentVariable("HAGOROMO_DATA_DIR"));
+        prepareAttachments = profile.AttachmentsEnabled;
+        enableCloudConversations = profile.CloudConversationsEnabled;
     }
     catch (Exception error) when (error is ArgumentException or InvalidDataException)
     {
@@ -68,12 +77,12 @@ using var relayLock = processLock;
 var localToken = settings.GetOrCreateToken();
 var tokenBytes = Encoding.ASCII.GetBytes(localToken);
 CloudReaderGrant? readerGrant = null;
-try { readerGrant = CloudReaderGrant.Load(settings, localToken); }
+try { readerGrant = CloudReaderGrant.ForRuntime(settings, localToken, enableCloudConversations); }
 catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
 {
-    // Fail closed only for the optional independent connection, not the
+    // Fail closed only for the optional reader connection, not the
     // existing Dot or normal SSP. Never print credential / scope data.
-    Console.Error.WriteLine("独立クラウド読取接続の設定が無効です。読取接続は無効のままです。");
+    Console.Error.WriteLine("クラウド会話読取の設定が無効です。読取は無効のまま通常接続を起動します。");
 }
 var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>

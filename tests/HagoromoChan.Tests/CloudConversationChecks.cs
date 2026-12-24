@@ -636,9 +636,10 @@ internal static class CloudConversationChecks
         enabled = true;
         var sharedTools = Names(await Call("tools/list", new { }), "tools");
         var sharedEvents = Names(await Call("events/list", new { }), "events");
-        Require(sharedTools.SequenceEqual(ordinaryTools.Concat(["get_pending_cloud_read", "complete_cloud_read"])) &&
-            sharedEvents.SequenceEqual(ordinaryEvents.Concat([CloudReaderMcpHandler.EventName])),
-            "Shared mode extends the same plugin without dropping established tools or events.");
+        Require(sharedTools.SequenceEqual(ordinaryTools) && sharedEvents.SequenceEqual(ordinaryEvents) &&
+            sharedTools.Contains("get_pending_cloud_read") && sharedTools.Contains("complete_cloud_read") &&
+            sharedEvents.Contains(CloudReaderMcpHandler.EventName),
+            "Normal refresh discovers the same tool/event definitions whether reader permission is on or off.");
         Require((await Call("events/subscribe", Subscribe(store.ChannelId))).TryGetProperty("error", out _) &&
             coordinator.View().SessionId is null, "Reader event cannot use the ordinary message channel.");
         verifier.Reject = true;
@@ -670,7 +671,52 @@ internal static class CloudConversationChecks
         enabled = false;
         Require(Names(await Call("tools/list", new { }), "tools").SequenceEqual(ordinaryTools) &&
             Names(await Call("events/list", new { }), "events").SequenceEqual(ordinaryEvents),
-            "Revocation removes only the shared reader capability.");
+            "Revocation leaves discovery stable but disables reader execution.");
+        Require((await Call("events/subscribe", Subscribe(CloudReaderMcpHandler.ChannelId))).TryGetProperty("error", out _),
+            "Stable schemas do not allow a revoked reader to subscribe.");
+    }
+
+    public static void ReaderGrantNormalStartup()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "hagoromo-reader-startup-" + Guid.NewGuid().ToString("N"));
+        var oldEnv = Environment.GetEnvironmentVariable("HAGOROMO_DATA_DIR");
+        Directory.CreateDirectory(root);
+        try
+        {
+            Environment.SetEnvironmentVariable("HAGOROMO_DATA_DIR", root);
+            var settings = new RelaySettings();
+            var dot = settings.GetOrCreateToken();
+            var path = Path.Combine(root, CloudReaderGrant.FileName);
+            Require(CloudReaderGrant.ForRuntime(settings, dot, null) is null && !File.Exists(path),
+                "Default startup does not silently authorize access.");
+            var enabled = CloudReaderGrant.ForRuntime(settings, dot, true, Path.GetTempPath())!;
+            var bytes = File.ReadAllBytes(path);
+            Require(enabled.SharedConnection && enabled.IsStillConfigured(settings, dot) &&
+                settings.ReadToken() == dot && !enabled.Matches("Bearer " + dot),
+                "The ordinary enabled profile bootstraps the shared local binding without altering its Dot token.");
+            Require(CloudReaderGrant.ForRuntime(settings, dot, true, Path.GetTempPath())!.AccountScope == enabled.AccountScope &&
+                File.ReadAllBytes(path).SequenceEqual(bytes), "Repeated startup is idempotent.");
+            Require(CloudReaderGrant.ForRuntime(settings, dot, false) is null &&
+                File.ReadAllBytes(path).SequenceEqual(bytes), "Explicit off disables reading without deleting the grant or cache.");
+            Require(CloudReaderGrant.ForRuntime(settings, dot, true, Path.GetTempPath())!.AccountScope == enabled.AccountScope,
+                "Reenable retains the same explicitly bound account scope.");
+            File.WriteAllText(path, JsonSerializer.Serialize(new { accountScope = "fixture-legacy", token = new string('a', 64) }));
+            var independent = CloudReaderGrant.ForRuntime(settings, dot, null)!;
+            Require(!independent.SharedConnection, "Legacy explicit configuration is preserved if this setting is absent.");
+            var shared = CloudReaderGrant.ForRuntime(settings, dot, true, Path.GetTempPath())!;
+            Require(shared.SharedConnection && shared.AccountScope == independent.AccountScope &&
+                !independent.IsStillConfigured(settings, dot) && !shared.Matches("Bearer " + new string('a', 64)),
+                "Explicit normal setting converts an old grant in the same profile and rotates only its reader key.");
+            File.WriteAllText(path, "{invalid");
+            try { CloudReaderGrant.ForRuntime(settings, dot, true, Path.GetTempPath()); throw new Exception("Invalid grant was accepted."); }
+            catch (JsonException) { }
+            Require(File.ReadAllText(path) == "{invalid" && settings.ReadToken() == dot, "Invalid existing grant remains unchanged.");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HAGOROMO_DATA_DIR", oldEnv);
+            Directory.Delete(root, true);
+        }
     }
 
     public static void ReaderGrantConnectionModes()

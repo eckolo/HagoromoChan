@@ -24,6 +24,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudConversationChecks.CloudReaderMailboxDeadline", "Reader mailbox expires unanswered operations without accepting stale data", CloudConversationChecks.CloudReaderMailboxDeadline),
     ("Core.CloudConversationChecks.IndependentReaderProtocol", "Dedicated verified reader event and exact MCP results remain isolated from Dot", CloudConversationChecks.IndependentReaderProtocol),
     ("Core.CloudConversationChecks.SharedReaderProtocol", "Explicit shared plugin mode retains normal and Work subscriptions while routing reader requests independently", CloudConversationChecks.SharedReaderProtocol),
+    ("Core.CloudConversationChecks.ReaderGrantNormalStartup", "Normal profile startup provisions reader binding only with explicit opt-in", CloudConversationChecks.ReaderGrantNormalStartup),
     ("Core.CloudConversationChecks.ReaderGrantConnectionModes", "Shared reader is explicit and mode changes revoke legacy grants", CloudConversationChecks.ReaderGrantConnectionModes),
     ("Core.CloudConversationChecks.ReaderGrantRevocation", "Reader grant revocation detaches projection and initial catalog switches to recent checks", CloudConversationChecks.ReaderGrantRevocation),
     ("Core.CloudConversationChecks.BoundedRecentCatalogAndDurableCandidates", "Recent catalog checks retain unobserved identities and durable change candidates", CloudConversationChecks.BoundedRecentCatalogAndDurableCandidates),

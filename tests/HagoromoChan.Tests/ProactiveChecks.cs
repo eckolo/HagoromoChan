@@ -120,7 +120,7 @@ internal static class ProactiveChecks
 
         var tools = (await Call("tools/list", new { })).GetProperty("result").GetProperty("tools")
             .EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!);
-        Equal(9, tools.Count);
+        Equal(11, tools.Count);
         True(tools.ContainsKey("move_message_to_thread"), "Single-message movement has a separate tool.");
         True(tools.ContainsKey("reply") && tools.ContainsKey("get_context"), "Keep existing tools.");
         var tool = tools["send_message"];

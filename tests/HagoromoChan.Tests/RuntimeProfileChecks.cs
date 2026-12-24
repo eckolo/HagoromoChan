@@ -48,6 +48,18 @@ internal static class RuntimeProfileChecks
             File.WriteAllText(profileFile, """{"FutureOverlay":[true,null],"AnotherFuture":7}""");
             var future = RuntimeProfile.Resolve(root, "develop", null);
             Check(future.Root == shared && future.AttachmentsEnabled, "unknown options do not block known settings or inheritance");
+            Check(future.CloudConversationsEnabled is null, "absent option preserves the legacy grant policy");
+            File.WriteAllText(baseFile, """{"AttachmentsEnabled":true,"CloudConversationsEnabled":true}""");
+            File.WriteAllText(profileFile, "{}");
+            Check(RuntimeProfile.Resolve(root, "develop", null).CloudConversationsEnabled == true,
+                "cloud option is inherited with the regular configuration");
+            File.WriteAllText(profileFile, """{"CloudConversationsEnabled":false}""");
+            Check(RuntimeProfile.Resolve(root, "develop", null) is { CloudConversationsEnabled: false, AttachmentsEnabled: true },
+                "cloud option can be overridden without changing attachment or data settings");
+            File.WriteAllText(profileFile, """{"CloudConversationsEnabled":"true"}""");
+            Reject(() => RuntimeProfile.Resolve(root, "develop", null), "cloud option requires a JSON boolean");
+            File.WriteAllText(profileFile, """{"CloudConversationsEnabled":false,"cloudconversationsenabled":true}""");
+            Reject(() => RuntimeProfile.Resolve(root, "develop", null), "duplicate cloud option");
             File.WriteAllText(profileFile, """{"FutureOverlay":true,"AttachmentsEnabled":123}""");
             Reject(() => RuntimeProfile.Resolve(root, "develop", null), "an unknown key must not mask an invalid known value");
             File.WriteAllText(profileFile, """{"FutureOverlay":""");

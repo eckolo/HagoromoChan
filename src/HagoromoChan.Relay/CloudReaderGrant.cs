@@ -6,7 +6,7 @@ namespace HagoromoChan.Relay;
 
 // Deliberate host-side opt-in for a separately authorized reader. This is a
 // local connection grant, not evidence that any provider record is readable.
-// No credentials are generated automatically or read from the Dot token.
+// Normal startup provisions a distinct local binding only on explicit profile opt-in.
 public sealed class CloudReaderGrant
 {
     public const string FileName = "cloud-reader-grant.json";
@@ -54,6 +54,62 @@ public sealed class CloudReaderGrant
             shared = mode.GetString() == "shared";
         }
         return new(scope.GetString()!, token.GetString()!, dotToken, shared);
+    }
+
+    // Normal profile configuration owns the capability. Discovering its schema is
+    // independent of this grant; only a verified callback can attach a reader.
+    // An absent setting preserves prior explicit grants; false never modifies them.
+    public static CloudReaderGrant? ForRuntime(RelaySettings settings, string dotToken, bool? enabled, string? localRoot = null)
+    {
+        if (enabled == false) return null;
+        var current = Load(settings, dotToken);
+        if (enabled is null || current?.SharedConnection == true) return current;
+
+        // Provision new credentials only under the user's local application data;
+        // a custom synchronized/repository data path must not receive a new grant.
+        var localData = localRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(localData))
+            throw new InvalidDataException("Local application-data directory is unavailable.");
+        var local = Path.TrimEndingDirectorySeparator(Path.GetFullPath(localData));
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(settings.DataDirectory));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!root.StartsWith(local + Path.DirectorySeparatorChar, comparison))
+            throw new InvalidDataException("Cloud reader grant requires a local application-data profile.");
+
+        for (var directory = new DirectoryInfo(root); !directory.FullName.Equals(local, comparison);
+             directory = directory.Parent ?? throw new InvalidDataException("Invalid local application-data path."))
+            if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Cloud reader grant must not traverse a linked data directory.");
+
+        // Explicit opt-in for the same profile creates / converts the binding,
+        // retaining its previous scope. In a different account use a new scope.
+        var scope = current?.AccountScope ?? ("reader-" + Guid.NewGuid().ToString("N"));
+        var key = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        var next = new CloudReaderGrant(scope, key, dotToken, sharedConnection: true);
+        var path = Path.Combine(settings.DataDirectory, FileName);
+        var temporary = Path.Combine(settings.DataDirectory, "cloud-reader-grant-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                if (!OperatingSystem.IsWindows())
+                    File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                JsonSerializer.Serialize(stream, new { accountScope = scope, token = key, connectionMode = "shared" });
+                stream.Flush(flushToDisk: true);
+            }
+            // Under the normal relay process lock. Do not overwrite an unexpected
+            // concurrent change or invalid file; leave the working Dot unaffected.
+            if (current is null)
+                File.Move(temporary, path);
+            else
+            {
+                if (!current.IsStillConfigured(settings, dotToken))
+                    throw new IOException("Existing reader grant changed during initialization.");
+                File.Replace(temporary, path, null);
+            }
+            return next;
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
     public bool IsStillConfigured(RelaySettings settings, string dotToken)
