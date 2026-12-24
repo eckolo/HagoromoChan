@@ -125,10 +125,14 @@
     const valid=page?.conversation_id===op.identity.conversationId&&page.truncated===false&&(op.cursor!==null||page.next_cursor===null)&&
       (page.previous_cursor===null||typeof page.previous_cursor==="string")&&Array.isArray(m)&&m.length<=100&&new Set(m.map(x=>x?.message_id)).size===m.length&&
       m.every((x,i)=>x&&typeof x.message_id==="string"&&x.message_id.length>0&&["user","assistant"].includes(x.role)&&typeof x.text==="string"&&typeof x.content_omitted==="boolean"&&
-        (x.start_offset??0)===0&&(x.end_offset??[...x.text].length)===[...x.text].length&&parseTime(x.created_at)&&parseTime(x.updated_at??x.created_at)&&(!i||Date.parse(m[i-1].created_at)<=Date.parse(x.created_at)));
+        (x.start_offset??0)===0&&(x.end_offset??[...x.text].length)===[...x.text].length&&parseTime(x.created_at)&&parseTime(x.updated_at??x.created_at));
     if(valid){
-      outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:m.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:page.previous_cursor}};
-      stats={rows:m.length,completeBodies:m.filter(x=>!x.content_omitted).length,unknownFinality:m.filter(x=>x.role==="assistant").length,hasOlder:page.previous_cursor!==null,before_turns:before};
+      // The provider cursor defines the returned page. The local chronological view
+      // uses genuine createdAt timestamps, not necessarily the provider array order.
+      // Do not change cursors, invent a global sequence, or weaken cross-page checks.
+      const ordered=m.map((x,i)=>({x,i})).sort((a,b)=>Date.parse(a.x.created_at)-Date.parse(b.x.created_at)||a.i-b.i).map(v=>v.x);
+      outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:ordered.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:page.previous_cursor}};
+      stats={rows:m.length,completeBodies:m.filter(x=>!x.content_omitted).length,unknownFinality:m.filter(x=>x.role==="assistant").length,hasOlder:page.previous_cursor!==null,before_turns:before,historyOrderNormalized:ordered.some((x,i)=>x!==m[i])};
       if(page.previous_cursor!==null){cursors[page.previous_cursor]=before;cursorRecord={path:pagePath,value:cursors};}
     }else{
       const code=String(rawHistory?.structuredContent?.error_code??"").toUpperCase();
