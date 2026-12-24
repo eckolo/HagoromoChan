@@ -47,6 +47,7 @@ public sealed partial class ChatStore : IDisposable
             pragmas.ExecuteNonQuery();
             InitializeSchema();
             InitializeCloudImports();
+            InitializeCloudConversations();
             InitializeWorkWake();
         }
         catch

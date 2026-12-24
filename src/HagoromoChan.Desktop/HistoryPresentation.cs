@@ -1,3 +1,5 @@
+using HagoromoChan.Contracts;
+
 namespace HagoromoChan.Desktop;
 
 // Protection uses one snapshot of the previous range, not the new results of
@@ -156,14 +158,20 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public bool IsSummary => Message is null;
     public bool ShowsThreadTitle => Title is not null;
     public bool IsStandaloneThreadCard { get; init; }
+    public CloudConversationThread? CloudThread { get; init; }
 }
 
 // A summary has a view-only key and never participates in message receipts.
 internal static class ConversationHistory
 {
     public static HistoryRow[] Project(IReadOnlyList<HagoromoChan.Contracts.ChatMessage> source,
-        IReadOnlySet<string> unread, bool chronological, string? openedThread)
+        IReadOnlySet<string> unread, bool chronological, string? openedThread,
+        IReadOnlyList<CloudConversationThread>? cloudThreads = null,
+        IReadOnlyList<CloudCachedMessage>? cloudMessages = null)
     {
+        if (cloudThreads is { Count: > 0 })
+            return ProjectWithCloud(source, unread, chronological, openedThread, cloudThreads, cloudMessages ?? []);
+
         var ordered = source.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).ToArray();
         var groups = ordered.Where(m => m.Thread is not null)
             .GroupBy(m => m.Thread!.ThreadId, StringComparer.Ordinal)
@@ -197,6 +205,95 @@ internal static class ConversationHistory
             }
         }
         return rows.ToArray();
+    }
+
+    // Empty cloud conversations have an actual selectable metadata row,
+    // not a fictional message. For the timeline, keep a summary and its
+    // unread cards together when inserting foreign threads by original time.
+    private static HistoryRow[] ProjectWithCloud(IReadOnlyList<ChatMessage> source,
+        IReadOnlySet<string> unread, bool chronological, string? openedThread,
+        IReadOnlyList<CloudConversationThread> catalog, IReadOnlyList<CloudCachedMessage> messages)
+    {
+        var threads = catalog.ToDictionary(t => t.ThreadId, StringComparer.Ordinal);
+        var groups = messages.Where(m => threads.ContainsKey(m.ThreadId))
+            .GroupBy(m => m.ThreadId).ToDictionary(g => g.Key, g => g
+                .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
+                .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).ToArray());
+        string Title(CloudConversationThread thread) => thread.Metadata.Title ?? "会話名を同期中";
+        HistoryRow[] Rows(CloudConversationThread thread)
+        {
+            if (!groups.TryGetValue(thread.ThreadId, out var cached)) return [];
+            return cached.Select((item, index) =>
+            {
+                // This is a display projection, not a Dot store or receipt.
+                var message = new ChatMessage(index + 1L, item.MessageId, item.Entry.Role, item.Entry.Text,
+                    null, item.Entry.CreatedAt)
+                {
+                    Thread = new ThreadMembership(thread.ThreadId, index + 1L),
+                    ThreadTitle = Title(thread)
+                };
+                return new HistoryRow(message.Id, message, thread.ThreadId, Title(thread), null)
+                {
+                    CloudThread = thread
+                };
+            }).ToArray();
+        }
+        if (openedThread is not null)
+            return threads.TryGetValue(openedThread, out var bound)
+                ? Rows(bound) : Project(source, unread, chronological, openedThread);
+
+        var local = Project(source, unread, chronological, null);
+        var byId = source.ToDictionary(m => m.Id, StringComparer.Ordinal);
+        if (chronological)
+        {
+            // Only the pages that are actually loaded can enter chronological
+            // display. Metadata rows are never counted as messages.
+            return local.Concat(catalog.SelectMany(Rows))
+                .OrderBy(r => r.Message!.CreatedAt)
+                .ThenBy(r => r.Message!.Sequence)
+                .ThenBy(r => r.Id, StringComparer.Ordinal).ToArray();
+        }
+
+        var localLatest = source.Where(m => m.Thread is not null)
+            .GroupBy(m => m.Thread!.ThreadId)
+            .ToDictionary(g => g.Key, g => g.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).Last());
+        var blocks = new List<(DateTimeOffset? Time, long Tie, string Id, HistoryRow[] Rows)>();
+        for (var i = 0; i < local.Length;)
+        {
+            var row = local[i++];
+            if (row.IsSummary && row.ThreadId is { } id)
+            {
+                var block = new List<HistoryRow> { row };
+                while (i < local.Length && !local[i].IsSummary && local[i].ThreadId == id)
+                    block.Add(local[i++]);
+                var latest = localLatest[id];
+                blocks.Add((latest.CreatedAt, latest.Sequence, row.Id, block.ToArray()));
+            }
+            else
+            {
+                var message = byId[row.Id];
+                blocks.Add((message.CreatedAt, message.Sequence, row.Id, [row]));
+            }
+        }
+        foreach (var thread in catalog)
+        {
+            var cloudRows = Rows(thread);
+            var newest = cloudRows.LastOrDefault()?.Message;
+            var time = thread.Metadata.LatestMessageAt;
+            if (newest is not null && (!time.HasValue || newest.CreatedAt > time.Value))
+                time = newest.CreatedAt;
+            var summary = new HistoryRow("thread:" + thread.ThreadId, null, thread.ThreadId,
+                Title(thread), newest is not null && newest.CreatedAt == time
+                    ? Excerpt(newest.Text) : thread.Metadata.LatestExcerpt ?? "履歴未取得")
+            {
+                CloudThread = thread
+            };
+            var block = new List<HistoryRow> { summary };
+            block.AddRange(cloudRows.Where(r => unread.Contains(r.Id)));
+            blocks.Add((time, long.MaxValue, summary.Id, block.ToArray()));
+        }
+        return blocks.OrderBy(b => b.Time).ThenBy(b => b.Tie).ThenBy(b => b.Id, StringComparer.Ordinal)
+            .SelectMany(b => b.Rows).ToArray();
     }
 
     private static string Excerpt(string text)

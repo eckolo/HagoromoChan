@@ -10,6 +10,10 @@ if (args is ["--preview-m05"])
 
 var tests = new (string Id, string Name, Action Run)[]
 {
+    ("Core.CloudConversationChecks.CatalogIdentityAndRestart", "Cloud conversation registry is scoped, title-independent and restart-safe", CloudConversationChecks.CatalogIdentityAndRestart),
+    ("Core.CloudConversationChecks.CatalogPagination", "Initial cloud catalog follows empty continuation pages and validates scope", CloudConversationChecks.CatalogPagination),
+    ("Core.CloudConversationChecks.HistoryPagesAndIsolation", "Cloud history keyset pages are exact, atomic and isolated from Dot", CloudConversationChecks.HistoryPagesAndIsolation),
+    ("Core.CloudConversationChecks.ProjectionOrderingAndSelection", "Cloud metadata and cached history share the existing conversation projection", CloudConversationChecks.ProjectionOrderingAndSelection),
     ("Core.CloudImportChecks.LocalRoutes", "Cloud import operations retain old-client route aliases", CloudImportChecks.LocalRoutes),
     ("Core.CloudImportChecks.Run", "imports preserve Dot isolation, exact retries and source identity", CloudImportChecks.Run),
     ("Core.CloudImportChecks.PreviewSeed", "preview fixtures persist separately without touching Dot", CloudImportChecks.PreviewSeed),

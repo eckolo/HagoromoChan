@@ -1,0 +1,45 @@
+namespace HagoromoChan.Contracts;
+
+// Opaque, externally verified identity. Display names and connection instance
+// IDs are deliberately not part of the conversation's identity.
+public sealed record CloudConversationIdentity(string Provider, string AccountScope, string ConversationId);
+
+public sealed record CloudConversationMetadata(
+    CloudConversationIdentity Identity,
+    string Kind,
+    string? Title,
+    bool ProjectKnown,
+    string? ProjectId,
+    string? ProjectName,
+    DateTimeOffset SourceUpdatedAt,
+    DateTimeOffset? LatestMessageAt,
+    string? LatestExcerpt);
+
+public sealed record CloudConversationThread(string ThreadId, CloudConversationMetadata Metadata);
+
+public sealed record CloudHistoryEntry(
+    string SourceMessageId,
+    string Role,
+    string Text,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset SourceUpdatedAt,
+    long? SourceOrder,
+    bool BodyComplete,
+    bool FinalAssistantAnswer);
+
+public sealed record CloudCachedMessage(
+    string MessageId,
+    string ThreadId,
+    CloudHistoryEntry Entry);
+
+public sealed record CloudHistoryCachePage(
+    CloudCachedMessage[] Messages,
+    string? NextBeforeMessageId,
+    bool HasMoreCached);
+
+// The reader must establish completion and authorization before it submits a
+// batch. This cache receipt never asserts remote history completeness.
+public sealed record CloudHistoryCacheReceipt(int Added, int Updated, int Unchanged);
+
+public sealed record CloudConversationCatalogPage(CloudConversationMetadata[] Conversations, string? NextCursor);
+public sealed record CloudConversationCatalogReceipt(int Pages, int Observations, int DistinctConversations, bool EnumerationComplete);
