@@ -826,6 +826,57 @@ internal static class CloudConversationChecks
             "Reselection restores only the exact prior destination buffer.");
     }
 
+    public static void CloudHistoryHttpAcceptsBeforeProviderCompletes() =>
+        CloudHistoryHttpAcceptsBeforeProviderCompletesAsync().GetAwaiter().GetResult();
+
+    private static async Task CloudHistoryHttpAcceptsBeforeProviderCompletesAsync()
+    {
+        using var store = new ChatStore(":memory:");
+        var coordinator = new CloudReadSession(store);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(coordinator);
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        await using var app = builder.Build();
+        app.MapCloudReadRoutes();
+        await app.StartAsync();
+        var delayed = new TaskCompletionSource<CloudReaderHistoryPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([Meta("delayed")], null)),
+            History = (_, _) => delayed.Task
+        };
+        try
+        {
+            var session = coordinator.AttachAuthorizedReader(reader);
+            await coordinator.EnumerateAsync(session, CancellationToken.None);
+            var thread = coordinator.View().Catalog.Single();
+            using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false })
+                { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(2) };
+            using var response = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/history",
+                new CloudReadHistoryRequest(session, thread.ThreadId, null));
+            Require(response.StatusCode == HttpStatusCode.Accepted &&
+                coordinator.View().States.Single().Loading && !delayed.Task.IsCompleted,
+                "History HTTP acceptance returns while the provider is still working.");
+            using var duplicate = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/history",
+                new CloudReadHistoryRequest(session, thread.ThreadId, null));
+            Require(duplicate.StatusCode == HttpStatusCode.NoContent,
+                "Duplicate selection does not launch another read.");
+            delayed.SetResult(new(thread.Metadata.Identity, null, [Entry("delayed-reply", 1)], null));
+            for (var i = 0; i < 200 && coordinator.View().States.Single().Loading; i++) await Task.Delay(5);
+            Require(coordinator.View().History.Single().Entry.SourceMessageId == "delayed-reply",
+                "Background result is persisted and exposed after the original HTTP request has finished.");
+            using var invalid = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/history",
+                new CloudReadHistoryRequest(session, thread.ThreadId, "invented-anchor"));
+            Require(invalid.StatusCode == HttpStatusCode.BadRequest, "Invalid anchors are rejected before acceptance.");
+        }
+        finally
+        {
+            delayed.TrySetCanceled();
+            await app.StopAsync();
+        }
+    }
+
     public static void CloudReadLoopback() => CloudReadLoopbackAsync().GetAwaiter().GetResult();
     private static async Task CloudReadLoopbackAsync()
     {

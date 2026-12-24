@@ -21,15 +21,38 @@ public static class CloudReadRoutes
             catch (UnauthorizedAccessException) { return Results.StatusCode(StatusCodes.Status403Forbidden); }
         });
         routes.MapPost("/history", async (CloudReadHistoryRequest request, CloudReadSession session,
-            CancellationToken cancellationToken) =>
+            IHostApplicationLifetime lifetime, ILogger<CloudReadSession> logger) =>
         {
             try
             {
-                await session.RequestHistoryAsync(request.SessionId, request.ThreadId,
-                    request.BeforeMessageId, cancellationToken);
-                return Results.NoContent();
+                // The coordinator validates scope and claims Loading before
+                // the first asynchronous provider call. Do not couple that
+                // long-lived operation to the HTTP client's ten-second
+                // timeout or request disconnect.
+                var work = session.RequestHistoryAsync(request.SessionId, request.ThreadId,
+                    request.BeforeMessageId, lifetime.ApplicationStopping);
+                if (work.IsCompleted)
+                {
+                    await work;
+                    return Results.NoContent();
+                }
+                _ = ObserveHistoryAsync(work, logger, lifetime.ApplicationStopping);
+                return Results.Accepted();
             }
             catch (UnauthorizedAccessException) { return Results.StatusCode(StatusCodes.Status403Forbidden); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (ValidationException) { return Results.BadRequest(); }
         });
+    }
+
+    private static async Task ObserveHistoryAsync(Task work, ILogger logger, CancellationToken stopping)
+    {
+        try { await work; }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            // No private bodies, cursor strings, or credentials in logs.
+            logger.LogWarning("Cloud history operation ended unexpectedly: {ErrorType}", error.GetType().Name);
+        }
     }
 }
