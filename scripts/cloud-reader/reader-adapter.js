@@ -48,13 +48,18 @@
         if(!scanInProgress&&io.readTitle&&Object.keys(queueState.pending).length>0&&timeNow()+90000<Date.parse(op.expiresAt)&&timeNow()>=(queueState.nextTitleAttemptAt??0)){
           // Tightly bounded and revision-checked; never fetch bodies. New
           // rows enter the same pending queue, not hand-picked searches.
-          const candidates=Object.values(queueState.pending).filter(item=>(item.nextTryAt??0)<=timeNow()).sort((a,b)=>(a.lastAttemptAt??0)-(b.lastAttemptAt??0)||b.requiredRevision-a.requiredRevision||a.id.localeCompare(b.id)).slice(0,1);
+          // The provider restores one read per minute. Preserve unused credit, capped
+          // at five, so a five-minute recent scan can use the accrued budget
+          // without requesting more than the replenishment rate.
+          let nextCredit=Math.max(queueState.nextTitleAttemptAt??timeNow(),timeNow()-4*60000);
+          const credits=Math.min(5,Math.max(0,1+Math.floor((timeNow()-nextCredit)/60000)));
+          const candidates=Object.values(queueState.pending).filter(item=>(item.nextTryAt??0)<=timeNow()).sort((a,b)=>(a.lastAttemptAt??0)-(b.lastAttemptAt??0)||b.requiredRevision-a.requiredRevision||a.id.localeCompare(b.id)).slice(0,credits);
           for(const item of candidates){
             if(timeNow()+60000>=Date.parse(op.expiresAt))break;
             const cached=metadata.titles[item.id];
             if(cached&&cached.update_time>=item.requiredRevision){delete queueState.pending[item.id];continue;}
             const raw=await io.readTitle({threadId:item.id,includeTurns:false,includeOutputs:false,maxOutputCharsPerItem:0});
-            queueState.nextTitleAttemptAt=timeNow()+60000;
+            nextCredit+=60000; queueState.nextTitleAttemptAt=nextCredit;
             item.lastAttemptAt=timeNow(); item.nextTryAt=timeNow()+600000;
             const t=json(raw);
             if(!t?.thread){
