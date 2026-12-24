@@ -73,7 +73,16 @@ public sealed class McpHandler
             // Normal/Work events and their storage are never delegated.
             if (CloudReaderMcpHandler.Handles(method.GetString()!, parameters))
             {
-                if (!SharedCloudReaderEnabled) return Error(id.Clone(), -32001, "Cloud reader is not enabled for this connection.");
+                if (!SharedCloudReaderEnabled)
+                {
+                    if (method.GetString() == "events/unsubscribe")
+                    {
+                        try { CloudReaderMcpHandler.RemoveDisabledSharedRegistration(parameters, store); }
+                        catch (WebhookDeliveryException) { throw InvalidParams("Invalid reader callback."); }
+                        return new { jsonrpc = "2.0", id = id.Clone(), result = new { } };
+                    }
+                    return Error(id.Clone(), -32001, "Cloud reader is not enabled for this connection.");
+                }
                 return await cloudReader!.HandleAsync(request, cancellationToken);
             }
             object result = method.GetString() switch

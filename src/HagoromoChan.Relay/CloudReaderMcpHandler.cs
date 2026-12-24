@@ -4,8 +4,8 @@ using System.Text.Json;
 
 namespace HagoromoChan.Relay;
 
-// Separate MCP entry point. It is only mapped for an explicitly provisioned
-// independent local connection key. It has no Dot message or send tools.
+// Reader operations share the normal authorized MCP transport or the legacy
+// independent entry point. This handler has no Dot message or send tools.
 public sealed class CloudReaderMcpHandler : IDisposable
 {
     public const string EventName = "cloud.read.requested";
@@ -191,6 +191,14 @@ public sealed class CloudReaderMcpHandler : IDisposable
         await subscribe.WaitAsync(token);
         try { gateway.Remove(SubscriptionId(callback.Url)); return new { }; }
         finally { subscribe.Release(); }
+    }
+
+    // An owner may remove their matching shared registration even while the
+    // optional reader is disabled. This does not enable a reader or touch Work/Dot.
+    internal static void RemoveDisabledSharedRegistration(JsonElement parameters, ChatStore store)
+    {
+        var callback = Callback(parameters, false);
+        store.RemoveCloudReaderRegistration(SubscriptionId(callback.Url), shared: true);
     }
 
     private static (string Url, string? Secret) Callback(JsonElement p, bool requireSecret)

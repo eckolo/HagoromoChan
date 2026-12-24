@@ -127,4 +127,8 @@ public sealed class CloudReaderGrant
     // Only the dedicated stdio proxy uses this to supply HTTP authorization;
     // never return it through JSON-RPC or mention it in diagnostic output.
     internal string ConnectionToken => token;
+
+    // Discard old registrations on account-scope, connection mode, or key change.
+    internal string RegistrationBinding => Convert.ToHexStringLower(
+        SHA256.HashData(Encoding.UTF8.GetBytes(token + "\n" + AccountScope + "\n" + (SharedConnection ? "shared" : "independent"))));
 }

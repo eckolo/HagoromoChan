@@ -49,6 +49,7 @@ public sealed partial class ChatStore : IDisposable
             InitializeCloudImports();
             InitializeCloudConversations();
             InitializeWorkWake();
+            InitializeCloudReaderRegistration();
         }
         catch
         {

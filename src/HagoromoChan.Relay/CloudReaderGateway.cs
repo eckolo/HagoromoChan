@@ -6,14 +6,15 @@ public sealed record CloudReaderRegistration(string Id, DateTimeOffset RefreshBe
 public sealed record CloudReaderWake(Guid SessionId, Guid OperationId);
 
 // An independently verified callback owns this connection. Only the
-// dedicated authenticated MCP endpoint may call registration/poll/complete.
+// authenticated reader routes may call registration/poll/complete.
 public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReaderGrant grant,
-    TimeProvider? clock = null, Func<bool>? grantStillCurrent = null) : IDisposable
+    TimeProvider? clock = null, Func<bool>? grantStillCurrent = null, ChatStore? registrationStore = null) : IDisposable
 {
     private readonly object gate = new();
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private Active? active;
     private bool disposed;
+    private bool restoreChecked;
     private sealed class Active(Subscription subscription, CloudReaderMailbox mailbox, Guid session)
     {
         public Subscription Subscription { get; set; } = subscription;
@@ -41,14 +42,13 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
                 if (current.Subscription.Id != subscription.Id ||
                     current.Subscription.CallbackUrl != subscription.CallbackUrl)
                     throw new ConflictException("An independent reader is already registered.");
+                Save(subscription, now);
                 current.Subscription = subscription;
                 return new(subscription.Id, subscription.RefreshBefore);
             }
-            var mailbox = new CloudReaderMailbox("chatgpt", grant.AccountScope, time);
-            var session = coordinator.AttachAuthorizedReader(mailbox);
-            var next = new Active(subscription, mailbox, session);
-            active = next;
-            StartScan(next);
+            Save(subscription, now);
+            restoreChecked = true;
+            Activate(subscription);
             return new(subscription.Id, subscription.RefreshBefore);
         }
     }
@@ -57,6 +57,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
     {
         lock (gate)
         {
+            registrationStore?.RemoveCloudReaderRegistration(registrationId, grant.SharedConnection, grant.RegistrationBinding);
             if (active?.Subscription.Id == registrationId) Close();
         }
     }
@@ -76,7 +77,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
         {
             var s = Require(session);
             var applied = s.Mailbox.Complete(outcome);
-            if (applied && outcome.State == "not_authorized") Close();
+            if (applied && outcome.State == "not_authorized") Revoke(s);
             return applied;
         }
     }
@@ -87,6 +88,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
         {
             var now = time.GetUtcNow();
             Expire(now);
+            Restore(now);
             if (active is not { } s) return null;
             if (s.Enumeration is { IsCompleted: true } completed)
             {
@@ -114,15 +116,45 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
         }
     }
 
-    public void WakeFailed(CloudReaderWake wake, bool retryable)
+    public void WakeFailed(CloudReaderWake wake, bool retryable, bool callbackExpired = false)
     {
         lock (gate)
         {
             if (active is not { } s || s.Session != wake.SessionId ||
                 !s.Delivered.TryGetValue(wake.OperationId, out var receipt)) return;
+            if (callbackExpired) { Revoke(s); return; }
             if (retryable && receipt.Attempts < 3)
                 s.Delivered[wake.OperationId] = (receipt.Attempts, time.GetUtcNow().AddSeconds(1 << receipt.Attempts));
         }
+    }
+
+    private void Save(Subscription subscription, DateTimeOffset now) =>
+        registrationStore?.SaveCloudReaderRegistration(new(grant.RegistrationBinding, grant.SharedConnection, subscription), now);
+
+    private void Activate(Subscription subscription)
+    {
+        var mailbox = new CloudReaderMailbox("chatgpt", grant.AccountScope, time);
+        var session = coordinator.AttachAuthorizedReader(mailbox);
+        var next = new Active(subscription, mailbox, session);
+        active = next;
+        StartScan(next);
+    }
+
+    private void Restore(DateTimeOffset now)
+    {
+        if (restoreChecked) return;
+        restoreChecked = true;
+        if (active is not null || grantStillCurrent?.Invoke() == false ||
+            registrationStore?.GetCloudReaderRegistration() is not { } saved ||
+            saved.Binding != grant.RegistrationBinding || saved.Shared != grant.SharedConnection ||
+            saved.Subscription.RefreshBefore <= now) return;
+        // This exact callback/secret was verified before durable registration.
+        // Restart does not extend its TTL or carry authorization across grants.
+        // Start a new reader session and prove scope/coverage again from catalog.
+        try { WebhookClient.ValidateSubscription(saved.Subscription); }
+        catch (WebhookDeliveryException) { return; }
+        catch (ValidationException) { return; }
+        Activate(saved.Subscription);
     }
 
     private void StartScan(Active s)
@@ -147,7 +179,15 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
 
     private void Expire(DateTimeOffset now)
     {
-        if (active is { } s && (s.Subscription.RefreshBefore <= now || grantStillCurrent?.Invoke() == false)) Close();
+        if (active is { } s && (s.Subscription.RefreshBefore <= now || grantStillCurrent?.Invoke() == false)) Revoke(s);
+    }
+
+    private void Revoke(Active s)
+    {
+        // Keep ordinary shutdown distinct from expiry, explicit removal or
+        // provider authorization denial. No revoked session may auto-restore.
+        try { registrationStore?.RemoveCloudReaderRegistration(s.Subscription.Id, grant.SharedConnection, grant.RegistrationBinding); }
+        finally { Close(); }
     }
 
     private void Close()

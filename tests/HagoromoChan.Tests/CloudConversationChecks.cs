@@ -750,6 +750,100 @@ internal static class CloudConversationChecks
         }
     }
 
+    public static void ReaderRegistrationRestart() => ReaderRegistrationRestartAsync().GetAwaiter().GetResult();
+    private static async Task ReaderRegistrationRestartAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "hagoromo-registration-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, "fixture.db");
+        var grant = new CloudReaderGrant("fixture-owner", new string('a', 64), new string('b', 64), true);
+        var callback = "https://example.com/fixture-persist";
+        var secret = "whsec_" + Convert.ToBase64String(new byte[32]);
+        var args = new { name = CloudReaderMcpHandler.EventName, arguments = new { channel_id = CloudReaderMcpHandler.ChannelId },
+            delivery = new { mode = "webhook", url = callback, secret } };
+        var clock = new ReaderClock { Now = DateTimeOffset.UtcNow };
+        var dot = new Subscription("fixture-dot", callback, secret, clock.Now.AddDays(1));
+        var work = new Subscription("fixture-work", callback, secret, clock.Now.AddDays(1));
+        CloudReaderWake first;
+        CloudReaderSavedRegistration saved;
+        try
+        {
+            using (var store = new ChatStore(path))
+            {
+                store.SaveSubscription(dot);
+                store.SaveWorkWakeSubscription(work, clock.Now);
+                var coordinator = new CloudReadSession(store);
+                using var gateway = new CloudReaderGateway(coordinator, grant, clock, registrationStore: store);
+                using var reader = new CloudReaderMcpHandler(gateway, new FixtureReaderWebhook());
+                var req = JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = 1, method = "events/subscribe", @params = args });
+                var result = JsonSerializer.SerializeToElement(await reader.HandleAsync(req, CancellationToken.None));
+                Require(result.TryGetProperty("result", out _), "Verified subscription registers normally.");
+                saved = store.GetCloudReaderRegistration()!;
+                Require(saved.Shared && saved.Binding == grant.RegistrationBinding, "Registration is saved only for the matching grant.");
+                first = gateway.NextWake()!.Value.Wake;
+                var operation = gateway.Pending(first.SessionId, first.OperationId)!;
+                gateway.Complete(first.SessionId, new(operation, "available", new([Meta("persisted")], null), null));
+                for (var i = 0; i < 100 && !coordinator.View().CatalogComplete; i++) await Task.Delay(5);
+                Require(coordinator.View().CatalogComplete, "Initial fixture was observed.");
+            }
+            using (var store = new ChatStore(path))
+            {
+                Require(store.GetCloudReaderRegistration() == saved, "Normal close and reopen retains exact verified registration and expiry.");
+                var coordinator = new CloudReadSession(store);
+                using var gateway = new CloudReaderGateway(coordinator, grant, clock, registrationStore: store);
+                Require(coordinator.View().SessionId is null && coordinator.View().Catalog.Length == 0,
+                    "Persisted cache is hidden before new active observation.");
+                var resumed = gateway.NextWake()!.Value;
+                Require(resumed.Subscription == saved.Subscription && resumed.Wake.SessionId != first.SessionId &&
+                    resumed.Wake.OperationId != first.OperationId, "Resume uses same subscription but new session and operation, without extending expiry.");
+                Require(gateway.Pending(resumed.Wake.SessionId, resumed.Wake.OperationId)?.Kind == "catalog" &&
+                    coordinator.View().Catalog.Length == 0, "Fresh observation, not inherited authority over old bodies.");
+                Throws<UnauthorizedAccessException>(() => gateway.Pending(first.SessionId, first.OperationId));
+                Require(store.GetSubscription() == dot && store.GetWorkWakeRegistration()!.Subscription == work,
+                    "Ordinary and Work registrations are not altered by cloud restart.");
+            }
+            using (var store = new ChatStore(path))
+            {
+                var different = new CloudReaderGrant("fixture-owner", new string('c', 64), new string('b', 64), true);
+                using var gateway = new CloudReaderGateway(new CloudReadSession(store), different, clock, registrationStore: store);
+                Require(gateway.NextWake() is null, "Changed local key cannot restore registration.");
+                using var mode = new CloudReaderGateway(new CloudReadSession(store),
+                    new CloudReaderGrant("fixture-owner", new string('a', 64), new string('b', 64), false), clock, registrationStore: store);
+                Require(mode.NextWake() is null, "Changed connection mode cannot restore registration.");
+                using var scope = new CloudReaderGateway(new CloudReadSession(store),
+                    new CloudReaderGrant("different-owner", new string('a', 64), new string('b', 64), true), clock, registrationStore: store);
+                Require(scope.NextWake() is null, "Changed account scope cannot restore registration.");
+                using var expired = new CloudReaderGateway(new CloudReadSession(store), grant,
+                    new ReaderClock { Now = saved.Subscription.RefreshBefore.AddSeconds(1) }, registrationStore: store);
+                Require(expired.NextWake() is null, "Expired callback cannot restart.");
+                using var revoked = new CloudReaderGateway(new CloudReadSession(store), grant, clock, () => false, store);
+                Require(revoked.NextWake() is null, "Disabled local grant cannot restart.");
+                using var webhooks = new FixtureReaderWebhook();
+                var handler = new McpHandler(store, webhooks);
+                var unsub = JsonSerializer.SerializeToElement(new { jsonrpc = "2.0", id = 1, method = "events/unsubscribe", @params = args });
+                var result = JsonSerializer.SerializeToElement(await handler.HandleAsync(unsub, CancellationToken.None));
+                Require(result.TryGetProperty("result", out _) && store.GetCloudReaderRegistration() is null,
+                    "Matching unsubscribe while disabled clears only the persisted shared registration.");
+                Require(store.GetSubscription() == dot && store.GetWorkWakeRegistration()!.Subscription == work,
+                    "Unsubscribe never touches normal or Work subscriptions.");
+            }
+            using (var store = new ChatStore(path))
+            using (var gateway = new CloudReaderGateway(new CloudReadSession(store), grant, clock, registrationStore: store))
+                Require(gateway.NextWake() is null, "Unsubscribed registration cannot reappear after restart.");
+            using (var store = new ChatStore(path))
+            {
+                var coordinator = new CloudReadSession(store);
+                using var gateway = new CloudReaderGateway(coordinator, grant, clock, registrationStore: store);
+                gateway.RegisterVerified(saved.Subscription);
+                var wake = gateway.NextWake()!.Value.Wake;
+                gateway.WakeFailed(wake, false, callbackExpired: true);
+                Require(store.GetCloudReaderRegistration() is null && coordinator.View().SessionId is null,
+                    "Explicit callback expiry revokes persisted registration and the active view.");
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     public static void ReaderGrantRevocation()
     {
         using var store = new ChatStore(":memory:");

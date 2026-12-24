@@ -100,7 +100,7 @@ builder.Services.AddSingleton<CloudReadSession>();
 if (readerGrant is { } grant)
 {
     builder.Services.AddSingleton(service => new CloudReaderGateway(
-        service.GetRequiredService<CloudReadSession>(), grant, grantStillCurrent: () => grant.IsStillConfigured(settings, localToken)));
+        service.GetRequiredService<CloudReadSession>(), grant, grantStillCurrent: () => grant.IsStillConfigured(settings, localToken), registrationStore: store));
     builder.Services.AddSingleton(service => new CloudReaderMcpHandler(
         service.GetRequiredService<CloudReaderGateway>()));
     builder.Services.AddHostedService<CloudReaderWakeDispatcher>();

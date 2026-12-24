@@ -45,7 +45,7 @@ tunnel-client doctor --profile hagoromo-reader --explain
 tunnel-client run --profile hagoromo-reader --mcp.stdio-send-initialized-notification=true --health.listen-addr=127.0.0.1:0
 ```
 
-標準プロファイルの場合は `Get-HagoromoRoot` の引数を省略する。実際のアプリのデータディレクトリと中継先を必ず一致させる。通常のLauncherが管理するトンネルとは別の試験用プロセスであり、同じプロファイル名やトンネルIDは指定しない。試験終了後にこのプロセスのみ停止する。現時点では別読取購読のローカル登録はメモリ内のため、Relay再起動後は専用購読だけを再確認する必要がある。既存Dot購読の再登録は不要。
+標準プロファイルの場合は `Get-HagoromoRoot` の引数を省略する。実際のアプリのデータディレクトリと中継先を必ず一致させる。通常のLauncherが管理するトンネルとは別の試験用プロセスであり、同じプロファイル名やトンネルIDは指定しない。試験終了後にこのプロセスのみ停止する。以前の独立試験版では別読取購読の登録はメモリ内だった。現在の実装では同一認可・有効期限内の検証済み読取購読だけを別テーブルから復旧し、新セッションで再確認する。実提供元側の復旧は別途確認する。既存Dot購読の再登録は不要。
 
 ChatGPTのカスタムMCPサーバーとして別の試験接続名で追加し、上で作ったトンネルを指定する。試験接続のツールが `get_pending_cloud_read`、`complete_cloud_read`、イベントが `cloud.read.requested` だけで、`reply`、`send_message` 等を持たないことを確認する。元のHagoromoChanの接続は変更しない。
 
