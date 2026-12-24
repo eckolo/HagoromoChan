@@ -102,6 +102,101 @@ internal static class CloudConversationChecks
         }
     }
 
+    public static void HistoryEvidenceAndUnknownFinality()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "cloud-evidence-" + Guid.NewGuid().ToString("N") + ".db");
+        var key = Key("visible-evidence");
+        var other = Key("visible-evidence", "other-owner");
+        string omittedId, unknownId, verifiedId;
+        var user = Entry("user", 1, "user");
+        var omitted = Entry("omitted", 2) with
+            { Text = "", BodyComplete = false, FinalAssistantAnswer = false, FinalityKnown = false, BodyPreview = "見える断片" };
+        var unknown = Entry("unknown", 3) with { FinalAssistantAnswer = false, FinalityKnown = false };
+        var interim = Entry("interim", 4) with { FinalAssistantAnswer = false, FinalityKnown = true };
+        var verified = Entry("final", 5);
+        try
+        {
+            using (var store = new ChatStore(path))
+            {
+                var thread = store.UpsertCloudConversation(Meta("visible-evidence"));
+                store.UpsertCloudConversation(Meta("visible-evidence", scope: "other-owner"));
+                store.ApplyObservedCloudHistory(key, [user, omitted, unknown, interim, verified], true, "older");
+                var visible = store.ReadCloudSavedRange(key)!;
+                Require(visible.Messages.Length == 5 && visible.PreviousNextOlderCursor == "older" &&
+                    !visible.PreviouslyExhausted, "Identified range may include omitted bodies and uncertain finality.");
+                var rows = visible.Messages.ToDictionary(m => m.Entry.SourceMessageId);
+                omittedId = rows["omitted"].MessageId; unknownId = rows["unknown"].MessageId;
+                verifiedId = rows["final"].MessageId;
+                Require(rows["omitted"].Entry is { BodyComplete: false, Text: "", BodyPreview: "見える断片", FinalityKnown: false } &&
+                    rows["unknown"].Entry is { BodyComplete: true, FinalAssistantAnswer: false, FinalityKnown: false } &&
+                    rows["interim"].Entry is { BodyComplete: true, FinalAssistantAnswer: false, FinalityKnown: true },
+                    "Observed body and finality are separate evidence rather than inferred values.");
+                Require(store.ReadCloudUnread(key).SequenceEqual([verifiedId]),
+                    "Only complete verified final answer is initially unread.");
+                var projected = ConversationHistory.Project([], new HashSet<string>(store.ReadCloudUnread(key)), false,
+                    thread.ThreadId, [thread], visible.Messages);
+                var missing = projected.Single(r => r.Id == omittedId);
+                Require(missing.CloudBodyUnavailable && missing.Message!.Text.Contains("提供元プレビュー") &&
+                    missing.Message.Text.Contains("見える断片") && missing.CloudEntry!.Text == "",
+                    "Show exact known preview with its unmistakable label, not a fabricated full body.");
+                Require(projected.Single(r => r.Id == unknownId).CloudEntry is { FinalityKnown: false } &&
+                    projected.Single(r => r.Id == unknownId).Message!.Text == unknown.Text,
+                    "Full body may be visible without claiming finality.");
+                Require(store.ReadCloudHistory(other).Messages.Length == 0, "Other account cannot see evidence.");
+                // Earlier binary queries see only verified complete records.
+                using var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + path + ";Pooling=False");
+                db.Open();
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = "SELECT COUNT(*) FROM cloud_history";
+                Require(Convert.ToInt64(cmd.ExecuteScalar()) == 2, "Legacy history never contains incomplete/uncertain rows.");
+                cmd.CommandText = "SELECT COUNT(*) FROM cloud_verified_range";
+                Require(Convert.ToInt64(cmd.ExecuteScalar()) == 0, "Legacy range cannot claim coverage of incomplete rows.");
+                store.ApplyObservedCloudHistory(key, [Entry("older", 0, "user")], false, null);
+                Require(store.ReadCloudSavedRange(key) is { PreviouslyExhausted: true, Messages.Length: 6 },
+                    "Older page extends the identified range and persists real cursor terminal.");
+            }
+            using (var store = new ChatStore(path))
+            {
+                var saved = store.ReadCloudSavedRange(key)!;
+                Require(saved.Messages.Single(m => m.MessageId == omittedId).Entry.BodyPreview == omitted.BodyPreview &&
+                    saved.Messages.Single(m => m.MessageId == unknownId).Entry.FinalityKnown == false,
+                    "Partial evidence and stable IDs survive database reopen.");
+                // Same-revision verified full body or finality may enrich evidence.
+                store.ApplyCloudHistory(key, [omitted with { BodyPreview = "見える断片追加" },
+                    unknown with { FinalityKnown = true, FinalAssistantAnswer = true }]);
+                Require(store.ReadCloudUnread(key).Contains(unknownId), "Promoting a newly observed answer to confirmed final registers unread once.");
+                store.ApplyCloudHistory(key, [omitted with { BodyComplete = true, BodyPreview = null, Text = "完全な本文",
+                    FinalAssistantAnswer = true, FinalityKnown = true }]);
+                var promoted = store.ReadCloudHistoryEntries(key, ["omitted", "unknown"]);
+                Require(promoted.All(m => m.Entry.HasCompleteFinalAnswer) &&
+                    promoted.Select(m => m.MessageId).SequenceEqual([omittedId, unknownId]),
+                    "Verified promotion keeps exact IDs.");
+                Require(store.ReadCloudUnread(key).ToHashSet().SetEquals([omittedId, unknownId, verifiedId]),
+                    "Previously uncertain assistant candidate becomes unread only when verified complete/final.");
+                store.ApplyCloudHistory(key, [omitted, unknown]); // same revision omission/unknown must not degrade an established body/phase.
+                Require(store.ReadCloudHistoryEntries(key, ["omitted", "unknown"]).All(m => m.Entry.HasCompleteFinalAnswer),
+                    "Equivalent same-revision limited evidence cannot erase verified data.");
+                Throws<ConflictException>(() => store.ApplyCloudHistory(key,
+                    [unknown with { Text = "contradiction" }]));
+                // Newer revision may have a missing body. Retain old known bytes
+                // for rollback, but display new missing evidence and do not mark it read.
+                store.ApplyCloudHistory(key, [verified with
+                    { SourceUpdatedAt = verified.SourceUpdatedAt.AddMinutes(1), BodyComplete = false,
+                        Text = "", FinalAssistantAnswer = false, FinalityKnown = false, BodyPreview = null }]);
+                Require(store.ReadCloudHistoryEntries(key, ["final"]).Single().Entry.BodyComplete == false &&
+                    !store.ReadCloudUnread(key).Contains(verifiedId), "Unavailable newer body does not masquerade as old full body.");
+                store.MarkCloudRead(key, [verifiedId]);
+                store.ApplyCloudHistory(key, [verified with { SourceUpdatedAt = verified.SourceUpdatedAt.AddMinutes(1), Text = "更新後全文" }]);
+                Require(store.ReadCloudUnread(key).Contains(verifiedId), "A missing placeholder cannot clear the earlier unread receipt.");
+            }
+        }
+        finally
+        {
+            foreach (var p in new[] { path, path + "-wal", path + "-shm" })
+                if (File.Exists(p)) File.Delete(p);
+        }
+    }
+
     public static void HistoryPagesAndIsolation()
     {
         using var store = new ChatStore(":memory:");
@@ -461,7 +556,8 @@ internal static class CloudConversationChecks
         var history = coordinator.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None);
         var requested = mailbox.PendingOperations().Single();
         Require(requested.Kind == "history" && requested.Identity == thread.Metadata.Identity &&
-            requested.Cursor is null, "History operation is exactly scoped to the selected conversation.");
+            requested.Cursor is null && requested.HistoryEvidenceVersion == 2,
+            "History operation is exactly scoped and announces evidence capability.");
         Throws<ValidationException>(() => mailbox.Complete(new(requested, "available", null,
             new(Key("another"), null, [Entry("wrong", 0)], null))));
         mailbox.Complete(new(requested, "available", null,
@@ -686,6 +782,31 @@ internal static class CloudConversationChecks
         for (var i = 0; i < 100 && !coordinator.View().CatalogComplete; i++) await Task.Delay(5);
         Require(coordinator.View().Catalog.Single().Metadata.Identity.ConversationId == "shared-fixture",
             "Shared connection reaches the external catalog projection.");
+        var selected = coordinator.View().Catalog.Single();
+        var historyRead = coordinator.RequestHistoryAsync(wake.SessionId, selected.ThreadId, null, CancellationToken.None);
+        await dispatcher.DispatchOnceAsync(CancellationToken.None);
+        var historyWake = verifier.Wakes.Last();
+        Require(historyWake.OperationId != wake.OperationId, "History is a separate operation.");
+        var historyPending = await Call("tools/call", new { name = "get_pending_cloud_read",
+            arguments = new { session_id = historyWake.SessionId, operation_id = historyWake.OperationId } });
+        var historyOperation = historyPending.GetProperty("result").GetProperty("structuredContent").GetProperty("operation")
+            .Deserialize<CloudReaderOperation>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Require(historyOperation.HistoryEvidenceVersion == 2, "Wire operation announces the new history evidence capability.");
+        var incomplete = Entry("missing-body", 1) with
+            { Text = "", BodyComplete = false, FinalAssistantAnswer = false, FinalityKnown = false, BodyPreview = "試験断片" };
+        var unknown = Entry("visible-unknown", 2) with { FinalAssistantAnswer = false, FinalityKnown = false };
+        Require((await Call("tools/call", new { name = "complete_cloud_read", arguments = new
+            { session_id = historyWake.SessionId, outcome = new CloudReaderOutcome(historyOperation, "available", null,
+                new(selected.Metadata.Identity, null, [incomplete with { Text = "not verified" }], null)) }
+        })).TryGetProperty("error", out _), "Partial evidence cannot be passed off as a complete original.");
+        Require((await Call("tools/call", new { name = "complete_cloud_read", arguments = new
+            { session_id = historyWake.SessionId, outcome = new CloudReaderOutcome(historyOperation, "available", null,
+                new(selected.Metadata.Identity, null, [incomplete, unknown], null)) }
+        })).TryGetProperty("result", out _), "Verified identities with explicit limited body/finality evidence are accepted.");
+        await historyRead;
+        Require(coordinator.View().History.Select(m => m.Entry).SequenceEqual([incomplete, unknown]) &&
+            coordinator.View().UnreadIds!.Length == 0, "Ordinary shared route publishes evidence without false finality or unread.");
+
         Require((await Call("tools/call", new { name = "reply", arguments = new { request_id = message.Id, text = "normal final" } }))
             .TryGetProperty("result", out _), "Existing Dot reply path remains usable while shared reader is active.");
         Require((await Call("events/unsubscribe", Subscribe(CloudReaderMcpHandler.ChannelId))).TryGetProperty("result", out _) &&

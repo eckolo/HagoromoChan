@@ -44,7 +44,53 @@ public sealed partial class ChatStore
                 ON cloud_history(thread_id,created_ticks,source_order,source_message_id);
             """;
         cmd.ExecuteNonQuery();
+        InitializeCloudHistoryEvidence();
         InitializeCloudObservationTables();
+    }
+
+    // Legacy candidates read cloud_history as complete/final. Never put an
+    // omitted or unresolved record in that table; retain separate evidence.
+    private void InitializeCloudHistoryEvidence()
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS cloud_history_evidence (
+                message_id TEXT PRIMARY KEY NOT NULL,
+                thread_id TEXT NOT NULL REFERENCES cloud_conversations(thread_id),
+                source_message_id TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+                body TEXT NOT NULL,
+                created_ticks INTEGER NOT NULL,
+                source_updated_ticks INTEGER NOT NULL,
+                source_order INTEGER,
+                body_complete INTEGER NOT NULL CHECK(body_complete IN (0,1)),
+                final_assistant_answer INTEGER NOT NULL CHECK(final_assistant_answer IN (0,1)),
+                finality_known INTEGER CHECK(finality_known IN (0,1)),
+                unread_candidate INTEGER NOT NULL CHECK(unread_candidate IN (0,1)),
+                body_preview TEXT,
+                UNIQUE(thread_id,source_message_id)
+            );
+            CREATE INDEX IF NOT EXISTS cloud_history_evidence_order
+                ON cloud_history_evidence(thread_id,created_ticks,source_order,source_message_id);
+            CREATE VIEW IF NOT EXISTS cloud_history_display AS
+            SELECT h.message_id,h.thread_id,h.source_message_id,h.role,h.body,
+                h.created_ticks,h.source_updated_ticks,h.source_order,1 AS body_complete,
+                CASE WHEN h.role='assistant' THEN 1 ELSE 0 END AS final_assistant_answer,
+                NULL AS finality_known,0 AS unread_candidate,NULL AS body_preview
+            FROM cloud_history h
+            WHERE NOT EXISTS (SELECT 1 FROM cloud_history_evidence e
+                WHERE e.thread_id=h.thread_id AND e.source_message_id=h.source_message_id
+                    AND e.source_updated_ticks>h.source_updated_ticks)
+            UNION ALL
+            SELECT e.message_id,e.thread_id,e.source_message_id,e.role,e.body,
+                e.created_ticks,e.source_updated_ticks,e.source_order,e.body_complete,
+                e.final_assistant_answer,e.finality_known,e.unread_candidate,e.body_preview
+            FROM cloud_history_evidence e
+            WHERE NOT EXISTS (SELECT 1 FROM cloud_history h
+                WHERE h.thread_id=e.thread_id AND h.source_message_id=e.source_message_id
+                    AND h.source_updated_ticks>=e.source_updated_ticks);
+            """;
+        cmd.ExecuteNonQuery();
     }
 
     private static string RequireCloudKey(string? value, string label)
@@ -236,22 +282,66 @@ public sealed partial class ChatStore
         ArgumentNullException.ThrowIfNull(entry);
         RequireCloudKey(entry.SourceMessageId, "Source message ID");
         if (entry.Role is not ("user" or "assistant") ||
-            !entry.BodyComplete || (entry.Role == "assistant") != entry.FinalAssistantAnswer ||
             entry.Text is null || entry.Text.Length > ConversationTextLimits.ExtendedHttpRequestBytes ||
+            (!entry.BodyComplete && entry.Text.Length != 0) ||
+            (entry.BodyComplete && entry.BodyPreview is not null) ||
+            entry.BodyPreview is { Length: > ConversationTextLimits.ExtendedHttpRequestBytes } ||
+            (entry.Role == "user" && (entry.FinalAssistantAnswer || entry.FinalityKnown.HasValue)) ||
+            (entry.Role == "assistant" && (entry.FinalAssistantAnswer ? entry.FinalityKnown == false : entry.FinalityKnown is null)) ||
             entry.SourceUpdatedAt < entry.CreatedAt || entry.SourceOrder is < 0)
-            throw new ValidationException("Cloud history item is incomplete or invalid.");
+            throw new ValidationException("Cloud history item has an invalid evidence state.");
     }
 
     private const string CloudMessageColumns = """
-        message_id,thread_id,source_message_id,role,body,created_ticks,source_updated_ticks,source_order
+        message_id,thread_id,source_message_id,role,body,created_ticks,source_updated_ticks,source_order,
+        body_complete,final_assistant_answer,finality_known,unread_candidate,body_preview
         """;
     private static CloudCachedMessage ReadCloudMessage(SqliteDataReader row) => new(
         row.GetString(0), row.GetString(1), new(row.GetString(2), row.GetString(3),
             row.GetString(4), CloudTime(row.GetInt64(5)), CloudTime(row.GetInt64(6)),
-            row.IsDBNull(7) ? null : row.GetInt64(7), true, row.GetString(3) == "assistant"));
+            row.IsDBNull(7) ? null : row.GetInt64(7), row.GetInt32(8) == 1,
+            row.GetInt32(9) == 1, row.IsDBNull(10) ? null : row.GetInt32(10) == 1, CloudString(row, 12)));
 
-    // Atomically apply an authorized, complete visible page. Incomplete
-    // items are rejected without advancing a checkpoint or showing fiction.
+    private static CloudHistoryEntry CanonicalEvidence(CloudHistoryEntry item) =>
+        item.FinalAssistantAnswer ? item with { FinalityKnown = null } : item;
+
+    private static CloudHistoryEntry MergeSameRevision(CloudHistoryEntry previous, CloudHistoryEntry item)
+    {
+        if (previous.BodyComplete && item.BodyComplete && previous.Text != item.Text ||
+            previous.SourceOrder.HasValue && item.SourceOrder.HasValue && previous.SourceOrder != item.SourceOrder)
+            throw new ConflictException("Cloud message evidence conflicts at the same revision.");
+        bool Known(CloudHistoryEntry value) => value.Role == "user" ||
+            value.FinalAssistantAnswer || value.FinalityKnown == true;
+        if (Known(previous) && Known(item) && previous.FinalAssistantAnswer != item.FinalAssistantAnswer)
+            throw new ConflictException("Cloud message finality conflicts at the same revision.");
+        string? preview = null;
+        if (!previous.BodyComplete && !item.BodyComplete)
+        {
+            preview = item.BodyPreview ?? previous.BodyPreview;
+            if (previous.BodyPreview is { } oldPreview && item.BodyPreview is { } newPreview)
+            {
+                // Both values were provided as previews. Keep an actual longer
+                // prefix only; never synthesize an omitted suffix or combine fragments.
+                if (oldPreview.StartsWith(newPreview, StringComparison.Ordinal)) preview = oldPreview;
+                else if (!newPreview.StartsWith(oldPreview, StringComparison.Ordinal))
+                    throw new ConflictException("Cloud message previews conflict at the same revision.");
+            }
+        }
+        // Re-observing an omitted body or an unknown finality is not evidence
+        // that a previously confirmed field at this same revision changed.
+        return item with
+        {
+            Text = previous.BodyComplete ? previous.Text : item.Text,
+            BodyPreview = preview,
+            BodyComplete = previous.BodyComplete || item.BodyComplete,
+            SourceOrder = previous.SourceOrder ?? item.SourceOrder,
+            FinalAssistantAnswer = Known(previous) ? previous.FinalAssistantAnswer : item.FinalAssistantAnswer,
+            FinalityKnown = Known(previous) ? previous.FinalityKnown : item.FinalityKnown
+        };
+    }
+
+    // Atomically apply all identified rows in an authorized page. An explicit
+    // omitted body is not a missing row or proof of a complete body.
     // The reader controls remote cursors; this is the persisted local cache.
     public CloudHistoryCacheReceipt ApplyCloudHistory(
         CloudConversationIdentity identity, IReadOnlyList<CloudHistoryEntry> entries) =>
@@ -280,7 +370,7 @@ public sealed partial class ChatStore
         if (nextOlderCursor is { Length: < 1 or > 8192 }) throw new ValidationException("Invalid saved cursor.");
         ArgumentNullException.ThrowIfNull(entries);
         if (entries.Count > (expected is null ? 100 : MaxCatchupEntries) ||
-            expected is not null && entries.Sum(e => (long)(e?.Text?.Length ?? 0)) > MaxCatchupChars)
+            expected is not null && entries.Sum(e => (long)(e?.Text?.Length ?? 0) + (e?.BodyPreview?.Length ?? 0)) > MaxCatchupChars)
             throw new ValidationException("Cloud history page or catch-up is too large.");
         foreach (var item in entries) ValidateCloudHistory(item);
         lock (gate)
@@ -292,47 +382,75 @@ public sealed partial class ChatStore
             if (expected is not null && observation != expected)
                 throw new ConflictException("Cloud observation changed during catch-up.");
             int added = 0, updated = 0, unchanged = 0;
-            foreach (var item in entries)
+            foreach (var supplied in entries)
             {
+                var item = CanonicalEvidence(supplied);
                 using var cmd = connection.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = "SELECT " + CloudMessageColumns +
-                    " FROM cloud_history WHERE thread_id=$thread AND source_message_id=$remote";
+                    " FROM cloud_history_display WHERE thread_id=$thread AND source_message_id=$remote";
                 cmd.Parameters.AddWithValue("$thread", thread.ThreadId);
                 cmd.Parameters.AddWithValue("$remote", item.SourceMessageId);
                 CloudCachedMessage? old;
-                using (var row = cmd.ExecuteReader()) old = row.Read() ? ReadCloudMessage(row) : null;
+                bool candidate = false;
+                using (var row = cmd.ExecuteReader())
+                {
+                    old = row.Read() ? ReadCloudMessage(row) : null;
+                    if (old is not null) candidate = row.GetInt32(11) == 1;
+                }
                 if (old is not null)
                 {
-                    if (old.Entry == item) { unchanged++; continue; }
+                    if (old.Entry.Role != item.Role || old.Entry.CreatedAt != item.CreatedAt)
+                        throw new ConflictException("Cloud message identity conflicts.");
                     if (item.SourceUpdatedAt < old.Entry.SourceUpdatedAt) { unchanged++; continue; }
-                    if (old.Entry.Role != item.Role || old.Entry.CreatedAt != item.CreatedAt ||
-                        item.SourceUpdatedAt == old.Entry.SourceUpdatedAt)
-                        throw new ConflictException("Cloud message identity or revision conflicts.");
+                    if (item.SourceUpdatedAt == old.Entry.SourceUpdatedAt)
+                        item = CanonicalEvidence(MergeSameRevision(old.Entry, item));
+                    if (old.Entry == item) { unchanged++; continue; }
                 }
+                else if (item.Role == "assistant" && observation?.IsNewer(item) == true)
+                    candidate = true;
 
                 var id = old?.MessageId ?? "cloud_" + Guid.NewGuid().ToString("N");
-                cmd.CommandText = """
-                    INSERT INTO cloud_history(message_id,thread_id,source_message_id,role,body,
-                        created_ticks,source_updated_ticks,source_order)
-                    VALUES($id,$thread,$remote,$role,$body,$created,$updated,$order)
-                    ON CONFLICT(thread_id,source_message_id) DO UPDATE SET
-                        body=excluded.body,source_updated_ticks=excluded.source_updated_ticks,source_order=excluded.source_order
-                    """;
                 cmd.Parameters.AddWithValue("$id", id);
                 cmd.Parameters.AddWithValue("$role", item.Role);
                 cmd.Parameters.AddWithValue("$body", item.Text);
                 cmd.Parameters.AddWithValue("$created", item.CreatedAt.UtcTicks);
                 cmd.Parameters.AddWithValue("$updated", item.SourceUpdatedAt.UtcTicks);
                 cmd.Parameters.AddWithValue("$order", (object?)item.SourceOrder ?? DBNull.Value);
-                cmd.ExecuteNonQuery();
-                if (old is null)
+                if (item.IsLegacyComplete)
                 {
-                    added++;
-                    if (item.FinalAssistantAnswer && observation?.IsNewer(item) == true)
-                        AddCloudUnread(thread.ThreadId, id, tx);
+                    cmd.CommandText = """
+                        INSERT INTO cloud_history(message_id,thread_id,source_message_id,role,body,
+                            created_ticks,source_updated_ticks,source_order)
+                        VALUES($id,$thread,$remote,$role,$body,$created,$updated,$order)
+                        ON CONFLICT(thread_id,source_message_id) DO UPDATE SET
+                            body=excluded.body,source_updated_ticks=excluded.source_updated_ticks,source_order=excluded.source_order;
+                        DELETE FROM cloud_history_evidence WHERE thread_id=$thread AND source_message_id=$remote;
+                        """;
+                    cmd.ExecuteNonQuery();
+                    if (candidate && item.HasCompleteFinalAnswer) AddCloudUnread(thread.ThreadId, id, tx);
                 }
-                else updated++;
+                else
+                {
+                    cmd.CommandText = """
+                        INSERT INTO cloud_history_evidence(message_id,thread_id,source_message_id,role,body,
+                            created_ticks,source_updated_ticks,source_order,body_complete,final_assistant_answer,
+                            finality_known,unread_candidate,body_preview)
+                        VALUES($id,$thread,$remote,$role,$body,$created,$updated,$order,$complete,$final,$known,$candidate,$preview)
+                        ON CONFLICT(thread_id,source_message_id) DO UPDATE SET body=excluded.body,
+                            source_updated_ticks=excluded.source_updated_ticks,source_order=excluded.source_order,
+                            body_complete=excluded.body_complete,final_assistant_answer=excluded.final_assistant_answer,
+                            finality_known=excluded.finality_known,unread_candidate=excluded.unread_candidate,
+                            body_preview=excluded.body_preview;
+                        """;
+                    cmd.Parameters.AddWithValue("$complete", item.BodyComplete ? 1 : 0);
+                    cmd.Parameters.AddWithValue("$final", item.FinalAssistantAnswer ? 1 : 0);
+                    cmd.Parameters.AddWithValue("$known", item.FinalityKnown is bool known ? (known ? 1 : 0) : (object)DBNull.Value);
+                    cmd.Parameters.AddWithValue("$candidate", candidate ? 1 : 0);
+                    cmd.Parameters.AddWithValue("$preview", CloudDb(item.BodyPreview));
+                    cmd.ExecuteNonQuery();
+                }
+                if (old is null) added++; else updated++;
 
                 // Preserve a known later actual message timestamp during
                 // backfill. The provider metadata version remains separate.
@@ -378,7 +496,7 @@ public sealed partial class ChatStore
                 using var cmd = connection.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = "SELECT " + CloudMessageColumns +
-                    " FROM cloud_history WHERE thread_id=$thread AND source_message_id=$source";
+                    " FROM cloud_history_display WHERE thread_id=$thread AND source_message_id=$source";
                 cmd.Parameters.AddWithValue("$thread", thread.ThreadId);
                 cmd.Parameters.AddWithValue("$source", RequireCloudKey(sourceId, "Source message ID"));
                 using var row = cmd.ExecuteReader();
@@ -408,7 +526,7 @@ public sealed partial class ChatStore
                 using var anchor = connection.CreateCommand();
                 anchor.Transaction = tx;
                 anchor.CommandText = "SELECT " + CloudMessageColumns +
-                    " FROM cloud_history WHERE thread_id=$thread AND message_id=$id";
+                    " FROM cloud_history_display WHERE thread_id=$thread AND message_id=$id";
                 anchor.Parameters.AddWithValue("$thread", thread.ThreadId);
                 anchor.Parameters.AddWithValue("$id", beforeMessageId);
                 using var row = anchor.ExecuteReader();
@@ -416,7 +534,7 @@ public sealed partial class ChatStore
             }
             using var cmd = connection.CreateCommand();
             cmd.Transaction = tx;
-            cmd.CommandText = "SELECT " + CloudMessageColumns + " FROM cloud_history WHERE thread_id=$thread" +
+            cmd.CommandText = "SELECT " + CloudMessageColumns + " FROM cloud_history_display WHERE thread_id=$thread" +
                 (before is null ? "" : """
                      AND (created_ticks,COALESCE(source_order,-1),source_message_id)
                        < ($ticks,$order,$source)

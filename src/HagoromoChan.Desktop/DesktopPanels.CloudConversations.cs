@@ -77,7 +77,7 @@ internal sealed partial class DesktopPanels
             foreach (var id in _knownCloudDestinations.Keys.Where(id => !threads.ContainsKey(id)))
                 _knownThreadTitles.Remove(id);
         }
-        var knownMessageIds = cache.Select(m => m.MessageId).ToHashSet(StringComparer.Ordinal);
+        var knownMessageIds = cache.Where(m => m.Entry.HasCompleteFinalAnswer).Select(m => m.MessageId).ToHashSet(StringComparer.Ordinal);
         var unreadSet = unread.Where(knownMessageIds.Contains).ToHashSet(StringComparer.Ordinal);
         if (!scopeChanged && _cloudThreads.SequenceEqual(catalog) && _cloudHistory.SequenceEqual(cache) &&
             _cloudStates.SequenceEqual(states) && _cloudUnread.SetEquals(unreadSet)) return;
@@ -185,7 +185,15 @@ internal sealed partial class DesktopPanels
         if (state?.Loading == true) return state.VerifiedRange || string.IsNullOrWhiteSpace(state.Notice)
             ? "クラウド履歴を同期中" : state.Notice + "・同期中";
         if (!string.IsNullOrWhiteSpace(state?.Notice)) return state.Notice;
-        if (_cloudHistory.Any(m => m.ThreadId == thread.ThreadId)) return null;
+        var entries = _cloudHistory.Where(m => m.ThreadId == thread.ThreadId).Select(m => m.Entry).ToArray();
+        if (entries.Length > 0)
+        {
+            var missing = entries.Count(e => !e.BodyComplete);
+            var unknown = entries.Count(e => e.Role == "assistant" && !e.FinalAssistantAnswer && e.FinalityKnown == false);
+            return missing + unknown == 0 ? null : string.Join("・",
+                new[] { missing > 0 ? $"本文取得不可 {missing} 件" : null,
+                    unknown > 0 ? $"回答確定未確認 {unknown} 件" : null }.Where(t => t is not null));
+        }
         return state is { HasMoreOlder: false } ? "取得できる履歴はありません。" : "クラウド履歴は未取得です。";
     }
 

@@ -433,7 +433,7 @@ public sealed class CloudReadSession(ChatStore store)
                     if (previousOldest is not null && StrictlyAfter(e, previousOldest))
                         throw new ValidationException("Catch-up page crosses its verified boundary.");
                     scan.Entries.Add(e.SourceMessageId, e);
-                    scan.Characters += e.Text.Length;
+                    scan.Characters += e.Text.Length + (e.BodyPreview?.Length ?? 0);
                     if (scan.Entries.Count > ChatStore.MaxCatchupEntries || scan.Characters > ChatStore.MaxCatchupChars)
                         throw new ValidationException("Catch-up storage budget exhausted.");
                 }
@@ -540,7 +540,7 @@ public sealed class CloudReadSession(ChatStore store)
             {
                 var identity = s.Observed[thread].Metadata.Identity;
                 var visible = store.ReadCloudUnread(identity).Where(id =>
-                    window.Visible.ContainsKey(id) && requested.Contains(id)).ToArray();
+                    window.Visible.TryGetValue(id, out var item) && item.Entry.HasCompleteFinalAnswer && requested.Contains(id)).ToArray();
                 if (visible.Length > 0)
                 {
                     store.MarkCloudRead(identity, visible);

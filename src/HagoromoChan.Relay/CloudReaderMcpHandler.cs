@@ -95,7 +95,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
             new
             {
                 name = "complete_cloud_read",
-                description = "Return the exact operation and verified evidence once; use unavailable if the provider cannot establish complete records. Requires the authorized, active reader session.",
+                description = "Return the exact operation and verified record evidence once; use unavailable if the provider cannot establish the record identities or page boundaries. Explicitly label omitted bodies and unknown assistant finality. Requires the authorized, active reader session.",
                 inputSchema = new
                 {
                     type = "object", properties = new
@@ -106,7 +106,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
                             type = "object",
                             description = "Echo operation exactly. state available, unavailable or not_authorized. " +
                                 "For available catalog or catalog_recent supply only catalog {conversations,nextCursor} or history {identity,requestedCursor,entries,nextOlderCursor}. " +
-                                "For unavailable/not_authorized both pages null. Do not fabricate source fields.",
+                                "If operation.historyEvidenceVersion is 2, for an omitted body use bodyComplete:false, text empty, and bodyPreview only when the provider returned that exact excerpt. For unknown assistant finality set finalAssistantAnswer:false, finalityKnown:false. For unavailable/not_authorized both pages null. Do not fabricate source fields.",
                             properties = new { operation = new { type = "object" },
                                 state = new { type = "string", @enum = new[] { "available", "unavailable", "not_authorized" } },
                                 catalog = new { type = new[] { "object", "null" } },

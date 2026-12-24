@@ -54,7 +54,8 @@ ChatGPTのカスタムMCPサーバーとして別の試験接続名で追加し�
 まず既存の試験Chat／Work各1件だけに限定して読取担当を動作させ、通常会話の手動送信・新規作成・移動をしない。購読条件は `cloud.read.requested`、`channel_id=hagoromo-cloud-reader`。イベントはセッションIDと操作IDだけの起床情報であり、ユーザー発言や本文を載せない。専用接続の `get_pending_cloud_read(session_id, operation_id)` を使い、返った `operation` の完全一致と種別・範囲を照合してから正規の取得を行う。
 
 - catalog／catalog_recent（新版の最近の更新範囲確認）: 正規の会話一覧で `product` がクラウドChat／Work、`threadId` が正規会話IDに対応しているものだけを許可範囲内で返す。提供元カーソルをそのまま使い、短い／空ページでも後続がある場合は継続する。初回試験では対象の2件以外を返さない。会話名、プロジェクト名、最新実発言日時が取得不能なら null／未確認。更新日時から最新発言日時を作らない。
-- history: 正規の会話IDとカーソルで読取、本文省略、履歴ページ境界、明示的な最終回答、作者、元の日時・版、発言IDを確定できるものだけを返す。取得不能なら `unavailable` とし、部分本文や推測で履歴を完成させない。正規アクセス自体を拒否されたら `not_authorized`。実際の試験Chatには省略フラグ、Workにも最終フェーズが識別できない場合があるため、疎通成功とは別に検証する。
+- history: 正規の会話ID・発言ID・実発言日時と版・作者・ページ境界とカーソルが確認できる可視履歴のみを返す。本文省略のある実在発言は `bodyComplete:false,text:""`、提供元から実際に受け取った断片のみ `bodyPreview` として明示し、完全本文を捏造しない。アシスタントの確定状態が不明な場合は `finalAssistantAnswer:false,finalityKnown:false`、明示非最終なら `finalAssistantAnswer:false,finalityKnown:true`、最終確定の根拠がある場合だけ `finalAssistantAnswer:true`。ユーザー発言は `finalAssistantAnswer:false`・finalityKnownはnull。本文の省略・最終性の不明と、識別済みの記録範囲の取得を区別する。発言ID・正規ページ境界が取得不能なら `unavailable`、正規アクセス拒否なら `not_authorized`。元のoperation.historyEvidenceVersionが2のときだけこの新方式を使用する。旧版（当該項目がない／null）の完全性契約には新方式を送らず、不完全な行はunavailableとする。実際の試験Chatには省略フラグ、Workにも最終フェーズが識別できない場合がある。
+
 - 回答は `complete_cloud_read(session_id, outcome)`。outcome は元の operation を変更せず完全に含み、state は available／unavailable／not_authorized、catalog と history はどちらか一方の型のみ、失敗時は両方 null。成功ページの型は [CloudConversation.cs](../../src/HagoromoChan.Contracts/CloudConversation.cs) と [CloudReadSession.cs](../../src/HagoromoChan.Relay/CloudReadSession.cs) の定義に従う。期限切れ・別セッション・別範囲・異なる内容で再試行しない。長大ページは既存MCPの受入上限内でのみ処理し、完全本文の受渡し方法は別に詰める。
 
 試験成功判定は1) 独立イベントの署名付き実配信、2) 正規取得したメタデータのSSP既存一覧での表示、3) 選択履歴要求と証拠が揃う範囲の本文表示、4) 元のDot返信と購読の不変を区別する。全アカウント名称補完、増分同期、未読、実際のWork最終回答の完全取得、Windows描画、本番運用・M05完了を試験の疎通だけで判定しない。

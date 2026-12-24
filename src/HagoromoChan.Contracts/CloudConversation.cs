@@ -25,7 +25,18 @@ public sealed record CloudHistoryEntry(
     DateTimeOffset SourceUpdatedAt,
     long? SourceOrder,
     bool BodyComplete,
-    bool FinalAssistantAnswer);
+    bool FinalAssistantAnswer,
+    // null retains the existing contract (user, or verified final assistant).
+    // false means the provider does not expose finality; true + assistant
+    // FinalAssistantAnswer=false means explicitly observed non-final output.
+    bool? FinalityKnown = null,
+    string? BodyPreview = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasCompleteFinalAnswer => BodyComplete && Role == "assistant" && FinalAssistantAnswer;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsLegacyComplete => BodyComplete && (Role == "user" || FinalAssistantAnswer);
+}
 
 public sealed record CloudCachedMessage(
     string MessageId,

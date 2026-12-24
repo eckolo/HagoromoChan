@@ -3,7 +3,8 @@ using HagoromoChan.Contracts;
 namespace HagoromoChan.Relay;
 
 public sealed record CloudReaderOperation(Guid RequestId, string Provider, string AccountScope,
-    string Kind, CloudConversationIdentity? Identity, string? Cursor, DateTimeOffset ExpiresAt);
+    string Kind, CloudConversationIdentity? Identity, string? Cursor, DateTimeOffset ExpiresAt,
+    int? HistoryEvidenceVersion = null);
 
 public sealed record CloudReaderOutcome(CloudReaderOperation Operation, string State,
     CloudConversationCatalogPage? Catalog, CloudReaderHistoryPage? History);
@@ -89,7 +90,7 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
                 else throw new IOException("Cloud reader mailbox is full.");
             }
             var operation = new CloudReaderOperation(Guid.NewGuid(), Provider, AccountScope, kind,
-                identity, cursor, time.GetUtcNow() + lifetime);
+                identity, cursor, time.GetUtcNow() + lifetime, kind == "history" ? 2 : null);
             item = new(operation, cancellationToken);
             pending.Add(operation.RequestId, item);
         }
@@ -170,7 +171,10 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
         if (op.Kind == "history" && result.History is { Entries: { Length: <= 100 } } history &&
             result.Catalog is null && history.Identity == op.Identity && history.RequestedCursor == op.Cursor &&
             ValidCursor(history.NextOlderCursor) && history.Entries.All(e => e is not null))
+        {
+            foreach (var entry in history.Entries) ChatStore.ValidateCloudHistory(entry);
             return result with { History = history with { Entries = history.Entries.ToArray() } };
+        }
         throw new ValidationException("Invalid scoped reader payload.");
     }
 

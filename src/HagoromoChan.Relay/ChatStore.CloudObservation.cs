@@ -25,6 +25,18 @@ public sealed partial class ChatStore
                 message_id TEXT NOT NULL REFERENCES cloud_history(message_id),
                 PRIMARY KEY(thread_id,message_id)
             );
+            -- Separate identified-record coverage from the older complete-only
+            -- representation. Earlier binaries never see partial evidence as complete.
+            CREATE TABLE IF NOT EXISTS cloud_visible_range (
+                thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id),
+                next_older_cursor TEXT,
+                exhausted INTEGER NOT NULL CHECK(exhausted IN (0,1))
+            );
+            CREATE TABLE IF NOT EXISTS cloud_visible_range_items (
+                thread_id TEXT NOT NULL REFERENCES cloud_conversations(thread_id),
+                message_id TEXT NOT NULL,
+                PRIMARY KEY(thread_id,message_id)
+            );
             CREATE TABLE IF NOT EXISTS cloud_history_refresh_queue (
                 thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id),
                 source_updated_ticks INTEGER NOT NULL
@@ -142,8 +154,9 @@ public sealed partial class ChatStore
         cmd.ExecuteNonQuery();
     }
 
-    // The saved range is purely evidence of earlier complete page receipts.
-    // A new authorization session must re-establish the remote boundary.
+    // Identified rows and their verified cursor range are distinct from
+    // body completeness. Keep the old range only when all rows can safely
+    // be read as complete/final by an earlier binary.
     private void SaveCloudRange(string thread, IReadOnlyList<CloudHistoryEntry> entries,
         bool latest, string? cursor, SqliteTransaction tx)
     {
@@ -152,29 +165,64 @@ public sealed partial class ChatStore
         cmd.Parameters.AddWithValue("$thread", thread);
         if (!latest)
         {
-            cmd.CommandText = "SELECT 1 FROM cloud_verified_range WHERE thread_id=$thread";
-            if (cmd.ExecuteScalar() is null) throw new ValidationException("Older page has no verified range.");
+            cmd.CommandText = "SELECT 1 FROM cloud_visible_range WHERE thread_id=$thread";
+            if (cmd.ExecuteScalar() is null)
+            {
+                // Upgrade a previous verified complete range if needed.
+                cmd.CommandText = """
+                    INSERT INTO cloud_visible_range(thread_id,next_older_cursor,exhausted)
+                    SELECT thread_id,next_older_cursor,exhausted FROM cloud_verified_range WHERE thread_id=$thread;
+                    INSERT OR IGNORE INTO cloud_visible_range_items(thread_id,message_id)
+                    SELECT thread_id,message_id FROM cloud_verified_range_items WHERE thread_id=$thread;
+                    """;
+                cmd.ExecuteNonQuery();
+                cmd.CommandText = "SELECT 1 FROM cloud_visible_range WHERE thread_id=$thread";
+                if (cmd.ExecuteScalar() is null) throw new ValidationException("Older page has no verified range.");
+            }
         }
         else
         {
-            cmd.CommandText = "DELETE FROM cloud_verified_range_items WHERE thread_id=$thread";
+            cmd.CommandText = "DELETE FROM cloud_visible_range_items WHERE thread_id=$thread";
             cmd.ExecuteNonQuery();
         }
         cmd.CommandText = """
-            INSERT INTO cloud_verified_range(thread_id,next_older_cursor,exhausted) VALUES($thread,$cursor,$end)
+            INSERT INTO cloud_visible_range(thread_id,next_older_cursor,exhausted) VALUES($thread,$cursor,$end)
             ON CONFLICT(thread_id) DO UPDATE SET next_older_cursor=excluded.next_older_cursor,exhausted=excluded.exhausted
             """;
         cmd.Parameters.AddWithValue("$cursor", CloudDb(cursor));
         cmd.Parameters.AddWithValue("$end", cursor is null ? 1 : 0);
         cmd.ExecuteNonQuery();
         cmd.CommandText = """
-            INSERT OR IGNORE INTO cloud_verified_range_items(thread_id,message_id)
-            SELECT thread_id,message_id FROM cloud_history WHERE thread_id=$thread AND source_message_id=$source
+            INSERT OR IGNORE INTO cloud_visible_range_items(thread_id,message_id)
+            SELECT thread_id,message_id FROM cloud_history_display WHERE thread_id=$thread AND source_message_id=$source
             """;
         var source = cmd.Parameters.Add("$source", SqliteType.Text);
         foreach (var entry in entries)
         {
             source.Value = entry.SourceMessageId;
+            cmd.ExecuteNonQuery();
+        }
+        // Mirror the old range only if every identified row is fully legacy-safe.
+        // If not, invalidate just the old derived range, never older actual data.
+        cmd.CommandText = """
+            DELETE FROM cloud_verified_range_items WHERE thread_id=$thread;
+            DELETE FROM cloud_verified_range WHERE thread_id=$thread;
+            """;
+        cmd.ExecuteNonQuery();
+        cmd.CommandText = """
+            SELECT COUNT(*) FROM cloud_visible_range_items i
+            LEFT JOIN cloud_history_display h ON h.thread_id=i.thread_id AND h.message_id=i.message_id
+            WHERE i.thread_id=$thread AND
+              (h.message_id IS NULL OR h.body_complete=0 OR (h.role='assistant' AND h.final_assistant_answer=0))
+            """;
+        if (Convert.ToInt64(cmd.ExecuteScalar()) == 0)
+        {
+            cmd.CommandText = """
+                INSERT INTO cloud_verified_range(thread_id,next_older_cursor,exhausted)
+                SELECT thread_id,next_older_cursor,exhausted FROM cloud_visible_range WHERE thread_id=$thread;
+                INSERT INTO cloud_verified_range_items(thread_id,message_id)
+                SELECT thread_id,message_id FROM cloud_visible_range_items WHERE thread_id=$thread;
+                """;
             cmd.ExecuteNonQuery();
         }
     }
@@ -191,18 +239,25 @@ public sealed partial class ChatStore
             using var cmd = connection.CreateCommand();
             cmd.Transaction = tx;
             cmd.Parameters.AddWithValue("$thread", thread.ThreadId);
-            cmd.CommandText = "SELECT next_older_cursor,exhausted FROM cloud_verified_range WHERE thread_id=$thread";
+            cmd.CommandText = """
+                SELECT 1 AS modern,next_older_cursor,exhausted FROM cloud_visible_range WHERE thread_id=$thread
+                UNION ALL
+                SELECT 0,next_older_cursor,exhausted FROM cloud_verified_range WHERE thread_id=$thread
+                ORDER BY modern DESC LIMIT 1
+                """;
             string? cursor;
-            bool end;
+            bool end, modern;
             using (var row = cmd.ExecuteReader())
             {
                 if (!row.Read()) return null;
-                cursor = CloudString(row, 0);
-                end = row.GetInt64(1) != 0;
+                modern = row.GetInt64(0) != 0;
+                cursor = CloudString(row, 1);
+                end = row.GetInt64(2) != 0;
             }
             cmd.CommandText = "SELECT " + CloudMessageColumns +
-                " FROM cloud_history WHERE thread_id=$thread AND message_id IN " +
-                "(SELECT message_id FROM cloud_verified_range_items WHERE thread_id=$thread) " +
+                " FROM cloud_history_display WHERE thread_id=$thread AND message_id IN " +
+                (modern ? "(SELECT message_id FROM cloud_visible_range_items WHERE thread_id=$thread) "
+                        : "(SELECT message_id FROM cloud_verified_range_items WHERE thread_id=$thread) ") +
                 "ORDER BY created_ticks DESC,COALESCE(source_order,-1) DESC,source_message_id DESC LIMIT $limit";
             cmd.Parameters.AddWithValue("$limit", limit + 1);
             var messages = new List<CloudCachedMessage>();
@@ -278,7 +333,12 @@ public sealed partial class ChatStore
             using var cmd = connection.CreateCommand();
             cmd.Transaction = tx;
             cmd.Parameters.AddWithValue("$thread", thread.ThreadId);
-            cmd.CommandText = "SELECT message_id FROM cloud_unread WHERE thread_id=$thread ORDER BY message_id";
+            cmd.CommandText = """
+                SELECT u.message_id FROM cloud_unread u JOIN cloud_history_display h
+                  ON h.thread_id=u.thread_id AND h.message_id=u.message_id
+                WHERE u.thread_id=$thread AND h.body_complete=1 AND h.final_assistant_answer=1
+                ORDER BY u.message_id
+                """;
             var ids = new List<string>();
             using (var row = cmd.ExecuteReader()) while (row.Read()) ids.Add(row.GetString(0));
             tx.Commit();
@@ -298,7 +358,11 @@ public sealed partial class ChatStore
             var thread = FindCloudThread(identity, tx) ?? throw new KeyNotFoundException();
             using var cmd = connection.CreateCommand();
             cmd.Transaction = tx;
-            cmd.CommandText = "DELETE FROM cloud_unread WHERE thread_id=$thread AND message_id=$message";
+            cmd.CommandText = """
+                DELETE FROM cloud_unread WHERE thread_id=$thread AND message_id=$message
+                  AND EXISTS (SELECT 1 FROM cloud_history_display h WHERE h.thread_id=$thread
+                    AND h.message_id=$message AND h.body_complete=1 AND h.final_assistant_answer=1)
+                """;
             cmd.Parameters.AddWithValue("$thread", thread.ThreadId);
             var id = cmd.Parameters.Add("$message", SqliteType.Text);
             foreach (var value in messages)

@@ -137,6 +137,7 @@ internal sealed partial class DesktopPanels
         Button Disclosure, Button Format, Button Back, TextBlock Metadata, TextBlock Header, Button HeaderAction, string Source)
     {
         public bool Collapsed { get; set; }
+        public bool CloudBodyUnavailable { get; init; }
         public Button? AttachmentDisclosure { get; init; }
         public UniformGrid? AttachmentStrip { get; init; }
         public IReadOnlyList<HistoryAttachmentPreview> AttachmentPreviews { get; init; } = [];
@@ -1398,7 +1399,7 @@ internal sealed partial class DesktopPanels
                 }
                 if (!probes.TryGetValue(message.Id, out var probe))
                 {
-                    var card = BuildHistoryCard(message, bodyWidth, side);
+                    var card = BuildHistoryCard(message, bodyWidth, side, row.CloudBodyUnavailable);
                     var strip = AttachmentStripHeight(message, available, chrome);
                     var measure = MeasureHistoryCard(message, bodyWidth, dpi, strip);
                     var excerpt = measure.CanCollapse && _historyPresentation.IsCollapsed(message.Id)
@@ -1548,14 +1549,16 @@ internal sealed partial class DesktopPanels
                 continue;
             }
             if (!_liveHistory.TryGetValue(id, out var card) || card.Source != message.Text ||
+                card.CloudBodyUnavailable != row.CloudBodyUnavailable ||
                 !card.Attachments.SequenceEqual(message.Attachments ?? []))
             {
                 if (card is not null) _historyStack.Children.Remove(card.Card);
-                card = BuildHistoryCard(message, bodyWidth, side);
+                card = BuildHistoryCard(message, bodyWidth, side, row.CloudBodyUnavailable);
                 _liveHistory[id] = card;
             }
             SetHistoryCardOpacity(card.Card, first + i);
-            card.Metadata.Text = HistoryMetadata(message, row.CloudThread) + (row.ShowsThreadTitle ? "　｜　" : "");
+            card.Metadata.Text = HistoryMetadata(message, row.CloudThread, row.CloudEntry) + (row.ShowsThreadTitle ? "　｜　" : "");
+            card.Metadata.ToolTip = card.Metadata.Text;
             card.Header.Text = row.Title ?? "";
             card.HeaderAction.Visibility = row.ShowsThreadTitle ? Visibility.Visible : Visibility.Collapsed;
             if (row.ShowsThreadTitle)
@@ -1639,11 +1642,14 @@ internal sealed partial class DesktopPanels
         return frame;
     }
 
-    private static string HistoryMetadata(ChatMessage message, CloudConversationThread? cloud = null)
+    private static string HistoryMetadata(ChatMessage message, CloudConversationThread? cloud = null, CloudHistoryEntry? entry = null)
     {
         var role = message.Role == "user" ? "あなた" : message.Role == "assistant"
             ? cloud is null ? "羽衣ちゃん" : "ChatGPT" : "お知らせ";
-        return $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}" +
+        var phase = entry is { Role: "assistant", FinalAssistantAnswer: false }
+            ? entry.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
+        var body = entry is { BodyComplete: false } ? "　本文取得不可" : "";
+        return $"{role}{phase}{body}　{message.CreatedAt.LocalDateTime:M/d HH:mm}" +
             (cloud is not null ? "　" + CloudMetadataLabel(cloud) : "");
     }
 
@@ -1651,7 +1657,7 @@ internal sealed partial class DesktopPanels
 
     internal event Func<string, MessageAttachment, Action, Task<System.Windows.Media.Imaging.BitmapSource?>>? LoadAttachmentPreviewRequested;
 
-    private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side)
+    private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side, bool cloudBodyUnavailable = false)
     {
         var user = message.Role == "user";
         var header = new DockPanel
@@ -1665,6 +1671,7 @@ internal sealed partial class DesktopPanels
         DockPanel.SetDock(back, Dock.Left);
         header.Children.Add(back);
         var copy = SymbolButton("⧉", "この発言の全文をコピー", () => Copy(message.Text));
+        if (cloudBodyUnavailable) copy.Visibility = Visibility.Collapsed;
         var read = SymbolButton("✓", "この回答を既読にする", () => MarkCombinedHistoryRead([message.Id]));
         read.Visibility = Visibility.Collapsed;
         var disclosure = SymbolButton(DisclosureStateGlyph(false), "全文を表示", () =>
@@ -1790,6 +1797,7 @@ internal sealed partial class DesktopPanels
         TrackHistoryClick(bubble, header, () => ActivateHistoryCard(message.Id));
         return new(bubble, content, read, body, disclosure, format, back, metadata, label, headerAction, message.Text)
         {
+            CloudBodyUnavailable = cloudBodyUnavailable,
             AttachmentDisclosure = imageDisclosure, AttachmentStrip = attachmentStrip,
             AttachmentPreviews = attachmentPreviews, Attachments = message.Attachments ?? []
         };

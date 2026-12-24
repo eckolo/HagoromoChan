@@ -159,6 +159,8 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public bool ShowsThreadTitle => Title is not null;
     public bool IsStandaloneThreadCard { get; init; }
     public CloudConversationThread? CloudThread { get; init; }
+    public CloudHistoryEntry? CloudEntry { get; init; }
+    public bool CloudBodyUnavailable => CloudEntry is { BodyComplete: false };
 }
 
 // A summary has a view-only key and never participates in message receipts.
@@ -226,7 +228,10 @@ internal static class ConversationHistory
             return cached.Select((item, index) =>
             {
                 // This is a display projection, not a Dot store or receipt.
-                var message = new ChatMessage(index + 1L, item.MessageId, item.Entry.Role, item.Entry.Text,
+                var displayedBody = item.Entry.BodyComplete ? item.Entry.Text :
+                    string.IsNullOrEmpty(item.Entry.BodyPreview) ? "本文取得不可（提供元が省略）" :
+                        "本文未取得（提供元プレビュー）\n" + item.Entry.BodyPreview;
+                var message = new ChatMessage(index + 1L, item.MessageId, item.Entry.Role, displayedBody,
                     null, item.Entry.CreatedAt)
                 {
                     Thread = new ThreadMembership(thread.ThreadId, index + 1L),
@@ -234,7 +239,8 @@ internal static class ConversationHistory
                 };
                 return new HistoryRow(message.Id, message, thread.ThreadId, Title(thread), null)
                 {
-                    CloudThread = thread
+                    CloudThread = thread,
+                    CloudEntry = item.Entry
                 };
             }).ToArray();
         }
