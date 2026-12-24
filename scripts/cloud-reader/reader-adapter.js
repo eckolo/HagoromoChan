@@ -98,8 +98,8 @@
     }
     const m=page?.messages;
     const valid=page?.conversation_id===op.identity.conversationId&&page.truncated===false&&(op.cursor!==null||page.next_cursor===null)&&
-      (page.previous_cursor===null||typeof page.previous_cursor==="string")&&Array.isArray(m)&&m.length<=100&&new Set(m.map(x=>x.message_id)).size===m.length&&
-      m.every((x,i)=>typeof x.message_id==="string"&&x.message_id.length>0&&["user","assistant"].includes(x.role)&&typeof x.text==="string"&&typeof x.content_omitted==="boolean"&&
+      (page.previous_cursor===null||typeof page.previous_cursor==="string")&&Array.isArray(m)&&m.length<=100&&new Set(m.map(x=>x?.message_id)).size===m.length&&
+      m.every((x,i)=>x&&typeof x.message_id==="string"&&x.message_id.length>0&&["user","assistant"].includes(x.role)&&typeof x.text==="string"&&typeof x.content_omitted==="boolean"&&
         (x.start_offset??0)===0&&(x.end_offset??[...x.text].length)===[...x.text].length&&parseTime(x.created_at)&&parseTime(x.updated_at??x.created_at)&&(!i||Date.parse(m[i-1].created_at)<=Date.parse(x.created_at)));
     if(valid){
       outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:m.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:page.previous_cursor}};
@@ -108,7 +108,21 @@
     }else{
       const code=String(rawHistory?.structuredContent?.error_code??"").toUpperCase();
       const category=!page?(/^(FORBIDDEN|PERMISSION_DENIED|UNAUTHORIZED|ACCESS_DENIED)$/.test(code)?"provider_access_denied":/^(RATE_LIMITED|RESOURCE_EXHAUSTED|TOO_MANY_REQUESTS)$/.test(code)?"provider_rate_limited":/^(NOT_FOUND)$/.test(code)?"provider_not_found":"provider_unavailable"):page.conversation_id!==op.identity.conversationId?"provider_identity_mismatch":page.truncated===true?"provider_page_truncated":"provider_page_contract_invalid";
-      stats={historyFailureCategory:category,before_turns:before};
+      let detail=null;
+      if(category==="provider_page_contract_invalid"){
+        if(page.truncated!==false)detail="missing_complete_page_flag";
+        else if(op.cursor===null&&page.next_cursor!==null)detail="latest_page_has_newer_cursor";
+        else if(!(page.previous_cursor===null||typeof page.previous_cursor==="string"))detail="invalid_older_cursor";
+        else if(!Array.isArray(m))detail="messages_missing";
+        else if(m.length>100)detail="row_limit_exceeded";
+        else if(new Set(m.map(x=>x?.message_id)).size!==m.length)detail="duplicate_message_id";
+        else if(m.some(x=>!x||typeof x.message_id!=="string"||!x.message_id.length||!["user","assistant"].includes(x.role)||typeof x.text!=="string"||typeof x.content_omitted!=="boolean"))detail="invalid_row_shape";
+        else if(m.some(x=>(x.start_offset??0)!==0||(x.end_offset??[...x.text].length)!==[...x.text].length))detail="partial_text_offsets";
+        else if(m.some(x=>!parseTime(x.created_at)||!parseTime(x.updated_at??x.created_at)))detail="invalid_timestamp";
+        else if(m.some((x,i)=>i&&Date.parse(m[i-1].created_at)>Date.parse(x.created_at)))detail="nonmonotonic_order";
+        else detail="other_contract_mismatch";
+      }
+      stats={historyFailureCategory:category,historyFailureDetail:detail,before_turns:before};
     }
     if(io.encode)stats.historyTargetDigest=io.encode.sha256(io.encode.utf8(op.identity.conversationId));
   }else if(op.kind==="history"){
