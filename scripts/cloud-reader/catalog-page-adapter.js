@@ -1,0 +1,31 @@
+(async function(op,session,metadata,options={}){
+if(!op||op.provider!=="chatgpt"||!op.accountScope||!["catalog","catalog_recent"].includes(op.kind)||op.identity!==null||!op.requestId||!(op.cursor===null||typeof op.cursor==="string")||Date.parse(op.expiresAt)<=Date.now())throw Error("invalid operation");
+const iso=t=>{if(typeof t!=="number"||!Number.isFinite(t))return null;const m=Math.round(t*1e6),sec=Math.floor(m/1e6);return new Date(sec*1000).toISOString().slice(0,19)+"."+String(m-sec*1e6).padStart(6,"0")+"Z"};
+const titles=metadata.titles??{},projects=metadata.projects??{},known=metadata.latestTimes??{};
+let cursor=op.cursor,seen=new Map(),cursors=new Set(cursor?[cursor]:[]),valid=true,pages=0;
+do {
+ const r=await tools.mcp__thread_management__list_threads({children_only:false,archived:false,limit:50,...(cursor?{cursor}:{})});
+ const x=r.structuredContent??JSON.parse(r.content[0].text);
+ if(r.isError||!Array.isArray(x.threads)||!(x.nextCursor===null||typeof x.nextCursor==="string")||(x.nextCursor!==null&&cursors.has(x.nextCursor))){valid=false;break}
+ for(const t of x.threads){
+  if(!["ChatGPT","ChatGPT Work"].includes(t.product))continue;
+  const id=t.threadId?.match(/^https:\/\/chatgpt\.com\/c\/([0-9a-f-]{36})$/i)?.[1];
+  if(!id||!iso(t.updatedAt)){valid=false;break}
+  const pk=Object.hasOwn(t,"projectId")&&(t.projectId===null||typeof t.projectId==="string"),pid=pk?t.projectId:null;
+  const ttl=titles[id],fresh=ttl&&ttl.update_time>=t.updatedAt;
+  const source=fresh?ttl.update_time:t.updatedAt,project=pid?projects[pid]:null;
+  const row={identity:{provider:op.provider,accountScope:op.accountScope,conversationId:id},kind:t.product==="ChatGPT Work"?"work":"chat",
+    title:typeof t.title==="string"?t.title:fresh?ttl.title:null,projectKnown:pk,projectId:pid,projectName:project?.title??null,
+    sourceUpdatedAt:iso(source),latestMessageAt:known[id]&&known[id].update_time===source?known[id].created_at:null,latestExcerpt:null};
+  if(op.catalogMetadataVersion===1&&project?.title&&iso(project.update_time))row.projectNameUpdatedAt=iso(project.update_time);
+  if(seen.has(id)){const old=seen.get(id);if(old.kind!==row.kind||old.projectId!==row.projectId||(old.sourceUpdatedAt===row.sourceUpdatedAt&&old.title!==row.title)){valid=false;break}if(old.sourceUpdatedAt>row.sourceUpdatedAt)continue}
+  seen.set(id,row)
+ }
+ if(!valid)break;pages++;cursor=x.nextCursor;if(cursor===null)break;cursors.add(cursor)
+}while(seen.size<=50&&pages<4);
+const conv=[...seen.values()];if(conv.length>100)valid=false;
+const catalog=valid?{conversations:conv,nextCursor:cursor}:null;
+if(catalog&&op.kind==="catalog_recent"&&op.fullCatalogRescanVersion===1&&options.requiresFullRescan===true)catalog.requiresFullRescan=true;
+return {args:{session_id:session,outcome:{operation:op,state:valid?"available":"unavailable",catalog,history:null}},
+stats:{pages,count:conv.length,titles:conv.filter(c=>c.title).length,projectNames:conv.filter(c=>c.projectName).length,latestTimes:conv.filter(c=>c.latestMessageAt).length,hasContinuation:!!cursor}}
+})

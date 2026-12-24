@@ -1,0 +1,130 @@
+(async function runCloudReader(event, io, cfg) {
+  const uuid = x => typeof x === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
+  const json = r => { if (!r || r.isError) return null; try { return r.structuredContent ?? JSON.parse(r.content[0].text); } catch { return null; } };
+  const readJson = async (path, fallback) => { try { const x=await io.read(path); return x===null?fallback:JSON.parse(x); } catch { return fallback; } };
+  const save = (path, value) => io.write(path, JSON.stringify(value));
+  const mergeTitles=(dest,src)=>{for(const [id,t] of Object.entries(src??{}))if(uuid(id)&&typeof t?.title==="string"&&t.title.trim()&&Number.isFinite(t.update_time)&&(!dest[id]||dest[id].update_time<=t.update_time))dest[id]=t;};
+  const retryable=r=>r?.isError===true&&(/timed out|network|temporar/i.test(r.structuredContent?.error??""));
+  const parseTime=x=>typeof x==="string"&&Number.isFinite(Date.parse(x));
+  const timeNow=()=>io.now();
+  const epochSeconds=x=>{const v=Date.parse(x);const f=x.match(/\.(\d+)Z$/i)?.[1];return f ? Math.floor(v/1000)+Number("0."+f) : v/1000;};
+  const d=event?.data;
+  if(event?.name!=="cloud.read.requested"||d?.channel_id!=="hagoromo-cloud-reader"||!uuid(d.session_id)||!uuid(d.operation_id)||event.eventId!=="cloud_read_"+d.operation_id)return {status:"ignored"};
+  const request={session_id:d.session_id,operation_id:d.operation_id};
+  const receiptPath="receipts/"+d.operation_id+".json";
+  const prior=await readJson(receiptPath,null);
+  if(prior?.accepted===true&&prior.session_id===d.session_id)return {status:"already_accepted",...prior};
+  let pending=await io.getPending(request);
+  if(retryable(pending))pending=await io.getPending(request);
+  const op=json(pending)?.operation;
+  if(!op||op.requestId!==d.operation_id||op.provider!=="chatgpt"||op.accountScope!==cfg.accountScope||!parseTime(op.expiresAt)||Date.parse(op.expiresAt)<=timeNow()||!(op.cursor===null||typeof op.cursor==="string")||!["catalog","catalog_recent","history"].includes(op.kind))return {status:"unconfirmed_operation"};
+  if(op.kind!=="history"&&op.identity!==null)return {status:"scope_mismatch"};
+  if(op.kind==="history"&&(!uuid(op.identity?.conversationId)||op.identity.provider!==op.provider||op.identity.accountScope!==op.accountScope))return {status:"scope_mismatch"};
+  let outcome={operation:op,state:"unavailable",catalog:null,history:null};
+  let stats={},cursorRecord=null,queueState=null,metadata=null,rescanMarker=null;
+  if(op.kind!=="history"){
+    metadata=await readJson("full-catalog-metadata.json",null);
+    if(metadata){
+      const scan=await readJson("metadata-only-title-scan.json",null);
+      mergeTitles(metadata.titles??={},scan?.titles);
+      queueState=await readJson("fixed-metadata-queue.json",{pending:{},revision:0,lastFullRescanRevision:0,scanAppliedKey:null});
+      queueState.pending??={};
+      // Full rescan only when an actual metadata enrichment changed records,
+      // not as a heuristic about missing titles. Once per revision.
+      const completedScan = scan && scan.ok>=cfg.initialCount;
+      const scanKey=completedScan ? scan.checked_at : null;
+      const needRescan=op.kind==="catalog_recent"&&op.cursor===null&&op.fullCatalogRescanVersion===1&&
+        ((scanKey!==null&&queueState.scanAppliedKey!==scanKey)||(queueState.revision>queueState.lastFullRescanRevision&&(Object.keys(queueState.pending).length===0||timeNow()-(queueState.lastFullRescanAt??0)>=3600000)));
+      const built=await io.catalog(op,d.session_id,metadata,{requiresFullRescan:needRescan});
+      outcome=built.args.outcome;stats=built.stats;
+      if(outcome.state==="available"){
+        for(const row of outcome.catalog.conversations){
+          const id=row.identity.conversationId, revision=epochSeconds(row.sourceUpdatedAt);
+          if(row.title===null&&!metadata.titles[id]||(!row.title&&metadata.titles[id]?.update_time<revision))
+            queueState.pending[id]={id,kind:row.kind,requiredRevision:revision};
+          else if(row.title)delete queueState.pending[id];
+        }
+        const scanInProgress=scan&&scan.active!==false&&scan.attempted<cfg.initialCount&&timeNow()-Date.parse(scan.checked_at)<600000;
+        if(!scanInProgress&&io.readTitle&&Object.keys(queueState.pending).length>0&&timeNow()+90000<Date.parse(op.expiresAt)&&timeNow()>=(queueState.nextTitleAttemptAt??0)){
+          // Tightly bounded and revision-checked; never fetch bodies. New
+          // rows enter the same pending queue, not hand-picked searches.
+          const candidates=Object.values(queueState.pending).sort((a,b)=>b.requiredRevision-a.requiredRevision||a.id.localeCompare(b.id)).slice(0,1);
+          for(const item of candidates){
+            if(timeNow()+60000>=Date.parse(op.expiresAt))break;
+            const cached=metadata.titles[item.id];
+            if(cached&&cached.update_time>=item.requiredRevision){delete queueState.pending[item.id];continue;}
+            const raw=await io.readTitle({threadId:item.id,includeTurns:false,includeOutputs:false,maxOutputCharsPerItem:0});
+            queueState.nextTitleAttemptAt=timeNow()+60000;
+            if(raw?.isError&&/rate.limit|too many/i.test(raw.structuredContent?.error??raw.content?.[0]?.text??"")){queueState.nextTitleAttemptAt=timeNow()+300000;break;}
+            const t=json(raw);
+            if(!t||t.thread?.id!==item.id||t.thread.kind!=="chatgpt"||t.thread.isWork!==(item.kind==="work")||!Array.isArray(t.turns)||t.turns.length!==0||!Number.isFinite(t.thread.updatedAt)||t.thread.updatedAt<item.requiredRevision||typeof t.thread.title!=="string"||!t.thread.title.trim())continue;
+            const name=t.thread.title.trim();
+            if(/[\u0000-\u001f\u007f-\u009f]/.test(name))continue;
+            metadata.titles[item.id]={title:name,update_time:t.thread.updatedAt,source:"desktop_read_thread_metadata_only"};
+            delete queueState.pending[item.id];queueState.revision++;
+            const row=outcome.catalog.conversations.find(x=>x.identity.conversationId===item.id);
+            if(row&&t.thread.updatedAt===epochSeconds(row.sourceUpdatedAt))row.title=name;
+          }
+          stats.titles=outcome.catalog.conversations.filter(c=>c.title).length;
+        }
+        if(needRescan){rescanMarker={scanKey,revision:queueState.revision};}
+      }
+    }
+  }else if(op.historyEvidenceVersion===2){
+    let before=10;
+    const pagePath="history-cursor-"+d.session_id+"-"+op.identity.conversationId+".json";
+    const cursors=await readJson(pagePath,{});
+    if(op.cursor!==null&&Object.hasOwn(cursors,op.cursor))before=cursors[op.cursor];
+    let page=null;
+    for(const n of op.cursor===null?[10,2,0]:[before]){
+      before=n;
+      page=json(await io.history({conversation_id:op.identity.conversationId,before_turns:n,after_turns:0,...(op.cursor===null?{}:{cursor:op.cursor})}));
+      if(!page||page.truncated===false)break;
+    }
+    const m=page?.messages;
+    const valid=page?.conversation_id===op.identity.conversationId&&page.truncated===false&&(op.cursor!==null||page.next_cursor===null)&&
+      (page.previous_cursor===null||typeof page.previous_cursor==="string")&&Array.isArray(m)&&m.length<=100&&new Set(m.map(x=>x.message_id)).size===m.length&&
+      m.every((x,i)=>typeof x.message_id==="string"&&x.message_id.length>0&&["user","assistant"].includes(x.role)&&typeof x.text==="string"&&typeof x.content_omitted==="boolean"&&
+        (x.start_offset??0)===0&&(x.end_offset??[...x.text].length)===[...x.text].length&&parseTime(x.created_at)&&parseTime(x.updated_at??x.created_at)&&(!i||Date.parse(m[i-1].created_at)<=Date.parse(x.created_at)));
+    if(valid){
+      outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:m.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:page.previous_cursor}};
+      stats={rows:m.length,completeBodies:m.filter(x=>!x.content_omitted).length,unknownFinality:m.filter(x=>x.role==="assistant").length,hasOlder:page.previous_cursor!==null,before_turns:before};
+      if(page.previous_cursor!==null){cursors[page.previous_cursor]=before;cursorRecord={path:pagePath,value:cursors};}
+    }
+  }
+  if(timeNow()>=Date.parse(op.expiresAt))return {status:"expired",kind:op.kind};
+  // The bound below uses the conservative escaped JSON size, not guessed
+  // message lengths. The large-result path uses exact bytes and digest.
+  const args={session_id:d.session_id,outcome};
+  const large=JSON.stringify(args).replace(/[^\x00-\x7F]/g,"xxxxxx").length>=250000;
+  let response=null;
+  if(large&&outcome.state==="available"&&op.resultChunkVersion===1&&io.stage&&io.encode){
+    const bytes=io.encode.utf8(JSON.stringify(outcome));
+    if(bytes.length<=8*1024*1024){
+      const digest=io.encode.sha256(bytes);
+      for(let offset=0;offset<bytes.length;offset+=144*1024){
+        const fragment={session_id:d.session_id,operation_id:d.operation_id,total_bytes:bytes.length,sha256:digest,offset,data_base64url:io.encode.base64url(bytes.slice(offset,offset+144*1024))};
+        let r=await io.stage(fragment);if(retryable(r))r=await io.stage(fragment);
+        const x=json(r);if(!x||x.total_bytes!==bytes.length||x.received_bytes!==Math.min(bytes.length,offset+144*1024))return {status:"chunk_unconfirmed",kind:op.kind};
+        if(x.completed===true)response={accepted:true,first_completion:x.first_completion};
+      }
+    }
+  }
+  if(!response){
+    if(large)args.outcome={operation:op,state:"unavailable",catalog:null,history:null};
+    let r=await io.complete(args);if(retryable(r))r=await io.complete(args);
+    response=json(r);
+  }
+  const result={operation_id:d.operation_id,session_id:d.session_id,kind:op.kind,state:args.outcome.state,accepted:response?.accepted===true,first_completion:response?.first_completion===true,...stats,checked_at:new Date(timeNow()).toISOString()};
+  if(result.accepted){
+    if(cursorRecord)await save(cursorRecord.path,cursorRecord.value);
+    if(queueState&&metadata){
+      if(rescanMarker){queueState.scanAppliedKey=rescanMarker.scanKey;queueState.lastFullRescanRevision=rescanMarker.revision;queueState.lastFullRescanAt=timeNow();}
+      await save("full-catalog-metadata.json",metadata);
+      await save("fixed-metadata-queue.json",queueState);
+    }
+    if(args.outcome.catalog)result.ids=args.outcome.catalog.conversations.map(x=>x.identity.conversationId);
+    await save(receiptPath,result);
+  }
+  return {status:result.accepted?"accepted":"unconfirmed_completion",...result};
+})
