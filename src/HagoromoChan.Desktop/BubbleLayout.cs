@@ -7,7 +7,6 @@ internal static class BubbleLayout
     public const double FramePadding = 9;
     public const double HistoryHeader = 27;
     public const double HistoryHeaderGap = 3;
-    public const double CloudHistoryTitle = 21;
     public const double CloudMetadataHeight = 17;
     public const double MinimumBodyWidth = 36;
 
@@ -27,7 +26,7 @@ internal static class BubbleLayout
             + (Vertical(side) ? RoundUp(TailDepth, scale) : 0) + RoundUp(gap, scale));
 
     public static double CloudHistoryChrome(OverlaySide side, double gap, double scale) =>
-        HistoryChrome(side, gap, scale) + RoundUp(CloudHistoryTitle, scale) + RoundUp(CloudMetadataHeight, scale);
+        HistoryChrome(side, gap, scale) + RoundUp(CloudMetadataHeight, scale);
 
     public static double HistoryBodyBudget(double available, double chrome, double scale) =>
         Math.Max(0, RoundDown(available - chrome, scale));

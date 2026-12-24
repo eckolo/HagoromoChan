@@ -307,10 +307,10 @@ internal sealed partial class DesktopPanels
         _composerTitle.MinWidth = 0;
         _composerTitle.Height = 28;
         _composerTitleBar.Children.Add(_composerTitle);
-        DockPanel.SetDock(_composerTitleBar, Dock.Top);
-        _composerBody.Children.Add(_composerTitleBar);
         DockPanel.SetDock(_composerCloudMetadata, Dock.Top);
         _composerBody.Children.Add(_composerCloudMetadata);
+        DockPanel.SetDock(_composerTitleBar, Dock.Top);
+        _composerBody.Children.Add(_composerTitleBar);
 
         MessageInput.IsReadOnly = false;
         // The editor must keep the whole draft. Validate the chosen transport before sending.
@@ -1627,7 +1627,6 @@ internal sealed partial class DesktopPanels
         excerpt.TextWrapping = TextWrapping.NoWrap;
         title.ToolTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved
             ? title.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : title.Text;
-        content.Children.Add(title);
         if (row.CloudThread is { } cloud)
         {
             var meta = Label(CloudConversationLabels.Subtitle(cloud), 10);
@@ -1636,6 +1635,7 @@ internal sealed partial class DesktopPanels
             meta.ToolTip = meta.Text;
             content.Children.Add(meta);
         }
+        content.Children.Add(title);
         content.Children.Add(excerpt);
         var summary = new DockPanel { ClipToBounds = true };
         var direction = Label("›", 19);
@@ -1664,8 +1664,8 @@ internal sealed partial class DesktopPanels
         var role = cloud is not null
             ? explanation ? CloudConversationLabels.RoleExplanation(cloud, message.Role) : CloudConversationLabels.Role(cloud, message.Role)
             : message.Role == "user" ? "あなた" : message.Role == "assistant" ? "羽衣ちゃん" : "お知らせ";
-        var phase = entry is { Role: "assistant", FinalAssistantAnswer: false }
-            ? entry.FinalityKnown == true ? "　途中応答" : explanation ? "　回答確定未確認" : "　確定未確認" : "";
+        var phase = explanation && entry is { Role: "assistant", FinalAssistantAnswer: false }
+            ? entry.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
         var body = explanation && entry is { BodyComplete: false } ? "　本文取得不可" : "";
         return $"{role}{phase}{body}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
     }
@@ -1673,7 +1673,7 @@ internal sealed partial class DesktopPanels
     private void ApplyHistoryHeader(HistoryCard card, HistoryRow row, ChatMessage message)
     {
         card.Metadata.Text = HistoryMetadata(message, row.CloudThread, row.CloudEntry)
-            + (row.ShowsThreadTitle && row.CloudThread is null ? "　｜　" : "");
+            + (row.ShowsThreadTitle ? "　｜　" : "");
         card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true);
         card.Header.Text = row.Title ?? "";
         card.Header.ToolTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved
@@ -1684,7 +1684,9 @@ internal sealed partial class DesktopPanels
                 card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
         if (card.CloudSubtitle is { } subtitle && row.CloudThread is { } cloud)
         {
-            subtitle.Text = CloudConversationLabels.Subtitle(cloud);
+            var phase = row.CloudEntry is { Role: "assistant", FinalAssistantAnswer: false } evidence
+                ? evidence.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
+            subtitle.Text = CloudConversationLabels.Subtitle(cloud) + phase;
             subtitle.ToolTip = subtitle.Text;
         }
     }
@@ -1777,16 +1779,10 @@ internal sealed partial class DesktopPanels
         headerAction.Background = Brushes.Transparent;
         headerAction.HorizontalAlignment = HorizontalAlignment.Left;
         headerAction.HorizontalContentAlignment = HorizontalAlignment.Left;
+        heading.Children.Add(headerAction); // the same title row and font as a Dot thread
         TextBlock? cloudSubtitle = null;
-        // Local conversations retain the existing inline title. For cloud
-        // conversations a separate title row and subtitle cannot be squeezed
-        // out by a long role/status or project name.
-        if (historyRow.CloudThread is null)
-            heading.Children.Add(headerAction);
-        else
+        if (historyRow.CloudThread is not null)
         {
-            headerAction.Height = BubbleLayout.CloudHistoryTitle;
-            label.FontSize = 13;
             cloudSubtitle = Label("", 10);
             cloudSubtitle.TextWrapping = TextWrapping.NoWrap;
             cloudSubtitle.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -1801,9 +1797,7 @@ internal sealed partial class DesktopPanels
         if (cloudSubtitle is not null)
         {
             cardHeader = new DockPanel();
-            DockPanel.SetDock(headerAction, Dock.Top);
             DockPanel.SetDock(cloudSubtitle, Dock.Top);
-            cardHeader.Children.Add(headerAction);
             cardHeader.Children.Add(cloudSubtitle);
             cardHeader.Children.Add(header);
         }

@@ -1638,8 +1638,14 @@ internal static class Program
             var roleY = externalRole.TranslatePoint(new Point(), externalFrame).Y;
             var titleY = externalTitle.TranslatePoint(new Point(), externalFrame).Y;
             var projectY = externalProject.TranslatePoint(new Point(), externalFrame).Y;
-            Require(titleY < projectY && projectY < roleY && externalProject.ActualHeight > 0,
-                "The external title, project, then role rows must actually be laid out separately.");
+            var titleButton = (Button)externalCardType.GetProperty("HeaderAction")!.GetValue(externalCard)!;
+            Require(projectY < titleY && Math.Abs(titleY - roleY) < 3 && externalProject.ActualHeight > 0 &&
+                ReferenceEquals(VisualTreeHelper.GetParent(titleButton), VisualTreeHelper.GetParent(externalRole)) &&
+                externalTitle.FontSize == externalRole.FontSize,
+                "A separate small project line sits above the existing same-row title and role style, not a separate large title.");
+            Require(composerProject.TranslatePoint(new Point(), window).Y <
+                composerTitleText.TranslatePoint(new Point(), window).Y,
+                "The small composer metadata line must also appear above its standard title.");
 
             Invoke("NavigateHistory", -1, true);
             Layout("older boundary requests the preceding page");

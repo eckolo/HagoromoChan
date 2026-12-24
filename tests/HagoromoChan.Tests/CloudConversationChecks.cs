@@ -1743,7 +1743,7 @@ internal static class CloudConversationChecks
         foreach (var scale in new[] { 1.0, 1.25, 1.5, 2.0 })
         foreach (var side in Enum.GetValues<OverlaySide>())
             Require(BubbleLayout.CloudHistoryChrome(side, 6, scale) >= BubbleLayout.HistoryChrome(side, 6, scale) +
-                BubbleLayout.CloudHistoryTitle + BubbleLayout.CloudMetadataHeight,
+                BubbleLayout.CloudMetadataHeight,
                 "The independent cloud heading rows must have a full physical-pixel layout budget.");
 
         Require(ConversationHistory.Project([dot], new HashSet<string>(), true, null, catalog).Single().Id == "dot-local",
