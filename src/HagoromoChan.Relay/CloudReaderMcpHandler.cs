@@ -71,7 +71,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
             new
             {
                 name = "get_pending_cloud_read",
-                description = "Read the precise pending catalog/history operation for the session and operation IDs in a verified reader wake.",
+                description = "Read the precise pending catalog, recent-catalog or history operation for the session and operation IDs in a verified reader wake.",
                 inputSchema = new
                 {
                     type = "object", properties = new { session_id = UuidSchema(), operation_id = UuidSchema() },
@@ -91,7 +91,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
                         {
                             type = "object",
                             description = "Echo operation exactly. state available, unavailable or not_authorized. " +
-                                "For available supply only catalog {conversations,nextCursor} or history {identity,requestedCursor,entries,nextOlderCursor}. " +
+                                "For available catalog or catalog_recent supply only catalog {conversations,nextCursor} or history {identity,requestedCursor,entries,nextOlderCursor}. " +
                                 "For unavailable/not_authorized both pages null. Do not fabricate source fields.",
                             properties = new { operation = new { type = "object" },
                                 state = new { type = "string", @enum = new[] { "available", "unavailable", "not_authorized" } },

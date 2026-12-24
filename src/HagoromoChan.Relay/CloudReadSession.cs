@@ -6,6 +6,9 @@ namespace HagoromoChan.Relay;
 // one from a UI-supplied account ID, the Dot subscription, or an MCP reply.
 public interface IAuthorizedCloudReader : ICloudConversationCatalogReader
 {
+    // A recent update-window check is not an exhaustive account scan.
+    Task<CloudConversationCatalogPage> ReadRecentPageAsync(string? cursor, CancellationToken cancellationToken) =>
+        ReadPageAsync(cursor, cancellationToken);
     Task<CloudReaderHistoryPage> ReadHistoryAsync(CloudConversationIdentity identity,
         string? beforeCursor, CancellationToken cancellationToken);
 }
@@ -31,9 +34,11 @@ public sealed class CloudReadSession(ChatStore store)
         public string Scope { get; } = reader.AccountScope;
         public Dictionary<string, CloudConversationThread> Observed { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, HistoryWindow> Windows { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, DateTimeOffset> PendingChanges { get; } = new(StringComparer.Ordinal);
         public bool CatalogRunning { get; set; }
         public bool CatalogComplete { get; set; }
         public string? CatalogNotice { get; set; }
+        public string? RecentScanState { get; set; }
     }
 
     private sealed class HistoryWindow
@@ -84,7 +89,7 @@ public sealed class CloudReadSession(ChatStore store)
                         p.Value.Initialized)).ToArray(),
                 s.Windows.Keys.SelectMany(id => store.ReadCloudUnread(s.Observed[id].Metadata.Identity))
                     .Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
-                s.Revision);
+                s.Revision, s.PendingChanges.Count, s.RecentScanState);
         }
     }
 
@@ -121,12 +126,7 @@ public sealed class CloudReadSession(ChatStore store)
                         throw new ValidationException("Invalid scoped catalog response.");
                     foreach (var item in page.Conversations)
                     {
-                        var saved = store.UpsertCloudConversation(CloudConversationCatalogSync.NormalizeOptionalMetadata(item));
-                        s.Observed[saved.ThreadId] = saved;
-                        store.EnsureCloudObservation(saved.Metadata.Identity);
-                        if (!s.Windows.ContainsKey(saved.ThreadId) &&
-                            store.ReadCloudUnread(saved.Metadata.Identity).Length > 0)
-                            s.Windows.Add(saved.ThreadId, CreatePreview(saved.Metadata.Identity));
+                        var saved = ObserveCatalogItem(s, item);
                         seen.Add(saved.ThreadId);
                     }
                     s.Revision++;
@@ -139,6 +139,7 @@ public sealed class CloudReadSession(ChatStore store)
                         {
                             s.Observed.Remove(id);
                             s.Windows.Remove(id);
+                            s.PendingChanges.Remove(id);
                         }
                         s.CatalogComplete = true;
                         return;
@@ -156,6 +157,80 @@ public sealed class CloudReadSession(ChatStore store)
         catch (Exception error) when (error is ValidationException or ConflictException or IOException or TimeoutException or HttpRequestException)
         {
             lock (gate) if (active == s) s.CatalogNotice = "一覧同期が完了していません。再取得できます。";
+        }
+        finally { lock (gate) if (active == s) { s.CatalogRunning = false; s.Revision++; } }
+    }
+
+    private CloudConversationThread ObserveCatalogItem(Active s, CloudConversationMetadata item)
+    {
+        var saved = store.UpsertCloudConversation(CloudConversationCatalogSync.NormalizeOptionalMetadata(item),
+            queueRefreshOnChange: true);
+        s.Observed[saved.ThreadId] = saved;
+        store.EnsureCloudObservation(saved.Metadata.Identity);
+        if (store.ReadCloudRefreshCandidate(saved.Metadata.Identity) is { } revision)
+            s.PendingChanges[saved.ThreadId] = revision;
+        if (!s.Windows.ContainsKey(saved.ThreadId) &&
+            store.ReadCloudUnread(saved.Metadata.Identity).Length > 0)
+            s.Windows.Add(saved.ThreadId, CreatePreview(saved.Metadata.Identity));
+        return saved;
+    }
+
+    // The provider's recent update-order view is a bounded overlapping
+    // observation, not a proof that every change in the account was seen.
+    // Keep omitted conversations and durable unresolved history candidates.
+    public async Task RefreshRecentAsync(Guid session, CancellationToken cancellationToken)
+    {
+        const int maxPages = 3;
+        Active s;
+        lock (gate)
+        {
+            s = RequireActive(session);
+            if (!s.CatalogComplete || s.CatalogRunning) return;
+            s.CatalogRunning = true;
+            s.CatalogNotice = "最近の会話更新を確認中";
+            s.RecentScanState = "running";
+            s.Revision++;
+        }
+        string? cursor = null;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            for (var i = 0; i < maxPages; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var page = await s.Reader.ReadRecentPageAsync(cursor, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                lock (gate)
+                {
+                    if (active != s) return;
+                    if (page is null || page.Conversations is null || page.Conversations.Length > 100 ||
+                        !ValidCursor(page.NextCursor) ||
+                        (page.NextCursor is { } next && !seenCursors.Add(next)) ||
+                        page.Conversations.Any(m => m?.Identity is not { } id ||
+                            id.Provider != s.Provider || id.AccountScope != s.Scope))
+                        throw new ValidationException("Invalid recent catalog response.");
+                    foreach (var item in page.Conversations) ObserveCatalogItem(s, item);
+                    cursor = page.NextCursor;
+                    s.Revision++;
+                    if (cursor is null) break;
+                }
+            }
+            lock (gate) if (active == s)
+            {
+                s.RecentScanState = cursor is null ? "window_checked" : "bounded";
+                s.CatalogNotice = cursor is null ? "最近の会話更新を確認（発言差分は別途確認）" :
+                    "最近の会話更新の一部を確認（全体の更新範囲は未確定）";
+            }
+        }
+        catch (UnauthorizedAccessException) { Detach(session); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            lock (gate) if (active == s) { s.RecentScanState = "failed"; s.CatalogNotice = "最近の会話更新確認を中断しました。"; }
+            throw;
+        }
+        catch (Exception error) when (error is ValidationException or ConflictException or IOException or TimeoutException or HttpRequestException)
+        {
+            lock (gate) if (active == s) { s.RecentScanState = "failed"; s.CatalogNotice = "最近の会話更新を確認できません。再確認します。"; }
         }
         finally { lock (gate) if (active == s) { s.CatalogRunning = false; s.Revision++; } }
     }

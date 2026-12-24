@@ -123,7 +123,7 @@ public sealed partial class ChatStore
 
     // Same identity joins the same SSP thread even after a reconnect, project
     // move, rename or kind update. Metadata-only registration is idempotent.
-    public CloudConversationThread UpsertCloudConversation(CloudConversationMetadata metadata)
+    public CloudConversationThread UpsertCloudConversation(CloudConversationMetadata metadata, bool queueRefreshOnChange = false)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         ValidateCloudMetadata(metadata);
@@ -205,6 +205,8 @@ public sealed partial class ChatStore
             cmd.Parameters.AddWithValue("$latest", CloudDb(next.LatestMessageAt));
             cmd.Parameters.AddWithValue("$excerpt", CloudDb(next.LatestExcerpt));
             cmd.ExecuteNonQuery();
+            if (queueRefreshOnChange && old is not null && next.SourceUpdatedAt > old.Metadata.SourceUpdatedAt)
+                QueueCloudHistoryRefresh(id, next.SourceUpdatedAt, tx);
             tx.Commit();
             return new CloudConversationThread(id, next);
         }

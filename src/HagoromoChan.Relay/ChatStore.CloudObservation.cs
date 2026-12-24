@@ -25,6 +25,10 @@ public sealed partial class ChatStore
                 message_id TEXT NOT NULL REFERENCES cloud_history(message_id),
                 PRIMARY KEY(thread_id,message_id)
             );
+            CREATE TABLE IF NOT EXISTS cloud_history_refresh_queue (
+                thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id),
+                source_updated_ticks INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS cloud_unread (
                 thread_id TEXT NOT NULL REFERENCES cloud_conversations(thread_id),
                 message_id TEXT NOT NULL REFERENCES cloud_history(message_id),
@@ -185,6 +189,41 @@ public sealed partial class ChatStore
             messages.Reverse();
             tx.Commit();
             return new(messages.ToArray(), cursor, end, more);
+        }
+    }
+
+    // Record a candidate in the same transaction as the metadata revision,
+    // not after the update. A crash cannot consume an unexamined provider
+    // revision. A candidate is not evidence of new user-visible messages.
+    private void QueueCloudHistoryRefresh(string thread, DateTimeOffset revision, SqliteTransaction tx)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO cloud_history_refresh_queue(thread_id,source_updated_ticks) VALUES($thread,$revision)
+            ON CONFLICT(thread_id) DO UPDATE SET source_updated_ticks=
+                MAX(source_updated_ticks,excluded.source_updated_ticks)
+            """;
+        cmd.Parameters.AddWithValue("$thread", thread);
+        cmd.Parameters.AddWithValue("$revision", revision.UtcTicks);
+        cmd.ExecuteNonQuery();
+    }
+
+    public DateTimeOffset? ReadCloudRefreshCandidate(CloudConversationIdentity identity)
+    {
+        ValidateCloudIdentity(identity);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var tx = connection.BeginTransaction();
+            var thread = FindCloudThread(identity, tx) ?? throw new KeyNotFoundException();
+            using var cmd = connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT source_updated_ticks FROM cloud_history_refresh_queue WHERE thread_id=$thread";
+            cmd.Parameters.AddWithValue("$thread", thread.ThreadId);
+            var result = cmd.ExecuteScalar();
+            tx.Commit();
+            return result is long ticks ? CloudTime(ticks) : null;
         }
     }
 

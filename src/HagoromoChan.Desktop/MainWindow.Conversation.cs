@@ -644,7 +644,7 @@ public partial class MainWindow : Window
         }
 
         var warnings = new[] { _assetWarning, _preferencesWarning,
-            SendFeedbackText.Text };
+            SendFeedbackText.Text, _expandedStatus ? _cloudCatalogNotice : null };
         var details = string.Join(Environment.NewLine, warnings.Where(s => !string.IsNullOrWhiteSpace(s)));
         _panels.StatusDetail.Text = details;
         _panels.StatusDetail.Visibility = details.Length == 0 ? Visibility.Collapsed : Visibility.Visible;

@@ -94,10 +94,10 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
                 // failed provider call. Only the coordinator reports coverage.
                 _ = completed.Exception;
                 s.Enumeration = null;
-                // Initial enumeration failures can retry with backoff.
-                // Do not repeatedly enumerate the entire account after
-                // success. Incremental provider coverage is a separate contract.
-                s.NextScan = coordinator.View().CatalogComplete ? DateTimeOffset.MaxValue : now.AddMinutes(5);
+                // Failed initial coverage retries with backoff. Once active,
+                // only a bounded recent update-window operation is scheduled.
+                var status = coordinator.View();
+                s.NextScan = now.AddMinutes(status.CatalogComplete && status.RecentScanState != "failed" ? 5 : 10);
             }
             if (s.Enumeration is null && now >= s.NextScan) StartScan(s);
             var pending = s.Mailbox.PendingOperations();
@@ -128,7 +128,9 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
     private void StartScan(Active s)
     {
         s.NextScan = DateTimeOffset.MaxValue;
-        s.Enumeration = coordinator.EnumerateAsync(s.Session, CancellationToken.None);
+        s.Enumeration = coordinator.View().CatalogComplete
+            ? coordinator.RefreshRecentAsync(s.Session, CancellationToken.None)
+            : coordinator.EnumerateAsync(s.Session, CancellationToken.None);
     }
 
     private Active Require(Guid session)

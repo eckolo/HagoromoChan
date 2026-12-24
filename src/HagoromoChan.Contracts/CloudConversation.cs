@@ -62,7 +62,7 @@ public sealed record CloudSavedHistoryRange(CloudCachedMessage[] Messages, strin
 public sealed record CloudReadView(Guid? SessionId, string? Provider, string? AccountScope,
     bool CatalogRunning, bool CatalogComplete, string? CatalogNotice,
     CloudConversationThread[] Catalog, CloudCachedMessage[] History,
-    CloudThreadHistoryState[] States, string[]? UnreadIds = null, long Revision = 0);
+    CloudThreadHistoryState[] States, string[]? UnreadIds = null, long Revision = 0, int PendingRefreshCount = 0, string? RecentScanState = null);
 
 public sealed record CloudReadHistoryRequest(Guid SessionId, string ThreadId, string? BeforeMessageId);
 public sealed record CloudReadMarkRequest(Guid SessionId, string[] MessageIds);

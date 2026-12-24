@@ -8,6 +8,7 @@ public partial class MainWindow
     private Guid? _cloudSession;
     private long _cloudGeneration;
     private long? _cloudRevision;
+    private string? _cloudCatalogNotice;
 
     // Independent from Dot polling: slow external reads cannot delay reply
     // reconciliation or local sends. This loop never requests account access.
@@ -43,6 +44,11 @@ public partial class MainWindow
                     _panels.UpdateCloudHistory(_cloudGeneration, view.Provider, view.AccountScope,
                         view.Catalog, view.History, view.States, view.UnreadIds ?? []);
                     _cloudRevision = view.Revision > 0 ? view.Revision : null;
+                    _cloudCatalogNotice = string.Join("・", new[]
+                    {
+                        view.CatalogNotice,
+                        view.PendingRefreshCount > 0 ? $"履歴の更新候補 {view.PendingRefreshCount} 件（未確認）" : null
+                    }.Where(value => !string.IsNullOrWhiteSpace(value)));
                     if (sameSession && _panels.CloudUnreadIds.Any(id => !prior.Contains(id)))
                         _compactSuppressed = false;
                     // Do not present a different conversation or resolve a
@@ -67,6 +73,7 @@ public partial class MainWindow
         if (_cloudSession is null) return;
         _cloudSession = null;
         _cloudRevision = null;
+        _cloudCatalogNotice = null;
         _panels.ClearCloudHistory(++_cloudGeneration);
         _reactions.SetUnread(_panels.CombinedUnreadCount > 0, Environment.TickCount64);
         RefreshStatus();

@@ -52,6 +52,13 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
         return result.Catalog!;
     }
 
+    public async Task<CloudConversationCatalogPage> ReadRecentPageAsync(string? cursor,
+        CancellationToken cancellationToken)
+    {
+        var result = await RequestAsync("catalog_recent", null, cursor, cancellationToken);
+        return result.Catalog!;
+    }
+
     public async Task<CloudReaderHistoryPage> ReadHistoryAsync(CloudConversationIdentity identity,
         string? beforeCursor, CancellationToken cancellationToken)
     {
@@ -155,7 +162,7 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
         }
         if (result.State != "available") throw new ValidationException("Unknown reader outcome.");
         var op = result.Operation;
-        if (op.Kind == "catalog" && result.Catalog is { Conversations: { Length: <= 100 } } catalog &&
+        if (op.Kind is "catalog" or "catalog_recent" && result.Catalog is { Conversations: { Length: <= 100 } } catalog &&
             result.History is null && ValidCursor(catalog.NextCursor) &&
             catalog.Conversations.All(m => m?.Identity is { } id &&
                 id.Provider == Provider && id.AccountScope == AccountScope))

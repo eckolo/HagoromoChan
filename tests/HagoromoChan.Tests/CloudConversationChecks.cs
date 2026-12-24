@@ -613,11 +613,59 @@ internal static class CloudConversationChecks
             "Authorized grant may show only current observed records.");
         gateway.NextWake();
         clock.Now += TimeSpan.FromMinutes(10);
-        Require(gateway.NextWake() is null, "A completed initial scan must not sweep the account repeatedly.");
+        var recentWake = gateway.NextWake()!.Value.Wake;
+        Require(gateway.Pending(recentWake.SessionId, recentWake.OperationId)?.Kind == "catalog_recent",
+            "A completed initial scan schedules a bounded recent check, not another initial sweep.");
         grantValid = false;
         Require(gateway.NextWake() is null && coordinator.View().SessionId is null &&
             coordinator.View().Catalog.Length == 0, "Local grant removal independently revokes projection.");
         Throws<UnauthorizedAccessException>(() => gateway.Pending(wake.SessionId, wake.OperationId));
+    }
+
+    public static void BoundedRecentCatalogAndDurableCandidates()
+    {
+        using var store = new ChatStore(":memory:");
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([Meta("one"), Meta("two")], null))
+        };
+        var coordinator = new CloudReadSession(store);
+        var session = coordinator.AttachAuthorizedReader(reader);
+        coordinator.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(coordinator.View().CatalogComplete && coordinator.View().PendingRefreshCount == 0,
+            "Initial enrollment does not request all conversation bodies.");
+        var changed = Meta("one") with { Title = "renamed", SourceUpdatedAt = Epoch.AddMinutes(5) };
+        var pages = 0;
+        reader.Catalog = cursor =>
+        {
+            pages++;
+            return Task.FromResult(cursor switch
+            {
+                null => new CloudConversationCatalogPage([changed], "next"),
+                "next" => new([Meta("new", "work")], "empty"),
+                "empty" => new([], "more"),
+                _ => throw new InvalidOperationException("Limited recent scan may not traverse the entire catalog.")
+            });
+        };
+        coordinator.RefreshRecentAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var view = coordinator.View();
+        Require(pages == 3 && view.Catalog.Length == 3 && view.CatalogComplete &&
+            view.RecentScanState == "bounded" && view.PendingRefreshCount == 1 && view.History.Length == 0,
+            "Recent observation updates and adds identities, retains unseen ones, and queues only changed existing metadata.");
+        Require(store.ReadCloudRefreshCandidate(Key("one")) == changed.SourceUpdatedAt &&
+            store.ReadCloudRefreshCandidate(Key("two")) is null &&
+            store.ReadCloudUnread(Key("one")).Length == 0, "Candidate is not a verified new answer.");
+        coordinator.Detach(session);
+        reader.Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([changed, Meta("two"), Meta("new", "work")], null));
+        var nextSession = coordinator.AttachAuthorizedReader(reader);
+        coordinator.EnumerateAsync(nextSession, CancellationToken.None).GetAwaiter().GetResult();
+        Require(coordinator.View().PendingRefreshCount == 1,
+            "An unexamined candidate survives the authorization session and unchanged metadata.");
+        reader.Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([Meta("one", scope:"other")], null));
+        coordinator.RefreshRecentAsync(nextSession, CancellationToken.None).GetAwaiter().GetResult();
+        Require(coordinator.View().RecentScanState == "failed" && coordinator.View().PendingRefreshCount == 1 &&
+            store.ListCloudConversations("chatgpt", "other").Length == 0,
+            "Foreign update is rejected without consuming previous candidate or deleting unseen rows.");
     }
 
     public static void CloudReadLoopback() => CloudReadLoopbackAsync().GetAwaiter().GetResult();
