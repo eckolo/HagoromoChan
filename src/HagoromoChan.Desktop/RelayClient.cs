@@ -37,7 +37,11 @@ internal sealed class RelayClient : IDisposable
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
             await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
         using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.NoContent) return null;
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            if (knownSession.HasValue && knownRevision.HasValue) return null;
+            throw new InvalidDataException("クラウド会話の完全な認可状態を再取得できません。");
+        }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<CloudReadView>(cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidDataException("クラウド履歴の応答が空です。");

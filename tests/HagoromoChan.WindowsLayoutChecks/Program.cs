@@ -1635,9 +1635,50 @@ internal static class Program
             Layout("older page added and title changed without changing draft");
             Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き" &&
                 composerTitleText.Text == "改名後の会話", "Rename/paging must use the same cloud thread.");
-            Invoke("UpdateCloudHistory", 2L, "chatgpt", "other-owner", Array.Empty<CloudConversationThread>(),
+            Phase("Transient cloud transport recovery preserves only verified same-session navigation");
+            var cloudSession = Guid.NewGuid();
+            Invoke("RevealMessage", oldCloud.MessageId);
+            Layout("positioned on an older external card");
+            var savedAnchor = type.GetField("_anchorId", Flags)!.GetValue(panels);
+            Invoke("SuspendCloudHistory", 2L, cloudSession);
+            Layout("external projection hidden during local transport interruption");
+            Require(Destination().ThreadId != cloudId && editor.Text != "クラウド下書き" &&
+                !OfferedHistory().Any(id => id.StartsWith("cloud-fixture", StringComparison.Ordinal)),
+                "Transport uncertainty must hide external bodies and detach the external draft.");
+            Invoke("UpdateCloudHistory", 3L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Require(Invoke("RestoreCloudHistory", cloudSession) is true, "The same authenticated session can resume.");
+            Layout("exact external detail and draft restored");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き" &&
+                Equals(type.GetField("_anchorId", Flags)!.GetValue(panels), savedAnchor),
+                "Same-session recovery restores the former message anchor and cloud-specific draft.");
+            Invoke("SuspendCloudHistory", 4L, cloudSession);
+            Layout("second transient interruption");
+            Invoke("SetDraftText", "新しい通常下書き");
+            // The actual editor input is a deliberate navigation/edit intent.
+            Invoke("RecordConversationInput", false);
+            Invoke("UpdateCloudHistory", 5L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Require(Invoke("RestoreCloudHistory", cloudSession) is false, "An intervening user edit prohibits automatic reselection.");
+            Layout("ordinary draft remains after interrupted cloud recovery");
+            Require(Destination().ThreadId != cloudId && editor.Text == "新しい通常下書き",
+                "Recovery cannot redirect or overwrite a new ordinary draft.");
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("explicitly reopened external thread");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き", "Scoped draft is still retained.");
+            Invoke("SuspendCloudHistory", 6L, cloudSession);
+            Invoke("ClearCloudHistory", 7L);
+            Invoke("UpdateCloudHistory", 8L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Require(Invoke("RestoreCloudHistory", cloudSession) is false, "Definitive loss discards the transient checkpoint.");
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("explicit selection after definitive revocation");
+            Invoke("UpdateCloudHistory", 9L, "chatgpt", "other-owner", Array.Empty<CloudConversationThread>(),
                 Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
-            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+            Invoke("UpdateCloudHistory", 8L, "chatgpt", "owner-fixture", new[] { renamedCloud },
                 new[] { oldCloud, latestCloud }, Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
             Layout("a stale prior-account callback is ignored");
             Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 0,
@@ -1655,7 +1696,7 @@ internal static class Program
                         Identity = cloudIdentity with { AccountScope = "other-owner" }
                     }
                 };
-                Invoke("UpdateCloudHistory", 3L, "chatgpt", "other-owner", new[] { foreign },
+                Invoke("UpdateCloudHistory", 10L, "chatgpt", "other-owner", new[] { foreign },
                     Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
             }
             catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException)
@@ -1663,7 +1704,7 @@ internal static class Program
                 foreignRejected = true;
             }
             Require(foreignRejected, "A local thread UUID cannot be rebound to another account.");
-            Invoke("UpdateCloudHistory", 3L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+            Invoke("UpdateCloudHistory", 10L, "chatgpt", "owner-fixture", new[] { renamedCloud },
                 new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
                 Array.Empty<string>());
             Invoke("NavigateThreadTitle", cloudId, true);

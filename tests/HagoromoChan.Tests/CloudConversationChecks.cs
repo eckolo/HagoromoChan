@@ -802,6 +802,30 @@ internal static class CloudConversationChecks
             "Manual refresh before metadata change must not advance beyond unseen intervening answers.");
     }
 
+    public static void CloudRecoveryRequiresSameSessionAndIntent()
+    {
+        var session = Guid.NewGuid();
+        var saved = new CloudViewRecovery(session, "chatgpt", "owner", 123,
+            "cloud-thread", "cloud-thread", "message", "return", null, null, false);
+        Require(saved.Matches(session, "chatgpt", "owner", 123) &&
+            !saved.Matches(Guid.NewGuid(), "chatgpt", "owner", 123) &&
+            !saved.Matches(session, "chatgpt", "other", 123) &&
+            !saved.Matches(session, "other", "owner", 123) &&
+            !saved.Matches(session, "chatgpt", "owner", 124) &&
+            !saved.Matches(session, null, null, 123), "Only the same fully revalidated session and unchanged user intent can resume.");
+        var drafts = new ConversationDrafts();
+        drafts.Write("ordinary draft");
+        drafts.Observe(saved.DraftThread, explicitOpen: true);
+        drafts.Write("cloud draft");
+        drafts.Observe(null);
+        drafts.Toggle();
+        Require(drafts.Text == "ordinary draft" && drafts.Destination.StartNew,
+            "Hiding the external draft must not copy it into the ordinary Dot buffer.");
+        drafts.Observe(saved.DraftThread, explicitOpen: true);
+        Require(drafts.Text == "cloud draft" && drafts.Destination.ThreadId == saved.DraftThread,
+            "Reselection restores only the exact prior destination buffer.");
+    }
+
     public static void CloudReadLoopback() => CloudReadLoopbackAsync().GetAwaiter().GetResult();
     private static async Task CloudReadLoopbackAsync()
     {

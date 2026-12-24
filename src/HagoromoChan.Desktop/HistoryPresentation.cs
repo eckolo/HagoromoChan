@@ -375,3 +375,13 @@ internal sealed class ConversationDrafts
     public HagoromoChan.Contracts.ThreadDestination Destination =>
         Target is null ? new(true, null) : new(false, Target);
 }
+
+// Only opaque local IDs and deliberate-operation generation are retained
+// while the external projection is hidden. These are not authorization.
+internal sealed record CloudViewRecovery(Guid Session, string Provider, string Scope, long Intent,
+    string? OpenedThread, string? DraftThread, string? Anchor, string? ReturnAnchor,
+    string? PinnedAnchor, string? ExpandedCard, bool Chronological)
+{
+    public bool Matches(Guid session, string? provider, string? scope, long intent) =>
+        Session == session && Provider == provider && Scope == scope && Intent == intent;
+}

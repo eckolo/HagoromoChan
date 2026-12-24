@@ -28,6 +28,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudConversationChecks.CatchupStagesAndResolvesExactRevision", "Catch-up across bounded passes retains intermediate answers and resolves only its exact revision", CloudConversationChecks.CatchupStagesAndResolvesExactRevision),
     ("Core.CloudConversationChecks.CatchupRejectsIncompleteAndRestarts", "Catch-up rejects incomplete pages and restarts from latest after authorization change", CloudConversationChecks.CatchupRejectsIncompleteAndRestarts),
     ("Core.CloudConversationChecks.ManualLatestCatchupBeforeCatalogChange", "Manual latest refresh cannot skip intervening answers before metadata changes", CloudConversationChecks.ManualLatestCatchupBeforeCatalogChange),
+    ("Core.CloudConversationChecks.CloudRecoveryRequiresSameSessionAndIntent", "Transient cloud recovery requires the identical authenticated session and unchanged user intent", CloudConversationChecks.CloudRecoveryRequiresSameSessionAndIntent),
     ("Core.CloudConversationChecks.CloudReadLoopback", "Local cloud read view and selection accept only an active authorized session", CloudConversationChecks.CloudReadLoopback),
     ("Core.CloudImportChecks.LocalRoutes", "Cloud import operations retain old-client route aliases", CloudImportChecks.LocalRoutes),
     ("Core.CloudImportChecks.Run", "imports preserve Dot isolation, exact retries and source identity", CloudImportChecks.Run),

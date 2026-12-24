@@ -11,6 +11,7 @@ internal sealed partial class DesktopPanels
     private long _cloudViewGeneration;
     private string? _cloudViewProvider;
     private string? _cloudViewScope;
+    private CloudViewRecovery? _cloudRecovery;
     private HashSet<string> _dotUnread = new(StringComparer.Ordinal);
     private HashSet<string> _cloudUnread = new(StringComparer.Ordinal);
     // Preserve the closed/removed external destination boundary for any
@@ -104,8 +105,62 @@ internal sealed partial class DesktopPanels
         else DraftChanged?.Invoke();
     }
 
-    internal void ClearCloudHistory(long generation) =>
+    internal void ClearCloudHistory(long generation)
+    {
+        _cloudRecovery = null;
         UpdateCloudHistory(generation, "disconnected", "disconnected", [], [], [], []);
+    }
+
+    // Transport uncertainty must hide history immediately, just as a
+    // revocation does. Keep only navigation IDs for a possible same-session
+    // recovery. Draft text already lives in its separate destination buffer.
+    internal void SuspendCloudHistory(long generation, Guid session)
+    {
+        if (generation <= _cloudViewGeneration) return;
+        if (_cloudViewProvider is { } provider && _cloudViewScope is { } scope)
+        {
+            var opened = CloudThread(_openedThread)?.ThreadId;
+            var draft = DraftTargetsCloud ? _drafts.Destination.ThreadId : null;
+            var anchor = _history.FirstOrDefault(r => r.Id == _anchorId);
+            if (opened is not null || draft is not null || CloudThread(anchor?.ThreadId) is not null)
+                _cloudRecovery = new(session, provider, scope, _conversationIntent, opened, draft,
+                    _anchorId, _returnAnchor, _pinnedHistoryAnchor, _expandedHistoryCard, _chronological);
+        }
+        UpdateCloudHistory(generation, "disconnected", "disconnected", [], [], [], []);
+    }
+
+    // Call only after a full authorized snapshot has been accepted. A
+    // different session/scope, revocation, or user navigation consumes the
+    // checkpoint without changing their current view.
+    internal bool RestoreCloudHistory(Guid session)
+    {
+        var saved = _cloudRecovery;
+        _cloudRecovery = null;
+        if (saved is null || _composing || !saved.Matches(session, _cloudViewProvider, _cloudViewScope, _conversationIntent))
+            return false;
+        if (saved.OpenedThread is not null &&
+            (CloudThread(saved.OpenedThread) is null || saved.DraftThread != saved.OpenedThread)) return false;
+        if (saved.DraftThread is not null && CloudThread(saved.DraftThread) is null) return false;
+        if (saved.OpenedThread is { } opened)
+        {
+            _openedThread = opened;
+            _returnAnchor = saved.ReturnAnchor;
+            _chronological = saved.Chronological;
+            _anchorId = null;
+        }
+        if (saved.DraftThread is { } draft) _drafts.Observe(draft, explicitOpen: true);
+        ProjectHistory();
+        // If the exact row is no longer in the verified range, remain in the
+        // same thread (when still authorized) rather than fabricate an anchor.
+        bool Present(string? id) => id is not null && _history.Any(r => r.Id == id);
+        if (Present(saved.Anchor)) _anchorId = saved.Anchor;
+        _pinnedHistoryAnchor = Present(saved.PinnedAnchor) ? saved.PinnedAnchor : null;
+        _expandedHistoryCard = Present(saved.ExpandedCard) ? saved.ExpandedCard : null;
+        if (_expandedHistoryCard is { } expanded) _historyPresentation.Expand(expanded);
+        RefreshDraftSurface();
+        if (ConversationOpen) RequestArrange();
+        return true;
+    }
 
     internal void ReleaseCloudHistoryRequest(string threadId, string? beforeMessageId) =>
         _cloudPageRequests.Remove((threadId, beforeMessageId));

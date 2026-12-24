@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Desktop;
@@ -6,6 +7,7 @@ namespace HagoromoChan.Desktop;
 public partial class MainWindow
 {
     private Guid? _cloudSession;
+    private Guid? _suspendedCloudSession;
     private long _cloudGeneration;
     private long? _cloudRevision;
     private string? _cloudCatalogNotice;
@@ -43,6 +45,13 @@ public partial class MainWindow
                     // are unread. Initial/backfill history cannot add badges.
                     _panels.UpdateCloudHistory(_cloudGeneration, view.Provider, view.AccountScope,
                         view.Catalog, view.History, view.States, view.UnreadIds ?? []);
+                    if (_suspendedCloudSession.HasValue)
+                    {
+                        // Restore checks the exact session, provider, scope
+                        // and user intent and consumes the checkpoint either way.
+                        _panels.RestoreCloudHistory(session);
+                        _suspendedCloudSession = null;
+                    }
                     _cloudRevision = view.Revision > 0 ? view.Revision : null;
                     _cloudCatalogNotice = string.Join("・", new[]
                     {
@@ -60,18 +69,40 @@ public partial class MainWindow
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
             catch (Exception error) when (IsRecoverable(error) || error is ArgumentException)
             {
-                // An older Relay, loss of authorization, malformed scope, or
-                // transport failure cannot leave another scope visible.
-                ClearCloudView();
+                // Hide the external projection for any uncertain auth state.
+                // Only transport failures may retain opaque navigation IDs.
+                if (IsTransientCloudTransport(error)) SuspendCloudView();
+                else ClearCloudView();
             }
             await Task.Delay(TimeSpan.FromSeconds(_cloudSession.HasValue ? 2 : 5), cancellationToken);
         }
     }
 
+    private static bool IsTransientCloudTransport(Exception error) => error switch
+    {
+        HttpRequestException e => e.StatusCode is null || (int)e.StatusCode >= 500,
+        OperationCanceledException => true,
+        IOException when error is not InvalidDataException => true,
+        _ => false
+    };
+
+    private void SuspendCloudView()
+    {
+        if (_cloudSession is not { } session) return;
+        _suspendedCloudSession = session;
+        _cloudSession = null;
+        _cloudRevision = null; // force a complete revalidation, never a 204
+        _cloudCatalogNotice = "クラウド会話の接続を再確認中";
+        _panels.SuspendCloudHistory(++_cloudGeneration, session);
+        _reactions.SetUnread(_panels.CombinedUnreadCount > 0, Environment.TickCount64);
+        RefreshStatus();
+    }
+
     private void ClearCloudView()
     {
-        if (_cloudSession is null) return;
+        if (_cloudSession is null && _suspendedCloudSession is null) return;
         _cloudSession = null;
+        _suspendedCloudSession = null;
         _cloudRevision = null;
         _cloudCatalogNotice = null;
         _panels.ClearCloudHistory(++_cloudGeneration);
@@ -94,6 +125,7 @@ public partial class MainWindow
     private async void RequestCloudHistory(string threadId, string? beforeMessageId)
     {
         if (_cloudSession is not { } s) return;
+        var generation = _cloudGeneration;
         try
         {
             await _relay.RequestCloudHistoryAsync(new CloudReadHistoryRequest(s, threadId, beforeMessageId),
@@ -107,7 +139,8 @@ public partial class MainWindow
         }
         finally
         {
-            if (_cloudSession == s) _panels.ReleaseCloudHistoryRequest(threadId, beforeMessageId);
+            if (_cloudSession == s && _cloudGeneration == generation)
+                _panels.ReleaseCloudHistoryRequest(threadId, beforeMessageId);
         }
     }
 }
