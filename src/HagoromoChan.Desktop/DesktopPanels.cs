@@ -895,14 +895,15 @@ internal sealed partial class DesktopPanels
     private void RefreshThreadChrome()
     {
         var id = ComposerThreadLabelTarget;
-        var title = CloudThread(id) is { } cloudTitle ? cloudTitle.Metadata.Title ?? "会話名を同期中"
+        var title = CloudThread(id) is { } cloudTitle ? CloudConversationLabels.Title(cloudTitle)
             : _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
         if (title is null && id is not null)
             title = _knownCloudDestinations.ContainsKey(id) && CloudThread(id) is null
                 ? "外部会話（接続未確認）" : _knownThreadTitles.GetValueOrDefault(id) ?? "スレッド";
         var label = title ?? "";
         if (_composerTitleText.Text != label) _composerTitleText.Text = label;
-        _composerTitleText.ToolTip = label;
+        _composerTitleText.ToolTip = CloudThread(id) is { Metadata.Title: null } unknownTitle
+            ? label + "\nID：" + unknownTitle.Metadata.Identity.ConversationId : label;
         var replying = _drafts.Target is not null && _drafts.ReplyEnabled;
         var inDetail = _openedThread is not null;
         var cloud = CloudThread(id);
@@ -913,7 +914,7 @@ internal sealed partial class DesktopPanels
                 _composerCloudMetadata.Text += $"　取得範囲外の新着 {hidden.Count} 件";
             _composerCloudMetadata.ToolTip = _composerCloudMetadata.Text;
             _composerCloudMetadata.Visibility = Visibility.Visible;
-            _knownThreadTitles[id!] = cloud.Metadata.Title ?? "会話名を同期中";
+            _knownThreadTitles[id!] = CloudConversationLabels.Title(cloud);
         }
         else
         {
@@ -1624,7 +1625,8 @@ internal sealed partial class DesktopPanels
             : row.Excerpt ?? "", 12);
         excerpt.TextTrimming = TextTrimming.CharacterEllipsis;
         excerpt.TextWrapping = TextWrapping.NoWrap;
-        title.ToolTip = title.Text;
+        title.ToolTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved
+            ? title.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : title.Text;
         content.Children.Add(title);
         if (row.CloudThread is { } cloud)
         {
@@ -1674,7 +1676,8 @@ internal sealed partial class DesktopPanels
             + (row.ShowsThreadTitle && row.CloudThread is null ? "　｜　" : "");
         card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true);
         card.Header.Text = row.Title ?? "";
-        card.Header.ToolTip = card.Header.Text;
+        card.Header.ToolTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved
+            ? card.Header.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : card.Header.Text;
         card.HeaderAction.Visibility = row.ShowsThreadTitle ? Visibility.Visible : Visibility.Collapsed;
         if (row.ShowsThreadTitle)
             DescribeButton(card.HeaderAction,

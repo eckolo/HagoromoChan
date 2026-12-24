@@ -405,6 +405,70 @@ internal static class CloudConversationChecks
         }
     }
 
+    public static void IndependentProjectNameEvidence()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "cloud-project-evidence-" + Guid.NewGuid().ToString("N") + ".db");
+        var first = Meta("p-first");
+        var peer = Meta("p-peer", "work");
+        string id;
+        try
+        {
+            using (var store = new ChatStore(path))
+            {
+                id = store.UpsertCloudConversation(first).ThreadId;
+                store.UpsertCloudConversation(peer);
+                store.UpsertCloudConversation(Meta("p-foreign", scope: "other") with
+                    { ProjectName = "別アカウントのプロジェクト", ProjectNameUpdatedAt = Epoch.AddMinutes(1) });
+                var reader = new AuthorizedReader("fixture-owner")
+                    { Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([first, peer], null)) };
+                var sync = new CloudReadSession(store);
+                var session = sync.AttachAuthorizedReader(reader);
+                sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+                reader.Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([first with
+                    { ProjectName = "名称変更後", ProjectNameUpdatedAt = Epoch.AddMinutes(1) }], null));
+                sync.RefreshRecentAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+                Require(sync.View().Catalog.All(t => t.Metadata.ProjectName == "名称変更後" &&
+                        t.Metadata.SourceUpdatedAt == Epoch && t.Metadata.LatestMessageAt == Epoch) &&
+                    sync.View().PendingRefreshCount == 0,
+                    "An independent project name revision propagates to observed peers without moving either conversation or triggering a body refresh.");
+                Require(store.ListCloudConversations("chatgpt", "other").Single().Metadata.ProjectName == "別アカウントのプロジェクト",
+                    "Project evidence is isolated by the verified account scope.");
+                Require(store.UpsertCloudConversation(first with { ProjectName = "旧名" }).Metadata.ProjectName == "名称変更後" &&
+                    store.UpsertCloudConversation(first with { ProjectName = "古い版", ProjectNameUpdatedAt = Epoch }).Metadata.ProjectName == "名称変更後",
+                    "Unversioned and earlier project names cannot undo the independent evidence.");
+                Throws<ConflictException>(() => store.UpsertCloudConversation(first with
+                    { ProjectName = "矛盾", ProjectNameUpdatedAt = Epoch.AddMinutes(1) }));
+                store.UpsertCloudConversation(first with { ProjectId = "new-project", ProjectName = "別プロジェクト",
+                    SourceUpdatedAt = Epoch.AddMinutes(2) });
+                var moved = store.UpsertCloudConversation(first with
+                    { ProjectName = "旧所属の改名", ProjectNameUpdatedAt = Epoch.AddMinutes(3) });
+                Require(moved.ThreadId == id && moved.Metadata.ProjectId == "new-project" &&
+                    moved.Metadata.ProjectName == "別プロジェクト" && moved.Metadata.LatestMessageAt == Epoch,
+                    "Independent project rename cannot revert a newer conversation move.");
+                Require(store.ListCloudConversations("chatgpt", "fixture-owner").Single(t => t.Metadata.Identity == peer.Identity)
+                    .Metadata.ProjectName == "旧所属の改名", "The renamed old project still updates the peer that belongs to it.");
+                store.UpsertCloudConversation(peer with { ProjectKnown = true, ProjectId = null, ProjectName = null,
+                    SourceUpdatedAt = Epoch.AddMinutes(4) });
+            }
+            using (var store = new ChatStore(path))
+            {
+                var rows = store.ListCloudConversations("chatgpt", "fixture-owner");
+                Require(rows.Single(t => t.ThreadId == id).Metadata.ProjectName == "別プロジェクト" &&
+                    rows.Single(t => t.Metadata.Identity == peer.Identity).Metadata is
+                        { ProjectKnown: true, ProjectId: null, ProjectName: null, ProjectNameUpdatedAt: null },
+                    "Project membership and evidence remain correct after close/reopen.");
+                var reopened = store.UpsertCloudConversation(peer with { SourceUpdatedAt = Epoch.AddMinutes(5), ProjectName = null });
+                Require(reopened.Metadata.ProjectName == "旧所属の改名" && reopened.Metadata.ProjectNameUpdatedAt == Epoch.AddMinutes(3),
+                    "Authorized membership can reuse independently observed name evidence after restart.");
+            }
+        }
+        finally
+        {
+            foreach (var file in new[] { path, path + "-wal", path + "-shm" })
+                if (File.Exists(file)) File.Delete(file);
+        }
+    }
+
     public static void CatalogPagination()
     {
         using var store = new ChatStore(":memory:");
@@ -622,7 +686,7 @@ internal static class CloudConversationChecks
         var session = coordinator.AttachAuthorizedReader(mailbox);
         var enumeration = coordinator.EnumerateAsync(session, CancellationToken.None);
         var first = mailbox.PendingOperations().Single();
-        Require(first.Kind == "catalog" && first.Identity is null && first.Cursor is null,
+        Require(first.Kind == "catalog" && first.Identity is null && first.Cursor is null && first.CatalogMetadataVersion == 1,
             "Catalog request is bound to the reader without history details.");
         var foreign = new CloudReaderOutcome(first, "available",
             new([Meta("other", scope: "foreign")], null), null);
@@ -1585,6 +1649,10 @@ internal static class CloudConversationChecks
             "thread:" + old.ThreadId, "dot-local", "thread:" + newOne.ThreadId]), "Shared timeline uses actual dates, not scan order.");
         Require(rows[0].CloudThread?.Metadata.Title is null && rows[0].Message is null,
             "Metadata-only rows are not fabricated messages.");
+        Require(rows[0].Title == "会話名未取得（unknown）" &&
+            CloudConversationLabels.Title(newOne) == newOne.Metadata.Title,
+            "Unknown title is explicitly distinguished by a stable source-ID suffix, not a fabricated conversation name.");
+
         Require(rows[^1].CloudThread?.Metadata.ProjectName == "試験プロジェクト", "Project is separate display metadata.");
         Require(CloudConversationLabels.Subtitle(newOne) == "Work　プロジェクト：試験プロジェクト" &&
             CloudConversationLabels.Subtitle(old) == "Chat　プロジェクト：試験プロジェクト" &&

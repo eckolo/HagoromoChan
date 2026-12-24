@@ -55,6 +55,11 @@ public partial class MainWindow
                     _cloudRevision = view.Revision > 0 ? view.Revision : null;
                     _cloudCatalogNotice = string.Join("・", new[]
                     {
+                        $"クラウド一覧 {view.Catalog.Length} 件（{(view.CatalogComplete ? "列挙終端確認" : view.CatalogRunning ? "列挙中" : "列挙未完")}）",
+                        $"会話名未取得 {view.Catalog.Count(c => c.Metadata.Title is null)} 件、" +
+                            $"最新発言日時未確認 {view.Catalog.Count(c => c.Metadata.LatestMessageAt is null)} 件、" +
+                            $"プロジェクト未確認・名称未取得 {view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
+                                c.Metadata.ProjectId is not null && c.Metadata.ProjectName is null)} 件",
                         view.CatalogNotice,
                         view.PendingRefreshCount > 0 ? $"履歴の更新候補 {view.PendingRefreshCount} 件（未確認）" : null
                     }.Where(value => !string.IsNullOrWhiteSpace(value)));

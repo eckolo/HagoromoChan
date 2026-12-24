@@ -27,6 +27,14 @@ public sealed partial class ChatStore
                 latest_excerpt TEXT,
                 UNIQUE(provider,account_scope,conversation_id)
             );
+            CREATE TABLE IF NOT EXISTS cloud_project_name_evidence (
+                provider TEXT NOT NULL,
+                account_scope TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                project_name TEXT NOT NULL,
+                source_updated_ticks INTEGER NOT NULL,
+                PRIMARY KEY(provider,account_scope,project_id)
+            );
             CREATE INDEX IF NOT EXISTS cloud_conversations_scope
                 ON cloud_conversations(provider,account_scope,latest_message_ticks,thread_id);
             CREATE TABLE IF NOT EXISTS cloud_history (
@@ -126,7 +134,8 @@ public sealed partial class ChatStore
         if (metadata.ProjectId is not null) RequireCloudKey(metadata.ProjectId, "Project ID");
         ValidateCloudLabel(metadata.ProjectName, "Project name");
         if ((!metadata.ProjectKnown && (metadata.ProjectId is not null || metadata.ProjectName is not null)) ||
-            (metadata.ProjectId is null && metadata.ProjectName is not null))
+            (metadata.ProjectId is null && metadata.ProjectName is not null) ||
+            (metadata.ProjectNameUpdatedAt.HasValue && metadata.ProjectName is null))
             throw new ValidationException("Project metadata is inconsistent.");
         ValidateCloudLabel(metadata.LatestExcerpt, "Conversation excerpt");
         if (metadata.LatestMessageAt is null && metadata.LatestExcerpt is not null)
@@ -138,16 +147,26 @@ public sealed partial class ChatStore
     private static object CloudDb(DateTimeOffset? value) => (object?)value?.UtcTicks ?? DBNull.Value;
     private static string? CloudString(SqliteDataReader row, int ordinal) => row.IsDBNull(ordinal) ? null : row.GetString(ordinal);
 
+    // The independent project source version can advance without changing
+    // any conversation revision. Joining the scoped evidence also keeps the
+    // name consistent across all observed conversations of that project.
     private const string CloudThreadColumns = """
         thread_id, provider, account_scope, conversation_id, kind, title, project_known,
-        project_id, project_name, source_updated_ticks, latest_message_ticks, latest_excerpt
+        project_id, COALESCE((SELECT p.project_name FROM cloud_project_name_evidence p
+            WHERE p.provider=cloud_conversations.provider AND p.account_scope=cloud_conversations.account_scope
+            AND p.project_id=cloud_conversations.project_id), project_name),
+        source_updated_ticks, latest_message_ticks, latest_excerpt,
+        (SELECT p.source_updated_ticks FROM cloud_project_name_evidence p
+            WHERE p.provider=cloud_conversations.provider AND p.account_scope=cloud_conversations.account_scope
+            AND p.project_id=cloud_conversations.project_id)
         """;
 
     private static CloudConversationThread ReadCloudThread(SqliteDataReader row) => new(
         row.GetString(0), new(new(row.GetString(1), row.GetString(2), row.GetString(3)),
             row.GetString(4), CloudString(row, 5), row.GetInt64(6) != 0,
             CloudString(row, 7), CloudString(row, 8), CloudTime(row.GetInt64(9)),
-            row.IsDBNull(10) ? null : CloudTime(row.GetInt64(10)), CloudString(row, 11)));
+            row.IsDBNull(10) ? null : CloudTime(row.GetInt64(10)), CloudString(row, 11),
+            row.IsDBNull(12) ? null : CloudTime(row.GetInt64(12))));
 
     private static void BindCloudIdentity(SqliteCommand cmd, CloudConversationIdentity identity)
     {
@@ -167,6 +186,46 @@ public sealed partial class ChatStore
         return row.Read() ? ReadCloudThread(row) : null;
     }
 
+    private CloudConversationMetadata ObserveProjectName(CloudConversationMetadata item, SqliteTransaction tx)
+    {
+        if (!item.ProjectKnown || item.ProjectId is null) return item;
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$provider", item.Identity.Provider);
+        cmd.Parameters.AddWithValue("$scope", item.Identity.AccountScope);
+        cmd.Parameters.AddWithValue("$project", item.ProjectId);
+        cmd.CommandText = """
+            SELECT project_name,source_updated_ticks FROM cloud_project_name_evidence
+            WHERE provider=$provider AND account_scope=$scope AND project_id=$project
+            """;
+        string? currentName = null;
+        DateTimeOffset? currentRevision = null;
+        using (var row = cmd.ExecuteReader())
+            if (row.Read()) { currentName = row.GetString(0); currentRevision = CloudTime(row.GetInt64(1)); }
+        if (item.ProjectNameUpdatedAt is { } revision)
+        {
+            if (currentRevision == revision && currentName != item.ProjectName)
+                throw new ConflictException("Conflicting project name at the same project revision.");
+            if (!currentRevision.HasValue || revision > currentRevision.Value)
+            {
+                cmd.CommandText = """
+                    INSERT INTO cloud_project_name_evidence(provider,account_scope,project_id,project_name,source_updated_ticks)
+                    VALUES($provider,$scope,$project,$name,$revision)
+                    ON CONFLICT(provider,account_scope,project_id) DO UPDATE SET
+                        project_name=excluded.project_name,source_updated_ticks=excluded.source_updated_ticks
+                    """;
+                cmd.Parameters.AddWithValue("$name", item.ProjectName!);
+                cmd.Parameters.AddWithValue("$revision", revision.UtcTicks);
+                cmd.ExecuteNonQuery();
+                currentName = item.ProjectName;
+                currentRevision = revision;
+            }
+        }
+        return currentRevision.HasValue
+            ? item with { ProjectName = currentName, ProjectNameUpdatedAt = currentRevision }
+            : item;
+    }
+
     // Same identity joins the same SSP thread even after a reconnect, project
     // move, rename or kind update. Metadata-only registration is idempotent.
     public CloudConversationThread UpsertCloudConversation(CloudConversationMetadata metadata, bool queueRefreshOnChange = false)
@@ -178,11 +237,15 @@ public sealed partial class ChatStore
             ThrowIfDisposed();
             using var tx = connection.BeginTransaction();
             var old = FindCloudThread(metadata.Identity, tx);
+            metadata = ObserveProjectName(metadata, tx);
             if (old is not null &&
                 metadata.SourceUpdatedAt < old.Metadata.SourceUpdatedAt)
             {
+                // Independent project evidence may still have updated the
+                // old current membership. Never apply stale conversation data.
+                var unchanged = FindCloudThread(metadata.Identity, tx)!;
                 tx.Commit();
-                return old;
+                return unchanged;
             }
 
             var next = metadata;
@@ -199,7 +262,10 @@ public sealed partial class ChatStore
                     ProjectId = next.ProjectKnown ? next.ProjectId : before.ProjectId,
                     ProjectName = !next.ProjectKnown ? before.ProjectName :
                         next.ProjectId is not null && next.ProjectId == before.ProjectId
-                            ? next.ProjectName ?? before.ProjectName : next.ProjectName
+                            ? next.ProjectName ?? before.ProjectName : next.ProjectName,
+                    ProjectNameUpdatedAt = !next.ProjectKnown ? before.ProjectNameUpdatedAt :
+                        next.ProjectId is not null && next.ProjectId == before.ProjectId
+                            ? next.ProjectNameUpdatedAt ?? before.ProjectNameUpdatedAt : next.ProjectNameUpdatedAt
                 };
 
                 // The provider's modification time is not a message time;
@@ -221,7 +287,8 @@ public sealed partial class ChatStore
                     if (before.Kind != metadata.Kind)
                         throw new ConflictException("Conflicting cloud conversation kind at the same source revision.");
                     if (before.ProjectName is not null && metadata.ProjectName is not null &&
-                        before.ProjectId == metadata.ProjectId && before.ProjectName != metadata.ProjectName)
+                        before.ProjectId == metadata.ProjectId && before.ProjectName != metadata.ProjectName &&
+                        !metadata.ProjectNameUpdatedAt.HasValue)
                         throw new ConflictException("Conflicting project name at the same source revision.");
                 }
             }
@@ -253,8 +320,9 @@ public sealed partial class ChatStore
             cmd.ExecuteNonQuery();
             if (queueRefreshOnChange && old is not null && next.SourceUpdatedAt > old.Metadata.SourceUpdatedAt)
                 QueueCloudHistoryRefresh(id, next.SourceUpdatedAt, tx);
+            var saved = FindCloudThread(next.Identity, tx)!;
             tx.Commit();
-            return new CloudConversationThread(id, next);
+            return saved;
         }
     }
 

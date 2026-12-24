@@ -192,6 +192,15 @@ public sealed class CloudReadSession(ChatStore store)
         var saved = store.UpsertCloudConversation(CloudConversationCatalogSync.NormalizeOptionalMetadata(item),
             queueRefreshOnChange: true);
         s.Observed[saved.ThreadId] = saved;
+        // A project rename is independent of conversation updates, including
+        // other observed threads outside this bounded recent page. Reload only
+        // when the incoming project evidence can enrich an observed peer.
+        if (item.ProjectId is { } project && item.ProjectNameUpdatedAt is { } projectRevision &&
+            s.Observed.Values.Any(thread => thread.Metadata.ProjectId == project &&
+                (!thread.Metadata.ProjectNameUpdatedAt.HasValue || thread.Metadata.ProjectNameUpdatedAt < projectRevision)))
+            foreach (var thread in store.ListCloudConversations(s.Provider, s.Scope))
+                if (thread.Metadata.ProjectId == project && s.Observed.ContainsKey(thread.ThreadId))
+                    s.Observed[thread.ThreadId] = thread;
         store.EnsureCloudObservation(saved.Metadata.Identity);
         if (store.ReadCloudRefreshCandidate(saved.Metadata.Identity) is { } revision)
             s.PendingChanges[saved.ThreadId] = revision;

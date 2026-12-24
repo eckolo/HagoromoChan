@@ -13,7 +13,10 @@ public sealed record CloudConversationMetadata(
     string? ProjectName,
     DateTimeOffset SourceUpdatedAt,
     DateTimeOffset? LatestMessageAt,
-    string? LatestExcerpt);
+    string? LatestExcerpt,
+    // A project resource can be renamed without changing its conversations'
+    // provider revisions. Independent authoritative project-name revision.
+    DateTimeOffset? ProjectNameUpdatedAt = null);
 
 public sealed record CloudConversationThread(string ThreadId, CloudConversationMetadata Metadata);
 

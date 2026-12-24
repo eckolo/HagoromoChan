@@ -169,6 +169,13 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
 // Keep role, actual author provenance, and conversation type distinct.
 internal static class CloudConversationLabels
 {
+    public static string Title(CloudConversationThread thread)
+    {
+        if (thread.Metadata.Title is { } title) return title;
+        var id = thread.Metadata.Identity.ConversationId;
+        return "会話名未取得（" + id[Math.Max(0, id.Length - 8)..] + "）";
+    }
+
     public static string Kind(CloudConversationThread thread) =>
         thread.Metadata.Kind == "work" ? "Work" : "Chat";
 
@@ -254,7 +261,7 @@ internal static class ConversationHistory
             .GroupBy(m => m.ThreadId).ToDictionary(g => g.Key, g => g
                 .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
                 .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).ToArray());
-        string Title(CloudConversationThread thread) => thread.Metadata.Title ?? "会話名を同期中";
+        string Title(CloudConversationThread thread) => CloudConversationLabels.Title(thread);
         HistoryRow[] Rows(CloudConversationThread thread)
         {
             if (!groups.TryGetValue(thread.ThreadId, out var cached)) return [];

@@ -57,7 +57,10 @@ public sealed class CloudConversationCatalogSync(ChatStore store)
                 throw new ValidationException("Cloud catalog enumeration exceeded its page budget.");
         }
         while (cursor is not null);
-        var metadata = observed.Values;
+        // Independent project evidence may have enriched a preceding page.
+        var metadata = store.ListCloudConversations(provider, scope)
+            .Where(thread => observed.ContainsKey(thread.Metadata.Identity.ConversationId))
+            .Select(thread => thread.Metadata).ToArray();
         static bool ProjectResolved(CloudConversationMetadata item) =>
             item.ProjectKnown && (item.ProjectId is null || item.ProjectName is not null);
         return new(pages, observations, observed.Count, true,
@@ -76,12 +79,14 @@ public sealed class CloudConversationCatalogSync(ChatStore store)
             value.Length <= 512 && value == value.Trim() && !value.Any(char.IsControl);
         var knownProject = item.ProjectKnown &&
             (item.ProjectId is null ? item.ProjectName is null : ValidKey(item.ProjectId));
+        var projectName = knownProject && item.ProjectId is not null ? KnownLabel(item.ProjectName) : null;
         return item with
         {
             Title = KnownLabel(item.Title),
             ProjectKnown = knownProject,
             ProjectId = knownProject ? item.ProjectId : null,
-            ProjectName = knownProject && item.ProjectId is not null ? KnownLabel(item.ProjectName) : null,
+            ProjectName = projectName,
+            ProjectNameUpdatedAt = projectName is null ? null : item.ProjectNameUpdatedAt,
             LatestExcerpt = item.LatestMessageAt.HasValue ? DisplayExcerpt(item.LatestExcerpt) : null
         };
     }

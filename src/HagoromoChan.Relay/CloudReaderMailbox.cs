@@ -8,7 +8,7 @@ namespace HagoromoChan.Relay;
 
 public sealed record CloudReaderOperation(Guid RequestId, string Provider, string AccountScope,
     string Kind, CloudConversationIdentity? Identity, string? Cursor, DateTimeOffset ExpiresAt,
-    int? HistoryEvidenceVersion = null, int? ResultChunkVersion = null);
+    int? HistoryEvidenceVersion = null, int? ResultChunkVersion = null, int? CatalogMetadataVersion = null);
 
 public sealed record CloudReaderChunkReceipt(int ReceivedBytes, int TotalBytes, bool Completed, bool FirstCompletion);
 
@@ -115,7 +115,8 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
                 else throw new IOException("Cloud reader mailbox is full.");
             }
             var operation = new CloudReaderOperation(Guid.NewGuid(), Provider, AccountScope, kind,
-                identity, cursor, time.GetUtcNow() + lifetime, kind == "history" ? 2 : null, 1);
+                identity, cursor, time.GetUtcNow() + lifetime, kind == "history" ? 2 : null, 1,
+                kind is "catalog" or "catalog_recent" ? 1 : null);
             item = new(operation, cancellationToken);
             pending.Add(operation.RequestId, item);
         }
