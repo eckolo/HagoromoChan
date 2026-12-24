@@ -313,7 +313,9 @@ internal static class CloudConversationChecks
     public static void AuthorizedReadSession()
     {
         using var store = new ChatStore(":memory:");
-        var existing = store.UpsertCloudConversation(Meta("cached"));
+        var cachedMeta = Meta("cached") with { LatestMessageAt = null, LatestExcerpt = null };
+        var existing = store.UpsertCloudConversation(cachedMeta);
+        store.EnsureCloudObservation(existing.Metadata.Identity);
         store.ApplyCloudHistory(existing.Metadata.Identity, [Entry("existing", 1)]);
         var hidden = store.UpsertCloudConversation(Meta("not-observed"));
         var reader = new AuthorizedReader("fixture-owner");
@@ -321,7 +323,7 @@ internal static class CloudConversationChecks
         var session = sync.AttachAuthorizedReader(reader);
         Require(sync.View().Catalog.Length == 0, "An account label alone cannot expose stored content.");
         reader.Catalog = cursor => Task.FromResult(cursor is null
-            ? new CloudConversationCatalogPage([Meta("cached")], "empty")
+            ? new CloudConversationCatalogPage([cachedMeta], "empty")
             : cursor == "empty" ? new([], "end") : new([Meta("new", "work")], null));
         sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
         var first = sync.View();
@@ -366,11 +368,13 @@ internal static class CloudConversationChecks
     public static void DisjointCacheDoesNotFakeContinuity()
     {
         using var store = new ChatStore(":memory:");
-        var cached = store.UpsertCloudConversation(Meta("gap"));
+        var gapMeta = Meta("gap") with { LatestMessageAt = null, LatestExcerpt = null };
+        var cached = store.UpsertCloudConversation(gapMeta);
+        store.EnsureCloudObservation(cached.Metadata.Identity);
         store.ApplyCloudHistory(cached.Metadata.Identity, [Entry("m1", 1), Entry("m2", 2), Entry("m3", 3)]);
         var reader = new AuthorizedReader("fixture-owner")
         {
-            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([Meta("gap")], null))
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([gapMeta], null))
         };
         var sync = new CloudReadSession(store);
         var session = sync.AttachAuthorizedReader(reader);
@@ -666,6 +670,136 @@ internal static class CloudConversationChecks
         Require(coordinator.View().RecentScanState == "failed" && coordinator.View().PendingRefreshCount == 1 &&
             store.ListCloudConversations("chatgpt", "other").Length == 0,
             "Foreign update is rejected without consuming previous candidate or deleting unseen rows.");
+    }
+
+    public static void CatchupStagesAndResolvesExactRevision()
+    {
+        using var store = new ChatStore(":memory:");
+        var identity = Key("catchup");
+        var meta = Meta("catchup") with { LatestMessageAt = Epoch.AddMinutes(1) };
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([meta], null)),
+            History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+                [Entry("m0", 0), Entry("m1", 1, order: 1)], null))
+        };
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var thread = sync.View().Catalog.Single();
+        sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        var revision = meta with { SourceUpdatedAt = Epoch.AddMinutes(12) };
+        reader.Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([revision], null));
+        sync.RefreshRecentAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var requests = new List<string?>();
+        reader.History = (id, cursor) =>
+        {
+            requests.Add(cursor);
+            if (cursor == "c8") throw new IOException("temporary fixture failure");
+            var n = cursor is null ? 11 : 11 - int.Parse(cursor[1..]);
+            return Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+                n == 7 ? [] : [Entry("m" + n, n, order: n)], "c" + (12 - n)));
+        };
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(requests.Count == 8 && sync.View().PendingRefreshCount == 1 &&
+            sync.View().History.Length == 2 && store.ReadCloudUnread(identity).Length == 0,
+            "Bounded incomplete pass may not advance observation, unread or verified range.");
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(requests.Last() == "c8" && store.ReadCloudRefreshCandidate(identity) == revision.SourceUpdatedAt,
+            "Retryable failure keeps the same session cursor and unresolved candidate.");
+        // A newer catalog revision must not be consumed by the earlier scan.
+        var newer = revision with { SourceUpdatedAt = Epoch.AddMinutes(13) };
+        reader.Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([newer], null));
+        sync.RefreshRecentAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        reader.History = (id, cursor) =>
+        {
+            requests.Add(cursor);
+            var n = 11 - int.Parse(cursor![1..]);
+            return Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+                [Entry("m" + n, n, order: n)], "c" + (12 - n)));
+        };
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var after = sync.View();
+        Require(requests.Last() == "c10" && after.PendingRefreshCount == 1 &&
+            store.ReadCloudRefreshCandidate(identity) == newer.SourceUpdatedAt &&
+            store.ReadCloudUnread(identity).Length == 9 && after.History.Length == 11 &&
+            after.History.First().Entry.SourceMessageId == "m0" && !after.States.Single().HasMoreOlder,
+            "All intervening answers count once; exact overlap preserves older verified history and newer candidate.");
+        reader.History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+            [Entry("m11", 11, order: 11), Entry("m12", 12, role: "user")], "next"));
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().PendingRefreshCount == 0 && store.ReadCloudRefreshCandidate(identity) is null &&
+            store.ReadCloudUnread(identity).Length == 9 && sync.View().History.Length == 12,
+            "Matching revision clears atomically; known answer and new user message do not increase unread.");
+    }
+
+    public static void CatchupRejectsIncompleteAndRestarts()
+    {
+        using var store = new ChatStore(":memory:");
+        var identity = Key("catchup-restart");
+        var meta = Meta("catchup-restart") with { LatestMessageAt = Epoch.AddMinutes(1) };
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([meta], null)),
+        };
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var revision = meta with { SourceUpdatedAt = Epoch.AddMinutes(12) };
+        reader.Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([revision], null));
+        sync.RefreshRecentAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        reader.History = (id, cursor) => Task.FromResult(cursor is null ?
+            new CloudReaderHistoryPage(id, cursor, [Entry("m4", 4)], "older") :
+            new CloudReaderHistoryPage(id, cursor, [Entry("incomplete", 3) with { FinalAssistantAnswer = false }], null));
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().PendingRefreshCount == 1 && store.ReadCloudUnread(identity).Length == 0 &&
+            store.ReadCloudHistory(identity).Messages.Length == 0, "Invalid middle page rolls back the entire staged catch-up.");
+        sync.Detach(session);
+        var next = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(next, CancellationToken.None).GetAwaiter().GetResult();
+        var seen = new List<string?>();
+        reader.History = (id, cursor) =>
+        {
+            seen.Add(cursor);
+            return Task.FromResult(cursor is null ?
+                new CloudReaderHistoryPage(id, cursor, [Entry("m4", 4)], "empty") :
+                cursor == "empty" ? new(id, cursor, [], "older") :
+                new(id, cursor, [Entry("m1", 1), Entry("m0", 0), Entry("m3", 3), Entry("m2", 2)], null));
+        };
+        sync.RefreshPendingHistoryAsync(next, CancellationToken.None).GetAwaiter().GetResult();
+        Require(seen.SequenceEqual([null, "empty", "older"]) && sync.View().PendingRefreshCount == 0 &&
+            store.ReadCloudUnread(identity).Length == 3 && sync.View().History.Length == 5,
+            "Reauthorization starts at latest rather than a stale cursor and reads empty continuation.");
+    }
+
+    public static void ManualLatestCatchupBeforeCatalogChange()
+    {
+        using var store = new ChatStore(":memory:");
+        var identity = Key("manual");
+        var meta = Meta("manual") with { LatestMessageAt = Epoch.AddMinutes(1) };
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([meta], null)),
+            History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+                [Entry("m1", 1, order: 1)], null))
+        };
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var thread = sync.View().Catalog.Single();
+        sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        var calls = new List<string?>();
+        reader.History = (id, cursor) =>
+        {
+            calls.Add(cursor);
+            return Task.FromResult(cursor is null ?
+                new CloudReaderHistoryPage(id, cursor, [Entry("m4", 4)], "before4") :
+                new(id, cursor, [Entry("m3", 3), Entry("m2", 2), Entry("m1", 1, order: 1)], null));
+        };
+        sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        Require(calls.SequenceEqual([null, "before4"]) && store.ReadCloudUnread(identity).Length == 3 &&
+            store.ReadCloudRefreshCandidate(identity) is null && sync.View().History.Length == 4,
+            "Manual refresh before metadata change must not advance beyond unseen intervening answers.");
     }
 
     public static void CloudReadLoopback() => CloudReadLoopbackAsync().GetAwaiter().GetResult();

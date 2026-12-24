@@ -231,7 +231,7 @@ public sealed partial class ChatStore
         }
     }
 
-    private static void ValidateCloudHistory(CloudHistoryEntry entry)
+    internal static void ValidateCloudHistory(CloudHistoryEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
         RequireCloudKey(entry.SourceMessageId, "Source message ID");
@@ -261,14 +261,27 @@ public sealed partial class ChatStore
         IReadOnlyList<CloudHistoryEntry> entries, bool latest, string? nextOlderCursor) =>
         ApplyCloudHistoryCore(identity, entries, latest, nextOlderCursor);
 
+    internal const int MaxCatchupEntries = 10_000;
+    internal const long MaxCatchupChars = 16 * 1024 * 1024;
+
+    // The coordinator must have verified a complete chain down to the fixed
+    // observation boundary (or provider terminal), not just the newest page.
+    internal CloudHistoryCacheReceipt ApplyCloudCatchup(CloudConversationIdentity identity,
+        IReadOnlyList<CloudHistoryEntry> entries, string? cursor, Observation baseline,
+        DateTimeOffset revision, IReadOnlyList<CloudHistoryEntry>? retainedOlder = null) =>
+        ApplyCloudHistoryCore(identity, entries, true, cursor, baseline, revision, retainedOlder);
+
     private CloudHistoryCacheReceipt ApplyCloudHistoryCore(CloudConversationIdentity identity,
-        IReadOnlyList<CloudHistoryEntry> entries, bool? latest, string? nextOlderCursor)
+        IReadOnlyList<CloudHistoryEntry> entries, bool? latest, string? nextOlderCursor,
+        Observation? expected = null, DateTimeOffset? refreshRevision = null,
+        IReadOnlyList<CloudHistoryEntry>? retainedOlder = null)
     {
         ValidateCloudIdentity(identity);
         if (nextOlderCursor is { Length: < 1 or > 8192 }) throw new ValidationException("Invalid saved cursor.");
         ArgumentNullException.ThrowIfNull(entries);
-        if (entries.Count > 100)
-            throw new ValidationException("Cloud history page is too large.");
+        if (entries.Count > (expected is null ? 100 : MaxCatchupEntries) ||
+            expected is not null && entries.Sum(e => (long)(e?.Text?.Length ?? 0)) > MaxCatchupChars)
+            throw new ValidationException("Cloud history page or catch-up is too large.");
         foreach (var item in entries) ValidateCloudHistory(item);
         lock (gate)
         {
@@ -276,6 +289,8 @@ public sealed partial class ChatStore
             using var tx = connection.BeginTransaction();
             var thread = FindCloudThread(identity, tx) ?? throw new KeyNotFoundException();
             var observation = latest == true ? ReadOrCreateObservation(thread, tx) : null;
+            if (expected is not null && observation != expected)
+                throw new ConflictException("Cloud observation changed during catch-up.");
             int added = 0, updated = 0, unchanged = 0;
             foreach (var item in entries)
             {
@@ -335,9 +350,12 @@ public sealed partial class ChatStore
             if (latest is bool current)
             {
                 SaveCloudRange(thread.ThreadId, entries, current, nextOlderCursor, tx);
+                if (retainedOlder is { Count: > 0 })
+                    SaveCloudRange(thread.ThreadId, retainedOlder, false, nextOlderCursor, tx);
                 if (current && observation is not null)
                     SaveLatestObservation(thread.ThreadId, observation, entries, nextOlderCursor is null, tx);
             }
+            if (refreshRevision.HasValue) ResolveCloudRefresh(thread.ThreadId, refreshRevision.Value, tx);
             tx.Commit();
             return new(added, updated, unchanged);
         }

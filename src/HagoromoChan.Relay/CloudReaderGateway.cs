@@ -128,9 +128,14 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
     private void StartScan(Active s)
     {
         s.NextScan = DateTimeOffset.MaxValue;
-        s.Enumeration = coordinator.View().CatalogComplete
-            ? coordinator.RefreshRecentAsync(s.Session, CancellationToken.None)
-            : coordinator.EnumerateAsync(s.Session, CancellationToken.None);
+        s.Enumeration = ScanAsync(s.Session, coordinator.View().CatalogComplete);
+    }
+
+    private async Task ScanAsync(Guid session, bool recent)
+    {
+        if (recent) await coordinator.RefreshRecentAsync(session, CancellationToken.None);
+        else await coordinator.EnumerateAsync(session, CancellationToken.None);
+        await coordinator.RefreshPendingHistoryAsync(session, CancellationToken.None);
     }
 
     private Active Require(Guid session)

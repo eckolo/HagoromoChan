@@ -38,12 +38,36 @@ public sealed partial class ChatStore
         command.ExecuteNonQuery();
     }
 
-    private sealed record Observation(bool Established, long? LatestTicks, long? LatestOrder)
+    internal sealed record Observation(bool Established, long? LatestTicks, long? LatestOrder)
     {
         public bool IsNewer(CloudHistoryEntry e) => Established &&
             (!LatestTicks.HasValue || e.CreatedAt.UtcTicks > LatestTicks ||
              e.CreatedAt.UtcTicks == LatestTicks && LatestOrder.HasValue &&
              e.SourceOrder.HasValue && e.SourceOrder > LatestOrder);
+    }
+
+    internal Observation ReadCloudObservation(CloudConversationIdentity identity)
+    {
+        ValidateCloudIdentity(identity);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var tx = connection.BeginTransaction();
+            var thread = FindCloudThread(identity, tx) ?? throw new KeyNotFoundException();
+            var observation = ReadOrCreateObservation(thread, tx);
+            tx.Commit();
+            return observation;
+        }
+    }
+
+    private void ResolveCloudRefresh(string thread, DateTimeOffset revision, SqliteTransaction tx)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "DELETE FROM cloud_history_refresh_queue WHERE thread_id=$thread AND source_updated_ticks=$revision";
+        cmd.Parameters.AddWithValue("$thread", thread);
+        cmd.Parameters.AddWithValue("$revision", revision.UtcTicks);
+        cmd.ExecuteNonQuery();
     }
 
     // Initial catalog metadata may establish a baseline only once. Unknown
@@ -207,6 +231,22 @@ public sealed partial class ChatStore
         cmd.Parameters.AddWithValue("$thread", thread);
         cmd.Parameters.AddWithValue("$revision", revision.UtcTicks);
         cmd.ExecuteNonQuery();
+    }
+
+    // A user's explicit latest read also requires a durable observation
+    // boundary. A catalog refresh might not have noticed a change yet.
+    internal DateTimeOffset EnsureCloudRefreshCandidate(CloudConversationIdentity identity)
+    {
+        ValidateCloudIdentity(identity);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var tx = connection.BeginTransaction();
+            var thread = FindCloudThread(identity, tx) ?? throw new KeyNotFoundException();
+            QueueCloudHistoryRefresh(thread.ThreadId, thread.Metadata.SourceUpdatedAt, tx);
+            tx.Commit();
+            return thread.Metadata.SourceUpdatedAt;
+        }
     }
 
     public DateTimeOffset? ReadCloudRefreshCandidate(CloudConversationIdentity identity)
