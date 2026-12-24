@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace HagoromoChan.Contracts;
 
-public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile, string? ProfileFile, bool AttachmentsEnabled, bool? CloudConversationsEnabled = null)
+public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile, string? ProfileFile, bool AttachmentsEnabled, bool CloudConversationsEnabled = true)
 {
     public static RuntimeProfile Resolve(string localRoot, string? profile, string? legacyRoot)
     {
@@ -20,7 +20,7 @@ public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile,
         var overrideSettings = overlay is not null ? Read(overlay) : default;
         var root = overrideSettings.DataDirectory ?? baseSettings.DataDirectory;
         var attachments = overrideSettings.AttachmentsEnabled ?? baseSettings.AttachmentsEnabled ?? false;
-        var cloudConversations = overrideSettings.CloudConversationsEnabled ?? baseSettings.CloudConversationsEnabled;
+        var cloudConversations = overrideSettings.CloudConversationsEnabled ?? baseSettings.CloudConversationsEnabled ?? true;
         if (!hasBase && overlay is null && !string.IsNullOrWhiteSpace(legacyRoot))
             root = Path.GetFullPath(legacyRoot);
         if (root is not null && Path.IsPathRooted(root) && !Path.IsPathFullyQualified(root))

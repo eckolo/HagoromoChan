@@ -28,6 +28,7 @@ internal static class RuntimeProfileChecks
                   "overlaid DataDirectory is relative to settings, not the working directory");
             Check(!Directory.Exists(shared), "resolving settings has no writes to the data directory");
             Check(!inherited.AttachmentsEnabled, "attachment transport is disabled by default");
+            Check(inherited.CloudConversationsEnabled, "ordinary existing profiles enable cloud capability by default");
             File.WriteAllText(baseFile, """{"DataDirectory":"../shared data","AttachmentsEnabled":true}""");
             File.WriteAllText(profileFile, "{}");
             var enabled = RuntimeProfile.Resolve(root, "develop", legacy);
@@ -48,7 +49,7 @@ internal static class RuntimeProfileChecks
             File.WriteAllText(profileFile, """{"FutureOverlay":[true,null],"AnotherFuture":7}""");
             var future = RuntimeProfile.Resolve(root, "develop", null);
             Check(future.Root == shared && future.AttachmentsEnabled, "unknown options do not block known settings or inheritance");
-            Check(future.CloudConversationsEnabled is null, "absent option preserves the legacy grant policy");
+            Check(future.CloudConversationsEnabled, "cloud conversation capability is enabled by default");
             File.WriteAllText(baseFile, """{"AttachmentsEnabled":true,"CloudConversationsEnabled":true}""");
             File.WriteAllText(profileFile, "{}");
             Check(RuntimeProfile.Resolve(root, "develop", null).CloudConversationsEnabled == true,

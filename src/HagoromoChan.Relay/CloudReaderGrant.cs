@@ -6,7 +6,7 @@ namespace HagoromoChan.Relay;
 
 // Deliberate host-side opt-in for a separately authorized reader. This is a
 // local connection grant, not evidence that any provider record is readable.
-// Normal startup provisions a distinct local binding only on explicit profile opt-in.
+// Normal startup provisions a distinct local binding; an active verified reader subscription is still required.
 public sealed class CloudReaderGrant
 {
     public const string FileName = "cloud-reader-grant.json";
@@ -58,7 +58,8 @@ public sealed class CloudReaderGrant
 
     // Normal profile configuration owns the capability. Discovering its schema is
     // independent of this grant; only a verified callback can attach a reader.
-    // An absent setting preserves prior explicit grants; false never modifies them.
+    // The current launcher supplies its effective enabled setting (default true).
+    // Null is only legacy launcher compatibility; false never modifies a grant.
     public static CloudReaderGrant? ForRuntime(RelaySettings settings, string dotToken, bool? enabled, string? localRoot = null)
     {
         if (enabled == false) return null;
@@ -81,7 +82,7 @@ public sealed class CloudReaderGrant
             if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("Cloud reader grant must not traverse a linked data directory.");
 
-        // Explicit opt-in for the same profile creates / converts the binding,
+        // The enabled normal profile creates / converts the binding,
         // retaining its previous scope. In a different account use a new scope.
         var scope = current?.AccountScope ?? ("reader-" + Guid.NewGuid().ToString("N"));
         var key = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));

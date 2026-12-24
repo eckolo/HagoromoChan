@@ -687,13 +687,16 @@ internal static class CloudConversationChecks
             var settings = new RelaySettings();
             var dot = settings.GetOrCreateToken();
             var path = Path.Combine(root, CloudReaderGrant.FileName);
-            Require(CloudReaderGrant.ForRuntime(settings, dot, null) is null && !File.Exists(path),
-                "Default startup does not silently authorize access.");
-            var enabled = CloudReaderGrant.ForRuntime(settings, dot, true, Path.GetTempPath())!;
+            Require(CloudReaderGrant.ForRuntime(settings, dot, false) is null && !File.Exists(path),
+                "Explicit off creates no reader binding.");
+            // The ordinary profile enables the local capability without editing
+            // a settings file. A verified callback still must register separately.
+            var defaults = RuntimeProfile.Resolve(root, null, null);
+            var enabled = CloudReaderGrant.ForRuntime(settings, dot, defaults.CloudConversationsEnabled, Path.GetTempPath())!;
             var bytes = File.ReadAllBytes(path);
             Require(enabled.SharedConnection && enabled.IsStillConfigured(settings, dot) &&
                 settings.ReadToken() == dot && !enabled.Matches("Bearer " + dot),
-                "The ordinary enabled profile bootstraps the shared local binding without altering its Dot token.");
+                "The ordinary default profile bootstraps the shared local binding without altering its Dot token.");
             Require(CloudReaderGrant.ForRuntime(settings, dot, true, Path.GetTempPath())!.AccountScope == enabled.AccountScope &&
                 File.ReadAllBytes(path).SequenceEqual(bytes), "Repeated startup is idempotent.");
             Require(CloudReaderGrant.ForRuntime(settings, dot, false) is null &&
@@ -702,11 +705,11 @@ internal static class CloudConversationChecks
                 "Reenable retains the same explicitly bound account scope.");
             File.WriteAllText(path, JsonSerializer.Serialize(new { accountScope = "fixture-legacy", token = new string('a', 64) }));
             var independent = CloudReaderGrant.ForRuntime(settings, dot, null)!;
-            Require(!independent.SharedConnection, "Legacy explicit configuration is preserved if this setting is absent.");
-            var shared = CloudReaderGrant.ForRuntime(settings, dot, true, Path.GetTempPath())!;
+            Require(!independent.SharedConnection, "An old mixed-version launcher that has no setting preserves its explicit legacy grant.");
+            var shared = CloudReaderGrant.ForRuntime(settings, dot, defaults.CloudConversationsEnabled, Path.GetTempPath())!;
             Require(shared.SharedConnection && shared.AccountScope == independent.AccountScope &&
                 !independent.IsStillConfigured(settings, dot) && !shared.Matches("Bearer " + new string('a', 64)),
-                "Explicit normal setting converts an old grant in the same profile and rotates only its reader key.");
+                "Default normal startup converts an old grant in the same profile and rotates only its reader key.");
             File.WriteAllText(path, "{invalid");
             try { CloudReaderGrant.ForRuntime(settings, dot, true, Path.GetTempPath()); throw new Exception("Invalid grant was accepted."); }
             catch (JsonException) { }
