@@ -80,15 +80,18 @@
               if(io.searchTitle&&item.lastObservedTitlePresent&&!/[\u0000-\u001f\u007f-\u009f]/.test(sourceTitle.trim())&&timeNow()+60000<Date.parse(op.expiresAt)){
                 const query=[...sourceTitle.trim()].slice(0,120).join("");
                 let cursor=null, hit=null;
+                const inspected=[];
                 for(let page=0;page<2;page++){
                   const result=json(await io.searchTitle({query,sources:["conversation"],...(cursor?{cursor}:{})}));
                   if(!result||!Array.isArray(result.results))break;
+                  for(const h of result.results.filter(h=>h.kind==="conversation"&&h.conversation_id===item.id).slice(0,4))inspected.push({matchKind:h.match_kind??null,archived:h.is_archived??null,isWork:h.is_work??null,revision:Number.isFinite(h.update_time)?h.update_time:null,titlePresent:typeof h.title==="string"&&!!h.title.trim()});
                   const matches=result.results.filter(h=>h.kind==="conversation"&&h.match_kind==="title"&&h.conversation_id===item.id&&h.is_archived===false&&h.is_work===(item.kind==="work")&&Number.isFinite(h.update_time)&&h.update_time>=item.requiredRevision&&typeof h.title==="string"&&!!h.title.trim()&&!/[\u0000-\u001f\u007f-\u009f]/.test(h.title.trim()));
                   if(matches.length===1){hit=matches[0];break;}
                   if(matches.length>1||typeof result.next_cursor!=="string"||!result.next_cursor||result.next_cursor===cursor)break;
                   cursor=result.next_cursor;
                 }
                 item.lastTitleFallback=hit?"verified_title_hit":"no_verified_current_title_hit";
+                item.lastTitleFallbackEvidence=inspected.slice(0,8);
                 if(hit){sourceRevision=hit.update_time;sourceTitle=hit.title;titleSource="global_search_title_hit";}
               }
               if(!Number.isFinite(sourceRevision)||sourceRevision<item.requiredRevision)continue;
