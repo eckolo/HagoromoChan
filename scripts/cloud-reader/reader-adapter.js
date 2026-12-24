@@ -41,21 +41,23 @@
         for(const row of outcome.catalog.conversations){
           const id=row.identity.conversationId, revision=epochSeconds(row.sourceUpdatedAt);
           if(row.title===null&&!metadata.titles[id]||(!row.title&&metadata.titles[id]?.update_time<revision))
-            queueState.pending[id]={id,kind:row.kind,requiredRevision:revision};
+            { const previous=queueState.pending[id]; queueState.pending[id]=previous&&previous.requiredRevision===revision&&previous.kind===row.kind?previous:{id,kind:row.kind,requiredRevision:revision}; }
           else if(row.title)delete queueState.pending[id];
         }
         const scanInProgress=scan&&scan.active!==false&&scan.attempted<cfg.initialCount&&timeNow()-Date.parse(scan.checked_at)<600000;
         if(!scanInProgress&&io.readTitle&&Object.keys(queueState.pending).length>0&&timeNow()+90000<Date.parse(op.expiresAt)&&timeNow()>=(queueState.nextTitleAttemptAt??0)){
           // Tightly bounded and revision-checked; never fetch bodies. New
           // rows enter the same pending queue, not hand-picked searches.
-          const candidates=Object.values(queueState.pending).sort((a,b)=>b.requiredRevision-a.requiredRevision||a.id.localeCompare(b.id)).slice(0,1);
+          const candidates=Object.values(queueState.pending).filter(item=>(item.nextTryAt??0)<=timeNow()).sort((a,b)=>(a.lastAttemptAt??0)-(b.lastAttemptAt??0)||b.requiredRevision-a.requiredRevision||a.id.localeCompare(b.id)).slice(0,1);
           for(const item of candidates){
             if(timeNow()+60000>=Date.parse(op.expiresAt))break;
             const cached=metadata.titles[item.id];
             if(cached&&cached.update_time>=item.requiredRevision){delete queueState.pending[item.id];continue;}
             const raw=await io.readTitle({threadId:item.id,includeTurns:false,includeOutputs:false,maxOutputCharsPerItem:0});
             queueState.nextTitleAttemptAt=timeNow()+60000;
-            if(raw?.isError&&/rate.limit|too many/i.test(raw.structuredContent?.error??raw.content?.[0]?.text??"")){queueState.nextTitleAttemptAt=timeNow()+300000;break;}
+            item.lastAttemptAt=timeNow(); item.nextTryAt=timeNow()+600000;
+            const errorText=raw?.structuredContent?.error??raw?.content?.[0]?.text??"";
+            if(/rate.limit|too many|retry.after/i.test(errorText)&&!json(raw)?.thread){queueState.nextTitleAttemptAt=timeNow()+300000;break;}
             const t=json(raw);
             if(!t||t.thread?.id!==item.id||t.thread.kind!=="chatgpt"||t.thread.isWork!==(item.kind==="work")||!Array.isArray(t.turns)||t.turns.length!==0||!Number.isFinite(t.thread.updatedAt)||t.thread.updatedAt<item.requiredRevision||typeof t.thread.title!=="string"||!t.thread.title.trim())continue;
             const name=t.thread.title.trim();
