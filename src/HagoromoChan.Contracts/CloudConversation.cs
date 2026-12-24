@@ -42,4 +42,11 @@ public sealed record CloudHistoryCachePage(
 public sealed record CloudHistoryCacheReceipt(int Added, int Updated, int Unchanged);
 
 public sealed record CloudConversationCatalogPage(CloudConversationMetadata[] Conversations, string? NextCursor);
-public sealed record CloudConversationCatalogReceipt(int Pages, int Observations, int DistinctConversations, bool EnumerationComplete);
+public sealed record CloudConversationCatalogReceipt(
+    int Pages, int Observations, int DistinctConversations, bool EnumerationComplete,
+    int TitlesKnown, int LatestMessageTimesKnown, int ProjectsKnown, int MetadataComplete)
+{
+    // EnumerationComplete is only the exhausted provider cursor. Required
+    // display metadata can still be incomplete on a discovered conversation.
+    public int MetadataPending => DistinctConversations - MetadataComplete;
+}

@@ -157,7 +157,7 @@ internal static class CloudConversationChecks
         var reader = new Reader(new([first], "continue-a"), new([], "continue-b"),
             new([first, second], null));
         var result = sync.EnumerateAsync(reader, CancellationToken.None).GetAwaiter().GetResult();
-        Require(result == new CloudConversationCatalogReceipt(3,3,2,true), "Empty and overlapping pages still enumerate to end.");
+        Require(result == new CloudConversationCatalogReceipt(3,3,2,true,1,2,2,1), "Empty and overlapping pages still enumerate to end.");
         var saved = store.ListCloudConversations("chatgpt", "fixture-owner");
         Require(saved.Length == 2, "A repeated page cannot create duplicate threads.");
         Throws<ValidationException>(() => sync.EnumerateAsync(new Reader(
@@ -170,6 +170,51 @@ internal static class CloudConversationChecks
             CancellationToken.None).GetAwaiter().GetResult());
         Require(store.ListCloudConversations("chatgpt", "fixture-owner").Length == 3 &&
             store.ListCloudConversations("chatgpt", "other").Length == 0, "Foreign scope must reject the whole page.");
+    }
+
+    public static void CatalogMetadataAndDisplayExcerpt()
+    {
+        using var store = new ChatStore(":memory:");
+        var sync = new CloudConversationCatalogSync(store);
+        var first = Meta("multiline") with { LatestExcerpt = "案A\n案B" };
+        var unresolved = Meta("unresolved") with
+        {
+            Title = "不正\nタイトル", ProjectKnown = true, ProjectId = " ", ProjectName = "不明",
+            LatestMessageAt = null, LatestExcerpt = "日時不明"
+        };
+        var later = Meta("later");
+        var result = sync.EnumerateAsync(new Reader(
+            new([first, unresolved], "next"), new([later], null)),
+            CancellationToken.None).GetAwaiter().GetResult();
+        Require(result.EnumerationComplete && result.DistinctConversations == 3 &&
+            result.TitlesKnown == 2 && result.LatestMessageTimesKnown == 2 &&
+            result.ProjectsKnown == 2 && result.MetadataComplete == 2 && result.MetadataPending == 1,
+            "Enumeration coverage and metadata resolution are separate.");
+        var saved = store.ListCloudConversations("chatgpt", "fixture-owner");
+        var firstThread = saved.Single(x => x.Metadata.Identity.ConversationId == "multiline");
+        var incomplete = saved.Single(x => x.Metadata.Identity.ConversationId == "unresolved");
+        Require(firstThread.Metadata.LatestExcerpt == "案A" &&
+            incomplete.Metadata.Title is null && !incomplete.Metadata.ProjectKnown &&
+            incomplete.Metadata.LatestMessageAt is null,
+            "Multiline preview is bounded and unavailable metadata is explicit.");
+        Require(saved.Any(x => x.Metadata.Identity.ConversationId == "later"), "Following pages still register.");
+        store.ApplyCloudHistory(first.Identity, [Entry("original",0) with { Text = "案A\n案B" }]);
+        Require(store.ReadCloudHistory(first.Identity).Messages.Single().Entry.Text == "案A\n案B",
+            "Display normalization never alters history bodies.");
+        var finished = sync.EnumerateAsync(new Reader(new CloudConversationCatalogPage([
+            unresolved with
+            {
+                Title = "解決", ProjectKnown = true, ProjectId = null, ProjectName = null,
+                LatestMessageAt = Epoch.AddMinutes(1), LatestExcerpt = "新しい発言",
+                SourceUpdatedAt = Epoch.AddMinutes(1)
+            }, first with { Title = null, ProjectKnown = false, ProjectId = null, ProjectName = null,
+                SourceUpdatedAt = Epoch.AddMinutes(1) }, later], null)),
+            CancellationToken.None).GetAwaiter().GetResult();
+        Require(finished.MetadataComplete == 3 && finished.MetadataPending == 0,
+            "Later metadata pages can resolve previously missing values without removing verified ones.");
+        Require(store.ListCloudConversations("chatgpt","fixture-owner").Single(x =>
+            x.Metadata.Identity.ConversationId == "unresolved").ThreadId == incomplete.ThreadId,
+            "Metadata resolution must keep the discovered identity.");
     }
 
     public static void ProjectionOrderingAndSelection()
