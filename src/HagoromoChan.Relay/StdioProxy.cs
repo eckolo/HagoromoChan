@@ -7,7 +7,7 @@ namespace HagoromoChan.Relay;
 // The official tunnel client launches this process. Only JSON-RPC is written to stdout.
 public static class StdioProxy
 {
-    public static async Task RunAsync(RelaySettings settings)
+    public static async Task RunAsync(RelaySettings settings, bool cloudReader = false)
     {
         using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
         {
@@ -43,8 +43,13 @@ public static class StdioProxy
                     id = requestId.Clone();
                 }
 
-                using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp");
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ReadToken());
+                using var request = new HttpRequestMessage(HttpMethod.Post,
+                    cloudReader ? CloudReaderGrant.McpPath : "/mcp");
+                var key = cloudReader
+                    ? CloudReaderGrant.Load(settings, settings.ReadToken())?.ConnectionToken ??
+                        throw new InvalidDataException("Dedicated reader grant is not provisioned.")
+                    : settings.ReadToken();
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 request.Content = new StringContent(line, Encoding.UTF8, "application/json");
                 using var response = await client.SendAsync(request);
                 response.EnsureSuccessStatusCode();
@@ -61,7 +66,7 @@ public static class StdioProxy
                 await WriteErrorAsync(id, -32700, "Invalid JSON-RPC message.");
             }
             catch (Exception exception) when (exception is HttpRequestException or IOException or
-                                              UnauthorizedAccessException or TaskCanceledException)
+                                              UnauthorizedAccessException or TaskCanceledException or InvalidDataException)
             {
                 if (needsReply)
                 {

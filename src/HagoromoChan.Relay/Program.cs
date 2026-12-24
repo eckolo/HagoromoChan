@@ -13,12 +13,12 @@ catch (Exception error) when (error is ArgumentException or InvalidDataException
     Environment.ExitCode = 2;
     return;
 }
-if (args is ["--mcp-stdio"])
+if (args is ["--mcp-stdio"] or ["--cloud-reader-stdio"])
 {
     // The tunnel runtime key is not needed by the stdio adapter.
     Environment.SetEnvironmentVariable("CONTROL_PLANE_API_KEY", null);
     Environment.SetEnvironmentVariable("OPENAI_API_KEY", null);
-    await StdioProxy.RunAsync(settings);
+    await StdioProxy.RunAsync(settings, args[0] == "--cloud-reader-stdio");
     return;
 }
 var managedSession = Environment.GetEnvironmentVariable(RuntimeControl.SessionVariable);
@@ -45,7 +45,7 @@ else if (args.Length == 0 && string.IsNullOrEmpty(managedSession))
 }
 else
 {
-    Console.Error.WriteLine("Usage: HagoromoChan.Relay [--mcp-stdio]");
+    Console.Error.WriteLine("Usage: HagoromoChan.Relay [--mcp-stdio | --cloud-reader-stdio]");
     Environment.ExitCode = 2;
     return;
 }
@@ -65,7 +65,16 @@ catch (IOException)
 }
 
 using var relayLock = processLock;
-var tokenBytes = Encoding.ASCII.GetBytes(settings.GetOrCreateToken());
+var localToken = settings.GetOrCreateToken();
+var tokenBytes = Encoding.ASCII.GetBytes(localToken);
+CloudReaderGrant? readerGrant = null;
+try { readerGrant = CloudReaderGrant.Load(settings, localToken); }
+catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+{
+    // Fail closed only for the optional independent connection, not the
+    // existing Dot or normal SSP. Never print credential / scope data.
+    Console.Error.WriteLine("独立クラウド読取接続の設定が無効です。読取接続は無効のままです。");
+}
 var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>
 {
@@ -79,6 +88,14 @@ using var store = new ChatStore(settings.DatabasePath, RelaySettings.ChannelId, 
     attachmentDeliveryEnabled: prepareAttachments);
 builder.Services.AddSingleton(store);
 builder.Services.AddSingleton<CloudReadSession>();
+if (readerGrant is { } grant)
+{
+    builder.Services.AddSingleton(service => new CloudReaderGateway(
+        service.GetRequiredService<CloudReadSession>(), grant, grantStillCurrent: () => grant.IsStillConfigured(settings, localToken)));
+    builder.Services.AddSingleton(service => new CloudReaderMcpHandler(
+        service.GetRequiredService<CloudReaderGateway>()));
+    builder.Services.AddHostedService<CloudReaderWakeDispatcher>();
+}
 if (prepareAttachments)
     builder.Services.AddSingleton<AttachmentPreparation>();
 builder.Services.AddSingleton<WebhookClient>();
@@ -103,7 +120,13 @@ app.Use(async (context, next) =>
         var authorization = context.Request.Headers.Authorization.ToString();
         var supplied = authorization.StartsWith("Bearer ", StringComparison.Ordinal)
             ? Encoding.ASCII.GetBytes(authorization[7..]) : Array.Empty<byte>();
-        if (!CryptographicOperations.FixedTimeEquals(supplied, tokenBytes))
+        // The independent worker's local bearer is intentionally invalid
+        // for Dot and ordinary Desktop APIs (and vice versa).
+        var isReader = context.Request.Path.StartsWithSegments("/cloud-reader");
+        var authorized = isReader ? readerGrant?.Matches(authorization) == true &&
+            readerGrant.IsStillConfigured(settings, localToken) :
+            CryptographicOperations.FixedTimeEquals(supplied, tokenBytes);
+        if (!authorized)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await context.Response.WriteAsJsonAsync(new ApiError("ローカル接続キーが一致しません。"));
@@ -160,6 +183,27 @@ app.MapPost("/api/retry", (ChatStore store) =>
 
 app.MapCloudImportRoutes();
 app.MapCloudReadRoutes();
+
+if (readerGrant is not null)
+{
+    app.MapPost(CloudReaderGrant.McpPath, async (HttpRequest request, CloudReaderMcpHandler handler,
+        CancellationToken cancellationToken) =>
+    {
+        if (!request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        try
+        {
+            using var document = await JsonDocument.ParseAsync(request.Body,
+                new JsonDocumentOptions { MaxDepth = 32 }, cancellationToken);
+            var response = await handler.HandleAsync(document.RootElement, cancellationToken);
+            return response is null ? Results.StatusCode(StatusCodes.Status202Accepted) : Results.Json(response);
+        }
+        catch (JsonException)
+        {
+            return Results.Json(new { jsonrpc = "2.0", id = (object?)null,
+                error = new { code = -32700, message = "Parse error" } });
+        }
+    });
+}
 
 app.MapPost("/mcp", async (HttpRequest request, McpHandler handler, CancellationToken cancellationToken) =>
 {

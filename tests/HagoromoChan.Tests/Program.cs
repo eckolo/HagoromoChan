@@ -20,6 +20,8 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudConversationChecks.LateCloudReadAfterScopeChange", "Late cloud read results cannot change the new authorization session", CloudConversationChecks.LateCloudReadAfterScopeChange),
     ("Core.CloudConversationChecks.CloudReaderMailboxContract", "Reader mailbox scopes exact operations, deduplicates replies and rejects late data", CloudConversationChecks.CloudReaderMailboxContract),
     ("Core.CloudConversationChecks.CloudReaderMailboxDeadline", "Reader mailbox expires unanswered operations without accepting stale data", CloudConversationChecks.CloudReaderMailboxDeadline),
+    ("Core.CloudConversationChecks.IndependentReaderProtocol", "Dedicated verified reader event and exact MCP results remain isolated from Dot", CloudConversationChecks.IndependentReaderProtocol),
+    ("Core.CloudConversationChecks.ReaderGrantRevocation", "Reader grant revocation detaches projection and a complete catalog does not repeat full sweeps", CloudConversationChecks.ReaderGrantRevocation),
     ("Core.CloudConversationChecks.CloudReadLoopback", "Local cloud read view and selection accept only an active authorized session", CloudConversationChecks.CloudReadLoopback),
     ("Core.CloudImportChecks.LocalRoutes", "Cloud import operations retain old-client route aliases", CloudImportChecks.LocalRoutes),
     ("Core.CloudImportChecks.Run", "imports preserve Dot isolation, exact retries and source identity", CloudImportChecks.Run),

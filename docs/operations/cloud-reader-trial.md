@@ -1,0 +1,46 @@
+# 独立クラウド会話読取接続の試験手順
+
+これは既存の通常SSP連携を置換しない、候補版で独立した読取専用MCP接続を確かめる手順である。接続が未作成の状態では通常のDotの操作だけが動き、クラウド会話の新しい認可は自動的に発行されない。実際のChatGPTアカウント・権限・提供元履歴の完全性は未検証。試験中から全会話の本文を読むものではない。
+
+## 1. 独立した認可と準備
+
+- 試験は元の `message.created` の購読や通常の `hagoromo` トンネルをそのまま残す。元のトンネルの設定・APIキー・プラグイン・既存履歴を削除、再設定しない。
+- 対象作業枝・確認コミットをチェックアウトし、通常の管理起動手順でフル更新する（Relay／Contractsが変わるためDesktop単独更新は不可）。運用中のSSPを終了する必要がある場合は利用者が通常終了する。指定データプロファイルが既存の正しいローカルAppDataであることを確認する。
+- 次のコマンドで指定プロファイルの独立認可ファイルを1回だけ作成する。例の `thread-preview` は現在使用するプロファイル名に合わせ、標準プロファイルなら `-Profile` を省略する。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Initialize-CloudReaderGrant.ps1 -Profile thread-preview
+```
+
+このコマンドは既存の通常接続キーや購読を更新しない。追加ファイルには独立したランダムな通信キーと、利用者が今回の認可対象アカウントに結び付ける不透明なローカル参照範囲だけを保存する。参照範囲文字列は提供元アカウントの認可証拠ではない。別アカウントには同じファイルを再利用しない。ファイルをチャット、Git、同期共有領域へ転記しない。削除・改変された場合は接続を無効化し、旧スコープの表示を隠す。接続先の変更は再認可し、新規の範囲を使用する。
+
+## 2. 既存とは別の公式 Secure MCP Tunnel
+
+既存READMEの [公式トンネル手順](../../README.md#2-公式トンネルを用意する) と同じ方式を用いる。ただし新規トンネルID、別名 `hagoromo-reader`、別の試験用プラグインを使用して、既存とは分離する。アカウント／組織／ワークスペースは利用者が許可する試験対象と一致させる。トンネルのアクセス制御が実際の認可境界であり、認可ファイルがこれを代替するものではない。
+
+管理版が候補をフル更新・起動済みである状態で、別PowerShellから対象と同じデータプロファイルを選び、実在する新規トンネルIDを使う。キーは公式の操作で入力し、ログやチャットに出さない。以下は既存の pinned tunnel-client で利用する候補手順。Windows上での実行は未検証。既に同名の独立プロファイルが存在する場合は新規初期化を繰り返さず、対象を確認する。
+
+```powershell
+. .\scripts\Runtime.ps1
+$env:HAGOROMO_DATA_DIR = Get-HagoromoRoot 'thread-preview'
+$relayExe = (Resolve-Path (Join-Path $env:HAGOROMO_DATA_DIR 'app\Relay\HagoromoChan.Relay.exe')).Path
+$mcpCommand = '"' + $relayExe + '" --cloud-reader-stdio'
+$env:CONTROL_PLANE_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Independent reader tunnel runtime API key' -AsSecureString)).Password
+tunnel-client init --sample sample_mcp_stdio_local --profile hagoromo-reader --tunnel-id YOUR_NEW_TUNNEL_ID --mcp-command $mcpCommand
+tunnel-client doctor --profile hagoromo-reader --explain
+tunnel-client run --profile hagoromo-reader --mcp.stdio-send-initialized-notification=true --health.listen-addr=127.0.0.1:0
+```
+
+標準プロファイルの場合は `Get-HagoromoRoot` の引数を省略する。実際のアプリのデータディレクトリと中継先を必ず一致させる。通常のLauncherが管理するトンネルとは別の試験用プロセスであり、同じプロファイル名やトンネルIDは指定しない。試験終了後にこのプロセスのみ停止する。現時点では別読取購読のローカル登録はメモリ内のため、Relay再起動後は専用購読だけを再確認する必要がある。既存Dot購読の再登録は不要。
+
+ChatGPTのカスタムMCPサーバーとして別の試験接続名で追加し、上で作ったトンネルを指定する。試験接続のツールが `get_pending_cloud_read`、`complete_cloud_read`、イベントが `cloud.read.requested` だけで、`reply`、`send_message` 等を持たないことを確認する。元のHagoromoChanの接続は変更しない。
+
+## 3. 初回の試験範囲と応答契約
+
+まず既存の試験Chat／Work各1件だけに限定して読取担当を動作させ、通常会話の手動送信・新規作成・移動をしない。購読条件は `cloud.read.requested`、`channel_id=hagoromo-cloud-reader`。イベントはセッションIDと操作IDだけの起床情報であり、ユーザー発言や本文を載せない。専用接続の `get_pending_cloud_read(session_id, operation_id)` を使い、返った `operation` の完全一致と種別・範囲を照合してから正規の取得を行う。
+
+- catalog: 正規の会話一覧で `product` がクラウドChat／Work、`threadId` が正規会話IDに対応しているものだけを許可範囲内で返す。提供元カーソルをそのまま使い、短い／空ページでも後続がある場合は継続する。初回試験では対象の2件以外を返さない。会話名、プロジェクト名、最新実発言日時が取得不能なら null／未確認。更新日時から最新発言日時を作らない。
+- history: 正規の会話IDとカーソルで読取、本文省略、履歴ページ境界、明示的な最終回答、作者、元の日時・版、発言IDを確定できるものだけを返す。取得不能なら `unavailable` とし、部分本文や推測で履歴を完成させない。正規アクセス自体を拒否されたら `not_authorized`。実際の試験Chatには省略フラグ、Workにも最終フェーズが識別できない場合があるため、疎通成功とは別に検証する。
+- 回答は `complete_cloud_read(session_id, outcome)`。outcome は元の operation を変更せず完全に含み、state は available／unavailable／not_authorized、catalog と history はどちらか一方の型のみ、失敗時は両方 null。成功ページの型は [CloudConversation.cs](../../src/HagoromoChan.Contracts/CloudConversation.cs) と [CloudReadSession.cs](../../src/HagoromoChan.Relay/CloudReadSession.cs) の定義に従う。期限切れ・別セッション・別範囲・異なる内容で再試行しない。長大ページは既存MCPの受入上限内でのみ処理し、完全本文の受渡し方法は別に詰める。
+
+試験成功判定は1) 独立イベントの署名付き実配信、2) 正規取得したメタデータのSSP既存一覧での表示、3) 選択履歴要求と証拠が揃う範囲の本文表示、4) 元のDot返信と購読の不変を区別する。全アカウント名称補完、増分同期、未読、実際のWork最終回答の完全取得、Windows描画、本番運用・M05完了を試験の疎通だけで判定しない。

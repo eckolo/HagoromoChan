@@ -150,6 +150,25 @@ public class WebhookClient : IDisposable
             workRegistration: registration);
     }
 
+    public virtual async Task SendCloudReaderWakeAsync(Subscription subscription, CloudReaderWake wake,
+        CancellationToken cancellationToken)
+    {
+        var eventId = "cloud_read_" + wake.OperationId.ToString("D");
+        var body = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            eventId,
+            name = CloudReaderMcpHandler.EventName,
+            timestamp = DateTimeOffset.UtcNow,
+            data = new
+            {
+                channel_id = CloudReaderMcpHandler.ChannelId,
+                session_id = wake.SessionId,
+                operation_id = wake.OperationId
+            }
+        });
+        await PostAsync(subscription, eventId, body, readResponse: false, cancellationToken);
+    }
+
     private static object[] BuildInlineContext(PendingDelivery delivery)
     {
         var messages = new List<object>();

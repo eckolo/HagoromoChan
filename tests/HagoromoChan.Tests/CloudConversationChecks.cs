@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
@@ -420,6 +421,130 @@ internal static class CloudConversationChecks
         Require(mailbox.PendingOperations().Length == 0, "Expired work cannot be delivered.");
         Throws<TimeoutException>(() => task.GetAwaiter().GetResult());
         Throws<KeyNotFoundException>(() => mailbox.Complete(new(op, "available", new([], null), null)));
+    }
+
+    private sealed class FixtureReaderWebhook : WebhookClient
+    {
+        public bool Reject { get; set; }
+        public int VerifyCount { get; private set; }
+        public List<CloudReaderWake> Wakes { get; } = [];
+        public override Task VerifyAsync(Subscription subscription, CancellationToken ct)
+        {
+            VerifyCount++;
+            if (Reject) throw new WebhookDeliveryException("fixture_rejected", false);
+            return Task.CompletedTask;
+        }
+        public override Task SendCloudReaderWakeAsync(Subscription subscription, CloudReaderWake wake, CancellationToken ct)
+        {
+            Wakes.Add(wake);
+            return Task.CompletedTask;
+        }
+    }
+
+    public static void IndependentReaderProtocol() => IndependentReaderProtocolAsync().GetAwaiter().GetResult();
+    private static async Task IndependentReaderProtocolAsync()
+    {
+        using var store = new ChatStore(":memory:");
+        var scope = "fixture-owner";
+        var readerToken = new string('a', 64);
+        var dotToken = new string('b', 64);
+        var grant = new CloudReaderGrant(scope, readerToken, dotToken);
+        Require(grant.Matches("Bearer " + readerToken) && !grant.Matches("Bearer " + dotToken) &&
+            !grant.Matches(null), "Independent credential must not accept the Dot bearer.");
+        Throws<InvalidDataException>(() => new CloudReaderGrant(scope, dotToken, dotToken));
+        var coordinator = new CloudReadSession(store);
+        using var gateway = new CloudReaderGateway(coordinator, grant);
+        var verifier = new FixtureReaderWebhook();
+        using var handler = new CloudReaderMcpHandler(gateway, verifier);
+        var dispatcher = new CloudReaderWakeDispatcher(gateway, handler);
+        async Task<JsonElement> Call(string method, object parameters)
+        {
+            using var request = JsonDocument.Parse(JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1,
+                method, @params = parameters }));
+            return JsonSerializer.SerializeToElement(await handler.HandleAsync(request.RootElement, CancellationToken.None),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        var advertised = await Call("tools/list", new { });
+        var names = advertised.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .Select(t => t.GetProperty("name").GetString()).ToArray();
+        Require(names.SequenceEqual(["get_pending_cloud_read", "complete_cloud_read"]),
+            "Reader MCP advertises no ordinary message, reply or send tool.");
+        var events = await Call("events/list", new { });
+        Require(events.GetProperty("result").GetProperty("events").EnumerateArray().Single()
+            .GetProperty("name").GetString() == CloudReaderMcpHandler.EventName, "Independent event only.");
+        var callback = new { name = CloudReaderMcpHandler.EventName,
+            arguments = new { channel_id = CloudReaderMcpHandler.ChannelId },
+            delivery = new { mode = "webhook", url = "https://example.com/fixture-reader",
+                secret = "whsec_" + Convert.ToBase64String(new byte[32]) } };
+        verifier.Reject = true;
+        var failed = await Call("events/subscribe", callback);
+        Require(failed.TryGetProperty("error", out _) && coordinator.View().SessionId is null,
+            "Unverified callback must not activate a reader session.");
+        verifier.Reject = false;
+        var accepted = await Call("events/subscribe", callback);
+        Require(accepted.TryGetProperty("result", out _) && coordinator.View().SessionId is not null &&
+            store.GetSubscription() is null, "Verified independent callback activates only the reader.");
+        await dispatcher.DispatchOnceAsync(CancellationToken.None);
+        var first = verifier.Wakes.Single();
+        var pending = await Call("tools/call", new { name = names[0],
+            arguments = new { session_id = first.SessionId, operation_id = first.OperationId } });
+        var operation = pending.GetProperty("result").GetProperty("structuredContent").GetProperty("operation")
+            .Deserialize<CloudReaderOperation>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Require(operation.Kind == "catalog" && operation.AccountScope == scope,
+            "Wake exposes only exact pending operation through the authorized reader.");
+        var outcome = new CloudReaderOutcome(operation, "available", new([Meta("mcp-fixture")], null), null);
+        var wrong = await Call("tools/call", new { name = names[1],
+            arguments = new { session_id = Guid.NewGuid(), outcome } });
+        Require(wrong.TryGetProperty("error", out _), "Another session must not complete actual pending operation.");
+        var completed = await Call("tools/call", new { name = names[1],
+            arguments = new { session_id = first.SessionId, outcome } });
+        Require(completed.GetProperty("result").GetProperty("structuredContent").GetProperty("first_completion").GetBoolean(),
+            "Verified response was accepted.");
+        var duplicate = await Call("tools/call", new { name = names[1],
+            arguments = new { session_id = first.SessionId, outcome } });
+        Require(!duplicate.GetProperty("result").GetProperty("structuredContent").GetProperty("first_completion").GetBoolean(),
+            "Identical callback retry not reapplied.");
+        for (int i = 0; i < 100 && !coordinator.View().CatalogComplete; i++) await Task.Delay(5);
+        var thread = coordinator.View().Catalog.Single();
+        var history = coordinator.RequestHistoryAsync(first.SessionId, thread.ThreadId, null, CancellationToken.None);
+        await dispatcher.DispatchOnceAsync(CancellationToken.None);
+        var next = verifier.Wakes.Last();
+        Require(next.OperationId != first.OperationId && next.SessionId == first.SessionId, "Selection triggers separate exact wake.");
+        var historyPending = gateway.Pending(next.SessionId, next.OperationId)!;
+        gateway.Complete(next.SessionId, new(historyPending, "available", null,
+            new(thread.Metadata.Identity, null, [Entry("mcp-body", 1)], null)));
+        await history;
+        Require(coordinator.View().History.Single().Entry.SourceMessageId == "mcp-body",
+            "Dedicated wake, pending, result and view are connected end-to-end.");
+        await Call("events/unsubscribe", callback);
+        Require(coordinator.View().SessionId is null && store.ReadMessages().Messages.Count == 0 &&
+            store.GetSubscription() is null, "Unsubscribe detaches only the independent reader.");
+    }
+
+    public static void ReaderGrantRevocation()
+    {
+        using var store = new ChatStore(":memory:");
+        var coordinator = new CloudReadSession(store);
+        bool grantValid = true;
+        var clock = new ReaderClock();
+        using var gateway = new CloudReaderGateway(coordinator,
+            new CloudReaderGrant("fixture-owner", new string('a', 64), new string('b', 64)),
+            clock, () => grantValid);
+        gateway.RegisterVerified(new Subscription("fixture-registration", "https://example.com/reader",
+            "whsec_" + Convert.ToBase64String(new byte[32]), clock.Now.AddDays(1)));
+        var wake = gateway.NextWake()!.Value.Wake;
+        var operation = gateway.Pending(wake.SessionId, wake.OperationId)!;
+        gateway.Complete(wake.SessionId, new(operation, "available", new([Meta("visible")], null), null));
+        for (int i = 0; i < 100 && !coordinator.View().CatalogComplete; i++) Thread.Sleep(5);
+        Require(coordinator.View().CatalogComplete && coordinator.View().Catalog.Length == 1,
+            "Authorized grant may show only current observed records.");
+        gateway.NextWake();
+        clock.Now += TimeSpan.FromMinutes(10);
+        Require(gateway.NextWake() is null, "A completed initial scan must not sweep the account repeatedly.");
+        grantValid = false;
+        Require(gateway.NextWake() is null && coordinator.View().SessionId is null &&
+            coordinator.View().Catalog.Length == 0, "Local grant removal independently revokes projection.");
+        Throws<UnauthorizedAccessException>(() => gateway.Pending(wake.SessionId, wake.OperationId));
     }
 
     public static void CloudReadLoopback() => CloudReadLoopbackAsync().GetAwaiter().GetResult();
