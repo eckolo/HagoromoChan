@@ -14,6 +14,12 @@ internal sealed partial class DesktopPanels
     private CloudViewRecovery? _cloudRecovery;
     private HashSet<string> _dotUnread = new(StringComparer.Ordinal);
     private HashSet<string> _cloudUnread = new(StringComparer.Ordinal);
+    private CloudUnreadOutsideRange[] _cloudUnreadOutsideRange = [];
+    private sealed record CloudUnreadNavigation(string ThreadId, string MessageId, long Intent, long Generation)
+    {
+        public HashSet<(bool Latest, string? Before)> Requested { get; } = [];
+    }
+    private CloudUnreadNavigation? _cloudUnreadNavigation;
     // Preserve the closed/removed external destination boundary for any
     // outstanding draft. A disconnected external destination is not Dot.
     private readonly Dictionary<string, CloudConversationIdentity> _knownCloudDestinations = new(StringComparer.Ordinal);
@@ -22,7 +28,7 @@ internal sealed partial class DesktopPanels
 
     internal event Action<string, string?>? CloudHistoryRequested;
     internal event Action<IReadOnlyList<string>>? CloudHistoryRead;
-    internal int CombinedUnreadCount => _unread.Count;
+    internal int CombinedUnreadCount => _unread.Count + _cloudUnreadOutsideRange.Sum(item => item.Count);
     internal IReadOnlyCollection<string> CloudUnreadIds => _cloudUnread;
     internal bool DraftTargetsCloud => _drafts.Destination.ThreadId is { } id &&
         _knownCloudDestinations.ContainsKey(id);
@@ -40,7 +46,13 @@ internal sealed partial class DesktopPanels
     internal void UpdateCloudHistory(long generation, string provider, string accountScope,
         IReadOnlyList<CloudConversationThread> catalog,
         IReadOnlyList<CloudCachedMessage> cache, IReadOnlyList<CloudThreadHistoryState> states,
-        IEnumerable<string> unread)
+        IEnumerable<string> unread) =>
+        UpdateCloudHistoryWithUnread(generation, provider, accountScope, catalog, cache, states, unread, []);
+
+    internal void UpdateCloudHistoryWithUnread(long generation, string provider, string accountScope,
+        IReadOnlyList<CloudConversationThread> catalog,
+        IReadOnlyList<CloudCachedMessage> cache, IReadOnlyList<CloudThreadHistoryState> states,
+        IEnumerable<string> unread, IReadOnlyList<CloudUnreadOutsideRange> outside)
     {
         if (generation <= 0 || string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(accountScope))
             throw new ArgumentException("Cloud view scope is invalid.");
@@ -58,6 +70,20 @@ internal sealed partial class DesktopPanels
             catalog.Any(t => _allMessages.Any(m => m.Thread?.ThreadId == t.ThreadId)) ||
             catalog.Any(t => _knownCloudDestinations.TryGetValue(t.ThreadId, out var known) && known != t.Metadata.Identity))
             throw new ArgumentException("Cloud history snapshot has an invalid conversation scope.");
+        var allUnread = unread.ToHashSet(StringComparer.Ordinal);
+        // Do not accept a synthetic count or a foreign/visible target as an
+        // outside-window position. Keep the unread identifiers unmodified.
+        if (outside.Select(item => item.ThreadId).Distinct(StringComparer.Ordinal).Count() != outside.Count ||
+            outside.Select(item => item.OldestMessageId).Distinct(StringComparer.Ordinal).Count() != outside.Count ||
+            outside.Any(item => !threads.ContainsKey(item.ThreadId) || item.Count <= 0 ||
+                !allUnread.Contains(item.OldestMessageId) ||
+                cache.Any(message => message.MessageId == item.OldestMessageId) ||
+                _allMessages.Any(message => message.Id == item.OldestMessageId)))
+            throw new ArgumentException("Cloud unread range is invalid.");
+        var knownMessageIds = cache.Where(m => m.Entry.HasCompleteFinalAnswer).Select(m => m.MessageId).ToHashSet(StringComparer.Ordinal);
+        var unreadSet = allUnread.Where(knownMessageIds.Contains).ToHashSet(StringComparer.Ordinal);
+        if (outside.Sum(item => (long)item.Count) > allUnread.Count - unreadSet.Count)
+            throw new ArgumentException("Cloud unread range count is inconsistent.");
         var scopeChanged = generation != _cloudViewGeneration;
         var detachedDraft = false;
         if (scopeChanged)
@@ -66,6 +92,7 @@ internal sealed partial class DesktopPanels
             _cloudViewProvider = provider;
             _cloudViewScope = accountScope;
             _cloudPageRequests.Clear();
+            _cloudUnreadNavigation = null;
             // Old draft survives in its own buffer, but it cannot become
             // the new account's visible or sendable draft.
             if (DraftTargetsCloud && !threads.ContainsKey(_drafts.Destination.ThreadId!))
@@ -77,10 +104,13 @@ internal sealed partial class DesktopPanels
             foreach (var id in _knownCloudDestinations.Keys.Where(id => !threads.ContainsKey(id)))
                 _knownThreadTitles.Remove(id);
         }
-        var knownMessageIds = cache.Where(m => m.Entry.HasCompleteFinalAnswer).Select(m => m.MessageId).ToHashSet(StringComparer.Ordinal);
-        var unreadSet = unread.Where(knownMessageIds.Contains).ToHashSet(StringComparer.Ordinal);
         if (!scopeChanged && _cloudThreads.SequenceEqual(catalog) && _cloudHistory.SequenceEqual(cache) &&
-            _cloudStates.SequenceEqual(states) && _cloudUnread.SetEquals(unreadSet)) return;
+            _cloudStates.SequenceEqual(states) && _cloudUnread.SetEquals(unreadSet) &&
+            _cloudUnreadOutsideRange.SequenceEqual(outside))
+        {
+            ContinueCloudUnreadNavigation();
+            return;
+        }
         // A new/updated authorized view releases only finished requests.
         var previous = _cloudStates.ToDictionary(s => s.ThreadId, StringComparer.Ordinal);
         foreach (var state in states)
@@ -100,7 +130,9 @@ internal sealed partial class DesktopPanels
         _cloudHistory = cache.ToArray();
         _cloudStates = states.ToArray();
         _cloudUnread = unreadSet;
+        _cloudUnreadOutsideRange = outside.ToArray();
         ReprojectCombinedHistory();
+        ContinueCloudUnreadNavigation();
         if (detachedDraft) RefreshDraftSurface();
         else DraftChanged?.Invoke();
     }
@@ -173,9 +205,75 @@ internal sealed partial class DesktopPanels
         _historyPresentation.KeepOnly(_historyById.Keys.ToHashSet(StringComparer.Ordinal));
         _unread = _dotUnread.Concat(_cloudUnread).ToHashSet(StringComparer.Ordinal);
         ProjectHistory();
-        UnreadButton.Content = $"新着 {_unread.Count}";
-        UnreadButton.Visibility = _unread.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UnreadButton.Content = $"新着 {CombinedUnreadCount}";
+        UnreadButton.Visibility = CombinedUnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateCloudUnreadTooltip();
         if (ConversationOpen) RequestArrange();
+    }
+
+    private void UpdateCloudUnreadTooltip(string? extra = null)
+    {
+        var hiddenCount = _cloudUnreadOutsideRange.Sum(item => item.Count);
+        UnreadButton.ToolTip = hiddenCount == 0 ? "新着を表示" :
+            $"新着を表示（取得範囲外 {hiddenCount} 件）" + (extra is null ? "" : "。 " + extra);
+    }
+
+    private void OpenCloudUnreadOutsideRange(CloudUnreadOutsideRange target)
+    {
+        RecordConversationInput(restart: true);
+        if (_openedThread != target.ThreadId)
+        {
+            EnterThread(target.ThreadId, _openedThread is null ? _anchorId : _returnAnchor);
+        }
+        // This is location, not a thread-open read gesture. Never read a
+        // different displayed answer while searching for the requested ID.
+        ArrangeHistoryAtRecentRange(showHistory: true);
+        _cloudUnreadNavigation = new(target.ThreadId, target.OldestMessageId,
+            _conversationIntent, _cloudViewGeneration);
+        UpdateCloudUnreadTooltip("対象の履歴を確認中");
+        ContinueCloudUnreadNavigation();
+        VisibilityChanged?.Invoke();
+    }
+
+    private void ContinueCloudUnreadNavigation()
+    {
+        if (_cloudUnreadNavigation is not { } target) return;
+        if (_closing || _composing || target.Intent != _conversationIntent ||
+            target.Generation != _cloudViewGeneration || _openedThread != target.ThreadId)
+        {
+            _cloudUnreadNavigation = null;
+            return;
+        }
+        if (_cloudUnread.Contains(target.MessageId) && _historyById.ContainsKey(target.MessageId))
+        {
+            _cloudUnreadNavigation = null;
+            OpenUnreadMessage(target.MessageId);
+            return;
+        }
+        if (!_cloudUnreadOutsideRange.Any(item => item.ThreadId == target.ThreadId && item.OldestMessageId == target.MessageId))
+        {
+            _cloudUnreadNavigation = null;
+            return;
+        }
+        var state = _cloudStates.FirstOrDefault(item => item.ThreadId == target.ThreadId);
+        if (state?.Loading == true) return;
+        if ((state is { VerifiedRange: true, HasMoreOlder: false } && target.Requested.Count > 0) || target.Requested.Count >= 8)
+        {
+            _cloudUnreadNavigation = null;
+            UpdateCloudUnreadTooltip("対象は現在の履歴範囲外です。新着から再確認できます。");
+            return;
+        }
+        var latest = state is not { VerifiedRange: true } || state is { HasMoreOlder: false };
+        var before = latest ? null : OldestCloudMessage(target.ThreadId);
+        if (target.Requested.Contains((latest, before)))
+        {
+            // The same completed boundary has no progress (or is still
+            // waiting for a snapshot). Never issue a tight retry loop.
+            UpdateCloudUnreadTooltip("同じ履歴境界です。未取得なら新着から再確認できます。");
+            return;
+        }
+        if (RequestCloudHistory(target.ThreadId, older: !latest))
+            target.Requested.Add((latest, before));
     }
 
     private string? OpenedCloudNotice()

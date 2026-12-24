@@ -160,6 +160,7 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public bool IsStandaloneThreadCard { get; init; }
     public CloudConversationThread? CloudThread { get; init; }
     public CloudHistoryEntry? CloudEntry { get; init; }
+    public int CloudUnreadOutsideRangeCount { get; init; }
     public bool CloudBodyUnavailable => CloudEntry is { BodyComplete: false };
 }
 
@@ -199,10 +200,11 @@ internal static class ConversationHistory
     public static HistoryRow[] Project(IReadOnlyList<HagoromoChan.Contracts.ChatMessage> source,
         IReadOnlySet<string> unread, bool chronological, string? openedThread,
         IReadOnlyList<CloudConversationThread>? cloudThreads = null,
-        IReadOnlyList<CloudCachedMessage>? cloudMessages = null)
+        IReadOnlyList<CloudCachedMessage>? cloudMessages = null,
+        IReadOnlyList<CloudUnreadOutsideRange>? cloudUnreadOutsideRange = null)
     {
         if (cloudThreads is { Count: > 0 })
-            return ProjectWithCloud(source, unread, chronological, openedThread, cloudThreads, cloudMessages ?? []);
+            return ProjectWithCloud(source, unread, chronological, openedThread, cloudThreads, cloudMessages ?? [], cloudUnreadOutsideRange ?? []);
 
         var ordered = source.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).ToArray();
         var groups = ordered.Where(m => m.Thread is not null)
@@ -244,7 +246,8 @@ internal static class ConversationHistory
     // unread cards together when inserting foreign threads by original time.
     private static HistoryRow[] ProjectWithCloud(IReadOnlyList<ChatMessage> source,
         IReadOnlySet<string> unread, bool chronological, string? openedThread,
-        IReadOnlyList<CloudConversationThread> catalog, IReadOnlyList<CloudCachedMessage> messages)
+        IReadOnlyList<CloudConversationThread> catalog, IReadOnlyList<CloudCachedMessage> messages,
+        IReadOnlyList<CloudUnreadOutsideRange> outside)
     {
         var threads = catalog.ToDictionary(t => t.ThreadId, StringComparer.Ordinal);
         var groups = messages.Where(m => threads.ContainsKey(m.ThreadId))
@@ -322,7 +325,8 @@ internal static class ConversationHistory
                 Title(thread), newest is not null && newest.CreatedAt == time
                     ? Excerpt(newest.Text) : thread.Metadata.LatestExcerpt ?? "履歴未取得")
             {
-                CloudThread = thread
+                CloudThread = thread,
+                CloudUnreadOutsideRangeCount = outside.FirstOrDefault(item => item.ThreadId == thread.ThreadId)?.Count ?? 0
             };
             var block = new List<HistoryRow> { summary };
             block.AddRange(cloudRows.Where(r => unread.Contains(r.Id)));

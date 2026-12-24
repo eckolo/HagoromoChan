@@ -1738,6 +1738,32 @@ internal static class Program
             Layout("returning to the authorized original account");
             Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き",
                 "The original scoped cloud draft remains available.");
+            Phase("Unread outside the verified history window");
+            var hiddenCloud = new CloudCachedMessage("cloud-fixture-hidden", cloudId,
+                new("remote-hidden", "assistant", "範囲外の既知回答", DateTimeOffset.UnixEpoch.AddMinutes(1),
+                    DateTimeOffset.UnixEpoch.AddMinutes(1), 0, true, true));
+            var hiddenUnread = new CloudUnreadOutsideRange(cloudId, 1, hiddenCloud.MessageId, hiddenCloud.Entry.CreatedAt);
+            Invoke("UpdateCloudHistoryWithUnread", 10L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true, null) },
+                new[] { hiddenCloud.MessageId }, new[] { hiddenUnread });
+            Layout("hidden unread counts but is not a fabricated history card");
+            Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1 &&
+                !OfferedHistory().Contains(hiddenCloud.MessageId), "Hidden persisted unread counts without a fake row.");
+            var cloudReads = new List<string>();
+            Action<IReadOnlyList<string>> observeCloudRead = ids => cloudReads.AddRange(ids);
+            type.GetEvent("CloudHistoryRead", Flags)!.GetAddMethod(true)!.Invoke(panels, [observeCloudRead]);
+            Invoke("OpenUnread");
+            Layout("unread button requests exact current older boundary");
+            Require(requests.Last() == (cloudId, oldCloud.MessageId) && cloudReads.Count == 0,
+                "Locating an outside-range unread must request an actual anchor and not mark any message read.");
+            Invoke("UpdateCloudHistoryWithUnread", 10L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { hiddenCloud, oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                new[] { hiddenCloud.MessageId }, Array.Empty<CloudUnreadOutsideRange>());
+            Layout("exact target arrives, no automatic read");
+            Require(Equals(anchor.GetValue(panels), hiddenCloud.MessageId) && OfferedHistory().Contains(hiddenCloud.MessageId) &&
+                cloudReads.Count == 0 && (int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1,
+                "The same real unread is now locatable once without consuming it.");
+            type.GetEvent("CloudHistoryRead", Flags)!.GetRemoveMethod(true)!.Invoke(panels, [observeCloudRead]);
             type.GetEvent("CloudHistoryRequested", Flags)!.GetRemoveMethod(true)!.Invoke(panels, [requestObserver]);
             Console.WriteLine("PASS cloud thread view: metadata, lazy history and scope guard");
 

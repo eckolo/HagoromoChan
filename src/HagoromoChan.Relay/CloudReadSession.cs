@@ -94,6 +94,16 @@ public sealed class CloudReadSession(ChatStore store)
             if (active is not { } s)
                 return new(null, null, null, false, false, null, [], [], []);
             if (knownSession == s.Id && knownRevision == s.Revision) return null;
+            var unread = new List<string>();
+            var outside = new List<CloudUnreadOutsideRange>();
+            foreach (var (thread, window) in s.Windows)
+            {
+                var positions = store.ReadCloudUnreadPositions(s.Observed[thread].Metadata.Identity);
+                unread.AddRange(positions.Select(item => item.MessageId));
+                var hidden = positions.Where(item => !window.Visible.ContainsKey(item.MessageId)).ToArray();
+                if (hidden.Length > 0)
+                    outside.Add(new(thread, hidden.Length, hidden[0].MessageId, hidden[0].CreatedAt));
+            }
             return new(s.Id, s.Provider, s.Scope, s.CatalogRunning, s.CatalogComplete, s.CatalogNotice,
                 s.Observed.Values.OrderBy(t => t.ThreadId, StringComparer.Ordinal).ToArray(),
                 s.Windows.OrderBy(p => p.Key, StringComparer.Ordinal)
@@ -102,9 +112,9 @@ public sealed class CloudReadSession(ChatStore store)
                     .Select(p => new CloudThreadHistoryState(p.Key, p.Value.Loading,
                         !p.Value.Initialized || p.Value.Cursor is not null, p.Value.Notice,
                         p.Value.Initialized)).ToArray(),
-                s.Windows.Keys.SelectMany(id => store.ReadCloudUnread(s.Observed[id].Metadata.Identity))
-                    .Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
-                s.Revision, s.PendingChanges.Count, s.RecentScanState);
+                unread.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
+                s.Revision, s.PendingChanges.Count, s.RecentScanState,
+                outside.OrderBy(item => item.ThreadId, StringComparer.Ordinal).ToArray());
         }
     }
 

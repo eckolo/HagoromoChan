@@ -322,7 +322,13 @@ public sealed partial class ChatStore
         }
     }
 
-    public string[] ReadCloudUnread(CloudConversationIdentity identity)
+    internal sealed record CloudUnreadPosition(string MessageId, DateTimeOffset CreatedAt);
+
+    public string[] ReadCloudUnread(CloudConversationIdentity identity) =>
+        ReadCloudUnreadPositions(identity).Select(item => item.MessageId)
+            .OrderBy(id => id, StringComparer.Ordinal).ToArray();
+
+    internal CloudUnreadPosition[] ReadCloudUnreadPositions(CloudConversationIdentity identity)
     {
         ValidateCloudIdentity(identity);
         lock (gate)
@@ -334,13 +340,14 @@ public sealed partial class ChatStore
             cmd.Transaction = tx;
             cmd.Parameters.AddWithValue("$thread", thread.ThreadId);
             cmd.CommandText = """
-                SELECT u.message_id FROM cloud_unread u JOIN cloud_history_display h
+                SELECT u.message_id,h.created_ticks FROM cloud_unread u JOIN cloud_history_display h
                   ON h.thread_id=u.thread_id AND h.message_id=u.message_id
                 WHERE u.thread_id=$thread AND h.body_complete=1 AND h.final_assistant_answer=1
-                ORDER BY u.message_id
+                ORDER BY h.created_ticks,COALESCE(h.source_order,-1),h.source_message_id
                 """;
-            var ids = new List<string>();
-            using (var row = cmd.ExecuteReader()) while (row.Read()) ids.Add(row.GetString(0));
+            var ids = new List<CloudUnreadPosition>();
+            using (var row = cmd.ExecuteReader())
+                while (row.Read()) ids.Add(new(row.GetString(0), CloudTime(row.GetInt64(1))));
             tx.Commit();
             return ids.ToArray();
         }

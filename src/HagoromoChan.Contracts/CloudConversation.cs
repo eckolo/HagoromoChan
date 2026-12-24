@@ -70,10 +70,16 @@ public sealed record CloudThreadHistoryState(
 public sealed record CloudSavedHistoryRange(CloudCachedMessage[] Messages, string? PreviousNextOlderCursor,
     bool PreviouslyExhausted, bool HasMoreCached);
 
+// A real persisted unread outside the current history window, not a
+// synthetic message row. Only observed authorized conversations are included.
+public sealed record CloudUnreadOutsideRange(string ThreadId, int Count,
+    string OldestMessageId, DateTimeOffset OldestCreatedAt);
+
 public sealed record CloudReadView(Guid? SessionId, string? Provider, string? AccountScope,
     bool CatalogRunning, bool CatalogComplete, string? CatalogNotice,
     CloudConversationThread[] Catalog, CloudCachedMessage[] History,
-    CloudThreadHistoryState[] States, string[]? UnreadIds = null, long Revision = 0, int PendingRefreshCount = 0, string? RecentScanState = null);
+    CloudThreadHistoryState[] States, string[]? UnreadIds = null, long Revision = 0, int PendingRefreshCount = 0, string? RecentScanState = null,
+    CloudUnreadOutsideRange[]? UnreadOutsideRange = null);
 
 public sealed record CloudReadHistoryRequest(Guid SessionId, string ThreadId, string? BeforeMessageId);
 public sealed record CloudReadMarkRequest(Guid SessionId, string[] MessageIds);

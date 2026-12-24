@@ -295,6 +295,86 @@ internal static class CloudConversationChecks
         }
     }
 
+    public static void UnreadOutsideRestoredWindow()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "cloud-unread-window-" + Guid.NewGuid().ToString("N") + ".db");
+        var identity = Key("unread-window");
+        var meta = Meta("unread-window") with { LatestMessageAt = Epoch };
+        string unreadId;
+        try
+        {
+            using (var store = new ChatStore(path))
+            {
+                store.UpsertCloudConversation(meta);
+                store.EnsureCloudObservation(identity);
+                store.ApplyObservedCloudHistory(identity, [Entry("baseline", 0)], true, null);
+                store.ApplyObservedCloudHistory(identity, [Entry("old-unread", 1)], true, "baseline-page");
+                unreadId = store.ReadCloudUnread(identity).Single();
+                // Newer user messages shift the unread outside the restored
+                // 100-row saved range, but must never consume its receipt.
+                var users = Enumerable.Range(2, 100).Select(i => Entry("user-" + i, i, "user")).ToArray();
+                store.ApplyObservedCloudHistory(identity, users, true, "older-page");
+                store.ApplyObservedCloudHistory(identity, [Entry("old-unread", 1), Entry("baseline", 0)], false, null);
+                Require(store.ReadCloudSavedRange(identity)!.HasMoreCached &&
+                    store.ReadCloudUnread(identity).SequenceEqual([unreadId]), "The durable unread and range are independent.");
+                var other = Key("unobserved", "fixture-owner");
+                store.UpsertCloudConversation(Meta("unobserved") with { LatestMessageAt = Epoch });
+                store.EnsureCloudObservation(other);
+                store.ApplyObservedCloudHistory(other, [Entry("foreign-unread", 2)], true, null);
+            }
+            using (var store = new ChatStore(path))
+            {
+                var reader = new AuthorizedReader("fixture-owner")
+                {
+                    Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([meta], null)),
+                    History = (key, cursor) => Task.FromResult(key == identity && cursor is null
+                        ? new CloudReaderHistoryPage(key, null, Enumerable.Range(2, 100)
+                            .Select(i => Entry("user-" + i, i, "user")).ToArray(), "older-page")
+                        : key == identity && cursor == "older-page"
+                            ? new CloudReaderHistoryPage(key, cursor, [Entry("old-unread", 1), Entry("baseline", 0)], null)
+                            : throw new InvalidOperationException("Unexpected reader target."))
+                };
+                var sync = new CloudReadSession(store);
+                var session = sync.AttachAuthorizedReader(reader);
+                sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+                var before = sync.View();
+                var thread = before.Catalog.Single();
+                var outside = before.UnreadOutsideRange!.Single();
+                Require(before.History.Length == 100 && !before.History.Any(m => m.MessageId == unreadId) &&
+                    before.UnreadIds!.SequenceEqual([unreadId]) && outside == new CloudUnreadOutsideRange(
+                        thread.ThreadId, 1, unreadId, Epoch.AddMinutes(1)),
+                    "Only the exact observed unread position survives outside the restored window.");
+                var projected = ConversationHistory.Project([], new HashSet<string>(), false, null,
+                    before.Catalog, before.History, before.UnreadOutsideRange);
+                Require(projected.Single().CloudUnreadOutsideRangeCount == 1 && projected.Single().Message is null,
+                    "A summary count never invents a message row.");
+                sync.MarkRead(session, [unreadId]);
+                Require(store.ReadCloudUnread(identity).SequenceEqual([unreadId]), "Hidden unread cannot be marked read.");
+                sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+                var latest = sync.View();
+                Require(latest.UnreadOutsideRange!.Single().OldestMessageId == unreadId &&
+                    latest.States.Single().VerifiedRange && latest.States.Single().HasMoreOlder,
+                    "Re-establish exact latest page, do not use the saved terminal as current authority.");
+                sync.RequestHistoryAsync(session, thread.ThreadId, latest.History.First().MessageId, CancellationToken.None).GetAwaiter().GetResult();
+                var loaded = sync.View();
+                Require(loaded.UnreadOutsideRange!.Length == 0 && loaded.UnreadIds!.SequenceEqual([unreadId]) &&
+                    loaded.History.Any(message => message.MessageId == unreadId),
+                    "The exact older provider page moves the same unread into the visible window without consuming it.");
+                sync.MarkRead(session, [unreadId]);
+                Require(sync.View().UnreadIds!.Length == 0 && sync.View().UnreadOutsideRange!.Length == 0,
+                    "Only the now-visible verified record can be read.");
+                sync.Detach(session);
+                Require(sync.View().UnreadOutsideRange is null && sync.View().UnreadIds is null,
+                    "Authorization loss hides all unread positions.");
+            }
+        }
+        finally
+        {
+            foreach (var file in new[] { path, path + "-wal", path + "-shm" })
+                if (File.Exists(file)) File.Delete(file);
+        }
+    }
+
     public static void UnknownObservationDoesNotReplayHistory()
     {
         using var store = new ChatStore(":memory:");

@@ -638,15 +638,26 @@ internal sealed partial class DesktopPanels
 
     public void OpenUnread()
     {
-        if (_closing || _composing || _unread.Count == 0) return;
-        // The button is global, but keep the current view when it has unread
-        // messages, regardless of which rows are currently drawn.
-        var id = _openedThread is not null
-            ? _history.FirstOrDefault(row => _unread.Contains(row.Id))?.Id
+        if (_closing || _composing || CombinedUnreadCount == 0) return;
+        // Preserve the current thread preference, then compare actual
+        // original timestamps including persisted positions outside the
+        // current window. No placeholder gets a message ID or read receipt.
+        var visible = _openedThread is not null
+            ? _history.FirstOrDefault(row => _unread.Contains(row.Id))?.Message
             : null;
-        id ??= (_cloudThreads.Length == 0 ? _allMessages.AsEnumerable() : _historyById.Values.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence))
-            .FirstOrDefault(m => _unread.Contains(m.Id))?.Id;
-        if (id is not null) OpenUnreadMessage(id);
+        var hidden = _cloudUnreadOutsideRange.Where(item => item.ThreadId == _openedThread)
+            .OrderBy(item => item.OldestCreatedAt).FirstOrDefault();
+        if (visible is null && hidden is null)
+        {
+            visible = (_cloudThreads.Length == 0 ? _allMessages.AsEnumerable() :
+                _historyById.Values.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence))
+                .FirstOrDefault(m => _unread.Contains(m.Id));
+            hidden = _cloudUnreadOutsideRange.OrderBy(item => item.OldestCreatedAt)
+                .ThenBy(item => item.ThreadId, StringComparer.Ordinal).FirstOrDefault();
+        }
+        if (hidden is not null && (visible is null || hidden.OldestCreatedAt < visible.CreatedAt))
+            OpenCloudUnreadOutsideRange(hidden);
+        else if (visible is not null) OpenUnreadMessage(visible.Id);
     }
 
     private void OpenUnreadMessage(string id)
@@ -713,7 +724,7 @@ internal sealed partial class DesktopPanels
             _openedThread = null;
             _anchorId = _returnAnchor;
         }
-        _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads, _cloudHistory);
+        _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads, _cloudHistory, _cloudUnreadOutsideRange);
         _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);
         // A moved final message can empty the source while a draft still
         // targets it. Its label must not fall back to “new” or change routing.
@@ -898,6 +909,8 @@ internal sealed partial class DesktopPanels
         if (cloud is not null)
         {
             _composerCloudMetadata.Text = CloudConversationLabels.Subtitle(cloud);
+            if (_cloudUnreadOutsideRange.FirstOrDefault(item => item.ThreadId == id) is { } hidden)
+                _composerCloudMetadata.Text += $"　取得範囲外の新着 {hidden.Count} 件";
             _composerCloudMetadata.ToolTip = _composerCloudMetadata.Text;
             _composerCloudMetadata.Visibility = Visibility.Visible;
             _knownThreadTitles[id!] = cloud.Metadata.Title ?? "会話名を同期中";
@@ -1606,7 +1619,9 @@ internal sealed partial class DesktopPanels
         title.FontWeight = FontWeights.SemiBold;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         title.TextWrapping = TextWrapping.NoWrap;
-        var excerpt = Label(row.Excerpt ?? "", 12);
+        var excerpt = Label(row.CloudUnreadOutsideRangeCount > 0
+            ? $"取得範囲外の新着 {row.CloudUnreadOutsideRangeCount} 件　{row.Excerpt}"
+            : row.Excerpt ?? "", 12);
         excerpt.TextTrimming = TextTrimming.CharacterEllipsis;
         excerpt.TextWrapping = TextWrapping.NoWrap;
         title.ToolTip = title.Text;

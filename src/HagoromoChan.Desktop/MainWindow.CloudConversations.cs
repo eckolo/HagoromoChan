@@ -43,8 +43,8 @@ public partial class MainWindow
                     }
                     // Only the separately persisted, verified new-answer IDs
                     // are unread. Initial/backfill history cannot add badges.
-                    _panels.UpdateCloudHistory(_cloudGeneration, view.Provider, view.AccountScope,
-                        view.Catalog, view.History, view.States, view.UnreadIds ?? []);
+                    _panels.UpdateCloudHistoryWithUnread(_cloudGeneration, view.Provider, view.AccountScope,
+                        view.Catalog, view.History, view.States, view.UnreadIds ?? [], view.UnreadOutsideRange ?? []);
                     if (_suspendedCloudSession.HasValue)
                     {
                         // Restore checks the exact session, provider, scope
