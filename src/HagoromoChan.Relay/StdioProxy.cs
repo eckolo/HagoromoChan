@@ -46,8 +46,9 @@ public static class StdioProxy
                 using var request = new HttpRequestMessage(HttpMethod.Post,
                     cloudReader ? CloudReaderGrant.McpPath : "/mcp");
                 var key = cloudReader
-                    ? CloudReaderGrant.Load(settings, settings.ReadToken())?.ConnectionToken ??
-                        throw new InvalidDataException("Dedicated reader grant is not provisioned.")
+                    ? CloudReaderGrant.Load(settings, settings.ReadToken()) is { SharedConnection: false } grant
+                        ? grant.ConnectionToken
+                        : throw new InvalidDataException("Independent reader grant is not provisioned.")
                     : settings.ReadToken();
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
                 request.Content = new StringContent(line, Encoding.UTF8, "application/json");

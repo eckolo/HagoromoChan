@@ -13,18 +13,24 @@ public sealed class McpHandler
     private readonly WebhookClient webhooks;
     private readonly ILogger<McpHandler>? logger;
     private readonly AttachmentPreparation? attachmentPreparation;
+    private readonly CloudReaderMcpHandler? cloudReader;
+    private readonly Func<bool>? cloudReaderEnabled;
+    private bool SharedCloudReaderEnabled => cloudReader is not null && cloudReaderEnabled?.Invoke() == true;
 
     public McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger = null)
         : this(store, webhooks, logger, null) { }
 
     internal McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger,
-        AttachmentPreparation? attachmentPreparation)
+        AttachmentPreparation? attachmentPreparation, CloudReaderMcpHandler? cloudReader = null,
+        Func<bool>? cloudReaderEnabled = null)
     {
         this.store = store;
         WorkPull = new(store);
         this.webhooks = webhooks;
         this.logger = logger;
         this.attachmentPreparation = attachmentPreparation;
+        this.cloudReader = cloudReader;
+        this.cloudReaderEnabled = cloudReaderEnabled;
     }
 
     public const string EventName = "message.created";
@@ -63,6 +69,13 @@ public sealed class McpHandler
             if (parameters.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object))
                 throw InvalidParams("Parameters must be an object.");
 
+            // Dispatch only the exact names in the explicit shared opt-in.
+            // Normal/Work events and their storage are never delegated.
+            if (CloudReaderMcpHandler.Handles(method.GetString()!, parameters))
+            {
+                if (!SharedCloudReaderEnabled) return Error(id.Clone(), -32001, "Cloud reader is not enabled for this connection.");
+                return await cloudReader!.HandleAsync(request, cancellationToken);
+            }
             object result = method.GetString() switch
             {
                 "initialize" => Initialize(parameters),
@@ -111,7 +124,7 @@ public sealed class McpHandler
                 phase, number, DateTimeOffset.UtcNow, rpcCode);
     }
 
-    private static object Initialize(JsonElement parameters)
+    private object Initialize(JsonElement parameters)
     {
         var requested = RequiredString(parameters, "protocolVersion");
         var protocol = requested is "2025-03-26" or "2025-06-18" or LatestProtocol
@@ -127,7 +140,8 @@ public sealed class McpHandler
                 "For a standalone message with no desktop request, use send_message only within the owner's authorized task and plugin permissions. " +
                 "Never use it instead of reply for a request, and retry with the same message_id and exact text. " +
                 "For an explicitly selected answer from a registered cloud Chat or Work, use import_cloud_answer. " +
-                "Do not import automatically or treat an imported answer as a Dot reply."
+                "Do not import automatically or treat an imported answer as a Dot reply." +
+                (SharedCloudReaderEnabled ? " Cloud reader operations are independently scoped; only process the exact cloud.read.requested event using the dedicated reader tools. Never use reply/send_message for reader results." : "")
         };
     }
 
@@ -295,6 +309,7 @@ public sealed class McpHandler
             },
             annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
         });
+        if (SharedCloudReaderEnabled) tools.AddRange(CloudReaderMcpHandler.ToolDefinitions());
         return new { tools };
     }
 
@@ -729,9 +744,7 @@ public sealed class McpHandler
     private object ListEvents(JsonElement parameters)
     {
         ValidateCursor(parameters);
-        return new
-        {
-            events = new object[]
+        var events = new List<object>
             {
                 new
                 {
@@ -812,8 +825,9 @@ public sealed class McpHandler
                         required = new[] { "channel_id", "operation_id" }, additionalProperties = false
                     }
                 }
-            }
-        };
+            };
+        if (SharedCloudReaderEnabled) events.AddRange(CloudReaderMcpHandler.EventDefinitions());
+        return new { events = events.ToArray() };
     }
 
     private async Task<object> SubscribeAsync(JsonElement parameters, long? attempt, CancellationToken cancellationToken)

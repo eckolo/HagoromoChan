@@ -1,6 +1,23 @@
-# 独立クラウド会話読取接続の試験手順
+# クラウド会話読取接続の試験手順
 
-これは既存の通常SSP連携を置換しない、候補版で独立した読取専用MCP接続を確かめる手順である。接続が未作成の状態では通常のDotの操作だけが動き、クラウド会話の新しい認可は自動的に発行されない。実際のChatGPTアカウント・権限・提供元履歴の完全性は未検証。試験中から全会話の本文を読むものではない。
+既存SSP・通常プラグイン・トンネルをそのまま使う統合モードを今回の確認先とする。追加のトンネル、プラグイン、DBは不要。明示的なクラウド会話読取の認可がない状態では通常のDotの操作だけが動く。実際のChatGPTアカウント・権限・提供元履歴の完全性は未検証。試験中から全会話の本文を読むものではない。
+
+## 既存接続で試す（採用候補）
+
+1. 既存の正しいローカルプロファイルと確認済み候補コミットを確認。候補をチェックアウトした後、読取認可を明示的に有効化する。以下の例は `thread-preview`。通常プロファイルなら `-Profile thread-preview` を省略。以前に独立読取認可を作成済みでも、同じアカウントへの変更であることを確認のうえ `-ChangeMode` を指定すればモード変更とキー更新だけを行う。既に共有モードのときは何も書き換えない。
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Initialize-CloudReaderGrant.ps1 -Profile thread-preview -ConnectionMode shared -ChangeMode
+   ```
+
+2. 通常のフル更新（`Update.ps1 -Target All`）を同じプロファイルで実行し、自動起動させる。別のトンネルやプラグインは作らない。まず従来の通常SSP通信が動くことを確かめる。
+3. [OpenAI公式の既存カスタムMCP接続のRefresh手順](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)に従い、ChatGPTのPluginsで既存HagoromoChanを開きRefreshを選択する。対象アカウントでRefreshがない、プラグインの削除・新規作成、トンネル設定や認証の変更を要求される場合はその場で進めず知らせる。既存プラグインIDと定義・購読の回復可能性は実環境で未確認。
+4. 既存の通常発言・返信のツールと購読が変わっていないこと、新しく `get_pending_cloud_read`・`complete_cloud_read` と `cloud.read.requested` が認識されることを確認する。通常 `message.created` を再登録しない。独立した読取イベント（後述）だけを追加し、初回は既存試験会話2件に限定する。通常通信が止まった場合はChatGPT内の羽衣ちゃんの会話へ連絡する。
+5. 切戻しが必要なら通常の停止・旧版のチェックアウト・フル更新・起動を行う。ローカルDBは追加テーブル方式で、旧main→候補→旧main→候補の実中継試験で通常発言・返信、保存済み合成購読行の不変、合成クラウドキャッシュ保持を確認済み。実際のChatGPT側の定義・購読はバイナリの切戻しによって自動復旧すると保証できない。必要な場合は旧版起動後に同じ既存プラグインをRefreshし、既存通常購読の有効状態・受信を確かめる。実際の復旧手順が不明な場合は削除・再作成せず停止する。Windowsでの設定コマンド実行は未検証。
+
+## 独立接続を使う以前の試験案（参考・通常は不要）
+
+以下は別経路による試験を行う場合だけの記録。今回の既存接続の試験には使わない。
 
 ## 1. 独立した認可と準備
 
@@ -9,7 +26,7 @@
 - 次のコマンドで指定プロファイルの独立認可ファイルを1回だけ作成する。例の `thread-preview` は現在使用するプロファイル名に合わせ、標準プロファイルなら `-Profile` を省略する。
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Initialize-CloudReaderGrant.ps1 -Profile thread-preview
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Initialize-CloudReaderGrant.ps1 -Profile thread-preview -ConnectionMode independent
 ```
 
 準備後、同じプロファイルで通常の `Update.ps1 -Target All` を実行する。既に更新済みなら認可ファイル準備後に通常再起動するだけで、再ビルドは不要。別案として `Update.ps1 -Target All -NoStart` → 初期化 → 同じプロファイルの `Start.ps1` でも起動は1回。

@@ -598,6 +598,112 @@ internal static class CloudConversationChecks
             store.GetSubscription() is null, "Unsubscribe detaches only the independent reader.");
     }
 
+    public static void SharedReaderProtocol() => SharedReaderProtocolAsync().GetAwaiter().GetResult();
+    private static async Task SharedReaderProtocolAsync()
+    {
+        using var store = new ChatStore(":memory:");
+        var callback = "https://example.com/fixture-shared";
+        var secret = "whsec_" + Convert.ToBase64String(new byte[32]);
+        store.SaveSubscription(new("fixture-dot", callback, secret, DateTimeOffset.UtcNow.AddDays(1)));
+        store.SaveWorkWakeSubscription(new("fixture-work", callback, secret, DateTimeOffset.UtcNow.AddDays(1)), DateTimeOffset.UtcNow);
+        var originalDot = store.GetSubscription();
+        var originalWork = store.GetWorkWakeRegistration();
+        var message = store.AddUserMessage(new(Guid.NewGuid().ToString("D"), "normal fixture", null));
+        bool enabled = false;
+        var grant = new CloudReaderGrant("fixture-owner", new string('a', 64), new string('b', 64), sharedConnection: true);
+        var coordinator = new CloudReadSession(store);
+        using var gateway = new CloudReaderGateway(coordinator, grant, grantStillCurrent: () => enabled);
+        var verifier = new FixtureReaderWebhook();
+        using var reader = new CloudReaderMcpHandler(gateway, verifier);
+        using var ordinaryWebhooks = new FixtureReaderWebhook();
+        var handler = new McpHandler(store, ordinaryWebhooks, null, null, reader, () => enabled);
+        async Task<JsonElement> Call(string method, object parameters)
+        {
+            using var request = JsonDocument.Parse(JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1,
+                method, @params = parameters }));
+            return JsonSerializer.SerializeToElement(await handler.HandleAsync(request.RootElement, CancellationToken.None),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        static string[] Names(JsonElement result, string collection) => result.GetProperty("result").GetProperty(collection)
+            .EnumerateArray().Select(t => t.GetProperty("name").GetString()!).ToArray();
+        var ordinaryTools = Names(await Call("tools/list", new { }), "tools");
+        var ordinaryEvents = Names(await Call("events/list", new { }), "events");
+        object Subscribe(string channel) => new { name = CloudReaderMcpHandler.EventName,
+            arguments = new { channel_id = channel }, delivery = new { mode = "webhook", url = callback, secret } };
+        var disabled = await Call("events/subscribe", Subscribe(CloudReaderMcpHandler.ChannelId));
+        Require(disabled.TryGetProperty("error", out _) && coordinator.View().SessionId is null && verifier.VerifyCount == 0,
+            "Ordinary bearer and a subscribe call alone cannot provision shared cloud reading.");
+        enabled = true;
+        var sharedTools = Names(await Call("tools/list", new { }), "tools");
+        var sharedEvents = Names(await Call("events/list", new { }), "events");
+        Require(sharedTools.SequenceEqual(ordinaryTools.Concat(["get_pending_cloud_read", "complete_cloud_read"])) &&
+            sharedEvents.SequenceEqual(ordinaryEvents.Concat([CloudReaderMcpHandler.EventName])),
+            "Shared mode extends the same plugin without dropping established tools or events.");
+        Require((await Call("events/subscribe", Subscribe(store.ChannelId))).TryGetProperty("error", out _) &&
+            coordinator.View().SessionId is null, "Reader event cannot use the ordinary message channel.");
+        verifier.Reject = true;
+        Require((await Call("events/subscribe", Subscribe(CloudReaderMcpHandler.ChannelId))).TryGetProperty("error", out _) &&
+            coordinator.View().SessionId is null, "Shared reader callback still requires independent verification.");
+        verifier.Reject = false;
+        Require((await Call("events/subscribe", Subscribe(CloudReaderMcpHandler.ChannelId))).TryGetProperty("result", out _) &&
+            store.GetSubscription() == originalDot && store.GetWorkWakeRegistration() == originalWork,
+            "Verified shared reader registration does not alter the Dot or old Work subscription.");
+        var dispatcher = new CloudReaderWakeDispatcher(gateway, reader);
+        await dispatcher.DispatchOnceAsync(CancellationToken.None);
+        var wake = verifier.Wakes.Single();
+        var pending = await Call("tools/call", new { name = "get_pending_cloud_read",
+            arguments = new { session_id = wake.SessionId, operation_id = wake.OperationId } });
+        var operation = pending.GetProperty("result").GetProperty("structuredContent").GetProperty("operation")
+            .Deserialize<CloudReaderOperation>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Require((await Call("tools/call", new { name = "complete_cloud_read", arguments = new
+            { session_id = wake.SessionId, outcome = new CloudReaderOutcome(operation, "available", new([Meta("shared-fixture")], null), null) }
+        })).TryGetProperty("result", out _), "Same MCP connection accepts the exact authorized reader result.");
+        for (var i = 0; i < 100 && !coordinator.View().CatalogComplete; i++) await Task.Delay(5);
+        Require(coordinator.View().Catalog.Single().Metadata.Identity.ConversationId == "shared-fixture",
+            "Shared connection reaches the external catalog projection.");
+        Require((await Call("tools/call", new { name = "reply", arguments = new { request_id = message.Id, text = "normal final" } }))
+            .TryGetProperty("result", out _), "Existing Dot reply path remains usable while shared reader is active.");
+        Require((await Call("events/unsubscribe", Subscribe(CloudReaderMcpHandler.ChannelId))).TryGetProperty("result", out _) &&
+            coordinator.View().SessionId is null && store.GetSubscription() == originalDot &&
+            store.GetWorkWakeRegistration() == originalWork && store.ReadMessages().Messages.Any(m => m.Text == "normal final"),
+            "Unsubscribing cloud reader leaves ordinary final answer and subscriptions intact.");
+        enabled = false;
+        Require(Names(await Call("tools/list", new { }), "tools").SequenceEqual(ordinaryTools) &&
+            Names(await Call("events/list", new { }), "events").SequenceEqual(ordinaryEvents),
+            "Revocation removes only the shared reader capability.");
+    }
+
+    public static void ReaderGrantConnectionModes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "hagoromo-reader-mode-" + Guid.NewGuid().ToString("N"));
+        var original = Environment.GetEnvironmentVariable("HAGOROMO_DATA_DIR");
+        Directory.CreateDirectory(root);
+        try
+        {
+            Environment.SetEnvironmentVariable("HAGOROMO_DATA_DIR", root);
+            var settings = new RelaySettings();
+            var path = Path.Combine(root, CloudReaderGrant.FileName);
+            var key = new string('a', 64);
+            var dot = new string('b', 64);
+            Require(CloudReaderGrant.Load(settings, dot) is null, "Absent grant does not enable shared or independent reader.");
+            File.WriteAllText(path, JsonSerializer.Serialize(new { accountScope = "fixture-owner", token = key }));
+            var independent = CloudReaderGrant.Load(settings, dot)!;
+            Require(!independent.SharedConnection && independent.IsStillConfigured(settings, dot), "Legacy two-field grant remains independent.");
+            File.WriteAllText(path, JsonSerializer.Serialize(new { accountScope = "fixture-owner", token = key, connectionMode = "shared" }));
+            var shared = CloudReaderGrant.Load(settings, dot)!;
+            Require(shared.SharedConnection && shared.IsStillConfigured(settings, dot) && !independent.IsStillConfigured(settings, dot),
+                "Explicit mode change invalidates the old grant even if token and scope match.");
+            File.WriteAllText(path, JsonSerializer.Serialize(new { accountScope = "fixture-owner", token = key, connectionMode = "unknown" }));
+            Throws<InvalidDataException>(() => CloudReaderGrant.Load(settings, dot));
+            Require(!shared.IsStillConfigured(settings, dot), "Malformed mode revokes shared reader only.");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HAGOROMO_DATA_DIR", original);
+            Directory.Delete(root, true);
+        }
+    }
+
     public static void ReaderGrantRevocation()
     {
         using var store = new ChatStore(":memory:");

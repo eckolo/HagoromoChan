@@ -64,9 +64,22 @@ public sealed class CloudReaderMcpHandler : IDisposable
         catch (WebhookDeliveryException) { return Error(key, -32015, "Reader callback verification failed."); }
     }
 
-    private static object ListTools() => new
+    private static object ListTools() => new { tools = ToolDefinitions() };
+
+    internal static bool Handles(string method, JsonElement parameters)
     {
-        tools = new object[]
+        if (parameters.ValueKind != JsonValueKind.Object || !parameters.TryGetProperty("name", out var name) ||
+            name.ValueKind != JsonValueKind.String) return false;
+        return method switch
+        {
+            "tools/call" => name.GetString() is "get_pending_cloud_read" or "complete_cloud_read",
+            "events/subscribe" or "events/unsubscribe" => name.GetString() == EventName,
+            _ => false
+        };
+    }
+
+    internal static object[] ToolDefinitions() =>
+        new object[]
         {
             new
             {
@@ -103,16 +116,16 @@ public sealed class CloudReaderMcpHandler : IDisposable
                     required = new[] { "session_id", "outcome" }, additionalProperties = false
                 }
             }
-        }
-    };
+        };
 
-    private static object ListEvents() => new
-    {
-        events = new[]
+    private static object ListEvents() => new { events = EventDefinitions() };
+
+    internal static object[] EventDefinitions() =>
+        new object[]
         {
             new
             {
-                name = EventName, description = "A read-only request is pending on the independent reader connection.",
+                name = EventName, description = "An independently scoped cloud-read request is pending.",
                 delivery = new[] { "webhook" },
                 inputSchema = new
                 {
@@ -126,8 +139,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
                     required = new[] { "channel_id", "session_id", "operation_id" }, additionalProperties = false
                 }
             }
-        }
-    };
+        };
 
     private object? CallTool(JsonElement p)
     {

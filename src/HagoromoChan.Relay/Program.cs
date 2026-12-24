@@ -100,7 +100,9 @@ if (prepareAttachments)
     builder.Services.AddSingleton<AttachmentPreparation>();
 builder.Services.AddSingleton<WebhookClient>();
 builder.Services.AddSingleton(service => new McpHandler(store, service.GetRequiredService<WebhookClient>(),
-    service.GetRequiredService<ILogger<McpHandler>>(), prepareAttachments ? service.GetRequiredService<AttachmentPreparation>() : null));
+    service.GetRequiredService<ILogger<McpHandler>>(), prepareAttachments ? service.GetRequiredService<AttachmentPreparation>() : null,
+    readerGrant?.SharedConnection == true ? service.GetRequiredService<CloudReaderMcpHandler>() : null,
+    () => readerGrant?.SharedConnection == true && readerGrant.IsStillConfigured(settings, localToken)));
 builder.Services.AddHostedService<EventDispatcher>();
 builder.Services.AddHostedService<WorkWakeDispatcher>();
 var app = builder.Build();
@@ -123,8 +125,8 @@ app.Use(async (context, next) =>
         // The independent worker's local bearer is intentionally invalid
         // for Dot and ordinary Desktop APIs (and vice versa).
         var isReader = context.Request.Path.StartsWithSegments("/cloud-reader");
-        var authorized = isReader ? readerGrant?.Matches(authorization) == true &&
-            readerGrant.IsStillConfigured(settings, localToken) :
+        var authorized = isReader ? readerGrant is { SharedConnection: false } &&
+            readerGrant.Matches(authorization) && readerGrant.IsStillConfigured(settings, localToken) :
             CryptographicOperations.FixedTimeEquals(supplied, tokenBytes);
         if (!authorized)
         {
@@ -184,7 +186,7 @@ app.MapPost("/api/retry", (ChatStore store) =>
 app.MapCloudImportRoutes();
 app.MapCloudReadRoutes();
 
-if (readerGrant is not null)
+if (readerGrant is { SharedConnection: false })
 {
     app.MapPost(CloudReaderGrant.McpPath, async (HttpRequest request, CloudReaderMcpHandler handler,
         CancellationToken cancellationToken) =>

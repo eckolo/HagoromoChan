@@ -13,8 +13,9 @@ public sealed class CloudReaderGrant
     public const string McpPath = "/cloud-reader/mcp";
     private readonly string token;
     public string AccountScope { get; }
+    public bool SharedConnection { get; }
 
-    public CloudReaderGrant(string scope, string readerToken, string dotToken)
+    public CloudReaderGrant(string scope, string readerToken, string dotToken, bool sharedConnection = false)
     {
         if (string.IsNullOrWhiteSpace(scope) || scope.Length > 512 || scope != scope.Trim() ||
             scope.Any(char.IsControl) || readerToken is not { Length: 64 } ||
@@ -22,6 +23,7 @@ public sealed class CloudReaderGrant
             throw new InvalidDataException("Invalid distinct cloud reader grant.");
         AccountScope = scope;
         token = readerToken;
+        SharedConnection = sharedConnection;
     }
 
     public bool Matches(string? bearer) => bearer is not null &&
@@ -36,11 +38,22 @@ public sealed class CloudReaderGrant
         if (stream.Length > 4096) throw new InvalidDataException("Reader grant is too large.");
         using var doc = JsonDocument.Parse(stream);
         if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-            doc.RootElement.EnumerateObject().Count() != 2 ||
+            doc.RootElement.EnumerateObject().Count() is not (2 or 3) ||
             !doc.RootElement.TryGetProperty("accountScope", out var scope) || scope.ValueKind != JsonValueKind.String ||
             !doc.RootElement.TryGetProperty("token", out var token) || token.ValueKind != JsonValueKind.String)
             throw new InvalidDataException("Invalid cloud reader grant.");
-        return new(scope.GetString()!, token.GetString()!, dotToken);
+        var fields = doc.RootElement.EnumerateObject().Select(p => p.Name).ToArray();
+        if (fields.Distinct(StringComparer.Ordinal).Count() != fields.Length ||
+            fields.Any(name => name is not ("accountScope" or "token" or "connectionMode")))
+            throw new InvalidDataException("Invalid cloud reader grant fields.");
+        bool shared = false;
+        if (doc.RootElement.TryGetProperty("connectionMode", out var mode))
+        {
+            if (mode.ValueKind != JsonValueKind.String || mode.GetString() is not ("independent" or "shared"))
+                throw new InvalidDataException("Invalid cloud reader connection mode.");
+            shared = mode.GetString() == "shared";
+        }
+        return new(scope.GetString()!, token.GetString()!, dotToken, shared);
     }
 
     public bool IsStillConfigured(RelaySettings settings, string dotToken)
@@ -49,7 +62,7 @@ public sealed class CloudReaderGrant
         {
             var current = Load(settings, dotToken);
             return current is not null && current.AccountScope == AccountScope &&
-                current.Matches("Bearer " + token);
+                current.SharedConnection == SharedConnection && current.Matches("Bearer " + token);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         { return false; }
