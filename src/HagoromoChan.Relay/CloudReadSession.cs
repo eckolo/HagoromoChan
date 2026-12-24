@@ -25,6 +25,7 @@ public sealed class CloudReadSession(ChatStore store)
     private sealed class Active(IAuthorizedCloudReader reader)
     {
         public Guid Id { get; } = Guid.NewGuid();
+        public long Revision { get; set; } = 1;
         public IAuthorizedCloudReader Reader { get; } = reader;
         public string Provider { get; } = reader.Provider;
         public string Scope { get; } = reader.AccountScope;
@@ -64,12 +65,15 @@ public sealed class CloudReadSession(ChatStore store)
             if (active?.Id == session) active = null;
     }
 
-    public CloudReadView View()
+    public CloudReadView View() => ViewIfChanged(null, null)!;
+
+    public CloudReadView? ViewIfChanged(Guid? knownSession, long? knownRevision)
     {
         lock (gate)
         {
             if (active is not { } s)
                 return new(null, null, null, false, false, null, [], [], []);
+            if (knownSession == s.Id && knownRevision == s.Revision) return null;
             return new(s.Id, s.Provider, s.Scope, s.CatalogRunning, s.CatalogComplete, s.CatalogNotice,
                 s.Observed.Values.OrderBy(t => t.ThreadId, StringComparer.Ordinal).ToArray(),
                 s.Windows.OrderBy(p => p.Key, StringComparer.Ordinal)
@@ -77,7 +81,10 @@ public sealed class CloudReadSession(ChatStore store)
                 s.Windows.OrderBy(p => p.Key, StringComparer.Ordinal)
                     .Select(p => new CloudThreadHistoryState(p.Key, p.Value.Loading,
                         !p.Value.Initialized || p.Value.Cursor is not null, p.Value.Notice,
-                        p.Value.Initialized)).ToArray());
+                        p.Value.Initialized)).ToArray(),
+                s.Windows.Keys.SelectMany(id => store.ReadCloudUnread(s.Observed[id].Metadata.Identity))
+                    .Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
+                s.Revision);
         }
     }
 
@@ -91,6 +98,7 @@ public sealed class CloudReadSession(ChatStore store)
             s.CatalogRunning = true;
             s.CatalogComplete = false;
             s.CatalogNotice = null;
+            s.Revision++;
         }
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var cursors = new HashSet<string>(StringComparer.Ordinal);
@@ -115,8 +123,13 @@ public sealed class CloudReadSession(ChatStore store)
                     {
                         var saved = store.UpsertCloudConversation(CloudConversationCatalogSync.NormalizeOptionalMetadata(item));
                         s.Observed[saved.ThreadId] = saved;
+                        store.EnsureCloudObservation(saved.Metadata.Identity);
+                        if (!s.Windows.ContainsKey(saved.ThreadId) &&
+                            store.ReadCloudUnread(saved.Metadata.Identity).Length > 0)
+                            s.Windows.Add(saved.ThreadId, CreatePreview(saved.Metadata.Identity));
                         seen.Add(saved.ThreadId);
                     }
+                    s.Revision++;
                     cursor = page.NextCursor;
                     if (cursor is null)
                     {
@@ -144,7 +157,7 @@ public sealed class CloudReadSession(ChatStore store)
         {
             lock (gate) if (active == s) s.CatalogNotice = "一覧同期が完了していません。再取得できます。";
         }
-        finally { lock (gate) if (active == s) s.CatalogRunning = false; }
+        finally { lock (gate) if (active == s) { s.CatalogRunning = false; s.Revision++; } }
     }
 
     public async Task RequestHistoryAsync(Guid session, string threadId, string? beforeMessageId,
@@ -161,12 +174,8 @@ public sealed class CloudReadSession(ChatStore store)
             if (!s.Windows.TryGetValue(threadId, out window!))
             {
                 if (beforeMessageId is not null) throw new KeyNotFoundException();
-                window = new();
+                window = CreatePreview(thread.Metadata.Identity);
                 s.Windows.Add(threadId, window);
-                // Only an identity observed in this authorization session
-                // can expose cached content. The bound is a local page, not
-                // evidence of the remote history's beginning.
-                Merge(window, store.ReadCloudHistory(thread.Metadata.Identity).Messages);
             }
             if (window.Loading) return;
             var oldest = Ordered(window.Visible.Values).FirstOrDefault();
@@ -177,6 +186,7 @@ public sealed class CloudReadSession(ChatStore store)
             window.Loading = true;
             window.Notice = !window.Initialized && window.Visible.Count > 0
                 ? "保存済み履歴（現在の連続範囲は未確認）" : null;
+            s.Revision++;
         }
         var latest = cursor is null;
         try
@@ -217,7 +227,7 @@ public sealed class CloudReadSession(ChatStore store)
                             throw new ValidationException("Older page crosses the verified history boundary.");
                     }
                     // Validate all entries and apply atomically in the store.
-                    store.ApplyCloudHistory(thread.Metadata.Identity, page.Entries);
+                    store.ApplyObservedCloudHistory(thread.Metadata.Identity, page.Entries, latest, page.NextOlderCursor);
                     var verified = store.ReadCloudHistoryEntries(thread.Metadata.Identity,
                         page.Entries.Select(e => e.SourceMessageId).ToArray());
                     // Never concatenate a saved preview (or a disjoint older
@@ -251,7 +261,45 @@ public sealed class CloudReadSession(ChatStore store)
         {
             lock (gate) if (active == s) window.Notice = NoticeFor(window, "履歴の取得範囲を確定できません。再取得できます。");
         }
-        finally { lock (gate) if (active == s) window.Loading = false; }
+        finally { lock (gate) if (active == s) { window.Loading = false; s.Revision++; } }
+    }
+
+    private HistoryWindow CreatePreview(CloudConversationIdentity identity)
+    {
+        var window = new HistoryWindow();
+        var saved = store.ReadCloudSavedRange(identity);
+        // Persisted former cursor/terminal are evidence, not authority in the
+        // current session. Deliberately re-establish it from the latest page.
+        Merge(window, saved?.Messages ?? store.ReadCloudHistory(identity).Messages);
+        if (window.Visible.Count > 0) window.Notice = "保存済み履歴（現在の連続範囲は未確認）";
+        return window;
+    }
+
+    public void MarkRead(Guid session, IReadOnlyList<string> messages)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        if (messages.Count > 1000 || messages.Any(string.IsNullOrWhiteSpace))
+            throw new ValidationException("Invalid cloud read IDs.");
+        lock (gate)
+        {
+            var s = RequireActive(session);
+            var requested = messages.ToHashSet(StringComparer.Ordinal);
+            // Only a currently observed identity and displayed message ID
+            // can be changed by the local read gesture. Dot is never touched.
+            var changed = false;
+            foreach (var (thread, window) in s.Windows)
+            {
+                var identity = s.Observed[thread].Metadata.Identity;
+                var visible = store.ReadCloudUnread(identity).Where(id =>
+                    window.Visible.ContainsKey(id) && requested.Contains(id)).ToArray();
+                if (visible.Length > 0)
+                {
+                    store.MarkCloudRead(identity, visible);
+                    changed = true;
+                }
+            }
+            if (changed) s.Revision++;
+        }
     }
 
     private Active RequireActive(Guid session) => active is { } s && s.Id == session

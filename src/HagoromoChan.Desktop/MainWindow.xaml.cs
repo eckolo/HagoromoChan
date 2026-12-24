@@ -118,6 +118,7 @@ public partial class MainWindow : Window
         MessageInput.PreviewKeyDown += MessageInput_PreviewKeyDown;
         _panels.DraftChanged += RefreshComposer;
         _panels.CloudHistoryRequested += RequestCloudHistory;
+        _panels.CloudHistoryRead += MarkCloudRead;
         _panels.SaveHistoryAttachmentRequested += SaveHistoryAttachment;
         _panels.LoadAttachmentPreviewRequested += LoadHistoryAttachmentPreview;
         WireAttachmentInput();

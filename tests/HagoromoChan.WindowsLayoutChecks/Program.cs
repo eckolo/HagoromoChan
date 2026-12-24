@@ -1618,6 +1618,8 @@ internal static class Program
                 new[] { latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true, null) },
                 new[] { latestCloud.MessageId });
             Layout("cloud history returned from the simulated reader");
+            Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1,
+                "Verified external answer contributes to the same unread count.");
             Require(OfferedHistory().Contains(latestCloud.MessageId) && Destination().ThreadId == cloudId &&
                 editor.Text == "クラウド下書き", "History arrival must not redirect or overwrite the cloud draft.");
             Invoke("NavigateHistory", -1, true);
@@ -1638,6 +1640,8 @@ internal static class Program
             Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { renamedCloud },
                 new[] { oldCloud, latestCloud }, Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
             Layout("a stale prior-account callback is ignored");
+            Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 0,
+                "Prior-account unread may not remain visible.");
             Require(Destination().ThreadId != cloudId && editor.Text != "クラウド下書き" &&
                 !OfferedHistory().Any(id => id.StartsWith("cloud-fixture", StringComparison.Ordinal)),
                 "An obsolete account snapshot must not show its history or draft.");

@@ -44,6 +44,7 @@ public sealed partial class ChatStore
                 ON cloud_history(thread_id,created_ticks,source_order,source_message_id);
             """;
         cmd.ExecuteNonQuery();
+        InitializeCloudObservationTables();
     }
 
     private static string RequireCloudKey(string? value, string label)
@@ -251,9 +252,18 @@ public sealed partial class ChatStore
     // items are rejected without advancing a checkpoint or showing fiction.
     // The reader controls remote cursors; this is the persisted local cache.
     public CloudHistoryCacheReceipt ApplyCloudHistory(
-        CloudConversationIdentity identity, IReadOnlyList<CloudHistoryEntry> entries)
+        CloudConversationIdentity identity, IReadOnlyList<CloudHistoryEntry> entries) =>
+        ApplyCloudHistoryCore(identity, entries, null, null);
+
+    public CloudHistoryCacheReceipt ApplyObservedCloudHistory(CloudConversationIdentity identity,
+        IReadOnlyList<CloudHistoryEntry> entries, bool latest, string? nextOlderCursor) =>
+        ApplyCloudHistoryCore(identity, entries, latest, nextOlderCursor);
+
+    private CloudHistoryCacheReceipt ApplyCloudHistoryCore(CloudConversationIdentity identity,
+        IReadOnlyList<CloudHistoryEntry> entries, bool? latest, string? nextOlderCursor)
     {
         ValidateCloudIdentity(identity);
+        if (nextOlderCursor is { Length: < 1 or > 8192 }) throw new ValidationException("Invalid saved cursor.");
         ArgumentNullException.ThrowIfNull(entries);
         if (entries.Count > 100)
             throw new ValidationException("Cloud history page is too large.");
@@ -263,6 +273,7 @@ public sealed partial class ChatStore
             ThrowIfDisposed();
             using var tx = connection.BeginTransaction();
             var thread = FindCloudThread(identity, tx) ?? throw new KeyNotFoundException();
+            var observation = latest == true ? ReadOrCreateObservation(thread, tx) : null;
             int added = 0, updated = 0, unchanged = 0;
             foreach (var item in entries)
             {
@@ -298,7 +309,13 @@ public sealed partial class ChatStore
                 cmd.Parameters.AddWithValue("$updated", item.SourceUpdatedAt.UtcTicks);
                 cmd.Parameters.AddWithValue("$order", (object?)item.SourceOrder ?? DBNull.Value);
                 cmd.ExecuteNonQuery();
-                if (old is null) added++; else updated++;
+                if (old is null)
+                {
+                    added++;
+                    if (item.FinalAssistantAnswer && observation?.IsNewer(item) == true)
+                        AddCloudUnread(thread.ThreadId, id, tx);
+                }
+                else updated++;
 
                 // Preserve a known later actual message timestamp during
                 // backfill. The provider metadata version remains separate.
@@ -312,6 +329,12 @@ public sealed partial class ChatStore
                 activity.Parameters.AddWithValue("$thread", thread.ThreadId);
                 activity.Parameters.AddWithValue("$created", item.CreatedAt.UtcTicks);
                 activity.ExecuteNonQuery();
+            }
+            if (latest is bool current)
+            {
+                SaveCloudRange(thread.ThreadId, entries, current, nextOlderCursor, tx);
+                if (current && observation is not null)
+                    SaveLatestObservation(thread.ThreadId, observation, entries, nextOlderCursor is null, tx);
             }
             tx.Commit();
             return new(added, updated, unchanged);

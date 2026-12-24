@@ -56,12 +56,16 @@ public sealed record CloudConversationCatalogReceipt(
 public sealed record CloudThreadHistoryState(
     string ThreadId, bool Loading, bool HasMoreOlder, string? Notice, bool VerifiedRange = true);
 
+public sealed record CloudSavedHistoryRange(CloudCachedMessage[] Messages, string? PreviousNextOlderCursor,
+    bool PreviouslyExhausted, bool HasMoreCached);
+
 public sealed record CloudReadView(Guid? SessionId, string? Provider, string? AccountScope,
     bool CatalogRunning, bool CatalogComplete, string? CatalogNotice,
     CloudConversationThread[] Catalog, CloudCachedMessage[] History,
-    CloudThreadHistoryState[] States);
+    CloudThreadHistoryState[] States, string[]? UnreadIds = null, long Revision = 0);
 
 public sealed record CloudReadHistoryRequest(Guid SessionId, string ThreadId, string? BeforeMessageId);
+public sealed record CloudReadMarkRequest(Guid SessionId, string[] MessageIds);
 
 public static class CloudReadHttp
 {

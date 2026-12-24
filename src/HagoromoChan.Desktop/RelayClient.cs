@@ -27,12 +27,31 @@ internal sealed class RelayClient : IDisposable
         _tokenPath = Path.Combine(dataDirectory, "relay.token");
     }
 
-    public Task<CloudReadView> GetCloudViewAsync(CancellationToken cancellationToken) =>
-        SendAsync<CloudReadView>(HttpMethod.Get, CloudReadHttp.Prefix + "/view", null, cancellationToken);
-
-    public async Task RequestCloudHistoryAsync(CloudReadHistoryRequest selection, CancellationToken cancellationToken)
+    public async Task<CloudReadView?> GetCloudViewAsync(Guid? knownSession, long? knownRevision,
+        CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, CloudReadHttp.Prefix + "/history");
+        var path = CloudReadHttp.Prefix + "/view";
+        if (knownSession is { } session && knownRevision is { } revision)
+            path += $"?sessionId={session:D}&revision={revision}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+            await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
+        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NoContent) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<CloudReadView>(cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidDataException("クラウド履歴の応答が空です。");
+    }
+
+    public Task RequestCloudHistoryAsync(CloudReadHistoryRequest selection, CancellationToken cancellationToken) =>
+        PostCloudAsync("/history", selection, cancellationToken);
+
+    public Task MarkCloudReadAsync(CloudReadMarkRequest selection, CancellationToken cancellationToken) =>
+        PostCloudAsync("/read", selection, cancellationToken);
+
+    private async Task PostCloudAsync(string path, object selection, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, CloudReadHttp.Prefix + path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
             await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
         request.Content = JsonContent.Create(selection);

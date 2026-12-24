@@ -21,6 +21,8 @@ internal sealed partial class DesktopPanels
 
     internal event Action<string, string?>? CloudHistoryRequested;
     internal event Action<IReadOnlyList<string>>? CloudHistoryRead;
+    internal int CombinedUnreadCount => _unread.Count;
+    internal IReadOnlyCollection<string> CloudUnreadIds => _cloudUnread;
     internal bool DraftTargetsCloud => _drafts.Destination.ThreadId is { } id &&
         _knownCloudDestinations.ContainsKey(id);
 

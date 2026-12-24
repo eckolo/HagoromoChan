@@ -583,7 +583,7 @@ public partial class MainWindow : Window
         _panels.UpdateHistory(_messages.Select(item => item.Message).ToArray(), _preferences.UnreadIds);
         // The first complete read reconciles the persisted checkpoint before the pose follows it.
         if (_historyLoaded)
-            _reactions.SetUnread(_preferences.UnreadIds.Count > 0, Environment.TickCount64);
+            _reactions.SetUnread(_panels.CombinedUnreadCount > 0, Environment.TickCount64);
     }
 
     private void ObserveReplies(bool firstCompleteRead)
@@ -650,7 +650,7 @@ public partial class MainWindow : Window
         _panels.StatusDetail.Visibility = details.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         _panels.OpenInputButton.Visibility = !string.IsNullOrWhiteSpace(SendFeedbackText.Text)
             && !_panels.ComposerOpen ? Visibility.Visible : Visibility.Collapsed;
-        var unread = _preferences.UnreadIds.Count;
+        var unread = _panels.CombinedUnreadCount;
         _panels.UnreadButton.Content = $"新着 {unread}";
         _panels.UnreadButton.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
         var waiting = _status is { } status && (status.QueuedCount > 0 || status.AwaitingReplyCount > 0);

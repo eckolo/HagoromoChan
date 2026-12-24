@@ -15,6 +15,8 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudConversationChecks.HistoryPagesAndIsolation", "Cloud history keyset pages are exact, atomic and isolated from Dot", CloudConversationChecks.HistoryPagesAndIsolation),
     ("Core.CloudConversationChecks.CatalogMetadataAndDisplayExcerpt", "Catalog coverage is separate from metadata and multiline previews are lossless in history", CloudConversationChecks.CatalogMetadataAndDisplayExcerpt),
     ("Core.CloudConversationChecks.ProjectionOrderingAndSelection", "Cloud metadata and cached history share the existing conversation projection", CloudConversationChecks.ProjectionOrderingAndSelection),
+    ("Core.CloudConversationChecks.PersistedRangeAndUnread", "Verified history range and new assistant unread state persist atomically", CloudConversationChecks.PersistedRangeAndUnread),
+    ("Core.CloudConversationChecks.UnknownObservationDoesNotReplayHistory", "Initial unknown observation and older backfill never manufacture unread", CloudConversationChecks.UnknownObservationDoesNotReplayHistory),
     ("Core.CloudConversationChecks.AuthorizedReadSession", "Authorized cloud reader enumerates scoped visible identities and reads exact history pages", CloudConversationChecks.AuthorizedReadSession),
     ("Core.CloudConversationChecks.DisjointCacheDoesNotFakeContinuity", "Disjoint saved history cannot pretend to be a continuous current history page", CloudConversationChecks.DisjointCacheDoesNotFakeContinuity),
     ("Core.CloudConversationChecks.LateCloudReadAfterScopeChange", "Late cloud read results cannot change the new authorization session", CloudConversationChecks.LateCloudReadAfterScopeChange),

@@ -7,6 +7,7 @@ public partial class MainWindow
 {
     private Guid? _cloudSession;
     private long _cloudGeneration;
+    private long? _cloudRevision;
 
     // Independent from Dot polling: slow external reads cannot delay reply
     // reconciliation or local sends. This loop never requests account access.
@@ -16,8 +17,12 @@ public partial class MainWindow
         {
             try
             {
-                var view = await _relay.GetCloudViewAsync(cancellationToken);
-                if (view.SessionId is not { } session)
+                var view = await _relay.GetCloudViewAsync(_cloudSession, _cloudRevision, cancellationToken);
+                if (view is null)
+                {
+                    // The same authorized revision is already displayed.
+                }
+                else if (view.SessionId is not { } session)
                 {
                     ClearCloudView();
                 }
@@ -26,16 +31,24 @@ public partial class MainWindow
                     if (view.Provider is null || view.AccountScope is null || view.Catalog is null ||
                         view.History is null || view.States is null || session == Guid.Empty)
                         throw new InvalidDataException("クラウド会話の認可状態を確認できません。");
-                    if (_cloudSession != session)
+                    var sameSession = _cloudSession == session;
+                    var prior = _panels.CloudUnreadIds.ToHashSet(StringComparer.Ordinal);
+                    if (!sameSession)
                     {
                         _cloudGeneration++;
                         _cloudSession = session;
                     }
-                    // An authorized read is not itself a new-message event.
-                    // New answer detection and persistent unread checkpoints
-                    // require verified provider deltas, implemented separately.
+                    // Only the separately persisted, verified new-answer IDs
+                    // are unread. Initial/backfill history cannot add badges.
                     _panels.UpdateCloudHistory(_cloudGeneration, view.Provider, view.AccountScope,
-                        view.Catalog, view.History, view.States, []);
+                        view.Catalog, view.History, view.States, view.UnreadIds ?? []);
+                    _cloudRevision = view.Revision > 0 ? view.Revision : null;
+                    if (sameSession && _panels.CloudUnreadIds.Any(id => !prior.Contains(id)))
+                        _compactSuppressed = false;
+                    // Do not present a different conversation or resolve a
+                    // Dot request just because an external answer is unread.
+                    _reactions.SetUnread(_panels.CombinedUnreadCount > 0, Environment.TickCount64);
+                    RefreshStatus();
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
@@ -53,7 +66,22 @@ public partial class MainWindow
     {
         if (_cloudSession is null) return;
         _cloudSession = null;
+        _cloudRevision = null;
         _panels.ClearCloudHistory(++_cloudGeneration);
+        _reactions.SetUnread(_panels.CombinedUnreadCount > 0, Environment.TickCount64);
+        RefreshStatus();
+    }
+
+    private async void MarkCloudRead(IReadOnlyList<string> messages)
+    {
+        if (_cloudSession is not { } s || messages.Count == 0) return;
+        try
+        {
+            foreach (var batch in messages.Distinct(StringComparer.Ordinal).Chunk(1000))
+                await _relay.MarkCloudReadAsync(new CloudReadMarkRequest(s, batch), _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (IsRecoverable(error)) { }
     }
 
     private async void RequestCloudHistory(string threadId, string? beforeMessageId)

@@ -141,6 +141,79 @@ internal static class CloudConversationChecks
             "External user and assistant messages must not enter Dot transport.");
     }
 
+    public static void PersistedRangeAndUnread()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "cloud-range-" + Guid.NewGuid().ToString("N") + ".db");
+        var identity = Key("range");
+        string unreadId;
+        try
+        {
+            using (var store = new ChatStore(path))
+            {
+                store.UpsertCloudConversation(Meta("range") with { LatestMessageAt = Epoch.AddMinutes(3) });
+                store.EnsureCloudObservation(identity);
+                store.ApplyObservedCloudHistory(identity, [Entry("m3", 3)], true, "before-m3");
+                store.ApplyObservedCloudHistory(identity, [Entry("m1", 1), Entry("m2", 2)], false, null);
+                var range = store.ReadCloudSavedRange(identity)!;
+                Require(range.Messages.Select(m => m.Entry.SourceMessageId).SequenceEqual(["m1", "m2", "m3"]) &&
+                    range.PreviouslyExhausted && store.ReadCloudUnread(identity).Length == 0,
+                    "Initial metadata baseline and older pages never create unread.");
+                var incoming = new[] { Entry("m4", 4, "user"), Entry("m5", 5, order: 1) };
+                store.ApplyObservedCloudHistory(identity, incoming, true, "before-m4");
+                var latest = store.ReadCloudSavedRange(identity)!;
+                Require(latest.Messages.Select(m => m.Entry.SourceMessageId).SequenceEqual(["m4", "m5"]) &&
+                    latest.PreviousNextOlderCursor == "before-m4" && !latest.PreviouslyExhausted &&
+                    store.ReadCloudHistory(identity).Messages.Length == 5, "New verified range leaves prior stored records intact.");
+                unreadId = store.ReadCloudUnread(identity).Single();
+                Require(unreadId == latest.Messages.Last().MessageId, "Only newly verified assistant answer is unread.");
+                store.ApplyObservedCloudHistory(identity, incoming, true, "before-m4");
+                Require(store.ReadCloudUnread(identity).SequenceEqual([unreadId]), "Identical current page does not duplicate unread.");
+                // An inconsistent page must not advance the durable range or unread observation.
+                Throws<ConflictException>(() => store.ApplyObservedCloudHistory(identity,
+                    [Entry("m6", 6), incoming[1] with { Text = "conflict" }], true, null));
+                Require(store.ReadCloudSavedRange(identity)!.PreviousNextOlderCursor == "before-m4" &&
+                    store.ReadCloudUnread(identity).SequenceEqual([unreadId]), "Range and unread roll back atomically with cache.");
+                var foreign = Key("range", "other");
+                store.UpsertCloudConversation(Meta("range", scope: "other"));
+                store.MarkCloudRead(foreign, [unreadId]);
+                Require(store.ReadCloudUnread(identity).SequenceEqual([unreadId]), "Read gesture cannot cross account scope.");
+            }
+            using (var store = new ChatStore(path))
+            {
+                var saved = store.ReadCloudSavedRange(identity)!;
+                Require(saved.Messages.Length == 2 && saved.PreviousNextOlderCursor == "before-m4" &&
+                    store.ReadCloudUnread(identity).SequenceEqual([unreadId]),
+                    "Former verified range, cursor and unread survive restart.");
+                store.MarkCloudRead(identity, [unreadId]);
+                store.ApplyObservedCloudHistory(identity,
+                    [Entry("m5", 5, order: 1) with { Text = "edited", SourceUpdatedAt = Epoch.AddMinutes(7) }],
+                    true, null);
+                Require(store.ReadCloudUnread(identity).Length == 0, "Newer revision of a read answer is not a new answer.");
+                store.ApplyObservedCloudHistory(identity, [Entry("m5b", 5, order: 2)], true, null);
+                Require(store.ReadCloudUnread(identity).Length == 1, "Authoritative higher source order at same time is a new answer.");
+            }
+        }
+        finally
+        {
+            foreach (var p in new[] { path, path + "-wal", path + "-shm" })
+                if (File.Exists(p)) File.Delete(p);
+        }
+    }
+
+    public static void UnknownObservationDoesNotReplayHistory()
+    {
+        using var store = new ChatStore(":memory:");
+        var identity = Key("unknown");
+        store.UpsertCloudConversation(Meta("unknown") with { LatestMessageAt = null, LatestExcerpt = null });
+        store.EnsureCloudObservation(identity);
+        store.ApplyObservedCloudHistory(identity, [Entry("first-observed", 4)], true, "earlier");
+        Require(store.ReadCloudUnread(identity).Length == 0, "Unknown initial timestamp establishes baseline without replaying history.");
+        store.ApplyObservedCloudHistory(identity, [Entry("earlier", 1)], false, null);
+        Require(store.ReadCloudUnread(identity).Length == 0, "Backfill older than observation is never new.");
+        store.ApplyObservedCloudHistory(identity, [Entry("after", 5)], true, null);
+        Require(store.ReadCloudUnread(identity).Length == 1, "Subsequent verified latest answer is new.");
+    }
+
     private sealed class Reader(params CloudConversationCatalogPage[] pages) : ICloudConversationCatalogReader
     {
         public string Provider => "chatgpt";
@@ -585,6 +658,18 @@ internal static class CloudConversationChecks
             var detail = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
             Require(detail?.History.Single().Entry.SourceMessageId == "http-msg" &&
                 detail.States.Single().HasMoreOlder == false, "Actual scoped history returned through HTTP.");
+            using var unchanged = await client.GetAsync(CloudReadHttp.Prefix +
+                $"/view?sessionId={id:D}&revision={detail!.Revision}");
+            Require(unchanged.StatusCode == HttpStatusCode.NoContent, "Unchanged authorized revision does not serialize history again.");
+            var unread = detail.UnreadIds!.Single();
+            using var marked = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/read",
+                new CloudReadMarkRequest(id, [unread]));
+            Require(marked.StatusCode == HttpStatusCode.NoContent, "Visible external read gesture accepted.");
+            var afterRead = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix +
+                $"/view?sessionId={id:D}&revision={detail.Revision}");
+            Require(afterRead?.UnreadIds?.Length == 0 && afterRead.Revision > detail.Revision,
+                "Unread changes publish a new revision and do not replay.");
+
             sync.Detach(id);
             var detached = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
             Require(detached?.SessionId is null && detached?.History.Length == 0,
