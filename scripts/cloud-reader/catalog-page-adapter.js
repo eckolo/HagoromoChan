@@ -25,7 +25,24 @@ do {
     sourceUpdatedAt:iso(source),latestMessageAt:known[id]&&iso(known[id].update_time)===iso(source)?known[id].created_at:null,latestExcerpt:null};
   if(!listTitle&&usable&&!exact&&op.titleEvidenceVersion===1)row.titleSourceUpdatedAt=titleRevision;
   if(op.catalogMetadataVersion===1&&project?.title&&iso(project.update_time))row.projectNameUpdatedAt=iso(project.update_time);
-  if(seen.has(id)){const old=seen.get(id);if(old.kind!==row.kind||old.projectId!==row.projectId||(old.sourceUpdatedAt===row.sourceUpdatedAt&&old.title!==row.title)){valid=false;break}if(old.sourceUpdatedAt>row.sourceUpdatedAt)continue}
+  if(seen.has(id)){
+   const old=seen.get(id);
+   if(old.kind!==row.kind){valid=false;break}
+   // Overlapping provider pages may observe a real move at different list
+   // revisions. The newest row wins, independently of page order.
+   if(old.sourceUpdatedAt>row.sourceUpdatedAt)continue;
+   if(old.sourceUpdatedAt===row.sourceUpdatedAt){
+    if(old.projectKnown&&row.projectKnown&&old.projectId!==row.projectId){valid=false;break}
+    if(!row.projectKnown&&old.projectKnown){row.projectKnown=true;row.projectId=old.projectId;row.projectName=old.projectName;
+     if(old.projectNameUpdatedAt)row.projectNameUpdatedAt=old.projectNameUpdatedAt;else delete row.projectNameUpdatedAt;}
+    const oldConfirmed=old.title!==null&&!old.titleSourceUpdatedAt,confirmed=row.title!==null&&!row.titleSourceUpdatedAt;
+    if(oldConfirmed&&confirmed&&old.title!==row.title){valid=false;break}
+    const oldTitleVersion=old.titleSourceUpdatedAt??old.sourceUpdatedAt,newTitleVersion=row.titleSourceUpdatedAt??row.sourceUpdatedAt;
+    if(old.title!==null&&(row.title===null||oldTitleVersion>newTitleVersion||oldTitleVersion===newTitleVersion&&oldConfirmed&&!confirmed)){
+     row.title=old.title;if(old.titleSourceUpdatedAt)row.titleSourceUpdatedAt=old.titleSourceUpdatedAt;else delete row.titleSourceUpdatedAt;
+    }else if(old.title!==null&&row.title!==null&&!oldConfirmed&&!confirmed&&oldTitleVersion===newTitleVersion&&old.title!==row.title){valid=false;break}
+   }
+  }
   seen.set(id,row)
  }
  if(!valid)break;pages++;cursor=x.nextCursor;if(cursor===null)break;cursors.add(cursor)

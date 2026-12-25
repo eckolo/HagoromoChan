@@ -1,6 +1,8 @@
 using HagoromoChan.Contracts;
 using HagoromoChan.Relay;
 using HagoromoChan.Desktop;
+using Microsoft.Data.Sqlite;
+using System.Text.Json;
 
 internal static class CloudTitleEvidenceChecks
 {
@@ -70,4 +72,61 @@ internal static class CloudTitleEvidenceChecks
         }
         finally { foreach (var ext in new[] { "", "-wal", "-shm" }) File.Delete(path + ext); }
     }
+    public static void LegacyPromotedRevision()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "cloud-title-legacy-" + Guid.NewGuid().ToString("N") + ".db");
+        var t = new DateTimeOffset(2026, 12, 25, 0, 0, 0, TimeSpan.Zero);
+        var observed = new CloudConversationMetadata(new("chatgpt", "legacy-title-fixture", "id-a"),
+            "chat", "タイトル", true, "project-a", "A", t, null, null,
+            TitleSourceUpdatedAt: t.AddSeconds(5));
+        try
+        {
+            string id;
+            using (var store = new ChatStore(path))
+            {
+                // Previous catalog adapter promoted the title revision to the entire row.
+                var legacy = observed with { SourceUpdatedAt = t.AddSeconds(5), TitleSourceUpdatedAt = null };
+                id = store.UpsertCloudConversation(legacy).ThreadId;
+            }
+            using (var db = new SqliteConnection("Data Source=" + path))
+            {
+                db.Open();
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = "DELETE FROM cloud_title_comparison WHERE thread_id=$id";
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+            using (var store = new ChatStore(path))
+            {
+                var row = store.UpsertCloudConversation(observed with { ProjectId="older-project", ProjectName="Older" });
+                Check(row.ThreadId == id && row.Metadata.Title == "タイトル" && row.Metadata.TitleUnverified,
+                    "An explicitly mismatching title observation must remain marked even when the prior list revision was promoted by the legacy adapter.");
+                Check(row.Metadata.SourceUpdatedAt == t.AddSeconds(5) && row.Metadata.ProjectId == "project-a",
+                    "Reconciliation must not roll back the stored conversation revision or project.");
+                var view = new CloudReadView(Guid.NewGuid(), "chatgpt", "legacy-title-fixture", false, true, null, [row], [], []);
+                var transport = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+                var received = JsonSerializer.Deserialize<CloudReadView>(JsonSerializer.Serialize(view, transport), transport)!;
+                Check(received.Catalog.Single().Metadata.TitleUnverified && CloudSyncStatus.FromView(received).Summary.Contains("会話名未照合 1 件"),
+                    "The local transport/status window must count the unresolved title even after the legacy migration.");
+            }
+            using (var store = new ChatStore(path))
+            {
+                var row = store.ListCloudConversations("chatgpt", "legacy-title-fixture").Single();
+                Check(row.ThreadId == id && row.Metadata.TitleUnverified, "The mark must survive restart.");
+                var current = observed with { SourceUpdatedAt=t.AddSeconds(5), TitleSourceUpdatedAt=null };
+                Check(!store.UpsertCloudConversation(current).Metadata.TitleUnverified, "A consistent same-or-newer list/title observation clears the mark.");
+                Check(!store.UpsertCloudConversation(observed).Metadata.TitleUnverified,
+                    "Delayed stale listing must not reopen a genuinely checked title.");
+                var newerTitle = observed with { Title = "新しい暫定名", TitleSourceUpdatedAt=t.AddSeconds(10) };
+                var newer = store.UpsertCloudConversation(newerTitle);
+                Check(newer.Metadata.TitleUnverified && newer.Metadata.Title == "新しい暫定名" &&
+                    newer.Metadata.SourceUpdatedAt == t.AddSeconds(5), "Newer independent title evidence is visible without list rollback.");
+                Check(store.UpsertCloudConversation(observed).Metadata == newer.Metadata, "Old provisional title cannot overwrite newer evidence.");
+                var exact = newerTitle with { SourceUpdatedAt=t.AddSeconds(10), TitleSourceUpdatedAt=null };
+                Check(!store.UpsertCloudConversation(exact).Metadata.TitleUnverified, "Exact newer evidence clears the mark.");
+            }
+        }
+        finally { foreach (var ext in new[] { "", "-wal", "-shm" }) File.Delete(path + ext); }
+    }
+
 }

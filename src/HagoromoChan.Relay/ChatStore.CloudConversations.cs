@@ -31,6 +31,10 @@ public sealed partial class ChatStore
                 thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id),
                 source_updated_ticks INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS cloud_title_comparison (
+                thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id),
+                list_updated_ticks INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS cloud_project_name_evidence (
                 provider TEXT NOT NULL,
                 account_scope TEXT NOT NULL,
@@ -166,7 +170,9 @@ public sealed partial class ChatStore
             WHERE p.provider=cloud_conversations.provider AND p.account_scope=cloud_conversations.account_scope
             AND p.project_id=cloud_conversations.project_id),
         (SELECT te.source_updated_ticks FROM cloud_title_evidence te
-            WHERE te.thread_id=cloud_conversations.thread_id)
+            WHERE te.thread_id=cloud_conversations.thread_id),
+        (SELECT tc.list_updated_ticks FROM cloud_title_comparison tc
+            WHERE tc.thread_id=cloud_conversations.thread_id)
         """;
 
     private static CloudConversationThread ReadCloudThread(SqliteDataReader row) => new(
@@ -175,7 +181,8 @@ public sealed partial class ChatStore
             CloudString(row, 7), CloudString(row, 8), CloudTime(row.GetInt64(9)),
             row.IsDBNull(10) ? null : CloudTime(row.GetInt64(10)), CloudString(row, 11),
             row.IsDBNull(12) ? null : CloudTime(row.GetInt64(12)),
-            row.IsDBNull(13) ? null : CloudTime(row.GetInt64(13))));
+            row.IsDBNull(13) ? null : CloudTime(row.GetInt64(13)),
+            row.IsDBNull(14) ? null : CloudTime(row.GetInt64(14))));
 
     private static void BindCloudIdentity(SqliteCommand cmd, CloudConversationIdentity identity)
     {
@@ -250,6 +257,11 @@ public sealed partial class ChatStore
             if (old is not null &&
                 metadata.SourceUpdatedAt < old.Metadata.SourceUpdatedAt)
             {
+                // The legacy reader could promote the title timestamp to the
+                // entire row. Do not roll back a possibly genuine newer list,
+                // project membership or history watermark, but retain the
+                // independent title observation and its real comparison list.
+                ObserveIndependentTitleOnOlderList(old, metadata, tx);
                 // Independent project evidence may still have updated the
                 // old current membership. Never apply stale conversation data.
                 var unchanged = FindCloudThread(metadata.Identity, tx)!;
@@ -349,27 +361,74 @@ public sealed partial class ChatStore
             cmd.Parameters.AddWithValue("$latest", CloudDb(next.LatestMessageAt));
             cmd.Parameters.AddWithValue("$excerpt", CloudDb(next.LatestExcerpt));
             cmd.ExecuteNonQuery();
-            // Persist the independent evidence in the same transaction as the
-            // title. Existing databases need no destructive schema migration.
-            cmd.Parameters.Clear();
-            cmd.Parameters.AddWithValue("$id", id);
-            if (next.TitleSourceUpdatedAt is { } titleRevision)
-            {
-                cmd.CommandText = """
-                    INSERT INTO cloud_title_evidence(thread_id,source_updated_ticks)
-                    VALUES($id,$revision)
-                    ON CONFLICT(thread_id) DO UPDATE SET source_updated_ticks=excluded.source_updated_ticks
-                    """;
-                cmd.Parameters.AddWithValue("$revision", titleRevision.UtcTicks);
-            }
-            else cmd.CommandText = "DELETE FROM cloud_title_evidence WHERE thread_id=$id";
-            cmd.ExecuteNonQuery();
+            // A fully accepted list observation supersedes the comparison
+            // baseline. This does not certify a title from a different version.
+            SaveCloudTitleEvidence(id, next.TitleSourceUpdatedAt,
+                next.Title is null ? null : next.SourceUpdatedAt, tx);
             if (queueRefreshOnChange && old is not null && next.SourceUpdatedAt > old.Metadata.SourceUpdatedAt)
                 QueueCloudHistoryRefresh(id, next.SourceUpdatedAt, tx);
             var saved = FindCloudThread(next.Identity, tx)!;
             tx.Commit();
             return saved;
         }
+    }
+
+    private void ObserveIndependentTitleOnOlderList(CloudConversationThread old,
+        CloudConversationMetadata incoming, SqliteTransaction tx)
+    {
+        var before = old.Metadata;
+        if (before.Kind != incoming.Kind || incoming.Title is not { } title ||
+            incoming.TitleSourceUpdatedAt is not { } titleRevision) return;
+        var previousTitleRevision = before.TitleSourceUpdatedAt ?? before.SourceUpdatedAt;
+        var comparison = before.TitleComparisonUpdatedAt;
+        // Never erase a newer title or replace conflicting equal-version
+        // evidence. A delayed outdated list must not reopen a genuinely
+        // checked title; an unrecorded comparison indicates pre-fix cache.
+        if (before.Title is not null &&
+            (titleRevision < previousTitleRevision ||
+             titleRevision == previousTitleRevision &&
+             (!StringComparer.Ordinal.Equals(before.Title, title) ||
+              comparison is { } known && incoming.SourceUpdatedAt <= known))) return;
+        var comparisonRevision = comparison is { } previous && previous > incoming.SourceUpdatedAt
+            ? previous : incoming.SourceUpdatedAt;
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE cloud_conversations SET title=$title WHERE thread_id=$id;";
+        cmd.Parameters.AddWithValue("$title", title);
+        cmd.Parameters.AddWithValue("$id", old.ThreadId);
+        cmd.ExecuteNonQuery();
+        SaveCloudTitleEvidence(old.ThreadId, titleRevision, comparisonRevision, tx);
+    }
+
+    private void SaveCloudTitleEvidence(string id, DateTimeOffset? titleRevision,
+        DateTimeOffset? comparisonRevision, SqliteTransaction tx)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$id", id);
+        if (titleRevision is { } observed)
+        {
+            cmd.CommandText = """
+                INSERT INTO cloud_title_evidence(thread_id,source_updated_ticks)
+                VALUES($id,$revision)
+                ON CONFLICT(thread_id) DO UPDATE SET source_updated_ticks=excluded.source_updated_ticks
+                """;
+            cmd.Parameters.AddWithValue("$revision", observed.UtcTicks);
+        }
+        else cmd.CommandText = "DELETE FROM cloud_title_evidence WHERE thread_id=$id";
+        cmd.ExecuteNonQuery();
+        cmd.Parameters.Clear();
+        cmd.Parameters.AddWithValue("$id", id);
+        if (comparisonRevision is { } comparison)
+        {
+            cmd.CommandText = """
+                INSERT INTO cloud_title_comparison(thread_id,list_updated_ticks) VALUES($id,$comparison)
+                ON CONFLICT(thread_id) DO UPDATE SET list_updated_ticks=excluded.list_updated_ticks
+                """;
+            cmd.Parameters.AddWithValue("$comparison", comparison.UtcTicks);
+        }
+        else cmd.CommandText = "DELETE FROM cloud_title_comparison WHERE thread_id=$id";
+        cmd.ExecuteNonQuery();
     }
 
     public CloudConversationThread[] ListCloudConversations(string provider, string accountScope)

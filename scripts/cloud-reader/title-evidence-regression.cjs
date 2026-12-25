@@ -34,5 +34,40 @@ const apply=async(o)=>{active=o;return reader(evt(o),io,{accountScope:"fixture",
  r=await apply(op(5));assert.equal(r.accepted,true);assert.equal(calls,1);assert.equal(JSON.parse(mem.get("fixed-metadata-queue.json")).revision,counter);assert.equal(published.at(-1).catalog.requiresFullRescan,true);
  r=await apply(op(6));assert.equal(published.at(-1).catalog.requiresFullRescan,undefined);assert.equal(r.unverifiedTitles,1);
  now+=660000;revision=t;name="verified";r=await apply(op(7));row=published.at(-1).catalog.conversations[0];assert.equal(row.title,"verified");assert.equal(row.titleSourceUpdatedAt,undefined);assert.equal(JSON.parse(mem.get("fixed-metadata-queue.json")).pending[id],undefined);
- console.log("7 title evidence regressions passed");
+ // Duplicate identities can straddle pages while a project move is observed.
+ const across=async (first,second,n,meta={})=>{
+   global.tools.mcp__thread_management__list_threads=async a=>({structuredContent:{threads:a.cursor?[second]:[first],nextCursor:a.cursor?null:"next"}});
+   return catalog(op(n),session,meta);
+ };
+ const a=list(t,"A","same"),b=list(t+1,"B","same");
+ for(const [first,second,n] of [[a,b,8],[b,a,9]]){
+   r=await across(first,second,n);assert.equal(r.args.outcome.state,"available");
+   assert.equal(r.args.outcome.catalog.conversations.length,1);
+   assert.equal(r.args.outcome.catalog.conversations[0].projectId,"B");
+   assert.equal(r.args.outcome.catalog.conversations[0].sourceUpdatedAt,iso(t+1));
+ }
+ r=await across(a,list(t,"B","same"),10);assert.equal(r.args.outcome.state,"unavailable");
+ const unknown=list(t,null,"same");delete unknown.projectId;
+ const explicitNone=list(t,null,"same");
+ for(const [first,second,n] of [[unknown,explicitNone,11],[explicitNone,unknown,12]]){
+   r=await across(first,second,n);assert.equal(r.args.outcome.state,"available");
+   assert.equal(r.args.outcome.catalog.conversations[0].projectKnown,true);
+   assert.equal(r.args.outcome.catalog.conversations[0].projectId,null);
+ }
+ r=await across(a,explicitNone,13);assert.equal(r.args.outcome.state,"unavailable");
+ r=await across(a,{...b,product:"ChatGPT Work"},14);assert.equal(r.args.outcome.state,"unavailable");
+ const newerUnknown=list(t+1,null,"same");delete newerUnknown.projectId;
+ for(const [first,second,n] of [[a,newerUnknown,15],[newerUnknown,a,16]]){
+   r=await across(first,second,n);assert.equal(r.args.outcome.state,"available");
+   assert.equal(r.args.outcome.catalog.conversations[0].projectKnown,false);
+   assert.equal(r.args.outcome.catalog.conversations[0].sourceUpdatedAt,iso(t+1));
+ }
+ const withList=list(t,"A","old-confirmed"),withoutList=list(t,"A");
+ const futureTitle={titles:{[id]:{title:"newer-provisional",update_time:t+1}}};
+ for(const [first,second,n] of [[withList,withoutList,17],[withoutList,withList,18]]){
+   r=await across(first,second,n,futureTitle);assert.equal(r.args.outcome.state,"available");
+   assert.equal(r.args.outcome.catalog.conversations[0].title,"newer-provisional");
+   assert.equal(r.args.outcome.catalog.conversations[0].titleSourceUpdatedAt,iso(t+1));
+ }
+ console.log("18 catalog/title evidence regressions passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

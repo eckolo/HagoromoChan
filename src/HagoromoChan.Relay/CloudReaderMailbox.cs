@@ -291,7 +291,7 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
             (!catalog.RequiresFullRescan || op.Kind == "catalog_recent" && op.FullCatalogRescanVersion == 1) &&
             catalog.Conversations.All(m => m?.Identity is { } id &&
                 id.Provider == Provider && id.AccountScope == AccountScope &&
-                (m.TitleSourceUpdatedAt is null || op.TitleEvidenceVersion == 1)))
+                (m.TitleSourceUpdatedAt is null || op.TitleEvidenceVersion == 1) && m.TitleComparisonUpdatedAt is null))
             return result with { Catalog = catalog with { Conversations = catalog.Conversations.ToArray() } };
         if (op.Kind == "history" && result.History is { Entries: { Length: <= 100 } } history &&
             result.Catalog is null && history.Identity == op.Identity && history.RequestedCursor == op.Cursor &&

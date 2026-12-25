@@ -19,10 +19,13 @@ public sealed record CloudConversationMetadata(
     DateTimeOffset? ProjectNameUpdatedAt = null,
     // Independent title observation; a different timestamp is useful display
     // evidence but does not change the list row's conversation revision.
-    DateTimeOffset? TitleSourceUpdatedAt = null)
+    DateTimeOffset? TitleSourceUpdatedAt = null,
+    // Local-only comparison against an independently observed list revision.
+    // A legacy cache may have promoted a title revision to the whole row.
+    DateTimeOffset? TitleComparisonUpdatedAt = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool TitleUnverified => Title is not null && TitleSourceUpdatedAt is { } observed && observed != SourceUpdatedAt;
+    public bool TitleUnverified => Title is not null && TitleSourceUpdatedAt is { } observed && observed != (TitleComparisonUpdatedAt ?? SourceUpdatedAt);
 }
 
 public sealed record CloudConversationThread(string ThreadId, CloudConversationMetadata Metadata);
