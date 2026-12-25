@@ -10,7 +10,7 @@ const verify=(async function verify(adapter,encode){
  const now=Date.parse("2026-12-25T01:00:00Z");
  const make=(n,cursor=null)=>({requestId:id(n),provider:"chatgpt",accountScope:scope,kind:"history",identity:{provider:"chatgpt",accountScope:scope,conversationId:cid},cursor,expiresAt:new Date(now+600000).toISOString(),historyEvidenceVersion:2,resultChunkVersion:1});
  const event=op=>({name:"cloud.read.requested",eventId:"cloud_read_"+op.requestId,data:{channel_id:"hagoromo-cloud-reader",session_id:session,operation_id:op.requestId}});
- const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false,partial=false,partialNoCursor=false,emptyPartial=null,diagnostic=false}={})=>{
+ const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false,partial=false,partialNoCursor=false,emptyPartial=null,diagnostic=false,offsetCases=false}={})=>{
   const memory=new Map,ops=new Map,calls=[],published=[],outputs=[],chunks=new Map;
   const run=op=>{ops.set(op.requestId,op);return adapter(event(op),io,{accountScope:scope,initialCount:1});};
   const page=(cursor,older,body)=>({conversation_id:cid,truncated:false,next_cursor:cursor===null?null:"newer",previous_cursor:older,messages:[{message_id:"msg-"+String(cursor),role:"user",text:body,content_omitted:false,created_at:"2026-12-24T00:00:00Z"}]});
@@ -29,7 +29,7 @@ const verify=(async function verify(adapter,encode){
       if(a.cursor!==undefined)return {structuredContent:gap()};
       if(emptyPartial==="cursor")return {structuredContent:gap([],"usable-cursor")};
       if(emptyPartial==="all-empty")return {structuredContent:gap()};
-      if(a.before_turns===10)return {structuredContent:gap(emptyPartial==="rejected"?[{...p.messages[0],end_offset:999}]:[])};
+      if(a.before_turns===10)return {structuredContent:gap(emptyPartial==="rejected"?[{...p.messages[0],role:"tool"}]:[])};
       if(emptyPartial==="unavailable")return {isError:true,structuredContent:{error_code:"NOT_FOUND"}};
       if(emptyPartial==="foreign")return {structuredContent:{...p,conversation_id:id(99)}};
       if(emptyPartial==="rejected"&&a.before_turns===2)return {structuredContent:gap()};
@@ -38,6 +38,11 @@ const verify=(async function verify(adapter,encode){
      const p=page(null,"partial-cursor","partial-body");p.truncated=true;
      if(partialNoCursor){delete p.previous_cursor;p.next_cursor="newer-unconfirmed";}
      p.messages.push({...p.messages[0],message_id:"omitted",content_omitted:true,text:"preview"},{...p.messages[0],message_id:"bad",end_offset:1000});
+     if(offsetCases){const row=p.messages[0];p.messages.push(
+       {...row,message_id:"middle",text:"middle",start_offset:9,end_offset:15},
+       {...row,message_id:"bad-range",text:"unknown",start_offset:5,end_offset:2},
+       {...row,message_id:"bad-time",text:"unknown",start_offset:5,end_offset:12,created_at:"not-a-date"},
+       {...row,message_id:"unicode",text:"😺",start_offset:0,end_offset:2});}
      if(diagnostic){const row=p.messages[0];p.messages.push(
        {...row,message_id:" "},{...row,message_id:"role",role:"tool"},{...row,message_id:"body",text:null},
        {...row,message_id:"limit",text:"x".repeat(1048577)},{...row,message_id:"flag",content_omitted:null},
@@ -70,9 +75,10 @@ const verify=(async function verify(adapter,encode){
  {const f=fixture({partial:true});const r=await f.run({...make(1),historyGapVersion:1});
    const h=f.published[0].history;
    check(r.state==="available"&&r.historyMayHaveGaps===true&&r.before_turns===10&&f.calls.length===1&&
-     r.providerReturnedRows===3&&r.rejectedRows===1&&h.mayHaveGaps===true&&h.entries.length===2&&
+     r.providerReturnedRows===3&&r.rejectedRows===0&&r.offsetRecoveredRows===1&&h.mayHaveGaps===true&&h.entries.length===3&&
      h.entries[1].bodyComplete===false&&h.entries[1].text===""&&h.entries[1].bodyPreview==="preview","partial evidence not preserved");
-   check(r.rejectedRowReasons?.partial_text_offsets===1&&Object.values(r.rejectedRowReasons).reduce((a,b)=>a+b,0)===r.rejectedRows&&r.providerTruncated===true,"rejection causes not counted");
+   check(r.offsetRecoveryReasons?.known_prefix===1&&Object.values(r.rejectedRowReasons).reduce((a,b)=>a+b,0)===r.rejectedRows&&r.providerTruncated===true,"offset recovery causes not counted");
+   check(h.entries[2].bodyComplete===false&&h.entries[2].text===""&&h.entries[2].bodyPreview==="partial-body","known prefix must not be treated as complete");
    check(!JSON.stringify(r.rejectedRowReasons).includes("bad")&&!JSON.stringify(r.rejectedRowReasons).includes("partial-body"),"diagnostic must not contain message IDs or contents");
    const older=await f.run({...make(2,"partial-cursor"),historyGapVersion:1});
    check(older.state==="available"&&older.before_turns===10&&older.cursorSettingsSource==="immutable","partial cursor binding changed");
@@ -80,7 +86,7 @@ const verify=(async function verify(adapter,encode){
  {const f=fixture({partial:true});const r=await f.run(make(1));check(r.state==="unavailable"&&f.calls.length===3&&r.historyFailureCategory==="provider_page_truncated","legacy client accepted unsupported partial page");}
  {const f=fixture({partial:true,partialNoCursor:true});const r=await f.run({...make(1),historyGapVersion:1});
    check(r.state==="available"&&r.continuationUnconfirmed===true&&f.published[0].history.mayHaveGaps&&
-     f.published[0].history.nextOlderCursor===null&&f.published[0].history.entries.length===2,"partial rows lost when continuation is unconfirmed");}
+     f.published[0].history.nextOlderCursor===null&&f.published[0].history.entries.length===3,"partial rows lost when continuation is unconfirmed");}
  {const f=fixture({emptyPartial:"recover"});const r=await f.run({...make(1),historyGapVersion:1});
    check(r.state==="available"&&r.rows===1&&r.before_turns===2&&!r.historyMayHaveGaps&&
      f.calls.map(c=>c.before).join(",")==="10,2"&&f.published[0].history.entries[0].text==="recovered","empty latest partial did not recover smaller verified result");}
@@ -102,10 +108,14 @@ const verify=(async function verify(adapter,encode){
      f.published[0].history.entries.length===0&&f.published[0].history.identity.conversationId===cid,"later unusable result erased prior safe gap or imported foreign rows");
  }
  {const f=fixture({partial:true,diagnostic:true});const r=await f.run({...make(1),historyGapVersion:1});
-   check(r.accepted&&r.rows===2&&r.rejectedRows===10,"diagnostic changed accepted rows");
-   const expected={partial_text_offsets:1,invalid_message_id:1,invalid_role:1,invalid_body_type:1,body_limit_exceeded:1,missing_omission_flag:1,invalid_timestamp:1,timestamp_order_invalid:1,duplicate_message_id:2};
+   check(r.accepted&&r.rows===3&&r.rejectedRows===9,"diagnostic changed accepted rows");
+   const expected={invalid_message_id:1,invalid_role:1,invalid_body_type:1,body_limit_exceeded:1,missing_omission_flag:1,invalid_timestamp:1,timestamp_order_invalid:1,duplicate_message_id:2};
    check(JSON.stringify(r.rejectedRowReasons)===JSON.stringify(expected),"row reasons not exhaustive or not deterministic");
    const replay=await f.run({...make(1),historyGapVersion:1});check(replay.status==="already_accepted"&&JSON.stringify(replay.rejectedRowReasons)===JSON.stringify(expected)&&f.calls.length===1,"diagnostics not persisted or replayed provider");}
- return "19 history cursor and partial publication regressions passed";
+ {const f=fixture({partial:true,offsetCases:true});const r=await f.run({...make(1),historyGapVersion:1});const rows=f.published[0].history.entries;
+   check(r.accepted&&r.rows===6&&r.offsetRecoveredRows===4&&r.rejectedRows===1&&r.rejectedRowReasons.invalid_timestamp===1,"invalid timestamp must remain rejected independently of offsets");
+   check(r.offsetRecoveryReasons.known_prefix===2&&r.offsetRecoveryReasons.identity_only===2&&rows.find(x=>x.sourceMessageId==="middle")?.bodyPreview===null&&rows.find(x=>x.sourceMessageId==="bad-range")?.bodyPreview===null,"nonprefix or invalid range must never masquerade as a prefix");
+   check(rows.find(x=>x.sourceMessageId==="unicode")?.bodyPreview==="😺"&&!rows.find(x=>x.sourceMessageId==="unicode").bodyComplete,"unicode offset mismatch is provisional, not complete");}
+ return "20 history cursor and partial publication regressions passed";
 });
 verify(adapter,encode).then(console.log,err=>{console.error(err.message);process.exitCode=1;});

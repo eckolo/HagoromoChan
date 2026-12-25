@@ -169,9 +169,9 @@
       if(typeof x.text!=="string")return "invalid_body_type";
       if(x.text.length>1048576)return "body_limit_exceeded";
       if(typeof x.content_omitted!=="boolean")return "missing_omission_flag";
-      if((x.start_offset??0)!==0||(x.end_offset??[...x.text].length)!==[...x.text].length)return "partial_text_offsets";
       if(!parseTime(x.created_at)||!parseTime(x.updated_at??x.created_at))return "invalid_timestamp";
       if(Date.parse(x.updated_at??x.created_at)<Date.parse(x.created_at))return "timestamp_order_invalid";
+      if((x.start_offset??0)!==0||(x.end_offset??[...x.text].length)!==[...x.text].length)return "partial_text_offsets";
       return null;
     };
     const validRow=x=>rowInvalidReason(x)===null;
@@ -183,21 +183,31 @@
     // unusable continuation must not prevent storing authenticated rows,
     // and it never implies exhaustion while the gap flag remains set.
     const eligiblePartial=p=>op.historyGapVersion===1&&p?.truncated===true&&validRowsEnvelope(p);
-    const partialRows=p=>{
-      const counts=new Map();
+    const partialEvidence=p=>{
+      const counts=new Map(),rows=[],rejected={},recovered={};
+      let offsetRecoveredRows=0;
       for(const x of p.messages)if(typeof x?.message_id==="string")counts.set(x.message_id,(counts.get(x.message_id)??0)+1);
-      // Do not choose between conflicting duplicate IDs or accept invalid
-      // record fields. Only the identifiable, individually valid subset is used.
-      return p.messages.filter(x=>validRow(x)&&counts.get(x.message_id)===1);
-    };
-    const rejectedReasons=p=>{
-      const counts=new Map(),reasons={};
-      for(const x of p.messages)if(typeof x?.message_id==="string")counts.set(x.message_id,(counts.get(x.message_id)??0)+1);
+      // Do not choose between duplicate IDs or accept invalid identity,
+      // role, timestamp or body metadata. On an explicitly truncated page
+      // only, otherwise verified identity can survive a body-offset issue.
+      // BodyPreview is prefix evidence: never put a middle/tail fragment
+      // there. Preserve a genuine offset-zero prefix only, not a whole body.
       for(const x of p.messages){
-        const reason=rowInvalidReason(x)??(counts.get(x.message_id)!==1?"duplicate_message_id":null);
-        if(reason)reasons[reason]=(reasons[reason]??0)+1;
+        let reason=rowInvalidReason(x);
+        if((reason===null||reason==="partial_text_offsets")&&counts.get(x.message_id)!==1)reason="duplicate_message_id";
+        if(reason===null){rows.push(x);continue;}
+        if(reason==="partial_text_offsets"){
+          const start=x.start_offset??0,end=x.end_offset,chars=[...x.text].length;
+          const prefix=start===0&&Number.isSafeInteger(end)&&end>=chars&&chars>0;
+          const mode=prefix?"known_prefix":"identity_only";
+          recovered[mode]=(recovered[mode]??0)+1;
+          offsetRecoveredRows++;
+          rows.push({...x,content_omitted:true,text:prefix?x.text:""});
+          continue;
+        }
+        rejected[reason]=(rejected[reason]??0)+1;
       }
-      return reasons;
+      return {rows,rejected,recovered,offsetRecoveredRows};
     };
     const partialCursor=p=>validCursor(p.previous_cursor)&&p.previous_cursor!==op.cursor?p.previous_cursor:null;
     const validComplete=p=>validCompleteEnvelope(p)&&p.truncated===false&&
@@ -211,7 +221,7 @@
       // immediately. Only an empty, cursorless latest partial can benefit
       // from the existing smaller requests; never change a bound older range.
       if(eligiblePartial(page)){
-        if(op.cursor!==null||partialRows(page).length>0||partialCursor(page)!==null||n===0)break;
+        if(op.cursor!==null||partialEvidence(page).rows.length>0||partialCursor(page)!==null||n===0)break;
         emptyGap={page,before,rawHistory};
         continue;
       }
@@ -226,14 +236,15 @@
     const partial=eligiblePartial(page);
     const valid=partial||validComplete(page);
     if(valid){
-      const rows=partial?partialRows(page):m;
+      const evidence=partial?partialEvidence(page):null;
+      const rows=evidence?evidence.rows:m;
       const older=partial?partialCursor(page):page.previous_cursor;
       // The provider cursor defines the returned page. The local chronological view
       // uses genuine createdAt timestamps, not necessarily the provider array order.
       // Do not change cursors, invent a global sequence, or weaken cross-page checks.
       const ordered=rows.map((x,i)=>({x,i})).sort((a,b)=>Date.parse(a.x.created_at)-Date.parse(b.x.created_at)||a.i-b.i).map(v=>v.x);
       outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:ordered.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:older,...(partial?{mayHaveGaps:true}:{})}};
-      stats={rows:rows.length,completeBodies:rows.filter(x=>!x.content_omitted).length,unknownFinality:rows.filter(x=>x.role==="assistant").length,hasOlder:older!==null,before_turns:before,historyOrderNormalized:ordered.some((x,i)=>x!==rows[i]),...(partial?{historyMayHaveGaps:true,providerTruncated:true,providerReturnedRows:m.length,rejectedRows:m.length-rows.length,rejectedRowReasons:rejectedReasons(page),continuationUnconfirmed:older===null}: {})};
+      stats={rows:rows.length,completeBodies:rows.filter(x=>!x.content_omitted).length,unknownFinality:rows.filter(x=>x.role==="assistant").length,hasOlder:older!==null,before_turns:before,historyOrderNormalized:ordered.some((x,i)=>x!==rows[i]),...(partial?{historyMayHaveGaps:true,providerTruncated:true,providerReturnedRows:m.length,rejectedRows:m.length-rows.length,rejectedRowReasons:evidence.rejected,offsetRecoveredRows:evidence.offsetRecoveredRows,offsetRecoveryReasons:evidence.recovered,continuationUnconfirmed:older===null}: {})};
       if(older!==null){
         const path=cursorPath(older);
         if(path)cursorRecord={path,value:{cursor:older,before},legacy:false};
