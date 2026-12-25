@@ -112,10 +112,22 @@
   }else if(op.historyEvidenceVersion===2){
     let before=10;
     const pagePath="history-cursor-"+d.session_id+"-"+op.identity.conversationId+".json";
-    const cursors=await readJson(pagePath,{});
-    if(op.cursor!==null&&Object.hasOwn(cursors,op.cursor))before=cursors[op.cursor];
+    const cursorPath=cursor=>io.encode?"history-cursor-v2/"+d.session_id+"/"+op.identity.conversationId+"/"+io.encode.sha256(io.encode.utf8(cursor))+".json":null;
+    const validBefore=n=>[0,2,10].includes(n);
+    const binding=async cursor=>{
+      const path=cursorPath(cursor);
+      if(path){
+        try{const raw=await io.read(path);if(raw!==null){const entry=JSON.parse(raw);return entry?.cursor===cursor&&validBefore(entry.before)?{before:entry.before,source:"immutable"}:null;}}
+        catch{return null;}
+      }
+      const legacy=await readJson(pagePath,{});
+      return Object.hasOwn(legacy,cursor)&&validBefore(legacy[cursor])?{before:legacy[cursor],source:"legacy"}:null;
+    };
+    const bound=op.cursor===null?null:await binding(op.cursor);
+    const phase=op.cursor===null?"latest":"older";
+    if(bound)before=bound.before;
     let page=null, rawHistory=null;
-    for(const n of op.cursor===null?[10,2,0]:[before]){
+    for(const n of op.cursor===null?[10,2,0]:bound?[before]:[]){
       before=n;
       rawHistory=await io.history({conversation_id:op.identity.conversationId,before_turns:n,after_turns:0,...(op.cursor===null?{}:{cursor:op.cursor})});
       page=json(rawHistory);
@@ -133,10 +145,14 @@
       const ordered=m.map((x,i)=>({x,i})).sort((a,b)=>Date.parse(a.x.created_at)-Date.parse(b.x.created_at)||a.i-b.i).map(v=>v.x);
       outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:ordered.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:page.previous_cursor}};
       stats={rows:m.length,completeBodies:m.filter(x=>!x.content_omitted).length,unknownFinality:m.filter(x=>x.role==="assistant").length,hasOlder:page.previous_cursor!==null,before_turns:before,historyOrderNormalized:ordered.some((x,i)=>x!==m[i])};
-      if(page.previous_cursor!==null){cursors[page.previous_cursor]=before;cursorRecord={path:pagePath,value:cursors};}
+      if(page.previous_cursor!==null){
+        const path=cursorPath(page.previous_cursor);
+        if(path)cursorRecord={path,value:{cursor:page.previous_cursor,before},legacy:false};
+        else cursorRecord={path:pagePath,value:{[page.previous_cursor]:before},legacy:true};
+      }
     }else{
       const code=String(rawHistory?.structuredContent?.error_code??"").toUpperCase();
-      const category=!page?(/^(FORBIDDEN|PERMISSION_DENIED|UNAUTHORIZED|ACCESS_DENIED)$/.test(code)?"provider_access_denied":/^(RATE_LIMITED|RESOURCE_EXHAUSTED|TOO_MANY_REQUESTS)$/.test(code)?"provider_rate_limited":/^(NOT_FOUND)$/.test(code)?"provider_not_found":"provider_unavailable"):page.conversation_id!==op.identity.conversationId?"provider_identity_mismatch":page.truncated===true?"provider_page_truncated":"provider_page_contract_invalid";
+      const category=op.cursor!==null&&!bound?"cursor_settings_unavailable":!page?(/^(FORBIDDEN|PERMISSION_DENIED|UNAUTHORIZED|ACCESS_DENIED)$/.test(code)?"provider_access_denied":/^(RATE_LIMITED|RESOURCE_EXHAUSTED|TOO_MANY_REQUESTS)$/.test(code)?"provider_rate_limited":/^(NOT_FOUND)$/.test(code)?"provider_not_found":"provider_unavailable"):page.conversation_id!==op.identity.conversationId?"provider_identity_mismatch":page.truncated===true?"provider_page_truncated":"provider_page_contract_invalid";
       let detail=null;
       if(category==="provider_page_contract_invalid"){
         if(page.truncated!==false)detail="missing_complete_page_flag";
@@ -153,10 +169,35 @@
       }
       stats={historyFailureCategory:category,historyFailureDetail:detail,before_turns:before};
     }
+    stats.historyPhase=phase;
+    stats.cursorSettingsSource=bound?.source??(phase==="latest"?"not_required":"missing");
     if(io.encode)stats.historyTargetDigest=io.encode.sha256(io.encode.utf8(op.identity.conversationId));
   }else if(op.kind==="history"){
     stats={historyFailureCategory:"unsupported_history_evidence_version"};
     if(io.encode)stats.historyTargetDigest=io.encode.sha256(io.encode.utf8(op.identity.conversationId));
+  }
+  if(timeNow()>=Date.parse(op.expiresAt))return {status:"expired",kind:op.kind};
+  // A next cursor may be requested as soon as completion is published.
+  // Persist the exact validated options first, without mutating an existing binding.
+  // Per-cursor keys avoid lost updates between distinct concurrent cursor writes.
+  if(cursorRecord){
+    try{
+      if(cursorRecord.legacy)throw Error("cursor encoder unavailable");
+      const existing=await io.read(cursorRecord.path);
+      // A legacy binding was already published and cannot be reinterpreted.
+      const legacyRaw=await io.read("history-cursor-"+d.session_id+"-"+op.identity.conversationId+".json");
+      if(legacyRaw!==null){
+        const legacy=JSON.parse(legacyRaw);
+        if(Object.hasOwn(legacy,cursorRecord.value.cursor)&&legacy[cursorRecord.value.cursor]!==cursorRecord.value.before)throw Error("legacy cursor options conflict");
+      }
+      if(existing!==null&&JSON.stringify(JSON.parse(existing))!==JSON.stringify(cursorRecord.value))throw Error("cursor options conflict");
+      if(existing===null)await save(cursorRecord.path,cursorRecord.value);
+      const saved=await io.read(cursorRecord.path);
+      if(saved===null||JSON.stringify(JSON.parse(saved))!==JSON.stringify(cursorRecord.value))throw Error("cursor options unconfirmed");
+    }catch{
+      outcome={operation:op,state:"unavailable",catalog:null,history:null};
+      stats={historyFailureCategory:"cursor_settings_persistence_failed",historyFailureDetail:null,before_turns:stats.before_turns,historyPhase:stats.historyPhase,cursorSettingsSource:stats.cursorSettingsSource,historyTargetDigest:stats.historyTargetDigest};
+    }
   }
   if(timeNow()>=Date.parse(op.expiresAt))return {status:"expired",kind:op.kind};
   // The bound below uses the conservative escaped JSON size, not guessed
@@ -183,7 +224,6 @@
   }
   const result={operation_id:d.operation_id,session_id:d.session_id,kind:op.kind,state:args.outcome.state,accepted:response?.accepted===true,first_completion:response?.first_completion===true,...stats,checked_at:new Date(timeNow()).toISOString()};
   if(result.accepted){
-    if(cursorRecord)await save(cursorRecord.path,cursorRecord.value);
     if(queueState&&metadata){
       if(rescanMarker){queueState.scanAppliedKey=rescanMarker.scanKey;queueState.lastFullRescanRevision=rescanMarker.revision;queueState.lastFullRescanAt=timeNow();}
       await save("full-catalog-metadata.json",metadata);
