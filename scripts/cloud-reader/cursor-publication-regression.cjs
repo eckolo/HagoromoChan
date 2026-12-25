@@ -10,7 +10,7 @@ const verify=(async function verify(adapter,encode){
  const now=Date.parse("2026-12-25T01:00:00Z");
  const make=(n,cursor=null)=>({requestId:id(n),provider:"chatgpt",accountScope:scope,kind:"history",identity:{provider:"chatgpt",accountScope:scope,conversationId:cid},cursor,expiresAt:new Date(now+600000).toISOString(),historyEvidenceVersion:2,resultChunkVersion:1});
  const event=op=>({name:"cloud.read.requested",eventId:"cloud_read_"+op.requestId,data:{channel_id:"hagoromo-cloud-reader",session_id:session,operation_id:op.requestId}});
- const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false,partial=false,partialNoCursor=false}={})=>{
+ const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false,partial=false,partialNoCursor=false,emptyPartial=null}={})=>{
   const memory=new Map,ops=new Map,calls=[],published=[],outputs=[],chunks=new Map;
   const run=op=>{ops.set(op.requestId,op);return adapter(event(op),io,{accountScope:scope,initialCount:1});};
   const page=(cursor,older,body)=>({conversation_id:cid,truncated:false,next_cursor:cursor===null?null:"newer",previous_cursor:older,messages:[{message_id:"msg-"+String(cursor),role:"user",text:body,content_omitted:false,created_at:"2026-12-24T00:00:00Z"}]});
@@ -23,7 +23,18 @@ const verify=(async function verify(adapter,encode){
    return {structuredContent:{accepted:true,first_completion:true}};
   };
   const io={now:()=>now,encode,read:async p=>memory.get(p)??null,write:async(p,v)=>{if(failWrite&&p.startsWith("history-cursor"))throw Error("storage failed");memory.set(p,v);},getPending:async a=>({structuredContent:{operation:ops.get(a.operation_id)}}),
-   history:async a=>{calls.push({cursor:a.cursor??null,before:a.before_turns});if(partial&&a.cursor===undefined){
+   history:async a=>{calls.push({cursor:a.cursor??null,before:a.before_turns});if(emptyPartial){
+      const p=page(a.cursor??null,null,"recovered");
+      const gap=(rows=[],cursor=null)=>({...p,truncated:true,messages:rows,previous_cursor:cursor});
+      if(a.cursor!==undefined)return {structuredContent:gap()};
+      if(emptyPartial==="cursor")return {structuredContent:gap([],"usable-cursor")};
+      if(emptyPartial==="all-empty")return {structuredContent:gap()};
+      if(a.before_turns===10)return {structuredContent:gap(emptyPartial==="rejected"?[{...p.messages[0],end_offset:999}]:[])};
+      if(emptyPartial==="unavailable")return {isError:true,structuredContent:{error_code:"NOT_FOUND"}};
+      if(emptyPartial==="foreign")return {structuredContent:{...p,conversation_id:id(99)}};
+      if(emptyPartial==="rejected"&&a.before_turns===2)return {structuredContent:gap()};
+      return {structuredContent:p};
+    }if(partial&&a.cursor===undefined){
      const p=page(null,"partial-cursor","partial-body");p.truncated=true;
      if(partialNoCursor){delete p.previous_cursor;p.next_cursor="newer-unconfirmed";}
      p.messages.push({...p.messages[0],message_id:"omitted",content_omitted:true,text:"preview"},{...p.messages[0],message_id:"bad",end_offset:1000});
@@ -63,6 +74,26 @@ const verify=(async function verify(adapter,encode){
  {const f=fixture({partial:true,partialNoCursor:true});const r=await f.run({...make(1),historyGapVersion:1});
    check(r.state==="available"&&r.continuationUnconfirmed===true&&f.published[0].history.mayHaveGaps&&
      f.published[0].history.nextOlderCursor===null&&f.published[0].history.entries.length===2,"partial rows lost when continuation is unconfirmed");}
- return "11 history cursor and partial publication regressions passed";
+ {const f=fixture({emptyPartial:"recover"});const r=await f.run({...make(1),historyGapVersion:1});
+   check(r.state==="available"&&r.rows===1&&r.before_turns===2&&!r.historyMayHaveGaps&&
+     f.calls.map(c=>c.before).join(",")==="10,2"&&f.published[0].history.entries[0].text==="recovered","empty latest partial did not recover smaller verified result");}
+ {const f=fixture({emptyPartial:"rejected"});const r=await f.run({...make(1),historyGapVersion:1});
+   check(r.state==="available"&&r.rows===1&&r.before_turns===0&&!r.historyMayHaveGaps&&
+     f.calls.map(c=>c.before).join(",")==="10,2,0","rejected rows incorrectly blocked bounded fallback");}
+ {const f=fixture({emptyPartial:"cursor"});const r=await f.run({...make(1),historyGapVersion:1});
+   check(r.state==="available"&&r.rows===0&&r.hasOlder&&r.historyMayHaveGaps&&f.calls.length===1&&
+     f.published[0].history.nextOlderCursor==="usable-cursor","valid cursor with no rows unnecessarily narrowed"); 
+   const older=await f.run({...make(2,"usable-cursor"),historyGapVersion:1});
+   check(older.state==="available"&&older.historyMayHaveGaps&&older.before_turns===10&&
+     f.calls.length===2&&f.calls[1].before===10,"bound older empty page narrowed");}
+ {const f=fixture({emptyPartial:"all-empty"});const r=await f.run({...make(1),historyGapVersion:1});
+   check(r.state==="available"&&r.rows===0&&r.historyMayHaveGaps&&r.before_turns===0&&
+     f.calls.map(c=>c.before).join(",")==="10,2,0"&&f.published[0].history.mayHaveGaps===true,"all empty fallback cleared gap or stopped early");}
+ for(const emptyPartial of ["unavailable","foreign"]){
+   const f=fixture({emptyPartial});const r=await f.run({...make(1),historyGapVersion:1});
+   check(r.state==="available"&&r.rows===0&&r.historyMayHaveGaps&&r.before_turns===10&&f.calls.map(c=>c.before).join(",")==="10,2"&&
+     f.published[0].history.entries.length===0&&f.published[0].history.identity.conversationId===cid,"later unusable result erased prior safe gap or imported foreign rows");
+ }
+ return "18 history cursor and partial publication regressions passed";
 });
 verify(adapter,encode).then(console.log,err=>{console.error(err.message);process.exitCode=1;});

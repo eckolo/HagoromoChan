@@ -180,23 +180,35 @@
       // record fields. Only the identifiable, individually valid subset is used.
       return p.messages.filter(x=>validRow(x)&&counts.get(x.message_id)===1);
     };
+    const partialCursor=p=>validCursor(p.previous_cursor)&&p.previous_cursor!==op.cursor?p.previous_cursor:null;
+    const validComplete=p=>validCompleteEnvelope(p)&&p.truncated===false&&
+      new Set(p.messages.map(x=>x?.message_id)).size===p.messages.length&&p.messages.every(validRow);
+    let emptyGap=null;
     for(const n of op.cursor===null?[10,2,0]:bound?[before]:[]){
       before=n;
       rawHistory=await io.history({conversation_id:op.identity.conversationId,before_turns:n,after_turns:0,...(op.cursor===null?{}:{cursor:op.cursor})});
       page=json(rawHistory);
-      // A supported explicitly truncated page can carry useful evidence even
-      // when its coverage cannot be proven. Preserve the actual cursor and
-      // range options rather than narrowing and replacing available rows.
-      if(!page||page.truncated===false||
-        eligiblePartial(page))break;
+      // Keep any individually valid row or usable actual continuation
+      // immediately. Only an empty, cursorless latest partial can benefit
+      // from the existing smaller requests; never change a bound older range.
+      if(eligiblePartial(page)){
+        if(op.cursor!==null||partialRows(page).length>0||partialCursor(page)!==null||n===0)break;
+        emptyGap={page,before,rawHistory};
+        continue;
+      }
+      if(!page||page.truncated===false)break;
+    }
+    // A subsequent unavailable or invalid response cannot erase the earlier
+    // authenticated gap observation, and supplies no rows or cursor of its own.
+    if(emptyGap&&!eligiblePartial(page)&&!validComplete(page)){
+      ({page,before,rawHistory}=emptyGap);
     }
     const m=page?.messages;
     const partial=eligiblePartial(page);
-    const valid=partial||validCompleteEnvelope(page)&&page.truncated===false&&
-      new Set(m.map(x=>x?.message_id)).size===m.length&&m.every(validRow);
+    const valid=partial||validComplete(page);
     if(valid){
       const rows=partial?partialRows(page):m;
-      const older=partial&&(!validCursor(page.previous_cursor)||page.previous_cursor===op.cursor)?null:page.previous_cursor;
+      const older=partial?partialCursor(page):page.previous_cursor;
       // The provider cursor defines the returned page. The local chronological view
       // uses genuine createdAt timestamps, not necessarily the provider array order.
       // Do not change cursors, invent a global sequence, or weaken cross-page checks.
