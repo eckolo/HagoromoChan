@@ -160,11 +160,21 @@
     const phase=op.cursor===null?"latest":"older";
     if(bound)before=bound.before;
     let page=null, rawHistory=null;
-    const validRow=x=>x&&typeof x.message_id==="string"&&x.message_id.length>0&&x.message_id.length<=512&&
-        x.message_id===x.message_id.trim()&&!/[\u0000-\u001f\u007f-\u009f]/.test(x.message_id)&&
-        ["user","assistant"].includes(x.role)&&typeof x.text==="string"&&x.text.length<=1048576&&typeof x.content_omitted==="boolean"&&
-        (x.start_offset??0)===0&&(x.end_offset??[...x.text].length)===[...x.text].length&&parseTime(x.created_at)&&parseTime(x.updated_at??x.created_at)&&
-        Date.parse(x.updated_at??x.created_at)>=Date.parse(x.created_at);
+    // Diagnostics contain only a fixed reason code per rejected row. Never
+    // persist raw IDs, offsets, timestamps, previews or conversation contents.
+    const rowInvalidReason=x=>{
+      if(!x||typeof x.message_id!=="string"||x.message_id.length===0||x.message_id.length>512||
+          x.message_id!==x.message_id.trim()||/[\u0000-\u001f\u007f-\u009f]/.test(x.message_id))return "invalid_message_id";
+      if(!["user","assistant"].includes(x.role))return "invalid_role";
+      if(typeof x.text!=="string")return "invalid_body_type";
+      if(x.text.length>1048576)return "body_limit_exceeded";
+      if(typeof x.content_omitted!=="boolean")return "missing_omission_flag";
+      if((x.start_offset??0)!==0||(x.end_offset??[...x.text].length)!==[...x.text].length)return "partial_text_offsets";
+      if(!parseTime(x.created_at)||!parseTime(x.updated_at??x.created_at))return "invalid_timestamp";
+      if(Date.parse(x.updated_at??x.created_at)<Date.parse(x.created_at))return "timestamp_order_invalid";
+      return null;
+    };
+    const validRow=x=>rowInvalidReason(x)===null;
     const validCursor=c=>typeof c==="string"&&c.length>=1&&c.length<=8192;
     const validRowsEnvelope=p=>p?.conversation_id===op.identity.conversationId&&Array.isArray(p.messages)&&p.messages.length<=100;
     const validCompleteEnvelope=p=>validRowsEnvelope(p)&&(op.cursor!==null||p.next_cursor===null)&&
@@ -179,6 +189,15 @@
       // Do not choose between conflicting duplicate IDs or accept invalid
       // record fields. Only the identifiable, individually valid subset is used.
       return p.messages.filter(x=>validRow(x)&&counts.get(x.message_id)===1);
+    };
+    const rejectedReasons=p=>{
+      const counts=new Map(),reasons={};
+      for(const x of p.messages)if(typeof x?.message_id==="string")counts.set(x.message_id,(counts.get(x.message_id)??0)+1);
+      for(const x of p.messages){
+        const reason=rowInvalidReason(x)??(counts.get(x.message_id)!==1?"duplicate_message_id":null);
+        if(reason)reasons[reason]=(reasons[reason]??0)+1;
+      }
+      return reasons;
     };
     const partialCursor=p=>validCursor(p.previous_cursor)&&p.previous_cursor!==op.cursor?p.previous_cursor:null;
     const validComplete=p=>validCompleteEnvelope(p)&&p.truncated===false&&
@@ -214,7 +233,7 @@
       // Do not change cursors, invent a global sequence, or weaken cross-page checks.
       const ordered=rows.map((x,i)=>({x,i})).sort((a,b)=>Date.parse(a.x.created_at)-Date.parse(b.x.created_at)||a.i-b.i).map(v=>v.x);
       outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:ordered.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:older,...(partial?{mayHaveGaps:true}:{})}};
-      stats={rows:rows.length,completeBodies:rows.filter(x=>!x.content_omitted).length,unknownFinality:rows.filter(x=>x.role==="assistant").length,hasOlder:older!==null,before_turns:before,historyOrderNormalized:ordered.some((x,i)=>x!==rows[i]),...(partial?{historyMayHaveGaps:true,providerReturnedRows:m.length,rejectedRows:m.length-rows.length,continuationUnconfirmed:older===null}: {})};
+      stats={rows:rows.length,completeBodies:rows.filter(x=>!x.content_omitted).length,unknownFinality:rows.filter(x=>x.role==="assistant").length,hasOlder:older!==null,before_turns:before,historyOrderNormalized:ordered.some((x,i)=>x!==rows[i]),...(partial?{historyMayHaveGaps:true,providerTruncated:true,providerReturnedRows:m.length,rejectedRows:m.length-rows.length,rejectedRowReasons:rejectedReasons(page),continuationUnconfirmed:older===null}: {})};
       if(older!==null){
         const path=cursorPath(older);
         if(path)cursorRecord={path,value:{cursor:older,before},legacy:false};
