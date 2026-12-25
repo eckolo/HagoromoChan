@@ -281,6 +281,40 @@
         }
       }else noteProbe(initial.rows.length===0?"no_identified_rows":"anchor_absent_no_incomplete_body");
     }
+    // An incomplete body may belong to a turn outside the narrower
+    // latest window. Re-read only already identified rows from this
+    // authenticated latest operation, at their exact provider message ID.
+    // Use neither the probe's cursor nor its unrelated rows; even success
+    // can repair a body only and cannot certify the original page range.
+    let targetedAttempts=0,targetedBodyUpgrades=0,targetedOutcomes={};
+    const noteTarget=k=>{targetedOutcomes[k]=(targetedOutcomes[k]??0)+1;};
+    if(op.cursor===null&&eligiblePartial(page)&&typeof page.anchor_message_id==="string"&&page.anchor_message_id.length>0){
+      const observed=upgradedPartial??partialEvidence(page).rows;
+      const replacements=new Map();
+      for(const old of observed.filter(x=>x.content_omitted).slice(0,2)){
+        if(timeNow()+60000>=Date.parse(op.expiresAt)){noteTarget("deadline");break;}
+        const raw=await io.history({conversation_id:op.identity.conversationId,message_id:old.message_id,before_turns:0,after_turns:0});
+        targetedAttempts++;
+        const candidate=json(raw);
+        if(!validRowsEnvelope(candidate)||typeof candidate.truncated!=="boolean"||candidate.anchor_message_id!==old.message_id){
+          noteTarget(!candidate?"provider_unavailable":"identity_unconfirmed");continue;
+        }
+        const exact=candidate.messages.filter(x=>x?.message_id===old.message_id);
+        if(exact.length!==1){noteTarget(exact.length===0?"message_not_returned":"duplicate_message_id");continue;}
+        const fresh=exact[0];
+        if(!validRow(fresh)||fresh.content_omitted!==false){noteTarget(fresh.content_omitted===true?"body_omitted":"body_invalid");continue;}
+        if(fresh.role!==old.role||fresh.created_at!==old.created_at||
+          (fresh.updated_at??fresh.created_at)!==(old.updated_at??old.created_at)||!fresh.text.startsWith(old.text)){
+          noteTarget("revision_or_prefix_conflict");continue;
+        }
+        replacements.set(old.message_id,fresh);
+        noteTarget("exact_body_upgrade");
+      }
+      if(replacements.size){
+        upgradedPartial=observed.map(x=>replacements.get(x.message_id)??x);
+        targetedBodyUpgrades=replacements.size;
+      }
+    }
     const m=page?.messages;
     const partial=eligiblePartial(page);
     const valid=partial||validComplete(page);
@@ -319,6 +353,7 @@
       stats={historyFailureCategory:category,historyFailureDetail:detail,before_turns:before};
     }
     if(narrowedAttempts||Object.keys(narrowedOutcomes).length){stats.narrowedAttempts=narrowedAttempts;stats.narrowedBodyUpgrades=narrowedBodyUpgrades;stats.narrowedOutcomes=narrowedOutcomes;}
+    if(targetedAttempts||Object.keys(targetedOutcomes).length){stats.targetedAttempts=targetedAttempts;stats.targetedBodyUpgrades=targetedBodyUpgrades;stats.targetedOutcomes=targetedOutcomes;}
     stats.historyPhase=phase;
     stats.cursorSettingsSource=bound?.source??(phase==="latest"?"not_required":"missing");
     if(io.encode)stats.historyTargetDigest=io.encode.sha256(io.encode.utf8(op.identity.conversationId));

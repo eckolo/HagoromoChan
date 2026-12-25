@@ -10,7 +10,7 @@ const verify=(async function verify(adapter,encode){
  const now=Date.parse("2026-12-25T01:00:00Z");
  const make=(n,cursor=null)=>({requestId:id(n),provider:"chatgpt",accountScope:scope,kind:"history",identity:{provider:"chatgpt",accountScope:scope,conversationId:cid},cursor,expiresAt:new Date(now+600000).toISOString(),historyEvidenceVersion:2,resultChunkVersion:1});
  const event=op=>({name:"cloud.read.requested",eventId:"cloud_read_"+op.requestId,data:{channel_id:"hagoromo-cloud-reader",session_id:session,operation_id:op.requestId}});
- const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false,partial=false,partialNoCursor=false,emptyPartial=null,diagnostic=false,offsetCases=false,narrowPartial=null}={})=>{
+ const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false,partial=false,partialNoCursor=false,emptyPartial=null,diagnostic=false,offsetCases=false,narrowPartial=null,targetRepair=null}={})=>{
   const memory=new Map,ops=new Map,calls=[],published=[],outputs=[],chunks=new Map;
   const run=op=>{ops.set(op.requestId,op);return adapter(event(op),io,{accountScope:scope,initialCount:1});};
   const page=(cursor,older,body)=>({conversation_id:cid,truncated:false,next_cursor:cursor===null?null:"newer",previous_cursor:older,messages:[{message_id:"msg-"+String(cursor),role:"user",text:body,content_omitted:false,created_at:"2026-12-24T00:00:00Z"}]});
@@ -23,7 +23,25 @@ const verify=(async function verify(adapter,encode){
    return {structuredContent:{accepted:true,first_completion:true}};
   };
   const io={now:()=>now,encode,read:async p=>memory.get(p)??null,write:async(p,v)=>{if(failWrite&&p.startsWith("history-cursor"))throw Error("storage failed");memory.set(p,v);},getPending:async a=>({structuredContent:{operation:ops.get(a.operation_id)}}),
-   history:async a=>{calls.push({cursor:a.cursor??null,before:a.before_turns});if(narrowPartial){
+   history:async a=>{calls.push({cursor:a.cursor??null,before:a.before_turns,...(a.message_id?{message_id:a.message_id}:{})});if(targetRepair){
+      const p=page(a.cursor??null,"narrow-older","anchor");
+      p.anchor_message_id=p.messages[0].message_id;
+      const missing={...p.messages[0],message_id:"missing-body",role:"assistant",content_omitted:true,text:"prefix"};
+      if(a.message_id){
+        const restored={...missing,content_omitted:false,text:"prefix full"};
+        const out={...p,anchor_message_id:a.message_id,messages:[restored,{...restored,message_id:"unrelated"}],truncated:true};
+        if(targetRepair==="foreign")out.conversation_id=id(99);
+        if(targetRepair==="revision")restored.updated_at="2026-12-24T00:01:00Z";
+        if(targetRepair==="anchor")out.anchor_message_id="unrelated";
+        if(targetRepair==="omitted")restored.content_omitted=true;
+        if(targetRepair==="offset")restored.start_offset=5;
+        if(targetRepair==="duplicate")out.messages.push({...restored});
+        if(targetRepair==="missing-flag")delete out.truncated;
+        return {structuredContent:out};
+      }
+      if(a.before_turns===10){p.truncated=true;p.previous_cursor="original-older";p.messages.push(missing);}
+      return {structuredContent:p};
+    }if(narrowPartial){
       const p=page(a.cursor??null,a.cursor===undefined?"narrow-older":null,"actual");
       p.anchor_message_id=p.messages[0].message_id;
       if(a.cursor!==undefined)return {structuredContent:p};
@@ -154,6 +172,13 @@ const verify=(async function verify(adapter,encode){
  {const f=fixture({narrowPartial:"anchor-unknown"});const r=await f.run({...make(1),historyGapVersion:1});const h=f.published[0].history;
    check(r.historyMayHaveGaps&&h.nextOlderCursor==="original-older"&&h.entries[0].bodyComplete,"missing original anchor must allow exact row recovery but not certify range");
  }
- return "30 history cursor and partial publication regressions passed";
+ {const f=fixture({targetRepair:"ok"});const r=await f.run({...make(1),historyGapVersion:1});const h=f.published[0].history;
+   check(r.accepted&&r.historyMayHaveGaps&&h.nextOlderCursor==="original-older"&&h.entries.length===2&&h.entries.find(x=>x.sourceMessageId==="missing-body").text==="prefix full"&&r.targetedBodyUpgrades===1,"targeted body recovery failed or imported unrelated row");
+   check(f.calls.filter(x=>x.message_id).every(x=>x.message_id==="missing-body"&&x.before===0&&x.cursor===null),"repair must use current identified row only");
+ }
+ for(const mode of ["foreign","revision","anchor","omitted","offset","duplicate","missing-flag"]){const f=fixture({targetRepair:mode});const r=await f.run({...make(1),historyGapVersion:1});const h=f.published[0].history;
+   check(r.accepted&&r.historyMayHaveGaps&&h.nextOlderCursor==="original-older"&&h.entries.length===2&&!h.entries.find(x=>x.sourceMessageId==="missing-body").bodyComplete&&r.targetedBodyUpgrades===0,"unsafe anchored repair "+mode);
+ }
+ return "38 history cursor and partial publication regressions passed";
 });
 verify(adapter,encode).then(console.log,err=>{console.error(err.message);process.exitCode=1;});
