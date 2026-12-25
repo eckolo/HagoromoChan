@@ -10,7 +10,7 @@ const verify=(async function verify(adapter,encode){
  const now=Date.parse("2026-12-25T01:00:00Z");
  const make=(n,cursor=null)=>({requestId:id(n),provider:"chatgpt",accountScope:scope,kind:"history",identity:{provider:"chatgpt",accountScope:scope,conversationId:cid},cursor,expiresAt:new Date(now+600000).toISOString(),historyEvidenceVersion:2,resultChunkVersion:1});
  const event=op=>({name:"cloud.read.requested",eventId:"cloud_read_"+op.requestId,data:{channel_id:"hagoromo-cloud-reader",session_id:session,operation_id:op.requestId}});
- const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false,partial=false,partialNoCursor=false,emptyPartial=null,diagnostic=false,offsetCases=false}={})=>{
+ const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false,partial=false,partialNoCursor=false,emptyPartial=null,diagnostic=false,offsetCases=false,narrowPartial=null}={})=>{
   const memory=new Map,ops=new Map,calls=[],published=[],outputs=[],chunks=new Map;
   const run=op=>{ops.set(op.requestId,op);return adapter(event(op),io,{accountScope:scope,initialCount:1});};
   const page=(cursor,older,body)=>({conversation_id:cid,truncated:false,next_cursor:cursor===null?null:"newer",previous_cursor:older,messages:[{message_id:"msg-"+String(cursor),role:"user",text:body,content_omitted:false,created_at:"2026-12-24T00:00:00Z"}]});
@@ -23,7 +23,23 @@ const verify=(async function verify(adapter,encode){
    return {structuredContent:{accepted:true,first_completion:true}};
   };
   const io={now:()=>now,encode,read:async p=>memory.get(p)??null,write:async(p,v)=>{if(failWrite&&p.startsWith("history-cursor"))throw Error("storage failed");memory.set(p,v);},getPending:async a=>({structuredContent:{operation:ops.get(a.operation_id)}}),
-   history:async a=>{calls.push({cursor:a.cursor??null,before:a.before_turns});if(emptyPartial){
+   history:async a=>{calls.push({cursor:a.cursor??null,before:a.before_turns});if(narrowPartial){
+      const p=page(a.cursor??null,a.cursor===undefined?"narrow-older":null,"actual");
+      p.anchor_message_id=p.messages[0].message_id;
+      if(a.cursor!==undefined)return {structuredContent:p};
+      if(a.before_turns===10){
+        p.truncated=true;p.previous_cursor="original-older";
+        p.messages[0].content_omitted=true;p.messages[0].text="act";
+        if(narrowPartial==="extra")p.messages.push({...p.messages[0],message_id:"extra",content_omitted:false,text:"older"});
+        return {structuredContent:p};
+      }
+      if(narrowPartial==="foreign")p.conversation_id=id(99);
+      if(narrowPartial==="new-anchor")p.anchor_message_id="new";
+      if(narrowPartial==="revision")p.messages[0].updated_at="2026-12-24T00:01:00Z";
+      if(narrowPartial==="prefix-conflict")p.messages[0].text="different";
+      if(narrowPartial==="false-terminal")p.previous_cursor=null;
+      return {structuredContent:p};
+    }if(emptyPartial){
       const p=page(a.cursor??null,null,"recovered");
       const gap=(rows=[],cursor=null)=>({...p,truncated:true,messages:rows,previous_cursor:cursor});
       if(a.cursor!==undefined)return {structuredContent:gap()};
@@ -116,6 +132,18 @@ const verify=(async function verify(adapter,encode){
    check(r.accepted&&r.rows===6&&r.offsetRecoveredRows===4&&r.rejectedRows===1&&r.rejectedRowReasons.invalid_timestamp===1,"invalid timestamp must remain rejected independently of offsets");
    check(r.offsetRecoveryReasons.known_prefix===2&&r.offsetRecoveryReasons.identity_only===2&&rows.find(x=>x.sourceMessageId==="middle")?.bodyPreview===null&&rows.find(x=>x.sourceMessageId==="bad-range")?.bodyPreview===null,"nonprefix or invalid range must never masquerade as a prefix");
    check(rows.find(x=>x.sourceMessageId==="unicode")?.bodyPreview==="😺"&&!rows.find(x=>x.sourceMessageId==="unicode").bodyComplete,"unicode offset mismatch is provisional, not complete");}
- return "20 history cursor and partial publication regressions passed";
+ {const f=fixture({narrowPartial:"complete"});const r=await f.run({...make(1),historyGapVersion:1});
+   check(r.accepted&&r.before_turns===2&&!r.historyMayHaveGaps&&f.published[0].history.entries[0].bodyComplete&&f.published[0].history.nextOlderCursor==="narrow-older","narrow exact-anchor complete page did not replace incomplete latest page");
+   const older=await f.run({...make(2,"narrow-older"),historyGapVersion:1});check(older.before_turns===2&&older.accepted,"narrow cursor not bound");
+ }
+ {const f=fixture({narrowPartial:"extra"});const r=await f.run({...make(1),historyGapVersion:1});const rows=f.published[0].history.entries;
+   check(r.accepted&&r.historyMayHaveGaps&&rows.length===2&&rows.find(x=>x.sourceMessageId==="msg-null").bodyComplete&&f.published[0].history.nextOlderCursor==="original-older","smaller result lost original rows or falsely certified wider range");
+ }
+ for(const mode of ["foreign","new-anchor","revision","prefix-conflict"]){const f=fixture({narrowPartial:mode});const r=await f.run({...make(1),historyGapVersion:1});
+   check(r.historyMayHaveGaps&&r.before_turns===10&&!f.published[0].history.entries[0].bodyComplete&&f.published[0].history.nextOlderCursor==="original-older","invalid narrow evidence altered first result "+mode);}
+ {const f=fixture({narrowPartial:"false-terminal"});const r=await f.run({...make(1),historyGapVersion:1});const h=f.published[0].history;
+   check(r.historyMayHaveGaps&&h.nextOlderCursor==="original-older"&&h.entries[0].bodyComplete,"terminal contradiction must not erase older cursor");
+ }
+ return "27 history cursor and partial publication regressions passed";
 });
 verify(adapter,encode).then(console.log,err=>{console.error(err.message);process.exitCode=1;});

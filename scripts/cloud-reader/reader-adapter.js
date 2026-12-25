@@ -232,12 +232,57 @@
     if(emptyGap&&!eligiblePartial(page)&&!validComplete(page)){
       ({page,before,rawHistory}=emptyGap);
     }
+    // A truncated latest page sometimes reflects the provider's response
+    // budget, not missing source text. Probe narrower *latest* ranges only
+    // while the same operation still has time. Never rebind an older cursor.
+    // The anchor and exact per-row revisions must agree before a narrower
+    // page can upgrade existing evidence. A narrower complete page can
+    // stand on its own only when it covers every original row and retains
+    // a real older cursor when the original page indicated older history.
+    let narrowedAttempts=0,narrowedBodyUpgrades=0;
+    let upgradedPartial=null;
+    if(op.cursor===null&&eligiblePartial(page)&&before===10&&
+       typeof page.anchor_message_id==="string"&&page.anchor_message_id.length>0&&
+       page.next_cursor===null){
+      const initial=partialEvidence(page);
+      if(initial.rows.some(x=>x.message_id===page.anchor_message_id)){
+        const matches=(old,fresh)=>old.message_id===fresh.message_id&&old.role===fresh.role&&
+          old.created_at===fresh.created_at&&(old.updated_at??old.created_at)===(fresh.updated_at??fresh.created_at)&&
+          fresh.content_omitted===false&&(old.content_omitted?fresh.text.startsWith(old.text):old.text===fresh.text);
+        const replacements=new Map();
+        for(const n of [2,0]){
+          if(timeNow()+60000>=Date.parse(op.expiresAt))break;
+          const probe=await io.history({conversation_id:op.identity.conversationId,before_turns:n,after_turns:0});
+          narrowedAttempts++;
+          const candidate=json(probe);
+          if(!validComplete(candidate)||candidate.anchor_message_id!==page.anchor_message_id||
+             !candidate.messages.some(x=>x.message_id===page.anchor_message_id))continue;
+          const byId=new Map(candidate.messages.map(x=>[x.message_id,x]));
+          const compatible=initial.rows.filter(x=>byId.has(x.message_id)&&matches(x,byId.get(x.message_id)));
+          // Conflicting overlapping evidence may be a concurrent edit or a
+          // different provider snapshot. Do not import any of that page.
+          if(initial.rows.some(x=>byId.has(x.message_id)&&!matches(x,byId.get(x.message_id))))continue;
+          if(Object.keys(initial.rejected).length===0&&compatible.length===initial.rows.length&&
+             (partialCursor(page)===null||candidate.previous_cursor!==null)){
+            page=candidate;before=n;rawHistory=probe;
+            narrowedBodyUpgrades=compatible.filter(x=>x.content_omitted).length;
+            upgradedPartial=null;
+            break;
+          }
+          for(const row of compatible)if(row.content_omitted)replacements.set(row.message_id,byId.get(row.message_id));
+          if(replacements.size){
+            upgradedPartial=initial.rows.map(x=>replacements.get(x.message_id)??x);
+            narrowedBodyUpgrades=replacements.size;
+          }
+        }
+      }
+    }
     const m=page?.messages;
     const partial=eligiblePartial(page);
     const valid=partial||validComplete(page);
     if(valid){
       const evidence=partial?partialEvidence(page):null;
-      const rows=evidence?evidence.rows:m;
+      const rows=evidence?(upgradedPartial??evidence.rows):m;
       const older=partial?partialCursor(page):page.previous_cursor;
       // The provider cursor defines the returned page. The local chronological view
       // uses genuine createdAt timestamps, not necessarily the provider array order.
@@ -269,6 +314,7 @@
       }
       stats={historyFailureCategory:category,historyFailureDetail:detail,before_turns:before};
     }
+    if(narrowedAttempts){stats.narrowedAttempts=narrowedAttempts;stats.narrowedBodyUpgrades=narrowedBodyUpgrades;}
     stats.historyPhase=phase;
     stats.cursorSettingsSource=bound?.source??(phase==="latest"?"not_required":"missing");
     if(io.encode)stats.historyTargetDigest=io.encode.sha256(io.encode.utf8(op.identity.conversationId));
