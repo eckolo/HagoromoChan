@@ -274,7 +274,9 @@ internal sealed partial class DesktopPanels
             UpdateCloudUnreadTooltip("対象は現在の履歴範囲外です。新着から再確認できます。");
             return;
         }
-        var latest = state is not { VerifiedRange: true } || state is { HasMoreOlder: false };
+        var latest = state is not { VerifiedRange: true } &&
+            state is not { HistoryMayHaveGaps: true, HasMoreOlder: true } ||
+            state is { HasMoreOlder: false };
         var before = latest ? null : OldestCloudMessage(target.ThreadId);
         if (target.Requested.Contains((latest, before)))
         {

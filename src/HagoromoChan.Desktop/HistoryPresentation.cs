@@ -189,7 +189,8 @@ internal static class CloudConversationLabels
     }
 
     public static string Subtitle(CloudConversationThread thread) =>
-        Kind(thread) + "　" + Project(thread);
+        Kind(thread) + "　" + Project(thread) +
+        (thread.Metadata.TitleUnverified ? "　会話名未照合" : "");
 
     public static string Role(CloudConversationThread thread, string role) => role switch
     {
@@ -213,6 +214,7 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
     {
         var historyRunning = view.States.Count(state => state.Loading);
         var historyFailed = view.States.Count(state => state.ReadFailed && !state.Loading);
+        var historyGaps = view.States.Count(state => state.HistoryMayHaveGaps);
         var phase = view.CatalogRunning ? (view.CatalogComplete ? "recent" : "initial") :
             view.CatalogReadFailed || view.RecentScanState == "failed" ? "retry" :
             !view.CatalogComplete ? "continuation" : "complete";
@@ -226,8 +228,11 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
         };
         var history = historyRunning > 0 ? $"履歴取得中 {historyRunning} 件" : null;
         var failed = historyFailed > 0 ? $"履歴取得失敗 {historyFailed} 件" : null;
+        var gaps = historyGaps > 0 ? $"履歴欠損可能性 {historyGaps} 件" : null;
         var pending = view.PendingRefreshCount > 0 ? $"履歴未照合 {view.PendingRefreshCount} 件" : null;
         var missingTitles = view.Catalog.Count(c => c.Metadata.Title is null);
+        var unverifiedTitles = view.Catalog.Count(c => c.Metadata.TitleUnverified);
+        var titleUnverified = unverifiedTitles > 0 ? $"会話名未照合 {unverifiedTitles} 件" : null;
         var missingProjects = view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
             c.Metadata.ProjectId is not null && c.Metadata.ProjectName is null);
         var missingTimes = view.Catalog.Count(c => c.Metadata.LatestMessageAt is null);
@@ -235,7 +240,7 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
         // A complete, quiet reader must not keep the ordinary status window
         // visible merely because its authenticated session is alive.
         var titles = view.CatalogComplete && missingTitles > 0 ? $"会話名未取得\n{missingTitles} 件" : null;
-        var active = new[] { label, history, failed, pending, titles }.Where(value => value is not null).ToArray();
+        var active = new[] { label, history, failed, pending, gaps, titles, titleUnverified }.Where(value => value is not null).ToArray();
         var summary = active.Length == 0 ? "" : string.Join("\n", new[] { "Chat／Work" }.Concat(active));
         // Detail is explicitly requested; missing latest message time can be
         // normal for unopened conversations, so it never keeps compact open.
@@ -250,7 +255,7 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
         // Opening a new busy/error phase can show the status once, but each
         // progress count/revision must not override an explicit dismissal.
         return new(phase + (historyRunning > 0 ? ":history" : "") + (historyFailed > 0 ? ":failed" : "") +
-            (titles is not null ? ":metadata" : ""), summary, details, active.Length != 0);
+            (gaps is not null ? ":gaps" : "") + (titles is not null || titleUnverified is not null ? ":metadata" : ""), summary, details, active.Length != 0);
     }
 }
 

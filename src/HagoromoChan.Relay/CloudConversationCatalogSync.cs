@@ -67,7 +67,7 @@ public sealed class CloudConversationCatalogSync(ChatStore store)
             metadata.Count(item => item.Title is not null),
             metadata.Count(item => item.LatestMessageAt is not null),
             metadata.Count(ProjectResolved),
-            metadata.Count(item => item.Title is not null && item.LatestMessageAt is not null &&
+            metadata.Count(item => item.Title is not null && !item.TitleUnverified && item.LatestMessageAt is not null &&
                 ProjectResolved(item)));
     }
 
@@ -83,6 +83,7 @@ public sealed class CloudConversationCatalogSync(ChatStore store)
         return item with
         {
             Title = KnownLabel(item.Title),
+            TitleSourceUpdatedAt = KnownLabel(item.Title) is null ? null : item.TitleSourceUpdatedAt,
             ProjectKnown = knownProject,
             ProjectId = knownProject ? item.ProjectId : null,
             ProjectName = projectName,

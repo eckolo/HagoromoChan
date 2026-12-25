@@ -11,6 +11,7 @@ if (args is ["--preview-m05"])
 var tests = new (string Id, string Name, Action Run)[]
 {
     ("Core.CloudConversationChecks.CatalogIdentityAndRestart", "Cloud conversation registry is scoped, title-independent and restart-safe", CloudConversationChecks.CatalogIdentityAndRestart),
+    ("Core.CloudTitleEvidenceChecks.ProvisionalTitleAndProject", "Provisional title is visible and separately versioned, reconciles safely", CloudTitleEvidenceChecks.ProvisionalTitleAndProject),
     ("Core.CloudConversationChecks.IndependentProjectNameEvidence", "Project title revisions are independent of conversation updates, scoped and restart-safe", CloudConversationChecks.IndependentProjectNameEvidence),
     ("Core.CloudConversationChecks.CatalogPagination", "Initial cloud catalog follows empty continuation pages and validates scope", CloudConversationChecks.CatalogPagination),
     ("Core.CloudConversationChecks.HistoryEvidenceAndUnknownFinality", "Known rows, omitted bodies, uncertain finality, verified promotion and rollback isolation", CloudConversationChecks.HistoryEvidenceAndUnknownFinality),
@@ -37,6 +38,8 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudConversationChecks.ReaderGrantRevocation", "Reader grant revocation detaches projection and initial catalog switches to recent checks", CloudConversationChecks.ReaderGrantRevocation),
     ("Core.CloudConversationChecks.BoundedRecentCatalogAndDurableCandidates", "Recent catalog checks retain unobserved identities and durable change candidates", CloudConversationChecks.BoundedRecentCatalogAndDurableCandidates),
     ("Core.CloudConversationChecks.CatchupStagesAndResolvesExactRevision", "Catch-up across bounded passes retains intermediate answers and resolves only its exact revision", CloudConversationChecks.CatchupStagesAndResolvesExactRevision),
+    ("Core.CloudConversationChecks.PartialHistoryKeepsVerifiedRangeAndRecovery", "Partial history exposes identified rows without certifying missing spans and reconciles safely", CloudConversationChecks.PartialHistoryKeepsVerifiedRangeAndRecovery),
+    ("Core.CloudConversationChecks.PartialCatchupContinuesAndRejectsForeignData", "Partial empty pages follow actual cursors without relaxing identity", CloudConversationChecks.PartialCatchupContinuesAndRejectsForeignData),
     ("Core.CloudConversationChecks.CatchupRejectsIncompleteAndRestarts", "Catch-up rejects incomplete pages and restarts from latest after authorization change", CloudConversationChecks.CatchupRejectsIncompleteAndRestarts),
     ("Core.CloudConversationChecks.ManualLatestCatchupBeforeCatalogChange", "Manual latest refresh cannot skip intervening answers before metadata changes", CloudConversationChecks.ManualLatestCatchupBeforeCatalogChange),
     ("Core.CloudConversationChecks.CloudRecoveryRequiresSameSessionAndIntent", "Transient cloud recovery requires the identical authenticated session and unchanged user intent", CloudConversationChecks.CloudRecoveryRequiresSameSessionAndIntent),

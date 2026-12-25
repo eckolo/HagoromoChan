@@ -16,7 +16,14 @@ public sealed record CloudConversationMetadata(
     string? LatestExcerpt,
     // A project resource can be renamed without changing its conversations'
     // provider revisions. Independent authoritative project-name revision.
-    DateTimeOffset? ProjectNameUpdatedAt = null);
+    DateTimeOffset? ProjectNameUpdatedAt = null,
+    // Independent title observation; a different timestamp is useful display
+    // evidence but does not change the list row's conversation revision.
+    DateTimeOffset? TitleSourceUpdatedAt = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TitleUnverified => Title is not null && TitleSourceUpdatedAt is { } observed && observed != SourceUpdatedAt;
+}
 
 public sealed record CloudConversationThread(string ThreadId, CloudConversationMetadata Metadata);
 
@@ -72,7 +79,7 @@ public sealed record CloudConversationCatalogReceipt(
 // controller. It does not convey permission to send to the conversation.
 public sealed record CloudThreadHistoryState(
     string ThreadId, bool Loading, bool HasMoreOlder, string? Notice, bool VerifiedRange = true,
-    bool ReadFailed = false, bool CatalogPending = false);
+    bool ReadFailed = false, bool CatalogPending = false, bool HistoryMayHaveGaps = false);
 
 public sealed record CloudSavedHistoryRange(CloudCachedMessage[] Messages, string? PreviousNextOlderCursor,
     bool PreviouslyExhausted, bool HasMoreCached);

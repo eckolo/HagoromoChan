@@ -531,11 +531,24 @@ internal static class CloudConversationChecks
             }, first with { Title = null, ProjectKnown = false, ProjectId = null, ProjectName = null,
                 SourceUpdatedAt = Epoch.AddMinutes(1) }, later], null)),
             CancellationToken.None).GetAwaiter().GetResult();
-        Require(finished.MetadataComplete == 3 && finished.MetadataPending == 0,
-            "Later metadata pages can resolve previously missing values without removing verified ones.");
-        Require(store.ListCloudConversations("chatgpt","fixture-owner").Single(x =>
-            x.Metadata.Identity.ConversationId == "unresolved").ThreadId == incomplete.ThreadId,
+        Require(finished.MetadataComplete == 2 && finished.MetadataPending == 1,
+            "Later metadata pages can resolve missing values while retaining a marked title from an older version.");
+        var reopened = store.ListCloudConversations("chatgpt", "fixture-owner");
+        var retained = reopened.Single(x => x.Metadata.Identity.ConversationId == "multiline");
+        Require(retained.Metadata.Title == first.Title && retained.Metadata.TitleUnverified &&
+            retained.ThreadId == firstThread.ThreadId && retained.Metadata.ProjectKnown,
+            "Missing newer title must retain the prior title, mark it unverified and preserve verified project information.");
+        var resolved = reopened.Single(x => x.Metadata.Identity.ConversationId == "unresolved");
+        Require(resolved.Metadata is { Title: "解決", TitleUnverified: false } &&
+            resolved.ThreadId == incomplete.ThreadId,
             "Metadata resolution must keep the discovered identity.");
+        var reconciled = sync.EnumerateAsync(new Reader(new CloudConversationCatalogPage([
+            retained.Metadata with { TitleSourceUpdatedAt = null },
+            resolved.Metadata, later], null)), CancellationToken.None).GetAwaiter().GetResult();
+        Require(reconciled.MetadataComplete == 3 && reconciled.MetadataPending == 0 &&
+            !store.ListCloudConversations("chatgpt", "fixture-owner").Single(x =>
+                x.Metadata.Identity.ConversationId == "multiline").Metadata.TitleUnverified,
+            "An exact title observation clears the provisional mark.");
     }
 
     private sealed class AuthorizedReader(string scope) : IAuthorizedCloudReader
@@ -836,7 +849,7 @@ internal static class CloudConversationChecks
         var history = coordinator.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None);
         var requested = mailbox.PendingOperations().Single();
         Require(requested.Kind == "history" && requested.Identity == thread.Metadata.Identity &&
-            requested.Cursor is null && requested.HistoryEvidenceVersion == 2,
+            requested.Cursor is null && requested.HistoryEvidenceVersion == 2 && requested.HistoryGapVersion == 1,
             "History operation is exactly scoped and announces evidence capability.");
         Throws<ValidationException>(() => mailbox.Complete(new(requested, "available", null,
             new(Key("another"), null, [Entry("wrong", 0)], null))));
@@ -1678,6 +1691,99 @@ internal static class CloudConversationChecks
         Require(sync.View().PendingRefreshCount == 0 && store.ReadCloudRefreshCandidate(identity) is null &&
             store.ReadCloudUnread(identity).Length == 9 && sync.View().History.Length == 12,
             "Matching revision clears atomically; known answer and new user message do not increase unread.");
+    }
+
+    public static void PartialHistoryKeepsVerifiedRangeAndRecovery()
+    {
+        using var store = new ChatStore(":memory:");
+        var identity = Key("partial");
+        var meta = Meta("partial") with { LatestMessageAt = Epoch.AddMinutes(1) };
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([meta], null)),
+            History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+                [Entry("baseline", 1, order: 1)], null))
+        };
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var thread = sync.View().Catalog.Single();
+        sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        var prior = store.ReadCloudSavedRange(identity)!;
+        var revision = meta with { SourceUpdatedAt = Epoch.AddMinutes(9) };
+        reader.Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([revision], null));
+        sync.RefreshRecentAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var requests = new List<string?>();
+        reader.History = (id, cursor) =>
+        {
+            requests.Add(cursor);
+            return Task.FromResult(cursor is null ? new CloudReaderHistoryPage(id, cursor,
+                [Entry("baseline", 1, order: 1), Entry("newest", 8)], "partial-next", MayHaveGaps: true) :
+                new CloudReaderHistoryPage(id, cursor, [Entry("older", 0)], null));
+        };
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var partial = sync.View();
+        Require(partial.History.Select(m => m.Entry.SourceMessageId).SequenceEqual(["baseline", "newest"]) &&
+            partial.States.Single() is { HistoryMayHaveGaps: true, VerifiedRange: false, ReadFailed: false, HasMoreOlder: true } &&
+            partial.PendingRefreshCount == 1 && store.ReadCloudHistoryGap(identity) &&
+            store.ReadCloudUnread(identity).Length == 0 &&
+            store.ReadCloudSavedRange(identity)!.Messages.SequenceEqual(prior.Messages) &&
+            store.ReadCloudSavedRange(identity)!.PreviouslyExhausted == prior.PreviouslyExhausted,
+            "Partial latest publishes only observed rows, retaining old cache, queue, unread and range.");
+        Require(CloudSyncStatus.FromView(partial).Summary.Contains("履歴欠損可能性 1 件") &&
+            !CloudSyncStatus.FromView(partial).Summary.Contains("履歴取得失敗"),
+            "Known coverage uncertainty is reported separately from retrieval failure.");
+        sync.RequestHistoryAsync(session, thread.ThreadId, partial.History.First().MessageId, CancellationToken.None).GetAwaiter().GetResult();
+        Require(requests.SequenceEqual([null, "partial-next"]) &&
+            sync.View().History.Select(m => m.Entry.SourceMessageId).SequenceEqual(["older", "baseline", "newest"]) &&
+            sync.View().States.Single() is { HistoryMayHaveGaps: true, HasMoreOlder: false, VerifiedRange: false } &&
+            store.ReadCloudUnread(identity).Length == 0 && store.ReadCloudRefreshCandidate(identity) == revision.SourceUpdatedAt,
+            "Tentative continuation consumes available older rows without certifying its terminal.");
+        sync.Detach(session);
+        session = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().States.Single().HistoryMayHaveGaps && sync.View().PendingRefreshCount == 1 &&
+            sync.View().History.Length == 3,
+            "Durable marker and cached rows restore only after the identity is observed in the new session.");
+        reader.History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+            [Entry("baseline", 1, order: 1), Entry("older", 0), Entry("newest", 8)], null));
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(!store.ReadCloudHistoryGap(identity) && sync.View().PendingRefreshCount == 0 &&
+            sync.View().States.Single() is { HistoryMayHaveGaps: false, VerifiedRange: true, HasMoreOlder: false } &&
+            store.ReadCloudUnread(identity).Length == 1 && sync.View().History.Length == 3,
+            "Verified reconciliation clears gap, watermark and candidate only on its proved range, deciding deferred unread once.");
+    }
+
+    public static void PartialCatchupContinuesAndRejectsForeignData()
+    {
+        using var store = new ChatStore(":memory:");
+        var identity = Key("partial-empty");
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([Meta("partial-empty")], null)),
+        };
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var thread = sync.View().Catalog.Single();
+        var requests = new List<string?>();
+        reader.History = (id, cursor) =>
+        {
+            requests.Add(cursor);
+            return Task.FromResult(cursor is null ? new CloudReaderHistoryPage(id, null, [], "next", MayHaveGaps: true) :
+                new CloudReaderHistoryPage(id, cursor, [Entry("previous", 1)], null));
+        };
+        sync.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        Require(requests.SequenceEqual([null, "next"]) && sync.View().History.Single().Entry.SourceMessageId == "previous" &&
+            sync.View().States.Single() is { HistoryMayHaveGaps: true, VerifiedRange: false } &&
+            store.ReadCloudSavedRange(identity) is null && store.ReadCloudUnread(identity).Length == 0,
+            "An empty truncated page follows its actual cursor and keeps identified subsequent data without a false terminal.");
+        reader.History = (_, cursor) => Task.FromResult(new CloudReaderHistoryPage(Key("foreign"), cursor,
+            [Entry("foreign", 8)], null, MayHaveGaps: true));
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().States.Single() is { HistoryMayHaveGaps: true, ReadFailed: true } &&
+            sync.View().History.Single().Entry.SourceMessageId == "previous",
+            "Partial flag never relaxes identity validation.");
     }
 
     public static void CatchupRejectsIncompleteAndRestarts()

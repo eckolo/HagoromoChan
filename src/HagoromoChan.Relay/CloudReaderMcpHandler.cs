@@ -96,7 +96,7 @@ public sealed class CloudReaderMcpHandler : IDisposable
             new
             {
                 name = "complete_cloud_read",
-                description = "Return the exact operation and verified record evidence once; use unavailable if the provider cannot establish the record identities or page boundaries. Explicitly label omitted bodies and unknown assistant finality. Requires the authorized, active reader session.",
+                description = "Return the exact operation and verified record evidence once; use unavailable if the provider cannot establish the record identities; for negotiated historyGapVersion=1 explicitly mark incomplete page coverage with mayHaveGaps:true. Explicitly label omitted bodies and unknown assistant finality. Requires the authorized, active reader session.",
                 inputSchema = new
                 {
                     type = "object", properties = new
@@ -106,8 +106,8 @@ public sealed class CloudReaderMcpHandler : IDisposable
                         {
                             type = "object",
                             description = "Echo operation exactly. state available, unavailable or not_authorized. " +
-                                "For available catalog or catalog_recent supply only catalog {conversations,nextCursor} or history {identity,requestedCursor,entries,nextOlderCursor}. If operation.catalogMetadataVersion is 1, projectNameUpdatedAt is optional authoritative project-resource update time, not the conversation update time. If operation.fullCatalogRescanVersion is 1, a catalog_recent page can request a fresh full enumeration with requiresFullRescan:true; it must not claim deletion or full coverage. " +
-                                "If operation.historyEvidenceVersion is 2, for an omitted body use bodyComplete:false, text empty, and bodyPreview only when the provider returned that exact excerpt. For unknown assistant finality set finalAssistantAnswer:false, finalityKnown:false. For unavailable/not_authorized both pages null. Do not fabricate source fields.",
+                                "For available catalog or catalog_recent supply only catalog {conversations,nextCursor} or history {identity,requestedCursor,entries,nextOlderCursor}. If operation.catalogMetadataVersion is 1, projectNameUpdatedAt is optional authoritative project-resource update time, not the conversation update time. If operation.titleEvidenceVersion is 1, titleSourceUpdatedAt is optional independent title evidence; preserve the list row sourceUpdatedAt. Different timestamps indicate unverified title freshness, not a different identity. If operation.fullCatalogRescanVersion is 1, a catalog_recent page can request a fresh full enumeration with requiresFullRescan:true; it must not claim deletion or full coverage. " +
+                                "If operation.historyGapVersion is 1, history may include mayHaveGaps:true when a provider page is incomplete but identified records are available; do not infer terminal coverage. If operation.historyEvidenceVersion is 2, for an omitted body use bodyComplete:false, text empty, and bodyPreview only when the provider returned that exact excerpt. For unknown assistant finality set finalAssistantAnswer:false, finalityKnown:false. For unavailable/not_authorized both pages null. Do not fabricate source fields.",
                             properties = new { operation = new { type = "object" },
                                 state = new { type = "string", @enum = new[] { "available", "unavailable", "not_authorized" } },
                                 catalog = new { type = new[] { "object", "null" } },

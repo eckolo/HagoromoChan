@@ -8,6 +8,7 @@
   const parseTime=x=>typeof x==="string"&&Number.isFinite(Date.parse(x));
   const timeNow=()=>io.now();
   const epochSeconds=x=>{const v=Date.parse(x);const f=x.match(/\.(\d+)Z$/i)?.[1];return f ? Math.floor(v/1000)+Number("0."+f) : v/1000;};
+  const revisionIso=t=>{if(!Number.isFinite(t))return null;const m=Math.round(t*1e6),sec=Math.floor(m/1e6);return new Date(sec*1000).toISOString().slice(0,19)+"."+String(m-sec*1e6).padStart(6,"0")+"Z";};
   const d=event?.data;
   if(event?.name!=="cloud.read.requested"||d?.channel_id!=="hagoromo-cloud-reader"||!uuid(d.session_id)||!uuid(d.operation_id)||event.eventId!=="cloud_read_"+d.operation_id)return {status:"ignored"};
   const request={session_id:d.session_id,operation_id:d.operation_id};
@@ -34,15 +35,15 @@
       const completedScan = scan && scan.ok>=cfg.initialCount;
       const scanKey=completedScan ? scan.checked_at : null;
       const needRescan=op.kind==="catalog_recent"&&op.cursor===null&&op.fullCatalogRescanVersion===1&&
-        ((scanKey!==null&&queueState.scanAppliedKey!==scanKey)||(queueState.revision>queueState.lastFullRescanRevision&&(Object.keys(queueState.pending).length===0||timeNow()-(queueState.lastFullRescanAt??0)>=3600000)));
+        ((scanKey!==null&&queueState.scanAppliedKey!==scanKey)||(queueState.revision>queueState.lastFullRescanRevision&&(op.titleEvidenceVersion===1||Object.keys(queueState.pending).length===0||timeNow()-(queueState.lastFullRescanAt??0)>=3600000)));
       const built=await io.catalog(op,d.session_id,metadata,{requiresFullRescan:needRescan});
       outcome=built.args.outcome;stats=built.stats;
       if(outcome.state==="available"){
         for(const row of outcome.catalog.conversations){
           const id=row.identity.conversationId, revision=epochSeconds(row.sourceUpdatedAt);
-          if(row.title===null&&!metadata.titles[id]||(!row.title&&metadata.titles[id]?.update_time<revision))
+          if(!row.title||(row.titleSourceUpdatedAt&&row.titleSourceUpdatedAt!==row.sourceUpdatedAt))
             { const previous=queueState.pending[id]; queueState.pending[id]=previous&&previous.requiredRevision===revision&&previous.kind===row.kind?previous:{id,kind:row.kind,requiredRevision:revision}; }
-          else if(row.title)delete queueState.pending[id];
+          else delete queueState.pending[id];
         }
         const scanInProgress=scan&&scan.active!==false&&scan.attempted<cfg.initialCount&&timeNow()-Date.parse(scan.checked_at)<600000;
         if(!scanInProgress&&io.readTitle&&Object.keys(queueState.pending).length>0&&timeNow()+90000<Date.parse(op.expiresAt)&&timeNow()>=(queueState.nextTitleAttemptAt??0)){
@@ -53,11 +54,18 @@
           // without requesting more than the replenishment rate.
           let nextCredit=Math.max(queueState.nextTitleAttemptAt??timeNow(),timeNow()-4*60000);
           const credits=Math.min(5,Math.max(0,1+Math.floor((timeNow()-nextCredit)/60000)));
-          const candidates=Object.values(queueState.pending).filter(item=>(item.nextTryAt??0)<=timeNow()).sort((a,b)=>(a.lastAttemptAt??0)-(b.lastAttemptAt??0)||b.requiredRevision-a.requiredRevision||a.id.localeCompare(b.id)).slice(0,credits);
+          const candidates=Object.values(queueState.pending).filter(item=>(item.nextTryAt??0)<=timeNow()).sort((a,b)=>Number(!!metadata.titles[a.id])-Number(!!metadata.titles[b.id])||(a.lastAttemptAt??0)-(b.lastAttemptAt??0)||b.requiredRevision-a.requiredRevision||a.id.localeCompare(b.id)).slice(0,credits);
           for(const item of candidates){
             if(timeNow()+60000>=Date.parse(op.expiresAt))break;
             const cached=metadata.titles[item.id];
-            if(cached&&cached.update_time>=item.requiredRevision){delete queueState.pending[item.id];continue;}
+            if(cached&&revisionIso(cached.update_time)===revisionIso(item.requiredRevision)){delete queueState.pending[item.id];continue;}
+            if(cached&&cached.update_time>item.requiredRevision&&item.lastAttemptAt&&timeNow()-item.lastAttemptAt<3600000){
+              // A newer independent title is usable with a mark, but the
+              // list still owns its own revision. Wait for it to catch up.
+              item.lastFailureCategory="source_revision_ahead";
+              item.lastObservedRevision=cached.update_time;
+              item.nextTryAt=timeNow()+600000;continue;
+            }
             const raw=await io.readTitle({threadId:item.id,includeTurns:false,includeOutputs:false,maxOutputCharsPerItem:0});
             nextCredit+=60000; queueState.nextTitleAttemptAt=nextCredit;
             item.lastAttemptAt=timeNow(); item.nextTryAt=timeNow()+600000;
@@ -94,17 +102,42 @@
                 item.lastTitleFallbackEvidence=inspected.slice(0,8);
                 if(hit){sourceRevision=hit.update_time;sourceTitle=hit.title;titleSource="global_search_title_hit";}
               }
-              if(!Number.isFinite(sourceRevision)||sourceRevision<item.requiredRevision)continue;
+              if(!Number.isFinite(sourceRevision))continue;
+              // With explicit support on the receiving relay, preserve the
+              // real title even when freshness cannot be confirmed. An
+              // older relay cannot represent this mark, so do not send it.
             }
             if(typeof sourceTitle!=="string"||!sourceTitle.trim()){item.lastFailureCategory="title_absent";continue;}
             const name=sourceTitle.trim();
             if(/[\u0000-\u001f\u007f-\u009f]/.test(name)){item.lastFailureCategory="title_invalid";continue;}
-            metadata.titles[item.id]={title:name,update_time:sourceRevision,source:titleSource};
-            delete queueState.pending[item.id];queueState.revision++;
+            const exact=revisionIso(sourceRevision)===revisionIso(item.requiredRevision);
+            if(!exact&&op.titleEvidenceVersion!==1)continue;
+            // Never replace a more recent title in the cache; unchanged
+            // evidence does not advance the rescan revision.
+            const priorTitle=metadata.titles[item.id];
+            if(!priorTitle||sourceRevision>priorTitle.update_time||
+               (sourceRevision===priorTitle.update_time&&name===priorTitle.title&&priorTitle.source!==titleSource)){
+              const changed=!priorTitle||priorTitle.title!==name||priorTitle.update_time!==sourceRevision;
+              metadata.titles[item.id]={title:name,update_time:sourceRevision,source:titleSource};
+              if(changed)queueState.revision++;
+            }
+            const selected=metadata.titles[item.id];
+            if(revisionIso(selected.update_time)===revisionIso(item.requiredRevision))delete queueState.pending[item.id];
+            else {
+              item.lastFailureCategory=selected.update_time<item.requiredRevision?"source_revision_stale":"source_revision_ahead";
+              item.lastObservedRevision=selected.update_time;
+              item.lastObservedTitlePresent=true;
+            }
             const row=outcome.catalog.conversations.find(x=>x.identity.conversationId===item.id);
-            if(row&&sourceRevision===epochSeconds(row.sourceUpdatedAt))row.title=name;
+            if(row&&(op.titleEvidenceVersion===1||revisionIso(selected.update_time)===row.sourceUpdatedAt)){
+              row.title=selected.title;
+              if(op.titleEvidenceVersion===1&&revisionIso(selected.update_time)!==row.sourceUpdatedAt)
+                row.titleSourceUpdatedAt=revisionIso(selected.update_time);
+              else delete row.titleSourceUpdatedAt;
+            }
           }
           stats.titles=outcome.catalog.conversations.filter(c=>c.title).length;
+          stats.unverifiedTitles=outcome.catalog.conversations.filter(c=>c.titleSourceUpdatedAt&&c.titleSourceUpdatedAt!==c.sourceUpdatedAt).length;
         }
         if(needRescan){rescanMarker={scanKey,revision:queueState.revision};}
       }
@@ -127,28 +160,53 @@
     const phase=op.cursor===null?"latest":"older";
     if(bound)before=bound.before;
     let page=null, rawHistory=null;
+    const validRow=x=>x&&typeof x.message_id==="string"&&x.message_id.length>0&&x.message_id.length<=512&&
+        x.message_id===x.message_id.trim()&&!/[\u0000-\u001f\u007f-\u009f]/.test(x.message_id)&&
+        ["user","assistant"].includes(x.role)&&typeof x.text==="string"&&x.text.length<=1048576&&typeof x.content_omitted==="boolean"&&
+        (x.start_offset??0)===0&&(x.end_offset??[...x.text].length)===[...x.text].length&&parseTime(x.created_at)&&parseTime(x.updated_at??x.created_at)&&
+        Date.parse(x.updated_at??x.created_at)>=Date.parse(x.created_at);
+    const validCursor=c=>typeof c==="string"&&c.length>=1&&c.length<=8192;
+    const validRowsEnvelope=p=>p?.conversation_id===op.identity.conversationId&&Array.isArray(p.messages)&&p.messages.length<=100;
+    const validCompleteEnvelope=p=>validRowsEnvelope(p)&&(op.cursor!==null||p.next_cursor===null)&&
+      (p.previous_cursor===null||validCursor(p.previous_cursor));
+    // A partial response cannot attest page boundaries. A missing or
+    // unusable continuation must not prevent storing authenticated rows,
+    // and it never implies exhaustion while the gap flag remains set.
+    const eligiblePartial=p=>op.historyGapVersion===1&&p?.truncated===true&&validRowsEnvelope(p);
+    const partialRows=p=>{
+      const counts=new Map();
+      for(const x of p.messages)if(typeof x?.message_id==="string")counts.set(x.message_id,(counts.get(x.message_id)??0)+1);
+      // Do not choose between conflicting duplicate IDs or accept invalid
+      // record fields. Only the identifiable, individually valid subset is used.
+      return p.messages.filter(x=>validRow(x)&&counts.get(x.message_id)===1);
+    };
     for(const n of op.cursor===null?[10,2,0]:bound?[before]:[]){
       before=n;
       rawHistory=await io.history({conversation_id:op.identity.conversationId,before_turns:n,after_turns:0,...(op.cursor===null?{}:{cursor:op.cursor})});
       page=json(rawHistory);
-      if(!page||page.truncated===false)break;
+      // A supported explicitly truncated page can carry useful evidence even
+      // when its coverage cannot be proven. Preserve the actual cursor and
+      // range options rather than narrowing and replacing available rows.
+      if(!page||page.truncated===false||
+        eligiblePartial(page))break;
     }
     const m=page?.messages;
-    const valid=page?.conversation_id===op.identity.conversationId&&page.truncated===false&&(op.cursor!==null||page.next_cursor===null)&&
-      (page.previous_cursor===null||typeof page.previous_cursor==="string")&&Array.isArray(m)&&m.length<=100&&new Set(m.map(x=>x?.message_id)).size===m.length&&
-      m.every((x,i)=>x&&typeof x.message_id==="string"&&x.message_id.length>0&&["user","assistant"].includes(x.role)&&typeof x.text==="string"&&typeof x.content_omitted==="boolean"&&
-        (x.start_offset??0)===0&&(x.end_offset??[...x.text].length)===[...x.text].length&&parseTime(x.created_at)&&parseTime(x.updated_at??x.created_at));
+    const partial=eligiblePartial(page);
+    const valid=partial||validCompleteEnvelope(page)&&page.truncated===false&&
+      new Set(m.map(x=>x?.message_id)).size===m.length&&m.every(validRow);
     if(valid){
+      const rows=partial?partialRows(page):m;
+      const older=partial&&(!validCursor(page.previous_cursor)||page.previous_cursor===op.cursor)?null:page.previous_cursor;
       // The provider cursor defines the returned page. The local chronological view
       // uses genuine createdAt timestamps, not necessarily the provider array order.
       // Do not change cursors, invent a global sequence, or weaken cross-page checks.
-      const ordered=m.map((x,i)=>({x,i})).sort((a,b)=>Date.parse(a.x.created_at)-Date.parse(b.x.created_at)||a.i-b.i).map(v=>v.x);
-      outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:ordered.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:page.previous_cursor}};
-      stats={rows:m.length,completeBodies:m.filter(x=>!x.content_omitted).length,unknownFinality:m.filter(x=>x.role==="assistant").length,hasOlder:page.previous_cursor!==null,before_turns:before,historyOrderNormalized:ordered.some((x,i)=>x!==m[i])};
-      if(page.previous_cursor!==null){
-        const path=cursorPath(page.previous_cursor);
-        if(path)cursorRecord={path,value:{cursor:page.previous_cursor,before},legacy:false};
-        else cursorRecord={path:pagePath,value:{[page.previous_cursor]:before},legacy:true};
+      const ordered=rows.map((x,i)=>({x,i})).sort((a,b)=>Date.parse(a.x.created_at)-Date.parse(b.x.created_at)||a.i-b.i).map(v=>v.x);
+      outcome={operation:op,state:"available",catalog:null,history:{identity:op.identity,requestedCursor:op.cursor,entries:ordered.map(x=>({sourceMessageId:x.message_id,role:x.role,text:x.content_omitted?"":x.text,createdAt:x.created_at,sourceUpdatedAt:x.updated_at??x.created_at,sourceOrder:null,bodyComplete:!x.content_omitted,finalAssistantAnswer:false,finalityKnown:x.role==="assistant"?false:null,bodyPreview:x.content_omitted&&x.text?x.text:null})),nextOlderCursor:older,...(partial?{mayHaveGaps:true}:{})}};
+      stats={rows:rows.length,completeBodies:rows.filter(x=>!x.content_omitted).length,unknownFinality:rows.filter(x=>x.role==="assistant").length,hasOlder:older!==null,before_turns:before,historyOrderNormalized:ordered.some((x,i)=>x!==rows[i]),...(partial?{historyMayHaveGaps:true,providerReturnedRows:m.length,rejectedRows:m.length-rows.length,continuationUnconfirmed:older===null}: {})};
+      if(older!==null){
+        const path=cursorPath(older);
+        if(path)cursorRecord={path,value:{cursor:older,before},legacy:false};
+        else cursorRecord={path:pagePath,value:{[older]:before},legacy:true};
       }
     }else{
       const code=String(rawHistory?.structuredContent?.error_code??"").toUpperCase();

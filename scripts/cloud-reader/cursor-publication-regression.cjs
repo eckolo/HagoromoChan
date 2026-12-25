@@ -10,7 +10,7 @@ const verify=(async function verify(adapter,encode){
  const now=Date.parse("2026-12-25T01:00:00Z");
  const make=(n,cursor=null)=>({requestId:id(n),provider:"chatgpt",accountScope:scope,kind:"history",identity:{provider:"chatgpt",accountScope:scope,conversationId:cid},cursor,expiresAt:new Date(now+600000).toISOString(),historyEvidenceVersion:2,resultChunkVersion:1});
  const event=op=>({name:"cloud.read.requested",eventId:"cloud_read_"+op.requestId,data:{channel_id:"hagoromo-cloud-reader",session_id:session,operation_id:op.requestId}});
- const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false}={})=>{
+ const fixture=({large=false,failWrite=false,interleave=false,legacy=false,multiple=false,partial=false,partialNoCursor=false}={})=>{
   const memory=new Map,ops=new Map,calls=[],published=[],outputs=[],chunks=new Map;
   const run=op=>{ops.set(op.requestId,op);return adapter(event(op),io,{accountScope:scope,initialCount:1});};
   const page=(cursor,older,body)=>({conversation_id:cid,truncated:false,next_cursor:cursor===null?null:"newer",previous_cursor:older,messages:[{message_id:"msg-"+String(cursor),role:"user",text:body,content_omitted:false,created_at:"2026-12-24T00:00:00Z"}]});
@@ -23,7 +23,14 @@ const verify=(async function verify(adapter,encode){
    return {structuredContent:{accepted:true,first_completion:true}};
   };
   const io={now:()=>now,encode,read:async p=>memory.get(p)??null,write:async(p,v)=>{if(failWrite&&p.startsWith("history-cursor"))throw Error("storage failed");memory.set(p,v);},getPending:async a=>({structuredContent:{operation:ops.get(a.operation_id)}}),
-   history:async a=>{calls.push({cursor:a.cursor??null,before:a.before_turns});if(a.cursor===undefined){return {structuredContent:a.before_turns!==0?{conversation_id:cid,truncated:true}:page(null,multiple&&++latestCount===2?"cursor-B":"cursor-A",large?"A".repeat(280000):"first")};}
+   history:async a=>{calls.push({cursor:a.cursor??null,before:a.before_turns});if(partial&&a.cursor===undefined){
+     const p=page(null,"partial-cursor","partial-body");p.truncated=true;
+     if(partialNoCursor){delete p.previous_cursor;p.next_cursor="newer-unconfirmed";}
+     p.messages.push({...p.messages[0],message_id:"omitted",content_omitted:true,text:"preview"},{...p.messages[0],message_id:"bad",end_offset:1000});
+     return {structuredContent:p};
+    }
+    if(partial&&a.cursor==="partial-cursor")return {structuredContent:page(a.cursor,null,"older")};
+    if(a.cursor===undefined){return {structuredContent:a.before_turns!==0?{conversation_id:cid,truncated:true}:page(null,multiple&&++latestCount===2?"cursor-B":"cursor-A",large?"A".repeat(280000):"first")};}
     if(a.before_turns!==0)return {structuredContent:{conversation_id:cid,truncated:true}};
     return {structuredContent:page(a.cursor,null,"older")};},
    complete:async a=>publish(a.outcome),
@@ -44,6 +51,18 @@ const verify=(async function verify(adapter,encode){
  {const f=fixture();await f.run(make(1));const r=await f.run(make(2,"cursor-A"));check(r.state==="available"&&r.cursorSettingsSource==="immutable","persisted cursor failed");const n=f.calls.length;const replay=await f.run(make(2,"cursor-A"));check(replay.status==="already_accepted"&&f.calls.length===n,"receipt replay executed provider");}
  {const f=fixture({multiple:true});await Promise.all([f.run(make(1)),f.run(make(3))]);const rs=await Promise.all([f.run(make(2,"cursor-A")),f.run(make(4,"cursor-B"))]);check(rs.every(r=>r.state==="available"&&r.cursorSettingsSource==="immutable"),"distinct cursor bindings lost");}
  {const f=fixture();f.memory.set("history-cursor-"+session+"-"+cid+".json",JSON.stringify({"cursor-A":2}));const r=await f.run(make(1));check(r.state==="unavailable"&&r.historyFailureCategory==="cursor_settings_persistence_failed","conflicting legacy binding overwritten");}
- return "8 cursor publication regressions passed";
+ {const f=fixture({partial:true});const r=await f.run({...make(1),historyGapVersion:1});
+   const h=f.published[0].history;
+   check(r.state==="available"&&r.historyMayHaveGaps===true&&r.before_turns===10&&f.calls.length===1&&
+     r.providerReturnedRows===3&&r.rejectedRows===1&&h.mayHaveGaps===true&&h.entries.length===2&&
+     h.entries[1].bodyComplete===false&&h.entries[1].text===""&&h.entries[1].bodyPreview==="preview","partial evidence not preserved");
+   const older=await f.run({...make(2,"partial-cursor"),historyGapVersion:1});
+   check(older.state==="available"&&older.before_turns===10&&older.cursorSettingsSource==="immutable","partial cursor binding changed");
+ }
+ {const f=fixture({partial:true});const r=await f.run(make(1));check(r.state==="unavailable"&&f.calls.length===3&&r.historyFailureCategory==="provider_page_truncated","legacy client accepted unsupported partial page");}
+ {const f=fixture({partial:true,partialNoCursor:true});const r=await f.run({...make(1),historyGapVersion:1});
+   check(r.state==="available"&&r.continuationUnconfirmed===true&&f.published[0].history.mayHaveGaps&&
+     f.published[0].history.nextOlderCursor===null&&f.published[0].history.entries.length===2,"partial rows lost when continuation is unconfirmed");}
+ return "11 history cursor and partial publication regressions passed";
 });
 verify(adapter,encode).then(console.log,err=>{console.error(err.message);process.exitCode=1;});

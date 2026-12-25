@@ -27,6 +27,10 @@ public sealed partial class ChatStore
                 latest_excerpt TEXT,
                 UNIQUE(provider,account_scope,conversation_id)
             );
+            CREATE TABLE IF NOT EXISTS cloud_title_evidence (
+                thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id),
+                source_updated_ticks INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS cloud_project_name_evidence (
                 provider TEXT NOT NULL,
                 account_scope TEXT NOT NULL,
@@ -131,6 +135,8 @@ public sealed partial class ChatStore
         if (metadata.Kind is not ("chat" or "work"))
             throw new ValidationException("Unknown cloud conversation kind.");
         ValidateCloudLabel(metadata.Title, "Conversation title");
+        if (metadata.TitleSourceUpdatedAt.HasValue && metadata.Title is null)
+            throw new ValidationException("Title evidence requires a title.");
         if (metadata.ProjectId is not null) RequireCloudKey(metadata.ProjectId, "Project ID");
         ValidateCloudLabel(metadata.ProjectName, "Project name");
         if ((!metadata.ProjectKnown && (metadata.ProjectId is not null || metadata.ProjectName is not null)) ||
@@ -158,7 +164,9 @@ public sealed partial class ChatStore
         source_updated_ticks, latest_message_ticks, latest_excerpt,
         (SELECT p.source_updated_ticks FROM cloud_project_name_evidence p
             WHERE p.provider=cloud_conversations.provider AND p.account_scope=cloud_conversations.account_scope
-            AND p.project_id=cloud_conversations.project_id)
+            AND p.project_id=cloud_conversations.project_id),
+        (SELECT te.source_updated_ticks FROM cloud_title_evidence te
+            WHERE te.thread_id=cloud_conversations.thread_id)
         """;
 
     private static CloudConversationThread ReadCloudThread(SqliteDataReader row) => new(
@@ -166,7 +174,8 @@ public sealed partial class ChatStore
             row.GetString(4), CloudString(row, 5), row.GetInt64(6) != 0,
             CloudString(row, 7), CloudString(row, 8), CloudTime(row.GetInt64(9)),
             row.IsDBNull(10) ? null : CloudTime(row.GetInt64(10)), CloudString(row, 11),
-            row.IsDBNull(12) ? null : CloudTime(row.GetInt64(12))));
+            row.IsDBNull(12) ? null : CloudTime(row.GetInt64(12)),
+            row.IsDBNull(13) ? null : CloudTime(row.GetInt64(13))));
 
     private static void BindCloudIdentity(SqliteCommand cmd, CloudConversationIdentity identity)
     {
@@ -258,6 +267,9 @@ public sealed partial class ChatStore
                 next = next with
                 {
                     Title = next.Title ?? before.Title,
+                    TitleSourceUpdatedAt = next.Title is null && before.Title is not null
+                        ? before.TitleSourceUpdatedAt ?? (before.SourceUpdatedAt != next.SourceUpdatedAt ? before.SourceUpdatedAt : null)
+                        : next.TitleSourceUpdatedAt,
                     ProjectKnown = next.ProjectKnown || before.ProjectKnown,
                     ProjectId = next.ProjectKnown ? next.ProjectId : before.ProjectId,
                     ProjectName = !next.ProjectKnown ? before.ProjectName :
@@ -267,6 +279,24 @@ public sealed partial class ChatStore
                         next.ProjectId is not null && next.ProjectId == before.ProjectId
                             ? next.ProjectNameUpdatedAt ?? before.ProjectNameUpdatedAt : next.ProjectNameUpdatedAt
                 };
+
+                // A provisional title is display-only evidence. Compare title
+                // observations independently; do not overwrite a newer
+                // title with older evidence or an equal provisional conflict.
+                if (metadata.Title is not null && before.Title is not null &&
+                    (metadata.TitleUnverified || before.TitleUnverified))
+                {
+                    var priorTitleRevision = before.TitleSourceUpdatedAt ?? before.SourceUpdatedAt;
+                    var incomingTitleRevision = metadata.TitleSourceUpdatedAt ?? metadata.SourceUpdatedAt;
+                    if (incomingTitleRevision < priorTitleRevision ||
+                        (incomingTitleRevision == priorTitleRevision && metadata.TitleUnverified))
+                        next = next with
+                        {
+                            Title = before.Title,
+                            TitleSourceUpdatedAt = before.TitleSourceUpdatedAt ??
+                                (before.SourceUpdatedAt != next.SourceUpdatedAt ? before.SourceUpdatedAt : null)
+                        };
+                }
 
                 // The provider's modification time is not a message time;
                 // older pages and renames must never shift sort order.
@@ -280,7 +310,8 @@ public sealed partial class ChatStore
                 // confirmed different title or project with a late result.
                 if (next.SourceUpdatedAt == before.SourceUpdatedAt)
                 {
-                    if (before.Title is not null && metadata.Title is not null && metadata.Title != before.Title)
+                    if (!before.TitleUnverified && !metadata.TitleUnverified &&
+                        before.Title is not null && metadata.Title is not null && metadata.Title != before.Title)
                         throw new ConflictException("Conflicting cloud title at the same source revision.");
                     if (before.ProjectKnown && metadata.ProjectKnown && before.ProjectId != metadata.ProjectId)
                         throw new ConflictException("Conflicting cloud project at the same source revision.");
@@ -317,6 +348,21 @@ public sealed partial class ChatStore
             cmd.Parameters.AddWithValue("$updated", next.SourceUpdatedAt.UtcTicks);
             cmd.Parameters.AddWithValue("$latest", CloudDb(next.LatestMessageAt));
             cmd.Parameters.AddWithValue("$excerpt", CloudDb(next.LatestExcerpt));
+            cmd.ExecuteNonQuery();
+            // Persist the independent evidence in the same transaction as the
+            // title. Existing databases need no destructive schema migration.
+            cmd.Parameters.Clear();
+            cmd.Parameters.AddWithValue("$id", id);
+            if (next.TitleSourceUpdatedAt is { } titleRevision)
+            {
+                cmd.CommandText = """
+                    INSERT INTO cloud_title_evidence(thread_id,source_updated_ticks)
+                    VALUES($id,$revision)
+                    ON CONFLICT(thread_id) DO UPDATE SET source_updated_ticks=excluded.source_updated_ticks
+                    """;
+                cmd.Parameters.AddWithValue("$revision", titleRevision.UtcTicks);
+            }
+            else cmd.CommandText = "DELETE FROM cloud_title_evidence WHERE thread_id=$id";
             cmd.ExecuteNonQuery();
             if (queueRefreshOnChange && old is not null && next.SourceUpdatedAt > old.Metadata.SourceUpdatedAt)
                 QueueCloudHistoryRefresh(id, next.SourceUpdatedAt, tx);
@@ -416,8 +462,14 @@ public sealed partial class ChatStore
         ApplyCloudHistoryCore(identity, entries, null, null);
 
     public CloudHistoryCacheReceipt ApplyObservedCloudHistory(CloudConversationIdentity identity,
-        IReadOnlyList<CloudHistoryEntry> entries, bool latest, string? nextOlderCursor) =>
-        ApplyCloudHistoryCore(identity, entries, latest, nextOlderCursor);
+        IReadOnlyList<CloudHistoryEntry> entries, bool latest, string? nextOlderCursor, bool clearGap = false) =>
+        ApplyCloudHistoryCore(identity, entries, latest, nextOlderCursor, clearGap: clearGap);
+
+    // Store only identified records, without moving any verified boundary,
+    // refreshing the observation waterline, creating unread, or consuming work.
+    internal CloudHistoryCacheReceipt ApplyPartialCloudHistory(CloudConversationIdentity identity,
+        IReadOnlyList<CloudHistoryEntry> entries) =>
+        ApplyCloudHistoryCore(identity, entries, null, null, partialPage: true);
 
     internal const int MaxCatchupEntries = 10_000;
     internal const long MaxCatchupChars = 16 * 1024 * 1024;
@@ -426,13 +478,14 @@ public sealed partial class ChatStore
     // observation boundary (or provider terminal), not just the newest page.
     internal CloudHistoryCacheReceipt ApplyCloudCatchup(CloudConversationIdentity identity,
         IReadOnlyList<CloudHistoryEntry> entries, string? cursor, Observation baseline,
-        DateTimeOffset revision, IReadOnlyList<CloudHistoryEntry>? retainedOlder = null) =>
-        ApplyCloudHistoryCore(identity, entries, true, cursor, baseline, revision, retainedOlder);
+        DateTimeOffset revision, IReadOnlyList<CloudHistoryEntry>? retainedOlder = null, bool clearGap = false) =>
+        ApplyCloudHistoryCore(identity, entries, true, cursor, baseline, revision, retainedOlder, clearGap: clearGap);
 
     private CloudHistoryCacheReceipt ApplyCloudHistoryCore(CloudConversationIdentity identity,
         IReadOnlyList<CloudHistoryEntry> entries, bool? latest, string? nextOlderCursor,
         Observation? expected = null, DateTimeOffset? refreshRevision = null,
-        IReadOnlyList<CloudHistoryEntry>? retainedOlder = null)
+        IReadOnlyList<CloudHistoryEntry>? retainedOlder = null,
+        bool partialPage = false, bool clearGap = false)
     {
         ValidateCloudIdentity(identity);
         if (nextOlderCursor is { Length: < 1 or > 8192 }) throw new ValidationException("Invalid saved cursor.");
@@ -466,6 +519,12 @@ public sealed partial class ChatStore
                     old = row.Read() ? ReadCloudMessage(row) : null;
                     if (old is not null) candidate = row.GetInt32(11) == 1;
                 }
+                var deferred = ObserveCloudGapRow(thread.ThreadId, item.SourceMessageId,
+                    partialPage && (old is null || candidate), latest.HasValue, tx);
+                // A row first seen on a partial page receives an unread decision
+                // only after an independently verified latest catch-up covers it.
+                if (deferred && item.Role == "assistant" && observation?.IsNewer(item) == true)
+                    candidate = true;
                 if (old is not null)
                 {
                     if (old.Entry.Role != item.Role || old.Entry.CreatedAt != item.CreatedAt)
@@ -473,7 +532,20 @@ public sealed partial class ChatStore
                     if (item.SourceUpdatedAt < old.Entry.SourceUpdatedAt) { unchanged++; continue; }
                     if (item.SourceUpdatedAt == old.Entry.SourceUpdatedAt)
                         item = CanonicalEvidence(MergeSameRevision(old.Entry, item));
-                    if (old.Entry == item) { unchanged++; continue; }
+                    if (old.Entry == item)
+                    {
+                        if (deferred && candidate)
+                        {
+                            if (item.HasCompleteFinalAnswer) AddCloudUnread(thread.ThreadId, old.MessageId, tx);
+                            else
+                            {
+                                cmd.CommandText = "UPDATE cloud_history_evidence SET unread_candidate=1 WHERE thread_id=$thread AND source_message_id=$remote";
+                                cmd.ExecuteNonQuery();
+                            }
+                        }
+                        unchanged++;
+                        continue;
+                    }
                 }
                 else if (item.Role == "assistant" && observation?.IsNewer(item) == true)
                     candidate = true;
@@ -496,7 +568,7 @@ public sealed partial class ChatStore
                         DELETE FROM cloud_history_evidence WHERE thread_id=$thread AND source_message_id=$remote;
                         """;
                     cmd.ExecuteNonQuery();
-                    if (candidate && item.HasCompleteFinalAnswer) AddCloudUnread(thread.ThreadId, id, tx);
+                    if (!partialPage && candidate && item.HasCompleteFinalAnswer) AddCloudUnread(thread.ThreadId, id, tx);
                 }
                 else
                 {
@@ -541,6 +613,8 @@ public sealed partial class ChatStore
                 if (current && observation is not null)
                     SaveLatestObservation(thread.ThreadId, observation, entries, nextOlderCursor is null, tx);
             }
+            if (partialPage) SetCloudHistoryGap(thread.ThreadId, true, tx);
+            else if (clearGap) SetCloudHistoryGap(thread.ThreadId, false, tx);
             if (refreshRevision.HasValue) ResolveCloudRefresh(thread.ThreadId, refreshRevision.Value, tx);
             tx.Commit();
             return new(added, updated, unchanged);

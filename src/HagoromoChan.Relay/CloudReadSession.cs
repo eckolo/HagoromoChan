@@ -14,7 +14,7 @@ public interface IAuthorizedCloudReader : ICloudConversationCatalogReader
 }
 
 public sealed record CloudReaderHistoryPage(CloudConversationIdentity Identity,
-    string? RequestedCursor, CloudHistoryEntry[] Entries, string? NextOlderCursor);
+    string? RequestedCursor, CloudHistoryEntry[] Entries, string? NextOlderCursor, bool MayHaveGaps = false);
 
 // Composition boundary, not a credential validator. Only the trusted host
 // that has verified the reader's principal may attach it. A new session
@@ -62,9 +62,15 @@ public sealed class CloudReadSession(ChatStore store)
         public bool Loading { get; set; }
         public bool ReadFailed { get; set; }
         public bool Initialized { get; set; }
+        public bool MayHaveGaps { get; set; }
+        // A tentative cursor is safe for further reading but does not attest
+        // continuity. Boundary comes from the provider path, not cached rows.
+        public bool CursorVerified { get; set; }
+        public CloudHistoryEntry? CursorBoundary { get; set; }
         public string? Cursor { get; set; }
         public string? Notice { get; set; }
         public Dictionary<string, CloudCachedMessage> Visible { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> VerifiedVisibleIds { get; } = new(StringComparer.Ordinal);
         public HashSet<string> OlderCursors { get; } = new(StringComparer.Ordinal);
         public Catchup? PendingCatchup { get; set; }
     }
@@ -79,6 +85,7 @@ public sealed class CloudReadSession(ChatStore store)
         public int PageCount { get; set; }
         public long Characters { get; set; }
         public int ConsecutiveFailures { get; set; }
+        public bool MayHaveGaps { get; set; }
     }
 
     public Guid AttachAuthorizedReader(IAuthorizedCloudReader reader) => AttachAuthorizedReader(reader, null, false);
@@ -140,7 +147,8 @@ public sealed class CloudReadSession(ChatStore store)
                 s.Windows.OrderBy(p => p.Key, StringComparer.Ordinal)
                     .Select(p => new CloudThreadHistoryState(p.Key, p.Value.Loading,
                         !p.Value.Initialized || p.Value.Cursor is not null, p.Value.Notice,
-                        p.Value.Initialized, p.Value.ReadFailed))
+                        p.Value.Initialized && !p.Value.MayHaveGaps, p.Value.ReadFailed, false,
+                        p.Value.MayHaveGaps))
                     .Concat(s.Cached.Keys.OrderBy(id => id, StringComparer.Ordinal)
                         .Select(id => new CloudThreadHistoryState(id, false, false, "一覧の再確認待ち", false, false, true))).ToArray(),
                 unread.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
@@ -272,7 +280,8 @@ public sealed class CloudReadSession(ChatStore store)
             s.PendingChanges[saved.ThreadId] = revision;
         else s.PendingChanges.Remove(saved.ThreadId);
         if (!s.Windows.ContainsKey(saved.ThreadId) &&
-            store.ReadCloudUnread(saved.Metadata.Identity).Length > 0)
+            (store.ReadCloudUnread(saved.Metadata.Identity).Length > 0 ||
+             store.ReadCloudHistoryGap(saved.Metadata.Identity)))
             s.Windows.Add(saved.ThreadId, CreatePreview(saved.Metadata.Identity));
         return saved;
     }
@@ -374,7 +383,8 @@ public sealed class CloudReadSession(ChatStore store)
             if (active is not { } s || s.Id != session || !s.CatalogComplete) return;
             candidates = s.PendingChanges.Keys.Where(id => s.Observed.ContainsKey(id) &&
                     (!s.Windows.TryGetValue(id, out var w) || !w.Loading))
-                .OrderBy(id => s.LastRefreshAttempt.GetValueOrDefault(id))
+                .OrderBy(id => s.Windows.TryGetValue(id, out var window) && window.MayHaveGaps)
+                .ThenBy(id => s.LastRefreshAttempt.GetValueOrDefault(id))
                 .ThenBy(id => id, StringComparer.Ordinal).Take(2).ToArray();
             foreach (var id in candidates) s.LastRefreshAttempt[id] = ++s.RefreshSequence;
         }
@@ -426,7 +436,8 @@ public sealed class CloudReadSession(ChatStore store)
             }
             window.Loading = true;
             window.ReadFailed = false;
-            window.Notice = !window.Initialized && window.Visible.Count > 0
+            window.Notice = window.MayHaveGaps ? GapNotice :
+                !window.Initialized && window.Visible.Count > 0
                 ? "保存済み履歴（現在の連続範囲は未確認）" : null;
             s.Revision++;
         }
@@ -459,12 +470,12 @@ public sealed class CloudReadSession(ChatStore store)
                     // Empty continuation pages locate the next actual range.
                     // Do not publish a new boundary or discard the old one
                     // until a nonempty page or explicit terminal is received.
-                    if (page.Entries.Length == 0 && page.NextOlderCursor is { } emptyNext)
+                    if (!page.MayHaveGaps && page.Entries.Length == 0 && page.NextOlderCursor is { } emptyNext)
                     {
                         cursor = emptyNext;
                         continue;
                     }
-                    if (Ordered(window.Visible.Values).FirstOrDefault() is { } oldest)
+                    if (window.CursorBoundary is { } oldest)
                     {
                         var known = window.Visible.Values.Select(m => m.Entry.SourceMessageId)
                             .ToHashSet(StringComparer.Ordinal);
@@ -474,27 +485,46 @@ public sealed class CloudReadSession(ChatStore store)
                         // an unavailable order must not hide a known boundary
                         // order on another row at the same timestamp.
                         var oldestKnownOrder = window.Visible.Values
-                            .Where(m => m.Entry.CreatedAt == oldest.Entry.CreatedAt)
+                            .Where(m => m.Entry.CreatedAt == oldest.CreatedAt)
                             .Select(m => m.Entry.SourceOrder).Min();
                         if (page.Entries.Any(e => !known.Contains(e.SourceMessageId) &&
-                            (e.CreatedAt > oldest.Entry.CreatedAt ||
-                             e.CreatedAt == oldest.Entry.CreatedAt &&
+                            (e.CreatedAt > oldest.CreatedAt ||
+                             e.CreatedAt == oldest.CreatedAt &&
                              e.SourceOrder.HasValue && oldestKnownOrder.HasValue &&
                              e.SourceOrder.Value >= oldestKnownOrder.Value)))
                             throw new ValidationException("Older page crosses the verified history boundary.");
                     }
                     // Older history does not advance the actual latest
                     // observation or consume an outstanding refresh candidate.
-                    store.ApplyObservedCloudHistory(thread.Metadata.Identity, page.Entries, false, page.NextOlderCursor);
+                    var trustedContinuation = window.CursorVerified && !page.MayHaveGaps;
+                    if (trustedContinuation)
+                        store.ApplyObservedCloudHistory(thread.Metadata.Identity, page.Entries, false,
+                            page.NextOlderCursor, clearGap: page.NextOlderCursor is null);
+                    else
+                        store.ApplyPartialCloudHistory(thread.Metadata.Identity, page.Entries);
+                    var priorGap = window.MayHaveGaps;
+                    window.CursorVerified = trustedContinuation;
+                    window.MayHaveGaps = !trustedContinuation ||
+                        (window.MayHaveGaps && page.NextOlderCursor is not null);
+                    window.CursorBoundary = page.Entries.OrderBy(e => e.CreatedAt)
+                        .ThenBy(e => e.SourceOrder ?? -1).FirstOrDefault() ?? window.CursorBoundary;
                     var verified = store.ReadCloudHistoryEntries(thread.Metadata.Identity,
                         page.Entries.Select(e => e.SourceMessageId).ToArray());
                     Merge(window, verified);
+                    if (trustedContinuation)
+                    {
+                        foreach (var row in verified) window.VerifiedVisibleIds.Add(row.MessageId);
+                        if (priorGap && !window.MayHaveGaps)
+                            foreach (var id in window.Visible.Keys.Where(id => !window.VerifiedVisibleIds.Contains(id)).ToArray())
+                                window.Visible.Remove(id);
+                    }
+                    else window.VerifiedVisibleIds.Clear();
                     s.Observed[threadId] = store.ListCloudConversations(s.Provider, s.Scope)
                         .Single(t => t.ThreadId == threadId);
                     foreach (var visitedCursor in visited) window.OlderCursors.Add(visitedCursor);
                     window.Cursor = page.NextOlderCursor;
                     window.Initialized = true;
-                    window.Notice = null;
+                    window.Notice = window.MayHaveGaps ? GapNotice : null;
                     return;
                 }
             }
@@ -575,6 +605,54 @@ public sealed class CloudReadSession(ChatStore store)
                     (previousOldest is null && scan.Baseline.LatestTicks.HasValue &&
                      scan.Entries.Count > 0 && scan.Entries.Values.All(e =>
                         e.CreatedAt.UtcTicks <= scan.Baseline.LatestTicks && !scan.Baseline.IsNewer(e)));
+                if (page.MayHaveGaps || scan.MayHaveGaps)
+                {
+                    var firstPartial = !scan.MayHaveGaps;
+                    scan.MayHaveGaps = true;
+                    // The adapter has supplied authentic identified entries,
+                    // not a proof of the requested span. Publish them without
+                    // advancing the verified watermark, consuming the candidate,
+                    // removing existing rows, or declaring an exhausted range.
+                    var observed = firstPartial ? scan.Entries.Values.AsEnumerable() : page.Entries;
+                    foreach (var chunk in observed.Chunk(100))
+                    {
+                        store.ApplyPartialCloudHistory(thread.Metadata.Identity, chunk);
+                        Merge(window, store.ReadCloudHistoryEntries(thread.Metadata.Identity,
+                            chunk.Select(e => e.SourceMessageId).ToArray()));
+                    }
+                    if (firstPartial && scan.Entries.Count == 0)
+                        store.ApplyPartialCloudHistory(thread.Metadata.Identity, []);
+                    var boundary = scan.Entries.Values.OrderBy(e => e.CreatedAt)
+                        .ThenBy(e => e.SourceOrder ?? -1).FirstOrDefault();
+                    // A repeated latest partial refresh should not undo older
+                    // progress made using the tentative continuation.
+                    var keepCursor = window.Initialized && !window.CursorVerified &&
+                        window.CursorBoundary is { } existingBoundary &&
+                        (boundary is null || StrictlyAfter(boundary, existingBoundary) || firstPartial && boundary == existingBoundary);
+                    window.MayHaveGaps = true;
+                    window.CursorVerified = false;
+                    window.VerifiedVisibleIds.Clear();
+                    if (!keepCursor)
+                    {
+                        window.CursorBoundary = boundary;
+                        window.Cursor = scan.Cursor;
+                        window.OlderCursors.Clear();
+                        foreach (var visited in scan.Cursors) window.OlderCursors.Add(visited);
+                        if (window.Cursor is not null) window.OlderCursors.Remove(window.Cursor);
+                    }
+                    window.Initialized = true;
+                    window.Notice = GapNotice;
+                    s.Observed[thread.ThreadId] = store.ListCloudConversations(s.Provider, s.Scope)
+                        .Single(t => t.ThreadId == thread.ThreadId);
+                    // Continue this bounded pass along the returned cursor,
+                    // but never certify any range downstream of the gap.
+                    if (reached || scan.PageCount >= maxPages)
+                    {
+                        window.PendingCatchup = null;
+                        return;
+                    }
+                    continue;
+                }
                 if (!reached)
                 {
                     if (scan.PageCount >= maxPages)
@@ -589,7 +667,8 @@ public sealed class CloudReadSession(ChatStore store)
                 // older. Never carry forward a cursor from an unverified preview.
                 var retained = Array.Empty<CloudCachedMessage>();
                 var nextCursor = scan.Cursor;
-                var preserveOlder = window.Initialized && scan.Cursor is not null && oldest is not null &&
+                var preserveOlder = window.Initialized && window.CursorVerified && !window.MayHaveGaps &&
+                    scan.Cursor is not null && oldest is not null &&
                     window.Visible.Values.Any(m => m.Entry == oldest);
                 if (preserveOlder)
                 {
@@ -603,19 +682,25 @@ public sealed class CloudReadSession(ChatStore store)
                     else preserveOlder = false;
                 }
                 store.ApplyCloudCatchup(thread.Metadata.Identity, entries, nextCursor, scan.Baseline, scan.Revision,
-                    retained.Select(m => m.Entry).ToArray());
+                    retained.Select(m => m.Entry).ToArray(), clearGap: scan.Cursor is null);
+                window.MayHaveGaps = window.MayHaveGaps && scan.Cursor is not null;
+                window.CursorVerified = true;
+                window.CursorBoundary = preserveOlder && retained.Length > 0
+                    ? Ordered(retained).First().Entry : oldest;
                 var verified = entries.Chunk(100)
                     .SelectMany(chunk => store.ReadCloudHistoryEntries(thread.Metadata.Identity,
                         chunk.Select(e => e.SourceMessageId).ToArray())).ToArray();
-                window.Visible.Clear();
+                if (!window.MayHaveGaps) window.Visible.Clear();
                 Merge(window, retained);
                 Merge(window, verified);
+                window.VerifiedVisibleIds.Clear();
+                foreach (var row in retained.Concat(verified)) window.VerifiedVisibleIds.Add(row.MessageId);
                 if (!preserveOlder) window.OlderCursors.Clear();
                 foreach (var visited in scan.Cursors) window.OlderCursors.Add(visited);
                 window.Cursor = nextCursor;
                 window.Initialized = true;
                 window.PendingCatchup = null;
-                window.Notice = null;
+                window.Notice = window.MayHaveGaps ? GapNotice : null;
                 s.Observed[thread.ThreadId] = store.ListCloudConversations(s.Provider, s.Scope)
                     .Single(t => t.ThreadId == thread.ThreadId);
                 if (store.ReadCloudRefreshCandidate(thread.Metadata.Identity) is { } remaining)
@@ -640,12 +725,17 @@ public sealed class CloudReadSession(ChatStore store)
 
     private HistoryWindow CreatePreview(CloudConversationIdentity identity)
     {
-        var window = new HistoryWindow();
+        var window = new HistoryWindow { MayHaveGaps = store.ReadCloudHistoryGap(identity) };
         var saved = store.ReadCloudSavedRange(identity);
         // Persisted former cursor/terminal are evidence, not authority in the
         // current session. Deliberately re-establish it from the latest page.
         Merge(window, saved?.Messages ?? store.ReadCloudHistory(identity).Messages);
-        if (window.Visible.Count > 0) window.Notice = "保存済み履歴（現在の連続範囲は未確認）";
+        if (window.MayHaveGaps)
+        {
+            Merge(window, store.ReadCloudHistory(identity, limit: 100).Messages);
+            window.Notice = GapNotice;
+        }
+        else if (window.Visible.Count > 0) window.Notice = "保存済み履歴（現在の連続範囲は未確認）";
         return window;
     }
 
@@ -679,7 +769,10 @@ public sealed class CloudReadSession(ChatStore store)
     private Active RequireActive(Guid session) => active is { } s && s.Id == session
         ? s : throw new UnauthorizedAccessException("Cloud read session is no longer authorized.");
 
+    private const string GapNotice = "履歴欠損の可能性あり（取得済み発言を表示）";
+
     private static string NoticeFor(HistoryWindow window, string notice) =>
+        window.MayHaveGaps ? GapNotice + "。" + notice :
         !window.Initialized && window.Visible.Count > 0 ? "保存済み履歴（現在の連続範囲は未確認）。" + notice : notice;
 
     private static bool ValidCursor(string? cursor) => cursor is null || cursor.Length is >= 1 and <= 8192;

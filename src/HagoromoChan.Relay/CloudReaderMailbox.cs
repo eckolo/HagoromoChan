@@ -8,7 +8,7 @@ namespace HagoromoChan.Relay;
 
 public sealed record CloudReaderOperation(Guid RequestId, string Provider, string AccountScope,
     string Kind, CloudConversationIdentity? Identity, string? Cursor, DateTimeOffset ExpiresAt,
-    int? HistoryEvidenceVersion = null, int? ResultChunkVersion = null, int? CatalogMetadataVersion = null, int? FullCatalogRescanVersion = null);
+    int? HistoryEvidenceVersion = null, int? ResultChunkVersion = null, int? CatalogMetadataVersion = null, int? FullCatalogRescanVersion = null, int? TitleEvidenceVersion = null, int? HistoryGapVersion = null);
 
 public sealed record CloudReaderChunkReceipt(int ReceivedBytes, int TotalBytes, bool Completed, bool FirstCompletion);
 
@@ -119,7 +119,8 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
             }
             var operation = new CloudReaderOperation(Guid.NewGuid(), Provider, AccountScope, kind,
                 identity, cursor, time.GetUtcNow() + lifetime, kind == "history" ? 2 : null, 1,
-                kind is "catalog" or "catalog_recent" ? 1 : null, kind == "catalog_recent" ? 1 : null);
+                kind is "catalog" or "catalog_recent" ? 1 : null, kind == "catalog_recent" ? 1 : null,
+                kind is "catalog" or "catalog_recent" ? 1 : null, kind == "history" ? 1 : null);
             item = new(operation, cancellationToken);
             pending.Add(operation.RequestId, item);
         }
@@ -289,11 +290,14 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
             result.History is null && ValidCursor(catalog.NextCursor) &&
             (!catalog.RequiresFullRescan || op.Kind == "catalog_recent" && op.FullCatalogRescanVersion == 1) &&
             catalog.Conversations.All(m => m?.Identity is { } id &&
-                id.Provider == Provider && id.AccountScope == AccountScope))
+                id.Provider == Provider && id.AccountScope == AccountScope &&
+                (m.TitleSourceUpdatedAt is null || op.TitleEvidenceVersion == 1)))
             return result with { Catalog = catalog with { Conversations = catalog.Conversations.ToArray() } };
         if (op.Kind == "history" && result.History is { Entries: { Length: <= 100 } } history &&
             result.Catalog is null && history.Identity == op.Identity && history.RequestedCursor == op.Cursor &&
-            ValidCursor(history.NextOlderCursor) && history.Entries.All(e => e is not null))
+            ValidCursor(history.NextOlderCursor) && (!history.MayHaveGaps || op.HistoryGapVersion == 1) &&
+            history.Entries.All(e => e is not null) &&
+            history.Entries.Select(e => e.SourceMessageId).Distinct(StringComparer.Ordinal).Count() == history.Entries.Length)
         {
             foreach (var entry in history.Entries) ChatStore.ValidateCloudHistory(entry);
             return result with { History = history with { Entries = history.Entries.ToArray() } };
@@ -310,7 +314,7 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
             prior.Catalog.Conversations.SequenceEqual(catalog.Conversations)) &&
         (prior.History is null ? next.History is null : next.History is { } history &&
             prior.History.Identity == history.Identity && prior.History.RequestedCursor == history.RequestedCursor &&
-            prior.History.NextOlderCursor == history.NextOlderCursor &&
+            prior.History.NextOlderCursor == history.NextOlderCursor && prior.History.MayHaveGaps == history.MayHaveGaps &&
             prior.History.Entries.SequenceEqual(history.Entries));
 
     private void RequireActive()

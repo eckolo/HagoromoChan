@@ -12,11 +12,18 @@ do {
   const id=t.threadId?.match(/^https:\/\/chatgpt\.com\/c\/([0-9a-f-]{36})$/i)?.[1];
   if(!id||!iso(t.updatedAt)){valid=false;break}
   const pk=Object.hasOwn(t,"projectId")&&(t.projectId===null||typeof t.projectId==="string"),pid=pk?t.projectId:null;
-  const ttl=titles[id],fresh=ttl&&ttl.update_time>=t.updatedAt;
-  const source=fresh?ttl.update_time:t.updatedAt,project=pid?projects[pid]:null;
+  const ttl=titles[id],source=t.updatedAt,project=pid?projects[pid]:null;
+  const listTitle=typeof t.title==="string"&&t.title.trim()?t.title:null;
+  const titleRevision=ttl&&iso(ttl.update_time);
+  const exact=titleRevision&&titleRevision===iso(source);
+  const usable=titleRevision&&typeof ttl.title==="string"&&ttl.title.trim()&&
+    (exact||op.titleEvidenceVersion===1);
+  // A title lookup must never promote the revision of unrelated listing
+  // fields (such as project membership and latest-message evidence).
   const row={identity:{provider:op.provider,accountScope:op.accountScope,conversationId:id},kind:t.product==="ChatGPT Work"?"work":"chat",
-    title:typeof t.title==="string"?t.title:fresh?ttl.title:null,projectKnown:pk,projectId:pid,projectName:project?.title??null,
-    sourceUpdatedAt:iso(source),latestMessageAt:known[id]&&known[id].update_time===source?known[id].created_at:null,latestExcerpt:null};
+    title:listTitle??(usable?ttl.title:null),projectKnown:pk,projectId:pid,projectName:project?.title??null,
+    sourceUpdatedAt:iso(source),latestMessageAt:known[id]&&iso(known[id].update_time)===iso(source)?known[id].created_at:null,latestExcerpt:null};
+  if(!listTitle&&usable&&!exact&&op.titleEvidenceVersion===1)row.titleSourceUpdatedAt=titleRevision;
   if(op.catalogMetadataVersion===1&&project?.title&&iso(project.update_time))row.projectNameUpdatedAt=iso(project.update_time);
   if(seen.has(id)){const old=seen.get(id);if(old.kind!==row.kind||old.projectId!==row.projectId||(old.sourceUpdatedAt===row.sourceUpdatedAt&&old.title!==row.title)){valid=false;break}if(old.sourceUpdatedAt>row.sourceUpdatedAt)continue}
   seen.set(id,row)
@@ -27,5 +34,5 @@ const conv=[...seen.values()];if(conv.length>100)valid=false;
 const catalog=valid?{conversations:conv,nextCursor:cursor}:null;
 if(catalog&&op.kind==="catalog_recent"&&op.fullCatalogRescanVersion===1&&options.requiresFullRescan===true)catalog.requiresFullRescan=true;
 return {args:{session_id:session,outcome:{operation:op,state:valid?"available":"unavailable",catalog,history:null}},
-stats:{pages,count:conv.length,titles:conv.filter(c=>c.title).length,projectNames:conv.filter(c=>c.projectName).length,latestTimes:conv.filter(c=>c.latestMessageAt).length,hasContinuation:!!cursor}}
+stats:{pages,count:conv.length,titles:conv.filter(c=>c.title).length,unverifiedTitles:conv.filter(c=>c.titleSourceUpdatedAt&&c.titleSourceUpdatedAt!==c.sourceUpdatedAt).length,projectNames:conv.filter(c=>c.projectName).length,latestTimes:conv.filter(c=>c.latestMessageAt).length,hasContinuation:!!cursor}}
 })

@@ -37,6 +37,15 @@ public sealed partial class ChatStore
                 message_id TEXT NOT NULL,
                 PRIMARY KEY(thread_id,message_id)
             );
+            -- An incomplete provider page is not a verified range or terminal.
+            CREATE TABLE IF NOT EXISTS cloud_history_gap_state (
+                thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id)
+            );
+            CREATE TABLE IF NOT EXISTS cloud_history_gap_rows (
+                thread_id TEXT NOT NULL REFERENCES cloud_conversations(thread_id),
+                source_message_id TEXT NOT NULL,
+                PRIMARY KEY(thread_id,source_message_id)
+            );
             CREATE TABLE IF NOT EXISTS cloud_history_refresh_queue (
                 thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id),
                 source_updated_ticks INTEGER NOT NULL
@@ -48,6 +57,56 @@ public sealed partial class ChatStore
             );
             """;
         command.ExecuteNonQuery();
+    }
+
+    public bool ReadCloudHistoryGap(CloudConversationIdentity identity)
+    {
+        ValidateCloudIdentity(identity);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var tx = connection.BeginTransaction();
+            var thread = FindCloudThread(identity, tx) ?? throw new KeyNotFoundException();
+            using var cmd = connection.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT 1 FROM cloud_history_gap_state WHERE thread_id=$thread";
+            cmd.Parameters.AddWithValue("$thread", thread.ThreadId);
+            var result = cmd.ExecuteScalar() is not null;
+            tx.Commit();
+            return result;
+        }
+    }
+
+    private void SetCloudHistoryGap(string thread, bool unresolved, SqliteTransaction tx)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$thread", thread);
+        cmd.CommandText = unresolved
+            ? "INSERT OR IGNORE INTO cloud_history_gap_state(thread_id) VALUES($thread)"
+            : """
+              DELETE FROM cloud_history_gap_state WHERE thread_id=$thread;
+              DELETE FROM cloud_history_gap_rows WHERE thread_id=$thread;
+              """;
+        cmd.ExecuteNonQuery();
+    }
+
+    // Only new rows from a partial page need a deferred unread decision.
+    private bool ObserveCloudGapRow(string thread, string source, bool remember, bool consume, SqliteTransaction tx)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$thread", thread);
+        cmd.Parameters.AddWithValue("$source", source);
+        if (remember)
+        {
+            cmd.CommandText = "INSERT OR IGNORE INTO cloud_history_gap_rows(thread_id,source_message_id) VALUES($thread,$source)";
+            cmd.ExecuteNonQuery();
+            return false;
+        }
+        if (!consume) return false;
+        cmd.CommandText = "DELETE FROM cloud_history_gap_rows WHERE thread_id=$thread AND source_message_id=$source";
+        return cmd.ExecuteNonQuery() == 1;
     }
 
     internal sealed record Observation(bool Established, long? LatestTicks, long? LatestOrder)
