@@ -17,21 +17,24 @@ public sealed record CloudReaderHistoryPage(CloudConversationIdentity Identity,
     string? RequestedCursor, CloudHistoryEntry[] Entries, string? NextOlderCursor);
 
 // Composition boundary, not a credential validator. Only the trusted host
-// that has verified the reader's principal may attach it. A new/revoked
-// session has no access to the previous session's projection, even for
-// the same opaque account ID. All provider calls are outside the lock;
+// that has verified the reader's principal may attach it. A new session
+// has no authority over old bodies or unread state; only a verified restored
+// registration can show its previous catalog membership as provisional metadata.
+// All provider calls are outside the lock;
 // storage and view publication are guarded by the current session identity.
 public sealed class CloudReadSession(ChatStore store)
 {
     private readonly object gate = new();
     private Active? active;
-    private sealed class Active(IAuthorizedCloudReader reader)
+    private sealed class Active(IAuthorizedCloudReader reader, CloudCatalogRegistration? catalogRegistration)
     {
         public Guid Id { get; } = Guid.NewGuid();
         public long Revision { get; set; } = 1;
         public IAuthorizedCloudReader Reader { get; } = reader;
         public string Provider { get; } = reader.Provider;
         public string Scope { get; } = reader.AccountScope;
+        public CloudCatalogRegistration? CatalogRegistration { get; } = catalogRegistration;
+        public Dictionary<string, CloudConversationThread> Cached { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, CloudConversationThread> Observed { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, HistoryWindow> Windows { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, DateTimeOffset> PendingChanges { get; } = new(StringComparer.Ordinal);
@@ -78,14 +81,28 @@ public sealed class CloudReadSession(ChatStore store)
         public int ConsecutiveFailures { get; set; }
     }
 
-    public Guid AttachAuthorizedReader(IAuthorizedCloudReader reader)
+    public Guid AttachAuthorizedReader(IAuthorizedCloudReader reader) => AttachAuthorizedReader(reader, null, false);
+
+    // Only the gateway can restore a verified, unchanged persisted subscription.
+    // A provisional metadata row is not authority to retrieve or reveal history.
+    internal Guid AttachAuthorizedReader(IAuthorizedCloudReader reader, CloudCatalogRegistration? catalogRegistration, bool restoreCatalog)
     {
         ArgumentNullException.ThrowIfNull(reader);
         lock (gate)
         {
             // Validate the scope before replacing the old authenticated view.
-            var next = new Active(reader);
-            _ = store.ListCloudConversations(next.Provider, next.Scope);
+            var next = new Active(reader, catalogRegistration);
+            var cached = store.ListCloudConversations(next.Provider, next.Scope);
+            if (restoreCatalog && catalogRegistration is not null)
+            {
+                var membership = store.ReadCloudCatalogMembership(catalogRegistration);
+                foreach (var thread in cached.Where(t => membership.Contains(t.ThreadId)))
+                    next.Cached.Add(thread.ThreadId, thread with
+                    {
+                        Metadata = thread.Metadata with { LatestExcerpt = null }
+                    });
+                if (next.Cached.Count > 0) next.CatalogNotice = "保存済み一覧を表示・再確認待ち";
+            }
             active = next;
             return next.Id;
         }
@@ -117,13 +134,15 @@ public sealed class CloudReadSession(ChatStore store)
                     outside.Add(new(thread, hidden.Length, hidden[0].MessageId, hidden[0].CreatedAt));
             }
             return new(s.Id, s.Provider, s.Scope, s.CatalogRunning, s.CatalogComplete, s.CatalogNotice,
-                s.Observed.Values.OrderBy(t => t.ThreadId, StringComparer.Ordinal).ToArray(),
+                s.Observed.Values.Concat(s.Cached.Values).OrderBy(t => t.ThreadId, StringComparer.Ordinal).ToArray(),
                 s.Windows.OrderBy(p => p.Key, StringComparer.Ordinal)
                     .SelectMany(p => Ordered(p.Value.Visible.Values)).ToArray(),
                 s.Windows.OrderBy(p => p.Key, StringComparer.Ordinal)
                     .Select(p => new CloudThreadHistoryState(p.Key, p.Value.Loading,
                         !p.Value.Initialized || p.Value.Cursor is not null, p.Value.Notice,
-                        p.Value.Initialized, p.Value.ReadFailed)).ToArray(),
+                        p.Value.Initialized, p.Value.ReadFailed))
+                    .Concat(s.Cached.Keys.OrderBy(id => id, StringComparer.Ordinal)
+                        .Select(id => new CloudThreadHistoryState(id, false, false, "一覧の再確認待ち", false, false, true))).ToArray(),
                 unread.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
                 s.Revision, s.PendingChanges.Count, s.RecentScanState,
                 outside.OrderBy(item => item.ThreadId, StringComparer.Ordinal).ToArray(), s.CatalogReadFailed);
@@ -183,6 +202,8 @@ public sealed class CloudReadSession(ChatStore store)
                             s.PendingChanges.Remove(id);
                             s.LastRefreshAttempt.Remove(id);
                         }
+                        s.Cached.Clear();
+                        PersistCatalog(s);
                         s.CatalogProgress = null;
                         s.CatalogComplete = true;
                         s.CatalogNotice = null;
@@ -235,6 +256,7 @@ public sealed class CloudReadSession(ChatStore store)
     {
         var saved = store.UpsertCloudConversation(CloudConversationCatalogSync.NormalizeOptionalMetadata(item),
             queueRefreshOnChange: true);
+        s.Cached.Remove(saved.ThreadId);
         s.Observed[saved.ThreadId] = saved;
         // A project rename is independent of conversation updates, including
         // other observed threads outside this bounded recent page. Reload only
@@ -253,6 +275,12 @@ public sealed class CloudReadSession(ChatStore store)
             store.ReadCloudUnread(saved.Metadata.Identity).Length > 0)
             s.Windows.Add(saved.ThreadId, CreatePreview(saved.Metadata.Identity));
         return saved;
+    }
+
+    private void PersistCatalog(Active s)
+    {
+        if (s.CatalogRegistration is { } key)
+            store.SaveCloudCatalogMembership(key, s.Observed.Keys);
     }
 
     // The provider's recent update-order view is a bounded overlapping
@@ -306,6 +334,7 @@ public sealed class CloudReadSession(ChatStore store)
             }
             lock (gate) if (active == s)
             {
+                PersistCatalog(s);
                 s.RecentScanState = cursor is null ? "window_checked" : "bounded";
                 s.CatalogNotice = cursor is null ? "最近の会話更新を確認（発言差分は別途確認）" :
                     "最近の会話更新の一部を確認（全体の更新範囲は未確定）";

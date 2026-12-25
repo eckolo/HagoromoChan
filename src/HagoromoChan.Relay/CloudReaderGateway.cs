@@ -43,7 +43,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
                 if (current.Subscription.Id != subscription.Id ||
                     current.Subscription.CallbackUrl != subscription.CallbackUrl)
                     throw new ConflictException("An independent reader is already registered.");
-                Save(subscription, now);
+                Save(subscription, now, preserveCatalog: true);
                 current.Subscription = subscription;
                 return new(subscription.Id, subscription.RefreshBefore);
             }
@@ -150,13 +150,15 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
         }
     }
 
-    private void Save(Subscription subscription, DateTimeOffset now) =>
-        registrationStore?.SaveCloudReaderRegistration(new(grant.RegistrationBinding, grant.SharedConnection, subscription), now);
+    private void Save(Subscription subscription, DateTimeOffset now, bool preserveCatalog = false) =>
+        registrationStore?.SaveCloudReaderRegistration(new(grant.RegistrationBinding, grant.SharedConnection, subscription), now, preserveCatalog);
 
-    private void Activate(Subscription subscription)
+    private void Activate(Subscription subscription, bool restoreCatalog = false)
     {
         var mailbox = new CloudReaderMailbox("chatgpt", grant.AccountScope, time);
-        var session = coordinator.AttachAuthorizedReader(mailbox);
+        var cacheKey = registrationStore is null ? null :
+            new CloudCatalogRegistration(grant.RegistrationBinding, grant.SharedConnection, subscription.Id);
+        var session = coordinator.AttachAuthorizedReader(mailbox, cacheKey, restoreCatalog);
         var next = new Active(subscription, mailbox, session);
         active = next;
         StartScan(next);
@@ -176,7 +178,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
         try { WebhookClient.ValidateSubscription(saved.Subscription); }
         catch (WebhookDeliveryException) { return; }
         catch (ValidationException) { return; }
-        Activate(saved.Subscription);
+        Activate(saved.Subscription, restoreCatalog: true);
     }
 
     private void StartScan(Active s)

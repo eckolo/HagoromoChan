@@ -1596,10 +1596,12 @@ internal static class Program
             var requests = new List<(string ThreadId, string? Before)>();
             Action<string, string?> requestObserver = (threadId, before) => requests.Add((threadId, before));
             type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [requestObserver]);
-            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
-                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            var provisionalExternal = external with { Metadata = cloudMetadata with { LatestExcerpt = null } };
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { provisionalExternal },
+                Array.Empty<CloudCachedMessage>(), new[] { new CloudThreadHistoryState(cloudId, false, false,
+                    "一覧の再確認待ち", false, false, true) }, Array.Empty<string>());
             Invoke("SelectLatest");
-            Layout("metadata-only cloud thread appears in the existing list");
+            Layout("restored catalog metadata appears in the existing list");
             Require(Invoke("IsOfferedHistoryRow", "thread:" + cloudId) is true,
                 "The metadata-only conversation must have a real summary card.");
             Invoke("NavigateThreadTitle", cloudId, true);
@@ -1608,8 +1610,12 @@ internal static class Program
                 (bool)type.GetProperty("DraftTargetsCloud", Flags)!.GetValue(panels)! &&
                 composerTitleText.Text == "クラウド会話" &&
                 ((TextBlock)type.GetField("_composerCloudMetadata", Flags)!.GetValue(panels)!).Text.Contains("試験プロジェクト") &&
-                requests.SequenceEqual(new[] { (cloudId, (string?)null) }),
-                "Opening the cloud summary must preserve the destination, title, project and issue only one initial read.");
+                requests.Count == 0,
+                "Opening a provisional cached summary preserves the destination but does not request history before confirmation.");
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Require(requests.SequenceEqual(new[] { (cloudId, (string?)null) }) && Destination().ThreadId == cloudId,
+                "Current catalog confirmation automatically requests the opened thread once without user reopening it.");
             Invoke("SetDraftText", "クラウド下書き");
             var latestCloud = new CloudCachedMessage("cloud-fixture-latest", cloudId,
                 new("remote-latest", "assistant", "クラウド履歴", DateTimeOffset.UnixEpoch.AddMinutes(3),

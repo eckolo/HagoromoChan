@@ -70,6 +70,12 @@ internal sealed partial class DesktopPanels
             catalog.Any(t => _allMessages.Any(m => m.Thread?.ThreadId == t.ThreadId)) ||
             catalog.Any(t => _knownCloudDestinations.TryGetValue(t.ThreadId, out var known) && known != t.Metadata.Identity))
             throw new ArgumentException("Cloud history snapshot has an invalid conversation scope.");
+        var provisional = states.Where(s => s.CatalogPending).Select(s => s.ThreadId)
+            .ToHashSet(StringComparer.Ordinal);
+        if (cache.Any(m => provisional.Contains(m.ThreadId)) ||
+            outside.Any(m => provisional.Contains(m.ThreadId)) ||
+            catalog.Any(t => provisional.Contains(t.ThreadId) && t.Metadata.LatestExcerpt is not null))
+            throw new ArgumentException("Provisional catalog rows cannot expose history.");
         var allUnread = unread.ToHashSet(StringComparer.Ordinal);
         // Do not accept a synthetic count or a foreign/visible target as an
         // outside-window position. Keep the unread identifiers unmodified.
@@ -113,6 +119,8 @@ internal sealed partial class DesktopPanels
         }
         // A new/updated authorized view releases only finished requests.
         var previous = _cloudStates.ToDictionary(s => s.ThreadId, StringComparer.Ordinal);
+        var previousOpened = !scopeChanged && _openedThread is { } opened &&
+            previous.GetValueOrDefault(opened)?.CatalogPending == true ? opened : null;
         foreach (var state in states)
             if (!state.Loading && previous.GetValueOrDefault(state.ThreadId) != state)
                 _cloudPageRequests.RemoveWhere(r => r.ThreadId == state.ThreadId);
@@ -132,6 +140,9 @@ internal sealed partial class DesktopPanels
         _cloudUnread = unreadSet;
         _cloudUnreadOutsideRange = outside.ToArray();
         ReprojectCombinedHistory();
+        if (previousOpened is not null && _openedThread == previousOpened &&
+            threads.ContainsKey(previousOpened) && !_cloudStates.Any(s => s.ThreadId == previousOpened && s.CatalogPending))
+            RequestCloudHistory(previousOpened, older: false);
         ContinueCloudUnreadNavigation();
         if (detachedDraft) RefreshDraftSurface();
         else DraftChanged?.Invoke();
@@ -316,7 +327,7 @@ internal sealed partial class DesktopPanels
         if (CloudHistoryRequested is null || CloudThread(threadId) is not { } thread) return false;
         var before = older ? OldestCloudMessage(thread.ThreadId) : null;
         if (older && !CanRequestOlderCloudPage) return false;
-        if (_cloudStates.Any(s => s.ThreadId == thread.ThreadId && s.Loading)) return false;
+        if (_cloudStates.Any(s => s.ThreadId == thread.ThreadId && (s.Loading || s.CatalogPending))) return false;
         if (!_cloudPageRequests.Add((thread.ThreadId, before))) return false;
         CloudHistoryRequested.Invoke(thread.ThreadId, before);
         return true;

@@ -1437,9 +1437,14 @@ internal static class CloudConversationChecks
                 Require(saved.Shared && saved.Binding == grant.RegistrationBinding, "Registration is saved only for the matching grant.");
                 first = gateway.NextWake()!.Value.Wake;
                 var operation = gateway.Pending(first.SessionId, first.OperationId)!;
-                gateway.Complete(first.SessionId, new(operation, "available", new([Meta("persisted")], null), null));
+                // Cache rows not observed in this registration and foreign rows must never surface.
+                store.UpsertCloudConversation(Meta("unobserved-same"));
+                store.UpsertCloudConversation(Meta("foreign", scope: "other-owner"));
+                gateway.Complete(first.SessionId, new(operation, "available", new([Meta("persisted"), Meta("removed")], null), null));
                 for (var i = 0; i < 100 && !coordinator.View().CatalogComplete; i++) await Task.Delay(5);
                 Require(coordinator.View().CatalogComplete, "Initial fixture was observed.");
+                store.ApplyCloudHistory(Key("removed"), [Entry("saved-body", 1)]);
+                Require(store.ReadCloudHistory(Key("removed")).Messages.Length == 1, "A saved body exists before restart.");
             }
             using (var store = new ChatStore(path))
             {
@@ -1451,11 +1456,38 @@ internal static class CloudConversationChecks
                 var resumed = gateway.NextWake()!.Value;
                 Require(resumed.Subscription == saved.Subscription && resumed.Wake.SessionId != first.SessionId &&
                     resumed.Wake.OperationId != first.OperationId, "Resume uses same subscription but new session and operation, without extending expiry.");
+                var provisional = coordinator.View();
                 Require(gateway.Pending(resumed.Wake.SessionId, resumed.Wake.OperationId)?.Kind == "catalog" &&
-                    coordinator.View().Catalog.Length == 0, "Fresh observation, not inherited authority over old bodies.");
+                    !provisional.CatalogComplete && provisional.Catalog.Length == 2 &&
+                    provisional.Catalog.All(t => t.Metadata.LatestExcerpt is null) &&
+                    provisional.States.All(t => t.CatalogPending && !t.Loading) &&
+                    provisional.History.Length == 0 && provisional.UnreadIds!.Length == 0 &&
+                    provisional.Catalog.All(t => t.Metadata.Identity.ConversationId is "persisted" or "removed"),
+                    "Same verified live registration restores prior membership metadata only, not history or unrelated cached rows.");
+                var persisted = provisional.Catalog.Single(t => t.Metadata.Identity.ConversationId == "persisted");
+                Throws<KeyNotFoundException>(() => coordinator.RequestHistoryAsync(resumed.Wake.SessionId,
+                    persisted.ThreadId, null, CancellationToken.None).GetAwaiter().GetResult());
+                var refresh = gateway.Pending(resumed.Wake.SessionId, resumed.Wake.OperationId)!;
+                gateway.Complete(resumed.Wake.SessionId, new(refresh, "available", new([Meta("persisted")], null), null));
+                for (var i = 0; i < 100 && !coordinator.View().CatalogComplete; i++) await Task.Delay(5);
+                var current = coordinator.View();
+                Require(current.CatalogComplete && current.Catalog.Length == 1 &&
+                    current.Catalog[0].ThreadId == persisted.ThreadId && current.Catalog[0].Metadata.LatestExcerpt == "試験" &&
+                    !current.States.Any(t => t.CatalogPending), "Terminal reconciliation removes no-longer-visible membership and confirms the surviving thread.");
+                Require(store.ListCloudConversations("chatgpt", "fixture-owner").Length == 3 &&
+                    store.ReadCloudHistory(Key("removed")).Messages.Length == 1,
+                    "Scope reconciliation does not destroy persistent history or metadata.");
                 Throws<UnauthorizedAccessException>(() => gateway.Pending(first.SessionId, first.OperationId));
                 Require(store.GetSubscription() == dot && store.GetWorkWakeRegistration()!.Subscription == work,
                     "Ordinary and Work registrations are not altered by cloud restart.");
+            }
+            using (var store = new ChatStore(path))
+            {
+                var coordinator = new CloudReadSession(store);
+                using var gateway = new CloudReaderGateway(coordinator, grant, clock, registrationStore: store);
+                Require(gateway.NextWake() is not null && coordinator.View().Catalog.Length == 1 &&
+                    coordinator.View().Catalog[0].Metadata.Identity.ConversationId == "persisted",
+                    "Next restart restores only the last reconciled membership, not a removed thread.");
             }
             using (var store = new ChatStore(path))
             {
@@ -1490,6 +1522,8 @@ internal static class CloudConversationChecks
                 var coordinator = new CloudReadSession(store);
                 using var gateway = new CloudReaderGateway(coordinator, grant, clock, registrationStore: store);
                 gateway.RegisterVerified(saved.Subscription);
+                Require(coordinator.View().Catalog.Length == 0,
+                    "Fresh registration does not inherit the revoked registration's cached view.");
                 var wake = gateway.NextWake()!.Value.Wake;
                 gateway.WakeFailed(wake, false, callbackExpired: true);
                 Require(store.GetCloudReaderRegistration() is null && coordinator.View().SessionId is null,

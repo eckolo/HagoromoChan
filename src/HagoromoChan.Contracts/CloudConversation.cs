@@ -72,7 +72,7 @@ public sealed record CloudConversationCatalogReceipt(
 // controller. It does not convey permission to send to the conversation.
 public sealed record CloudThreadHistoryState(
     string ThreadId, bool Loading, bool HasMoreOlder, string? Notice, bool VerifiedRange = true,
-    bool ReadFailed = false);
+    bool ReadFailed = false, bool CatalogPending = false);
 
 public sealed record CloudSavedHistoryRange(CloudCachedMessage[] Messages, string? PreviousNextOlderCursor,
     bool PreviouslyExhausted, bool HasMoreCached);
