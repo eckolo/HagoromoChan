@@ -29,10 +29,14 @@ const verify=(async function verify(adapter,encode){
       if(a.cursor!==undefined)return {structuredContent:p};
       if(a.before_turns===10){
         p.truncated=true;p.previous_cursor="original-older";
+        if(narrowPartial==="newer-cursor")p.next_cursor="partial-newer";
+        if(narrowPartial==="anchor-omitted")p.anchor_message_id="anchor-exists";
+        if(narrowPartial==="anchor-unknown")delete p.anchor_message_id;
         p.messages[0].content_omitted=true;p.messages[0].text="act";
         if(narrowPartial==="extra")p.messages.push({...p.messages[0],message_id:"extra",content_omitted:false,text:"older"});
         return {structuredContent:p};
       }
+      if(narrowPartial==="anchor-omitted"){p.anchor_message_id="anchor-exists";p.messages.push({...p.messages[0],message_id:"anchor-exists"});}
       if(narrowPartial==="foreign")p.conversation_id=id(99);
       if(narrowPartial==="new-anchor")p.anchor_message_id="new";
       if(narrowPartial==="revision")p.messages[0].updated_at="2026-12-24T00:01:00Z";
@@ -90,7 +94,7 @@ const verify=(async function verify(adapter,encode){
  {const f=fixture();f.memory.set("history-cursor-"+session+"-"+cid+".json",JSON.stringify({"cursor-A":2}));const r=await f.run(make(1));check(r.state==="unavailable"&&r.historyFailureCategory==="cursor_settings_persistence_failed","conflicting legacy binding overwritten");}
  {const f=fixture({partial:true});const r=await f.run({...make(1),historyGapVersion:1});
    const h=f.published[0].history;
-   check(r.state==="available"&&r.historyMayHaveGaps===true&&r.before_turns===10&&f.calls.length===1&&
+   check(r.state==="available"&&r.historyMayHaveGaps===true&&r.before_turns===10&&f.calls.length===3&&
      r.providerReturnedRows===3&&r.rejectedRows===0&&r.offsetRecoveredRows===1&&h.mayHaveGaps===true&&h.entries.length===3&&
      h.entries[1].bodyComplete===false&&h.entries[1].text===""&&h.entries[1].bodyPreview==="preview","partial evidence not preserved");
    check(r.offsetRecoveryReasons?.known_prefix===1&&Object.values(r.rejectedRowReasons).reduce((a,b)=>a+b,0)===r.rejectedRows&&r.providerTruncated===true,"offset recovery causes not counted");
@@ -127,7 +131,7 @@ const verify=(async function verify(adapter,encode){
    check(r.accepted&&r.rows===3&&r.rejectedRows===9,"diagnostic changed accepted rows");
    const expected={invalid_message_id:1,invalid_role:1,invalid_body_type:1,body_limit_exceeded:1,missing_omission_flag:1,invalid_timestamp:1,timestamp_order_invalid:1,duplicate_message_id:2};
    check(JSON.stringify(r.rejectedRowReasons)===JSON.stringify(expected),"row reasons not exhaustive or not deterministic");
-   const replay=await f.run({...make(1),historyGapVersion:1});check(replay.status==="already_accepted"&&JSON.stringify(replay.rejectedRowReasons)===JSON.stringify(expected)&&f.calls.length===1,"diagnostics not persisted or replayed provider");}
+   const replay=await f.run({...make(1),historyGapVersion:1});check(replay.status==="already_accepted"&&JSON.stringify(replay.rejectedRowReasons)===JSON.stringify(expected)&&f.calls.length===3,"diagnostics not persisted or replayed provider");}
  {const f=fixture({partial:true,offsetCases:true});const r=await f.run({...make(1),historyGapVersion:1});const rows=f.published[0].history.entries;
    check(r.accepted&&r.rows===6&&r.offsetRecoveredRows===4&&r.rejectedRows===1&&r.rejectedRowReasons.invalid_timestamp===1,"invalid timestamp must remain rejected independently of offsets");
    check(r.offsetRecoveryReasons.known_prefix===2&&r.offsetRecoveryReasons.identity_only===2&&rows.find(x=>x.sourceMessageId==="middle")?.bodyPreview===null&&rows.find(x=>x.sourceMessageId==="bad-range")?.bodyPreview===null,"nonprefix or invalid range must never masquerade as a prefix");
@@ -144,6 +148,12 @@ const verify=(async function verify(adapter,encode){
  {const f=fixture({narrowPartial:"false-terminal"});const r=await f.run({...make(1),historyGapVersion:1});const h=f.published[0].history;
    check(r.historyMayHaveGaps&&h.nextOlderCursor==="original-older"&&h.entries[0].bodyComplete,"terminal contradiction must not erase older cursor");
  }
- return "27 history cursor and partial publication regressions passed";
+ for(const mode of ["newer-cursor","anchor-omitted"]){const f=fixture({narrowPartial:mode});const r=await f.run({...make(1),historyGapVersion:1});const h=f.published[0].history;
+   check(r.accepted&&r.before_turns===2&&!r.historyMayHaveGaps&&h.entries.every(x=>x.bodyComplete)&&h.nextOlderCursor==="narrow-older","authentic narrower latest anchor failed "+mode);
+ }
+ {const f=fixture({narrowPartial:"anchor-unknown"});const r=await f.run({...make(1),historyGapVersion:1});const h=f.published[0].history;
+   check(r.historyMayHaveGaps&&h.nextOlderCursor==="original-older"&&h.entries[0].bodyComplete,"missing original anchor must allow exact row recovery but not certify range");
+ }
+ return "30 history cursor and partial publication regressions passed";
 });
 verify(adapter,encode).then(console.log,err=>{console.error(err.message);process.exitCode=1;});
