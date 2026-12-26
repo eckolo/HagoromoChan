@@ -22,10 +22,15 @@ public sealed record CloudConversationMetadata(
     DateTimeOffset? TitleSourceUpdatedAt = null,
     // Local-only comparison against an independently observed list revision.
     // A legacy cache may have promoted a title revision to the whole row.
-    DateTimeOffset? TitleComparisonUpdatedAt = null)
+    DateTimeOffset? TitleComparisonUpdatedAt = null,
+    // Independent authoritative title check tied to exactly one observed
+    // catalog revision. The actual title source revision remains unchanged.
+    DateTimeOffset? TitleVerifiedForListUpdatedAt = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool TitleUnverified => Title is not null && TitleSourceUpdatedAt is { } observed && observed != (TitleComparisonUpdatedAt ?? SourceUpdatedAt);
+    public bool TitleVersionUnverified => Title is not null && TitleSourceUpdatedAt is { } observed && observed != (TitleComparisonUpdatedAt ?? SourceUpdatedAt);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TitleUnverified => TitleVersionUnverified && TitleVerifiedForListUpdatedAt != (TitleComparisonUpdatedAt ?? SourceUpdatedAt);
 }
 
 public sealed record CloudConversationThread(string ThreadId, CloudConversationMetadata Metadata);

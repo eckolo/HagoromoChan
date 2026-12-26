@@ -232,6 +232,7 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
         var pending = view.PendingRefreshCount > 0 ? $"履歴未照合 {view.PendingRefreshCount} 件" : null;
         var missingTitles = view.Catalog.Count(c => c.Metadata.Title is null);
         var unverifiedTitles = view.Catalog.Count(c => c.Metadata.TitleUnverified);
+        var independentlyMatchedTitles = view.Catalog.Count(c => c.Metadata.TitleVersionUnverified && !c.Metadata.TitleUnverified);
         var titleUnverified = unverifiedTitles > 0 ? $"会話名未照合 {unverifiedTitles} 件" : null;
         var missingProjects = view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
             c.Metadata.ProjectId is not null && c.Metadata.ProjectName is null);
@@ -247,6 +248,7 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
         var details = string.Join("\n", new[] {
             summary.Length != 0 ? summary : "Chat／Work",
             phase == "complete" ? "一覧取得完了" : null,
+            independentlyMatchedTitles > 0 ? $"会話名照合済み・取得元版差\n{independentlyMatchedTitles} 件" : null,
             view.RecentScanState == "bounded" ? "最近の更新は一部確認" : null,
             !view.CatalogComplete && missingTitles > 0 ? $"会話名未取得\n{missingTitles} 件" : null,
             missingTimes > 0 ? $"発言日時未確認\n{missingTimes} 件" : null,

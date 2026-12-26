@@ -23,7 +23,11 @@ do {
   const row={identity:{provider:op.provider,accountScope:op.accountScope,conversationId:id},kind:t.product==="ChatGPT Work"?"work":"chat",
     title:listTitle??(usable?ttl.title:null),projectKnown:pk,projectId:pid,projectName:project?.title??null,
     sourceUpdatedAt:iso(source),latestMessageAt:known[id]&&iso(known[id].update_time)===iso(source)?known[id].created_at:null,latestExcerpt:null};
-  if(!listTitle&&usable&&!exact&&op.titleEvidenceVersion===1)row.titleSourceUpdatedAt=titleRevision;
+  if(!listTitle&&usable&&!exact&&op.titleEvidenceVersion===1){
+   row.titleSourceUpdatedAt=titleRevision;
+   if(op.titleMatchVersion===1&&iso(ttl.verifiedForListRevision)===row.sourceUpdatedAt&&ttl.update_time>=source)
+     row.titleVerifiedForListUpdatedAt=row.sourceUpdatedAt;
+  }
   if(op.catalogMetadataVersion===1&&project?.title&&iso(project.update_time))row.projectNameUpdatedAt=iso(project.update_time);
   if(seen.has(id)){
    const old=seen.get(id);
@@ -40,6 +44,7 @@ do {
     const oldTitleVersion=old.titleSourceUpdatedAt??old.sourceUpdatedAt,newTitleVersion=row.titleSourceUpdatedAt??row.sourceUpdatedAt;
     if(old.title!==null&&(row.title===null||oldTitleVersion>newTitleVersion||oldTitleVersion===newTitleVersion&&oldConfirmed&&!confirmed)){
      row.title=old.title;if(old.titleSourceUpdatedAt)row.titleSourceUpdatedAt=old.titleSourceUpdatedAt;else delete row.titleSourceUpdatedAt;
+     if(old.titleVerifiedForListUpdatedAt)row.titleVerifiedForListUpdatedAt=old.titleVerifiedForListUpdatedAt;else delete row.titleVerifiedForListUpdatedAt;
     }else if(old.title!==null&&row.title!==null&&!oldConfirmed&&!confirmed&&oldTitleVersion===newTitleVersion&&old.title!==row.title){valid=false;break}
    }
   }
@@ -51,5 +56,5 @@ const conv=[...seen.values()];if(conv.length>100)valid=false;
 const catalog=valid?{conversations:conv,nextCursor:cursor}:null;
 if(catalog&&op.kind==="catalog_recent"&&op.fullCatalogRescanVersion===1&&options.requiresFullRescan===true)catalog.requiresFullRescan=true;
 return {args:{session_id:session,outcome:{operation:op,state:valid?"available":"unavailable",catalog,history:null}},
-stats:{pages,count:conv.length,titles:conv.filter(c=>c.title).length,unverifiedTitles:conv.filter(c=>c.titleSourceUpdatedAt&&c.titleSourceUpdatedAt!==c.sourceUpdatedAt).length,projectNames:conv.filter(c=>c.projectName).length,latestTimes:conv.filter(c=>c.latestMessageAt).length,hasContinuation:!!cursor}}
+stats:{pages,count:conv.length,titles:conv.filter(c=>c.title).length,unverifiedTitles:conv.filter(c=>c.titleSourceUpdatedAt&&c.titleSourceUpdatedAt!==c.sourceUpdatedAt&&c.titleVerifiedForListUpdatedAt!==c.sourceUpdatedAt).length,projectNames:conv.filter(c=>c.projectName).length,latestTimes:conv.filter(c=>c.latestMessageAt).length,hasContinuation:!!cursor}}
 })

@@ -8,7 +8,7 @@ namespace HagoromoChan.Relay;
 
 public sealed record CloudReaderOperation(Guid RequestId, string Provider, string AccountScope,
     string Kind, CloudConversationIdentity? Identity, string? Cursor, DateTimeOffset ExpiresAt,
-    int? HistoryEvidenceVersion = null, int? ResultChunkVersion = null, int? CatalogMetadataVersion = null, int? FullCatalogRescanVersion = null, int? TitleEvidenceVersion = null, int? HistoryGapVersion = null);
+    int? HistoryEvidenceVersion = null, int? ResultChunkVersion = null, int? CatalogMetadataVersion = null, int? FullCatalogRescanVersion = null, int? TitleEvidenceVersion = null, int? HistoryGapVersion = null, int? TitleMatchVersion = null);
 
 public sealed record CloudReaderChunkReceipt(int ReceivedBytes, int TotalBytes, bool Completed, bool FirstCompletion);
 
@@ -120,7 +120,8 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
             var operation = new CloudReaderOperation(Guid.NewGuid(), Provider, AccountScope, kind,
                 identity, cursor, time.GetUtcNow() + lifetime, kind == "history" ? 2 : null, 1,
                 kind is "catalog" or "catalog_recent" ? 1 : null, kind == "catalog_recent" ? 1 : null,
-                kind is "catalog" or "catalog_recent" ? 1 : null, kind == "history" ? 1 : null);
+                kind is "catalog" or "catalog_recent" ? 1 : null, kind == "history" ? 1 : null,
+                kind is "catalog" or "catalog_recent" ? 1 : null);
             item = new(operation, cancellationToken);
             pending.Add(operation.RequestId, item);
         }
@@ -291,7 +292,10 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
             (!catalog.RequiresFullRescan || op.Kind == "catalog_recent" && op.FullCatalogRescanVersion == 1) &&
             catalog.Conversations.All(m => m?.Identity is { } id &&
                 id.Provider == Provider && id.AccountScope == AccountScope &&
-                (m.TitleSourceUpdatedAt is null || op.TitleEvidenceVersion == 1) && m.TitleComparisonUpdatedAt is null))
+                (m.TitleSourceUpdatedAt is null || op.TitleEvidenceVersion == 1) && m.TitleComparisonUpdatedAt is null &&
+                (m.TitleVerifiedForListUpdatedAt is null || op.TitleMatchVersion == 1 && m.Title is not null &&
+                    m.TitleSourceUpdatedAt is { } revision && revision >= m.SourceUpdatedAt &&
+                    m.TitleVerifiedForListUpdatedAt == m.SourceUpdatedAt)))
             return result with { Catalog = catalog with { Conversations = catalog.Conversations.ToArray() } };
         if (op.Kind == "history" && result.History is { Entries: { Length: <= 100 } } history &&
             result.Catalog is null && history.Identity == op.Identity && history.RequestedCursor == op.Cursor &&

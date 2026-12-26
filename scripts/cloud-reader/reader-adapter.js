@@ -3,7 +3,11 @@
   const json = r => { if (!r || r.isError) return null; try { return r.structuredContent ?? JSON.parse(r.content[0].text); } catch { return null; } };
   const readJson = async (path, fallback) => { try { const x=await io.read(path); return x===null?fallback:JSON.parse(x); } catch { return fallback; } };
   const save = (path, value) => io.write(path, JSON.stringify(value));
-  const mergeTitles=(dest,src)=>{for(const [id,t] of Object.entries(src??{}))if(uuid(id)&&typeof t?.title==="string"&&t.title.trim()&&Number.isFinite(t.update_time)&&(!dest[id]||dest[id].update_time<=t.update_time))dest[id]=t;};
+  const mergeTitles=(dest,src)=>{for(const [id,t] of Object.entries(src??{}))if(uuid(id)&&typeof t?.title==="string"&&t.title.trim()&&Number.isFinite(t.update_time)){
+    const prior=dest[id];
+    if(!prior||prior.update_time<t.update_time)dest[id]=t;
+    else if(prior.update_time===t.update_time&&prior.title===t.title&&!prior.verifiedForListRevision)dest[id]=t;
+  }};
   const retryable=r=>r?.isError===true&&(/timed out|network|temporar/i.test(r.structuredContent?.error??""));
   const parseTime=x=>typeof x==="string"&&Number.isFinite(Date.parse(x));
   const timeNow=()=>io.now();
@@ -41,7 +45,7 @@
       if(outcome.state==="available"){
         for(const row of outcome.catalog.conversations){
           const id=row.identity.conversationId, revision=epochSeconds(row.sourceUpdatedAt);
-          if(!row.title||(row.titleSourceUpdatedAt&&row.titleSourceUpdatedAt!==row.sourceUpdatedAt))
+          if(!row.title||(row.titleSourceUpdatedAt&&row.titleSourceUpdatedAt!==row.sourceUpdatedAt&&row.titleVerifiedForListUpdatedAt!==row.sourceUpdatedAt))
             { const previous=queueState.pending[id]; queueState.pending[id]=previous&&previous.requiredRevision===revision&&previous.kind===row.kind?previous:{id,kind:row.kind,requiredRevision:revision}; }
           else delete queueState.pending[id];
         }
@@ -54,12 +58,12 @@
           // without requesting more than the replenishment rate.
           let nextCredit=Math.max(queueState.nextTitleAttemptAt??timeNow(),timeNow()-4*60000);
           const credits=Math.min(5,Math.max(0,1+Math.floor((timeNow()-nextCredit)/60000)));
-          const candidates=Object.values(queueState.pending).filter(item=>(item.nextTryAt??0)<=timeNow()).sort((a,b)=>Number(!!metadata.titles[a.id])-Number(!!metadata.titles[b.id])||(a.lastAttemptAt??0)-(b.lastAttemptAt??0)||b.requiredRevision-a.requiredRevision||a.id.localeCompare(b.id)).slice(0,credits);
+          const candidates=Object.values(queueState.pending).filter(item=>(item.nextTryAt??0)<=timeNow()||op.titleMatchVersion===1&&item.lastFailureCategory==="source_revision_ahead"&&item.titleMatchAttempted!==1).sort((a,b)=>Number(!!metadata.titles[a.id])-Number(!!metadata.titles[b.id])||(a.lastAttemptAt??0)-(b.lastAttemptAt??0)||b.requiredRevision-a.requiredRevision||a.id.localeCompare(b.id)).slice(0,credits);
           for(const item of candidates){
             if(timeNow()+60000>=Date.parse(op.expiresAt))break;
             const cached=metadata.titles[item.id];
             if(cached&&revisionIso(cached.update_time)===revisionIso(item.requiredRevision)){delete queueState.pending[item.id];continue;}
-            if(cached&&cached.update_time>item.requiredRevision&&item.lastAttemptAt&&timeNow()-item.lastAttemptAt<3600000){
+            if(cached&&cached.update_time>item.requiredRevision&&item.lastAttemptAt&&timeNow()-item.lastAttemptAt<3600000&&!(op.titleMatchVersion===1&&item.titleMatchAttempted!==1)){
               // A newer independent title is usable with a mark, but the
               // list still owns its own revision. Wait for it to catch up.
               item.lastFailureCategory="source_revision_ahead";
@@ -94,6 +98,7 @@
               }
               nextCredit+=60000;queueState.nextTitleAttemptAt=nextCredit;
               item.lastAttemptAt=timeNow();item.nextTryAt=timeNow()+600000;
+              if(op.titleMatchVersion===1)item.titleMatchAttempted=1;
               if(!hit){
                 item.lastFailureCategory=failed??"cloud_title_no_current_hit";
                 delete item.lastCloudTitleEvidence;
@@ -165,7 +170,19 @@
               if(changed)queueState.revision++;
             }
             const selected=metadata.titles[item.id];
-            if(revisionIso(selected.update_time)===revisionIso(item.requiredRevision))delete queueState.pending[item.id];
+            // Only an independently re-observed exact-ID title with the
+            // same cached text and actual title source revision can attest
+            // this particular list revision. No version substitution.
+            const proof=op.titleMatchVersion===1&&!io.readTitle&&item.lastCloudTitleEvidence?.sameCachedTitle===true&&
+              item.lastCloudTitleEvidence.requiredRevision===item.requiredRevision&&
+              item.lastCloudTitleEvidence.titleRevision===selected.update_time&&
+              sourceRevision===selected.update_time&&selected.title===sourceTitle.trim()&&
+              sourceRevision>=item.requiredRevision&&
+              revisionIso(sourceRevision)!==revisionIso(item.requiredRevision);
+            if(proof&&selected.verifiedForListRevision!==item.requiredRevision){
+              selected.verifiedForListRevision=item.requiredRevision;queueState.revision++;
+            }
+            if(proof||revisionIso(selected.update_time)===revisionIso(item.requiredRevision))delete queueState.pending[item.id];
             else {
               item.lastFailureCategory=selected.update_time<item.requiredRevision?"source_revision_stale":"source_revision_ahead";
               item.lastObservedRevision=selected.update_time;
@@ -177,10 +194,14 @@
               if(op.titleEvidenceVersion===1&&revisionIso(selected.update_time)!==row.sourceUpdatedAt)
                 row.titleSourceUpdatedAt=revisionIso(selected.update_time);
               else delete row.titleSourceUpdatedAt;
+              if(op.titleMatchVersion===1&&row.titleSourceUpdatedAt&&
+                 revisionIso(selected.verifiedForListRevision)===row.sourceUpdatedAt&&selected.update_time>=epochSeconds(row.sourceUpdatedAt))
+                row.titleVerifiedForListUpdatedAt=row.sourceUpdatedAt;
+              else delete row.titleVerifiedForListUpdatedAt;
             }
           }
           stats.titles=outcome.catalog.conversations.filter(c=>c.title).length;
-          stats.unverifiedTitles=outcome.catalog.conversations.filter(c=>c.titleSourceUpdatedAt&&c.titleSourceUpdatedAt!==c.sourceUpdatedAt).length;
+          stats.unverifiedTitles=outcome.catalog.conversations.filter(c=>c.titleSourceUpdatedAt&&c.titleSourceUpdatedAt!==c.sourceUpdatedAt&&c.titleVerifiedForListUpdatedAt!==c.sourceUpdatedAt).length;
         }
         if(needRescan){rescanMarker={scanKey,revision:queueState.revision};}
       }

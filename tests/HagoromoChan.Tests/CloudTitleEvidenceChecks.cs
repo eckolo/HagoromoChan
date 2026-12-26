@@ -129,4 +129,48 @@ internal static class CloudTitleEvidenceChecks
         finally { foreach (var ext in new[] { "", "-wal", "-shm" }) File.Delete(path + ext); }
     }
 
+    public static void IndependentTitleMatch()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "cloud-title-match-" + Guid.NewGuid().ToString("N") + ".db");
+        var t = new DateTimeOffset(2026, 12, 25, 0, 0, 0, TimeSpan.Zero);
+        var row = new CloudConversationMetadata(new("chatgpt", "match-fixture", "id-a"),
+            "chat", "Same title", true, "project-a", "A", t, null, null,
+            TitleSourceUpdatedAt: t.AddSeconds(5));
+        try
+        {
+            using (var store = new ChatStore(path))
+            {
+                var before = store.UpsertCloudConversation(row);
+                Check(before.Metadata.TitleUnverified, "Version difference alone cannot verify a title.");
+                var matched = store.UpsertCloudConversation(row with { TitleVerifiedForListUpdatedAt = t });
+                Check(matched.ThreadId == before.ThreadId && matched.Metadata.TitleVersionUnverified &&
+                    !matched.Metadata.TitleUnverified && matched.Metadata.TitleSourceUpdatedAt == t.AddSeconds(5) &&
+                    matched.Metadata.SourceUpdatedAt == t, "Matching title evidence does not replace either revision.");
+                var view = new CloudReadView(Guid.NewGuid(), "chatgpt", "match-fixture", false, true, null, [matched], [], []);
+                var status = CloudSyncStatus.FromView(view);
+                Check(!status.Summary.Contains("会話名未照合") && status.Details.Contains("会話名照合済み・取得元版差"),
+                    "Compact and detailed status distinguish a matched name from a source revision difference.");
+                Check(!store.UpsertCloudConversation(row).Metadata.TitleUnverified, "A repeated row may not erase evidence.");
+            }
+            using (var store = new ChatStore(path))
+            {
+                var actual = store.ListCloudConversations("chatgpt", "match-fixture").Single();
+                Check(!actual.Metadata.TitleUnverified && actual.Metadata.TitleVerifiedForListUpdatedAt == t,
+                    "Match survives restart.");
+                var advanced = store.UpsertCloudConversation(row with { SourceUpdatedAt = t.AddSeconds(1) });
+                Check(advanced.Metadata.TitleUnverified, "A new list revision requires a new check.");
+                var delayed = store.UpsertCloudConversation(row with { TitleVerifiedForListUpdatedAt = t });
+                Check(delayed.Metadata.TitleUnverified, "Delayed proof cannot clear a newer list revision.");
+                var checkedNew = store.UpsertCloudConversation(row with { SourceUpdatedAt = t.AddSeconds(1), TitleVerifiedForListUpdatedAt = t.AddSeconds(1) });
+                Check(!checkedNew.Metadata.TitleUnverified, "Proof for exact new list revision accepted.");
+                var renamed = store.UpsertCloudConversation(row with { SourceUpdatedAt = t.AddSeconds(1), Title = "Renamed", TitleSourceUpdatedAt = t.AddSeconds(7) });
+                Check(renamed.Metadata.TitleUnverified && renamed.Metadata.Title == "Renamed", "A changed title invalidates old proof.");
+                var rejected = false;
+                try {store.UpsertCloudConversation(row with { TitleVerifiedForListUpdatedAt = t.AddSeconds(1) });}
+                catch(ValidationException){rejected=true;}
+                Check(rejected, "A proof cannot be bound to a different list revision.");
+            }
+        }
+        finally { foreach (var ext in new[] { "", "-wal", "-shm" }) File.Delete(path + ext); }
+    }
 }

@@ -85,6 +85,7 @@ public sealed class CloudConversationCatalogSync(ChatStore store)
             Title = KnownLabel(item.Title),
             TitleSourceUpdatedAt = KnownLabel(item.Title) is null ? null : item.TitleSourceUpdatedAt,
             TitleComparisonUpdatedAt = null, // local evidence only
+            TitleVerifiedForListUpdatedAt = KnownLabel(item.Title) is null ? null : item.TitleVerifiedForListUpdatedAt,
             ProjectKnown = knownProject,
             ProjectId = knownProject ? item.ProjectId : null,
             ProjectName = projectName,

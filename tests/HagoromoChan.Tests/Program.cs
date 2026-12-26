@@ -13,6 +13,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CloudConversationChecks.CatalogIdentityAndRestart", "Cloud conversation registry is scoped, title-independent and restart-safe", CloudConversationChecks.CatalogIdentityAndRestart),
     ("Core.CloudTitleEvidenceChecks.ProvisionalTitleAndProject", "Provisional title is visible and separately versioned, reconciles safely", CloudTitleEvidenceChecks.ProvisionalTitleAndProject),
     ("Core.CloudTitleEvidenceChecks.LegacyPromotedRevision", "A legacy promoted revision retains the unresolved title marker", CloudTitleEvidenceChecks.LegacyPromotedRevision),
+    ("Core.CloudTitleEvidenceChecks.IndependentTitleMatch", "Independent title match preserves actual list and title revisions", CloudTitleEvidenceChecks.IndependentTitleMatch),
     ("Core.CloudConversationChecks.IndependentProjectNameEvidence", "Project title revisions are independent of conversation updates, scoped and restart-safe", CloudConversationChecks.IndependentProjectNameEvidence),
     ("Core.CloudConversationChecks.CatalogPagination", "Initial cloud catalog follows empty continuation pages and validates scope", CloudConversationChecks.CatalogPagination),
     ("Core.CloudConversationChecks.HistoryEvidenceAndUnknownFinality", "Known rows, omitted bodies, uncertain finality, verified promotion and rollback isolation", CloudConversationChecks.HistoryEvidenceAndUnknownFinality),

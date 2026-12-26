@@ -832,7 +832,7 @@ internal static class CloudConversationChecks
         var session = coordinator.AttachAuthorizedReader(mailbox);
         var enumeration = coordinator.EnumerateAsync(session, CancellationToken.None);
         var first = mailbox.PendingOperations().Single();
-        Require(first.Kind == "catalog" && first.Identity is null && first.Cursor is null && first.CatalogMetadataVersion == 1,
+        Require(first.Kind == "catalog" && first.Identity is null && first.Cursor is null && first.CatalogMetadataVersion == 1 && first.TitleMatchVersion == 1,
             "Catalog request is bound to the reader without history details.");
         var foreign = new CloudReaderOutcome(first, "available",
             new([Meta("other", scope: "foreign")], null), null);
@@ -840,12 +840,24 @@ internal static class CloudConversationChecks
         Throws<ValidationException>(() => mailbox.Complete(new(first with { AccountScope = "other" },
             "available", new([], null), null)));
         Throws<ValidationException>(() => mailbox.Complete(new(first, "available", new([], null, RequiresFullRescan: true), null)));
-        var response = new CloudReaderOutcome(first, "available", new([Meta("mailbox")], null), null);
+        var row = Meta("mailbox");
+        var nameMatch = row with { TitleSourceUpdatedAt = row.SourceUpdatedAt.AddSeconds(5),
+            TitleVerifiedForListUpdatedAt = row.SourceUpdatedAt };
+        Throws<ValidationException>(() => mailbox.Complete(new(first, "available",
+            new([nameMatch with { TitleVerifiedForListUpdatedAt = row.SourceUpdatedAt.AddSeconds(1) }], null), null)));
+        Throws<ValidationException>(() => mailbox.Complete(new(first, "available",
+            new([nameMatch with { TitleSourceUpdatedAt = row.SourceUpdatedAt.AddSeconds(-1) }], null), null)));
+        Throws<ValidationException>(() => mailbox.Complete(new(first with { TitleMatchVersion = null }, "available",
+            new([nameMatch], null), null)));
+        var response = new CloudReaderOutcome(first, "available", new([nameMatch], null), null);
         Require(mailbox.Complete(response) && !mailbox.Complete(response with
-            { Catalog = new([Meta("mailbox")], null) }), "Exact duplicate response completes once.");
+            { Catalog = new([nameMatch], null) }), "Exact duplicate response completes once.");
         Throws<ConflictException>(() => mailbox.Complete(response with { Catalog = new([Meta("conflict")], null) }));
         enumeration.GetAwaiter().GetResult();
         var thread = coordinator.View().Catalog.Single();
+        Require(!thread.Metadata.TitleUnverified && thread.Metadata.TitleVersionUnverified &&
+            thread.Metadata.TitleVerifiedForListUpdatedAt == row.SourceUpdatedAt,
+            "Independent name evidence survives the authorized reader boundary without rewriting timestamps.");
         var history = coordinator.RequestHistoryAsync(session, thread.ThreadId, null, CancellationToken.None);
         var requested = mailbox.PendingOperations().Single();
         Require(requested.Kind == "history" && requested.Identity == thread.Metadata.Identity &&

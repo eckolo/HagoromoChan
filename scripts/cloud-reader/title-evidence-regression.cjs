@@ -107,5 +107,33 @@ const apply=async(o)=>{active=o;return reader(evt(o),io,{accountScope:"fixture",
  state=JSON.parse(mem.get("fixed-metadata-queue.json"));assert.deepEqual(state.pending[id].lastCloudTitleEvidence,{titleRevision:t+1,requiredRevision:t,sameCachedTitle:false});
  assert.deepEqual(r.cloudTitleEvidence,{sameCachedTitle:0,differentCachedTitle:1,exactVersion:0,aheadVersion:1});
  assert.equal(published.at(-1).catalog.conversations[0].titleSourceUpdatedAt,iso(t+1));
- console.log("30 catalog/title evidence regressions passed");
+ // A new relay can accept independent matching evidence for the exact list
+ // revision while retaining both real source timestamps. Old relay gets no
+ // such field and continues to display its conservative unresolved mark.
+ reset();io.searchTitle=async()=>({structuredContent:{results:[hit({update_time:t+1})],next_cursor:null}});
+ r=await apply({...op(31),titleMatchVersion:1});assert.equal(r.accepted,true);
+ row=published.at(-1).catalog.conversations[0];
+ assert.equal(row.titleSourceUpdatedAt,iso(t+1));assert.equal(row.sourceUpdatedAt,iso(t));
+ assert.equal(row.titleVerifiedForListUpdatedAt,iso(t));
+ state=JSON.parse(mem.get("fixed-metadata-queue.json"));assert.equal(state.pending[id],undefined);
+ const saved=JSON.parse(mem.get("full-catalog-metadata.json"));
+ assert.equal(saved.titles[id].verifiedForListRevision,t);
+ r=await catalog({...op(32),titleMatchVersion:1},session,saved);
+ assert.equal(r.args.outcome.catalog.conversations[0].titleVerifiedForListUpdatedAt,iso(t));
+ r=await catalog(op(33),session,saved);
+ assert.equal(r.args.outcome.catalog.conversations[0].titleVerifiedForListUpdatedAt,undefined);
+ global.tools.mcp__thread_management__list_threads=async()=>({structuredContent:{threads:[list(t+2,"A")],nextCursor:null}});
+ r=await catalog({...op(34),titleMatchVersion:1},session,saved);
+ assert.equal(r.args.outcome.catalog.conversations[0].titleVerifiedForListUpdatedAt,undefined);
+ global.tools.mcp__thread_management__list_threads=async()=>({structuredContent:{threads:[list(t,"A")],nextCursor:null}});
+ reset();io.searchTitle=async()=>({structuredContent:{results:[hit({update_time:t+1,title:"different"})],next_cursor:null}});
+ r=await apply({...op(35),titleMatchVersion:1});assert.equal(r.accepted,true);
+ assert.equal(published.at(-1).catalog.conversations[0].titleVerifiedForListUpdatedAt,undefined);
+ assert.equal(JSON.parse(mem.get("fixed-metadata-queue.json")).pending[id].lastFailureCategory,"source_revision_ahead");
+ reset();mem.set("full-catalog-metadata.json",JSON.stringify({titles:{[id]:{...cached,update_time:t+1}},projects:{}}));
+ mem.set("fixed-metadata-queue.json",JSON.stringify({pending:{[id]:{id,kind:"chat",requiredRevision:t,lastAttemptAt:now-1000,nextTryAt:now+600000,lastFailureCategory:"source_revision_ahead"}},revision:1,lastFullRescanRevision:0}));
+ let checked=0;io.searchTitle=async()=>{checked++;return {structuredContent:{results:[hit({update_time:t+1})],next_cursor:null}};};
+ r=await apply({...op(36),titleMatchVersion:1});assert.equal(r.accepted,true);assert.equal(checked,1);
+ assert.equal(published.at(-1).catalog.conversations[0].titleVerifiedForListUpdatedAt,iso(t));
+ console.log("36 catalog/title evidence regressions passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

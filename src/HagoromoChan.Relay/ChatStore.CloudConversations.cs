@@ -35,6 +35,12 @@ public sealed partial class ChatStore
                 thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id),
                 list_updated_ticks INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS cloud_title_match (
+                thread_id TEXT PRIMARY KEY NOT NULL REFERENCES cloud_conversations(thread_id),
+                title TEXT NOT NULL,
+                title_updated_ticks INTEGER NOT NULL,
+                list_updated_ticks INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS cloud_project_name_evidence (
                 provider TEXT NOT NULL,
                 account_scope TEXT NOT NULL,
@@ -141,6 +147,10 @@ public sealed partial class ChatStore
         ValidateCloudLabel(metadata.Title, "Conversation title");
         if (metadata.TitleSourceUpdatedAt.HasValue && metadata.Title is null)
             throw new ValidationException("Title evidence requires a title.");
+        if (metadata.TitleVerifiedForListUpdatedAt is { } verified &&
+            (metadata.Title is null || metadata.TitleSourceUpdatedAt is not { } observed ||
+             observed < metadata.SourceUpdatedAt || verified != metadata.SourceUpdatedAt))
+            throw new ValidationException("Independent title verification is not bound to the requested list revision.");
         if (metadata.ProjectId is not null) RequireCloudKey(metadata.ProjectId, "Project ID");
         ValidateCloudLabel(metadata.ProjectName, "Project name");
         if ((!metadata.ProjectKnown && (metadata.ProjectId is not null || metadata.ProjectName is not null)) ||
@@ -172,7 +182,13 @@ public sealed partial class ChatStore
         (SELECT te.source_updated_ticks FROM cloud_title_evidence te
             WHERE te.thread_id=cloud_conversations.thread_id),
         (SELECT tc.list_updated_ticks FROM cloud_title_comparison tc
-            WHERE tc.thread_id=cloud_conversations.thread_id)
+            WHERE tc.thread_id=cloud_conversations.thread_id),
+        (SELECT tm.list_updated_ticks FROM cloud_title_match tm
+            JOIN cloud_title_evidence te ON te.thread_id=tm.thread_id
+            JOIN cloud_title_comparison tc ON tc.thread_id=tm.thread_id
+            WHERE tm.thread_id=cloud_conversations.thread_id
+            AND tm.title=cloud_conversations.title AND tm.title_updated_ticks=te.source_updated_ticks
+            AND tm.list_updated_ticks=tc.list_updated_ticks)
         """;
 
     private static CloudConversationThread ReadCloudThread(SqliteDataReader row) => new(
@@ -182,7 +198,8 @@ public sealed partial class ChatStore
             row.IsDBNull(10) ? null : CloudTime(row.GetInt64(10)), CloudString(row, 11),
             row.IsDBNull(12) ? null : CloudTime(row.GetInt64(12)),
             row.IsDBNull(13) ? null : CloudTime(row.GetInt64(13)),
-            row.IsDBNull(14) ? null : CloudTime(row.GetInt64(14))));
+            row.IsDBNull(14) ? null : CloudTime(row.GetInt64(14)),
+            row.IsDBNull(15) ? null : CloudTime(row.GetInt64(15))));
 
     private static void BindCloudIdentity(SqliteCommand cmd, CloudConversationIdentity identity)
     {
@@ -262,6 +279,7 @@ public sealed partial class ChatStore
                 // project membership or history watermark, but retain the
                 // independent title observation and its real comparison list.
                 ObserveIndependentTitleOnOlderList(old, metadata, tx);
+                SaveCloudTitleMatch(old.ThreadId, metadata, tx);
                 // Independent project evidence may still have updated the
                 // old current membership. Never apply stale conversation data.
                 var unchanged = FindCloudThread(metadata.Identity, tx)!;
@@ -296,12 +314,12 @@ public sealed partial class ChatStore
                 // observations independently; do not overwrite a newer
                 // title with older evidence or an equal provisional conflict.
                 if (metadata.Title is not null && before.Title is not null &&
-                    (metadata.TitleUnverified || before.TitleUnverified))
+                    (metadata.TitleVersionUnverified || before.TitleVersionUnverified))
                 {
                     var priorTitleRevision = before.TitleSourceUpdatedAt ?? before.SourceUpdatedAt;
                     var incomingTitleRevision = metadata.TitleSourceUpdatedAt ?? metadata.SourceUpdatedAt;
                     if (incomingTitleRevision < priorTitleRevision ||
-                        (incomingTitleRevision == priorTitleRevision && metadata.TitleUnverified))
+                        (incomingTitleRevision == priorTitleRevision && metadata.TitleVersionUnverified))
                         next = next with
                         {
                             Title = before.Title,
@@ -322,7 +340,7 @@ public sealed partial class ChatStore
                 // confirmed different title or project with a late result.
                 if (next.SourceUpdatedAt == before.SourceUpdatedAt)
                 {
-                    if (!before.TitleUnverified && !metadata.TitleUnverified &&
+                    if (!before.TitleVersionUnverified && !metadata.TitleVersionUnverified &&
                         before.Title is not null && metadata.Title is not null && metadata.Title != before.Title)
                         throw new ConflictException("Conflicting cloud title at the same source revision.");
                     if (before.ProjectKnown && metadata.ProjectKnown && before.ProjectId != metadata.ProjectId)
@@ -365,12 +383,39 @@ public sealed partial class ChatStore
             // baseline. This does not certify a title from a different version.
             SaveCloudTitleEvidence(id, next.TitleSourceUpdatedAt,
                 next.Title is null ? null : next.SourceUpdatedAt, tx);
+            SaveCloudTitleMatch(id, metadata, tx);
             if (queueRefreshOnChange && old is not null && next.SourceUpdatedAt > old.Metadata.SourceUpdatedAt)
                 QueueCloudHistoryRefresh(id, next.SourceUpdatedAt, tx);
             var saved = FindCloudThread(next.Identity, tx)!;
             tx.Commit();
             return saved;
         }
+    }
+
+    // A match is evidence for the exact displayed name and both source
+    // revisions, not a replacement timestamp. A delayed or rejected incoming
+    // title must not certify the name retained in the current row.
+    private void SaveCloudTitleMatch(string id, CloudConversationMetadata incoming, SqliteTransaction tx)
+    {
+        if (incoming.TitleVerifiedForListUpdatedAt is not { } listRevision ||
+            incoming.TitleSourceUpdatedAt is not { } titleRevision || incoming.Title is not { } title) return;
+        var current = FindCloudThread(incoming.Identity, tx)!.Metadata;
+        if (!StringComparer.Ordinal.Equals(current.Title, title) ||
+            current.TitleSourceUpdatedAt != titleRevision ||
+            (current.TitleComparisonUpdatedAt ?? current.SourceUpdatedAt) != listRevision) return;
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO cloud_title_match(thread_id,title,title_updated_ticks,list_updated_ticks)
+            VALUES($id,$title,$titleRevision,$listRevision)
+            ON CONFLICT(thread_id) DO UPDATE SET title=excluded.title,
+                title_updated_ticks=excluded.title_updated_ticks,list_updated_ticks=excluded.list_updated_ticks
+            """;
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$title", title);
+        cmd.Parameters.AddWithValue("$titleRevision", titleRevision.UtcTicks);
+        cmd.Parameters.AddWithValue("$listRevision", listRevision.UtcTicks);
+        cmd.ExecuteNonQuery();
     }
 
     private void ObserveIndependentTitleOnOlderList(CloudConversationThread old,
