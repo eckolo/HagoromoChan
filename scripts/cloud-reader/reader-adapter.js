@@ -46,7 +46,7 @@
           else delete queueState.pending[id];
         }
         const scanInProgress=scan&&scan.active!==false&&scan.attempted<cfg.initialCount&&timeNow()-Date.parse(scan.checked_at)<600000;
-        if(!scanInProgress&&io.readTitle&&Object.keys(queueState.pending).length>0&&timeNow()+90000<Date.parse(op.expiresAt)&&timeNow()>=(queueState.nextTitleAttemptAt??0)){
+        if(!scanInProgress&&(io.readTitle||io.searchTitle)&&Object.keys(queueState.pending).length>0&&timeNow()+90000<Date.parse(op.expiresAt)&&timeNow()>=(queueState.nextTitleAttemptAt??0)){
           // Tightly bounded and revision-checked; never fetch bodies. New
           // rows enter the same pending queue, not hand-picked searches.
           // The provider restores one read per minute. Preserve unused credit, capped
@@ -66,6 +66,41 @@
               item.lastObservedRevision=cached.update_time;
               item.nextTryAt=timeNow()+600000;continue;
             }
+            let sourceRevision, sourceTitle, titleSource;
+            if(!io.readTitle){
+              // Cloud-only title verification: use only a previously acquired
+              // genuine title as the query. Search may not find renamed/new
+              // conversations; leave those pending rather than inventing a name.
+              if(!io.searchTitle||typeof cached?.title!=="string"||!cached.title.trim()||
+                 /[\u0000-\u001f\u007f-\u009f]/.test(cached.title.trim())){
+                item.lastFailureCategory="cloud_title_query_unavailable";
+                item.nextTryAt=timeNow()+3600000;continue;
+              }
+              const query=[...cached.title.trim()].slice(0,120).join("");
+              let cursor=null, hit=null, failed=null;
+              for(let n=0;n<2;n++){
+                if(timeNow()+60000>=Date.parse(op.expiresAt))break;
+                const raw=await io.searchTitle({query,sources:["conversation"],...(cursor?{cursor}:{})});
+                const result=json(raw);
+                if(!result||!Array.isArray(result.results)){
+                  const errorText=JSON.stringify(raw?.structuredContent??raw?.content??null);
+                  failed=/rate.?limit|too many|retry.after|429/i.test(errorText)?"rate_limited":"provider_unavailable";break;
+                }
+                const matches=result.results.filter(h=>h.kind==="conversation"&&h.match_kind==="title"&&h.conversation_id===item.id&&h.is_archived===false&&h.is_work===(item.kind==="work")&&Number.isFinite(h.update_time)&&h.update_time>=item.requiredRevision&&typeof h.title==="string"&&!!h.title.trim()&&!/[\u0000-\u001f\u007f-\u009f]/.test(h.title.trim()));
+                if(matches.length===1){hit=matches[0];break;}
+                if(matches.length>1){failed="cloud_title_ambiguous";break;}
+                if(typeof result.next_cursor!=="string"||!result.next_cursor||result.next_cursor===cursor)break;
+                cursor=result.next_cursor;
+              }
+              nextCredit+=60000;queueState.nextTitleAttemptAt=nextCredit;
+              item.lastAttemptAt=timeNow();item.nextTryAt=timeNow()+600000;
+              if(!hit){
+                item.lastFailureCategory=failed??"cloud_title_no_current_hit";
+                if(failed==="rate_limited"){queueState.nextTitleAttemptAt=timeNow()+300000;break;}
+                continue;
+              }
+              sourceRevision=hit.update_time;sourceTitle=hit.title;titleSource="global_search_title_hit";
+            }else{
             const raw=await io.readTitle({threadId:item.id,includeTurns:false,includeOutputs:false,maxOutputCharsPerItem:0});
             nextCredit+=60000; queueState.nextTitleAttemptAt=nextCredit;
             item.lastAttemptAt=timeNow(); item.nextTryAt=timeNow()+600000;
@@ -78,7 +113,7 @@
             }
             if(t.thread.id!==item.id||t.thread.kind!=="chatgpt"||t.thread.isWork!==(item.kind==="work")){item.lastFailureCategory="identity_or_kind_mismatch";continue;}
             if(!Array.isArray(t.turns)||t.turns.length!==0){item.lastFailureCategory="metadata_only_contract_failed";continue;}
-            let sourceRevision=t.thread.updatedAt, sourceTitle=t.thread.title, titleSource="desktop_read_thread_metadata_only";
+            sourceRevision=t.thread.updatedAt; sourceTitle=t.thread.title; titleSource="desktop_read_thread_metadata_only";
             if(!Number.isFinite(sourceRevision)||sourceRevision<item.requiredRevision){
               item.lastFailureCategory="source_revision_stale";
               item.lastObservedRevision=Number.isFinite(sourceRevision)?sourceRevision:null;
@@ -106,6 +141,7 @@
               // With explicit support on the receiving relay, preserve the
               // real title even when freshness cannot be confirmed. An
               // older relay cannot represent this mark, so do not send it.
+            }
             }
             if(typeof sourceTitle!=="string"||!sourceTitle.trim()){item.lastFailureCategory="title_absent";continue;}
             const name=sourceTitle.trim();

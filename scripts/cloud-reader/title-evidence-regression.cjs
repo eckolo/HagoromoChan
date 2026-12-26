@@ -69,5 +69,38 @@ const apply=async(o)=>{active=o;return reader(evt(o),io,{accountScope:"fixture",
    assert.equal(r.args.outcome.catalog.conversations[0].title,"newer-provisional");
    assert.equal(r.args.outcome.catalog.conversations[0].titleSourceUpdatedAt,iso(t+1));
  }
- console.log("18 catalog/title evidence regressions passed");
+ // Cloud-only path uses a genuine cached title as a query. An exact
+ // title hit may attest the required revision without a desktop tool.
+ global.tools.mcp__thread_management__list_threads=async()=>({structuredContent:{threads:[list(t,"A")],nextCursor:null}});
+ const cached={title:"known name",update_time:t-1,source:"desktop_read_thread_metadata_only"};
+ const hit=(overrides={})=>({kind:"conversation",match_kind:"title",conversation_id:id,is_archived:false,is_work:false,update_time:t,title:"known name",...overrides});
+ const reset=()=>{mem.set("full-catalog-metadata.json",JSON.stringify({titles:{[id]:cached},projects:{}}));mem.delete("fixed-metadata-queue.json");};
+ delete io.readTitle;
+ for(const [n,returned,category] of [
+   [19,[hit()],null],
+   [20,[hit({conversation_id:session})],"cloud_title_no_current_hit"],
+   [21,[hit({is_work:true})],"cloud_title_no_current_hit"],
+   [22,[hit({match_kind:"content"})],"cloud_title_no_current_hit"],
+   [23,[hit({update_time:t-1})],"cloud_title_no_current_hit"],
+   [24,[hit({is_archived:true})],"cloud_title_no_current_hit"],
+   [25,[hit(),hit({title:"other"})],"cloud_title_ambiguous"],
+   [26,[],"cloud_title_no_current_hit"],
+   [27,[hit({update_time:t+1})],"source_revision_ahead"]
+ ]){
+   reset();let queries=0;
+   io.searchTitle=async args=>{queries++;assert.deepEqual(args,{query:"known name",sources:["conversation"]});return {structuredContent:{results:returned,next_cursor:null}};};
+   r=await apply(op(n));assert.equal(r.accepted,true);assert.equal(queries,1);
+   row=published.at(-1).catalog.conversations[0];
+   const pending=JSON.parse(mem.get("fixed-metadata-queue.json")).pending;
+   if(category===null){assert.equal(pending[id],undefined);assert.equal(row.titleSourceUpdatedAt,undefined);}
+   else {assert.equal(pending[id].lastFailureCategory,category);assert.notEqual(row.titleSourceUpdatedAt,undefined);}
+ }
+ reset();io.searchTitle=async()=>({isError:true,structuredContent:{error:"429 rate limited"}});
+ r=await apply(op(28));assert.equal(r.accepted,true);
+ let state=JSON.parse(mem.get("fixed-metadata-queue.json"));assert.equal(state.pending[id].lastFailureCategory,"rate_limited");assert.equal(state.nextTitleAttemptAt,now+300000);
+ // No known title must not invent a search string or lose the pending row.
+ reset();mem.set("full-catalog-metadata.json",JSON.stringify({titles:{},projects:{}}));
+ io.searchTitle=async()=>{throw Error("unexpected query")};
+ r=await apply(op(29));assert.equal(r.accepted,true);assert.equal(JSON.parse(mem.get("fixed-metadata-queue.json")).pending[id].lastFailureCategory,"cloud_title_query_unavailable");
+ console.log("29 catalog/title evidence regressions passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});
