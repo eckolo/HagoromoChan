@@ -93,7 +93,7 @@ const apply=async(o)=>{active=o;return reader(evt(o),io,{accountScope:"fixture",
    row=published.at(-1).catalog.conversations[0];
    const pending=JSON.parse(mem.get("fixed-metadata-queue.json")).pending;
    if(category===null){assert.equal(pending[id],undefined);assert.equal(row.titleSourceUpdatedAt,undefined);}
-   else {assert.equal(pending[id].lastFailureCategory,category);assert.notEqual(row.titleSourceUpdatedAt,undefined);}
+   else {assert.equal(pending[id].lastFailureCategory,category);assert.notEqual(row.titleSourceUpdatedAt,undefined);if(n===27){assert.deepEqual(pending[id].lastCloudTitleEvidence,{titleRevision:t+1,requiredRevision:t,sameCachedTitle:true});assert.deepEqual(r.cloudTitleEvidence,{sameCachedTitle:1,differentCachedTitle:0,exactVersion:0,aheadVersion:1});}else assert.equal(pending[id].lastCloudTitleEvidence,undefined);}
  }
  reset();io.searchTitle=async()=>({isError:true,structuredContent:{error:"429 rate limited"}});
  r=await apply(op(28));assert.equal(r.accepted,true);
@@ -102,5 +102,10 @@ const apply=async(o)=>{active=o;return reader(evt(o),io,{accountScope:"fixture",
  reset();mem.set("full-catalog-metadata.json",JSON.stringify({titles:{},projects:{}}));
  io.searchTitle=async()=>{throw Error("unexpected query")};
  r=await apply(op(29));assert.equal(r.accepted,true);assert.equal(JSON.parse(mem.get("fixed-metadata-queue.json")).pending[id].lastFailureCategory,"cloud_title_query_unavailable");
- console.log("29 catalog/title evidence regressions passed");
+ reset();io.searchTitle=async()=>({structuredContent:{results:[hit({update_time:t+1,title:"renamed title"})],next_cursor:null}});
+ r=await apply(op(30));assert.equal(r.accepted,true);
+ state=JSON.parse(mem.get("fixed-metadata-queue.json"));assert.deepEqual(state.pending[id].lastCloudTitleEvidence,{titleRevision:t+1,requiredRevision:t,sameCachedTitle:false});
+ assert.deepEqual(r.cloudTitleEvidence,{sameCachedTitle:0,differentCachedTitle:1,exactVersion:0,aheadVersion:1});
+ assert.equal(published.at(-1).catalog.conversations[0].titleSourceUpdatedAt,iso(t+1));
+ console.log("30 catalog/title evidence regressions passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});

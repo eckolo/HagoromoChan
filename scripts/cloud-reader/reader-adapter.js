@@ -96,10 +96,17 @@
               item.lastAttemptAt=timeNow();item.nextTryAt=timeNow()+600000;
               if(!hit){
                 item.lastFailureCategory=failed??"cloud_title_no_current_hit";
+                delete item.lastCloudTitleEvidence;
                 if(failed==="rate_limited"){queueState.nextTitleAttemptAt=timeNow()+300000;break;}
                 continue;
               }
               sourceRevision=hit.update_time;sourceTitle=hit.title;titleSource="global_search_title_hit";
+              // Record evidence, not names. Never treat equality of strings
+              // as proof that the list's revision has been verified.
+              item.lastCloudTitleEvidence={titleRevision:sourceRevision,requiredRevision:item.requiredRevision,sameCachedTitle:cached.title.trim()===sourceTitle.trim()};
+              const counter=stats.cloudTitleEvidence??={sameCachedTitle:0,differentCachedTitle:0,exactVersion:0,aheadVersion:0};
+              counter[item.lastCloudTitleEvidence.sameCachedTitle?"sameCachedTitle":"differentCachedTitle"]++;
+              counter[revisionIso(sourceRevision)===revisionIso(item.requiredRevision)?"exactVersion":"aheadVersion"]++;
             }else{
             const raw=await io.readTitle({threadId:item.id,includeTurns:false,includeOutputs:false,maxOutputCharsPerItem:0});
             nextCredit+=60000; queueState.nextTitleAttemptAt=nextCredit;
