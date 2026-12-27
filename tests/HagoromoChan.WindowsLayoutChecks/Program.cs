@@ -89,6 +89,8 @@ internal static class Program
             ("ThreadShortcutMouseRelease", CheckThreadShortcutMouseRelease),
             ("ThreadSummaryHeader", CheckThreadSummaryHeader),
             ("HistoryBookmarks", CheckHistoryBookmarks),
+            ("ConversationPlanPublication", CheckConversationPlanPublication),
+            ("AttachmentPreviewPublication", CheckAttachmentPreviewPublication),
             ("ConversationLayout", CheckConversationLayout)
         };
         int failed = 0;
@@ -538,6 +540,200 @@ internal static class Program
         finally
         {
             panels.PrepareForShutdown();
+            if (owner.IsVisible) owner.Close();
+        }
+    }
+
+    private static void CheckConversationPlanPublication()
+    {
+        var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
+            Height = 140, ShowActivated = false, ShowInTaskbar = false };
+        var read = new HashSet<string>(StringComparer.Ordinal);
+        var panels = new DesktopPanels(owner, () => { }, () => { }, ids => read.UnionWith(ids), () => { });
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(DesktopPanels);
+        object? Field(string name) => type.GetField(name, Flags)!.GetValue(panels);
+        object? Invoke(string name, params object[] args) => type.GetMethod(name, Flags)!.Invoke(panels, args);
+        object? Card(string id) => ((System.Collections.IDictionary)Field("_liveHistory")!)[id];
+        long Applies() => (long)Field("_conversationPlanApplications")!;
+        void Layout()
+        {
+            panels.Conversation.UpdateLayout();
+            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            panels.Conversation.UpdateLayout();
+        }
+        owner.Show();
+        try
+        {
+            var area = NativeDesktop.WorkArea(owner);
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
+            panels.Attach();
+            var message = new ChatMessage(1, "publication", "assistant", "残すべき本文とカード", null, DateTimeOffset.UnixEpoch);
+            panels.UpdateHistory([message], [message.Id]);
+            panels.ShowMessage(message.Id);
+            panels.FocusInput();
+            panels.SetDraftText("選択中の下書き");
+            Layout();
+            panels.MessageInput.Select(1, 3);
+            var selection = (panels.MessageInput.SelectionStart, panels.MessageInput.SelectionLength, panels.MessageInput.CaretIndex);
+            var focus = Keyboard.FocusedElement;
+            var draftDestination = panels.DraftDestination;
+            var draftText = panels.DraftText;
+            var card = Card(message.Id) ?? throw new LayoutCheckFailure("The fixture requires the real offered card.");
+            var target = (HistoryCardClickTracker.Target)card.GetType().GetProperty("Gesture")!.GetValue(card)!;
+            var body = (TextBox)card.GetType().GetProperty("Body")!.GetValue(card)!;
+            var rect = body.GetRectFromCharacterIndex(2);
+            var point = body.TranslatePoint(new Point(rect.Left + 1, rect.Top + rect.Height / 2), target.Bubble);
+            var hit = target.Bubble.InputHitTest(point)!;
+            Require(HistoryCardClickTracker.Classify(target, hit, point) == HistoryCardClickTracker.Region.BookmarkText,
+                "Real selectable text must enter the current bookmark gesture lease.");
+            var tracker = (HistoryCardClickTracker)Field("_historyCardClicks")!;
+            var marks = 0;
+            panels.BookmarksChanged += _ => marks++;
+            tracker.Press(target, hit, point, 1, ModifierKeys.None);
+            tracker.Release(target, hit, point, ModifierKeys.None);
+            Require(tracker.ContinuesPending(hit, MouseButton.Left, 2, ModifierKeys.None, _ => point), "Initial lease missing.");
+
+            var before = Applies();
+            var scale = NativeDesktop.Scale(panels.Conversation);
+            var dpi = VisualTreeHelper.GetDpi(panels.Conversation);
+            var bounds = NativeDesktop.Bounds(panels.Conversation);
+            var size = NativeDesktop.ClientSize(panels.Conversation);
+            var side = (OverlaySide)Field("_side")!;
+            var losingBounds = new ScreenRect(bounds.X, bounds.Y, 1, 1);
+            var fullHeight = area.Height - 2 * Math.Max(1, (int)Math.Floor(10 * scale));
+            var losing = Invoke("PlanConversation", new OverlayPlacement(losingBounds, side), fullHeight, scale, 1, 1, dpi, true)!;
+            var winning = Invoke("PlanConversation", new OverlayPlacement(bounds, side), fullHeight, scale,
+                size.Width, size.Height, dpi, true)!;
+            bool Preserved() => ReferenceEquals(card, Card(message.Id)) &&
+                tracker.ContinuesPending(hit, MouseButton.Left, 2, ModifierKeys.None, _ => point) &&
+                Keyboard.FocusedElement == focus &&
+                selection == (panels.MessageInput.SelectionStart, panels.MessageInput.SelectionLength, panels.MessageInput.CaretIndex) &&
+                draftDestination == panels.DraftDestination && draftText == panels.DraftText &&
+                marks == 0 && read.Count == 0 && panels.CombinedUnreadCount == 1;
+            Require(Applies() == before && Preserved(), "Rejected detached candidates cannot mutate live controls or consume gestures.");
+            var losingHistory = losing.GetType().GetProperty("History")!.GetValue(losing)!;
+            var winningHistory = winning.GetType().GetProperty("History")!.GetValue(winning)!;
+            var losingRows = (Array)losingHistory.GetType().GetProperty("Rows")!.GetValue(losingHistory)!;
+            var winningRows = (Array)winningHistory.GetType().GetProperty("Rows")!.GetValue(winningHistory)!;
+            Require(losingRows.Length == 0 && winningRows.Length == 1,
+                "The losing candidate must really omit the old card, and the winning one retain it.");
+            // Force an accepted application once, then repeat the equivalent
+            // plan. This counts application, not WPF's internal layout passes.
+            type.GetField("_lastConversationPlan", Flags)!.SetValue(panels, null);
+            Invoke("PublishConversation", winning);
+            Require(Applies() == before + 1 && Preserved(), "Exactly one accepted application preserves actual card and input ownership.");
+            Invoke("PublishConversation", winning);
+            Require(Applies() == before + 1 && Preserved(), "Equivalent accepted plan must be a no-op.");
+            // Deliberate negative control: publishing the rejected plan (the
+            // old behavior) is detectable by the same preservation assertion.
+            Invoke("PublishConversation", losing);
+            Require(!Preserved(), "Negative control must detect application of an omitted live card.");
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
+            if (owner.IsVisible) owner.Close();
+        }
+    }
+
+    private static void CheckAttachmentPreviewPublication()
+    {
+        var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
+            Height = 140, ShowActivated = false, ShowInTaskbar = false };
+        var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(DesktopPanels);
+        object? Field(string name) => type.GetField(name, Flags)!.GetValue(panels);
+        object Card(string id) => ((System.Collections.IDictionary)Field("_liveHistory")!)[id]
+            ?? throw new LayoutCheckFailure("Missing attachment test card " + id);
+        object Preview(string id)
+        {
+            var card = Card(id);
+            return ((System.Collections.IEnumerable)card.GetType().GetProperty("AttachmentPreviews")!.GetValue(card)!).Cast<object>().Single();
+        }
+        Image PreviewImage(object preview) => (Image)preview.GetType().GetProperty("Image")!.GetValue(preview)!;
+        bool Attempted(object preview) => (bool)preview.GetType().GetProperty("Attempted")!.GetValue(preview)!;
+        string Feedback(object preview) => ((TextBlock)preview.GetType().GetProperty("Feedback")!.GetValue(preview)!).Text;
+        string Diagnostics(string id)
+        {
+            var card = Card(id);
+            var element = (FrameworkElement)card.GetType().GetProperty("Card")!.GetValue(card)!;
+            var strip = (FrameworkElement)card.GetType().GetProperty("AttachmentStrip")!.GetValue(card)!;
+            var stack = (FrameworkElement)Field("_historyStack")!;
+            var origin = PresentationSource.FromVisual(element) is not null
+                ? element.TranslatePoint(new Point(0, 0), panels.Conversation) : new Point(double.NaN, double.NaN);
+            bool laidOut = (bool)type.GetMethod("IsLaidOutHistoryCard", Flags)!.Invoke(panels, [element])!;
+            return $"id={id}, visible={element.IsVisible}, strip={strip.IsVisible}, laidOut={laidOut}, " +
+                $"card={origin}/{element.ActualWidth}x{element.ActualHeight}, window={panels.Conversation.ActualWidth}x{panels.Conversation.ActualHeight}, " +
+                $"stackValid={stack.IsMeasureValid}/{stack.IsArrangeValid}, arrangeQueued={Field("_arrangeQueued")}, " +
+                $"displayCommitQueued={Field("_historyDisplayCommitQueued")}, pump={Field("_attachmentPreviewPumpRunning")}";
+        }
+        void Layout()
+        {
+            panels.Conversation.UpdateLayout();
+            // A completion resumes at Normal and can enqueue a Background
+            // display commit behind a Background test marker. Drain the actual
+            // dispatcher contract (normal/render/background) before checking,
+            // without a timed delay or calls to the preview pump itself.
+            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+        var pending = new List<(string Id, TaskCompletionSource<BitmapSource?> Completion, Action Unavailable)>();
+        panels.LoadAttachmentPreviewRequested += (id, _, unavailable) =>
+        {
+            var completion = new TaskCompletionSource<BitmapSource?>();
+            pending.Add((id, completion, unavailable));
+            return completion.Task;
+        };
+        owner.Show();
+        try
+        {
+            var area = NativeDesktop.WorkArea(owner);
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
+            panels.Attach();
+            var file = new MessageAttachment(Guid.NewGuid(), "fixture.png", 100, new string('0', 64));
+            var old = new ChatMessage(1, "old-preview", "assistant", "古い添付", null, DateTimeOffset.UnixEpoch)
+                { Attachments = [file], Thread = new ThreadMembership("first", 1), ThreadTitle = "first" };
+            var current = new ChatMessage(2, "new-preview", "assistant", "新しい添付", null, DateTimeOffset.UnixEpoch.AddSeconds(1))
+                { Attachments = [new MessageAttachment(Guid.NewGuid(), "new-fixture.png", 100, new string('1', 64))], Thread = new ThreadMembership("second", 1), ThreadTitle = "second" };
+            panels.UpdateHistory([old], []);
+            panels.RevealMessage(old.Id);
+            Layout();
+            Require(pending.Count == 1 && pending[0].Id == old.Id, "The first real attachment request must be held.");
+            var oldPreview = Preview(old.Id);
+            panels.UpdateHistory([current], []);
+            panels.RevealMessage(current.Id);
+            Layout();
+            var newPreview = Preview(current.Id);
+            var newCard = Card(current.Id);
+            var before = (long)Field("_conversationPlanApplications")!;
+            Require(pending.Count == 1 && Attempted(oldPreview) && !Attempted(newPreview) &&
+                (bool)Field("_attachmentPreviewPumpRunning")!,
+                "One old request must still own the pump while the new card is offered. " + Diagnostics(current.Id));
+            var oldFeedback = Feedback(oldPreview);
+            var newFeedback = Feedback(newPreview);
+            pending[0].Unavailable();
+            Require(Feedback(oldPreview) == oldFeedback && Feedback(newPreview) == newFeedback,
+                "A stale unavailable callback must not alter either the obsolete or the current card.");
+            pending[0].Completion.SetResult(BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4));
+            Layout();
+            Require(PreviewImage(oldPreview).Source is null && PreviewImage(newPreview).Source is null &&
+                ReferenceEquals(newCard, Card(current.Id)) && (long)Field("_conversationPlanApplications")! == before,
+                "Old completion cannot paint or reflow the newly offered card.");
+            Require(!Attempted(oldPreview),
+                "The obsolete request must have retired, not merely still be awaiting its UI continuation. " + Diagnostics(current.Id));
+            Require(pending.Count == 2 && pending[1].Id == current.Id && Attempted(newPreview),
+                "The currently offered request must start after an obsolete one retires. " +
+                $"requests={string.Join(",", pending.Select(item => item.Id))}, " + Diagnostics(current.Id));
+            pending[1].Completion.SetResult(BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4));
+            Layout();
+            Require(PreviewImage(newPreview).Source is not null && PreviewImage(newPreview).Visibility == Visibility.Visible,
+                "A relevant attachment completion still publishes its image. " + Diagnostics(current.Id));
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
+            foreach (var item in pending) item.Completion.TrySetResult(null);
             if (owner.IsVisible) owner.Close();
         }
     }
