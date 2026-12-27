@@ -404,6 +404,19 @@ internal static class HistoryPresentationChecks
             var store = new DesktopPreferencesStore(root);
             var p = store.Load();
             if (p.HistoryPreviewLines != 3) throw new InvalidOperationException("The default and older files should use three preview lines.");
+            Require(p.ConversationPaperTransparency, "New profile must default to translucent paper.");
+            // An actual legacy JSON shape has no key; the default must not
+            // silently become false when deserializing an existing profile.
+            File.WriteAllText(Path.Combine(root, "desktop-ui.json"), "{\"layoutVersion\":2,\"historyPreviewLines\":3}");
+            p = new DesktopPreferencesStore(root).Load();
+            Require(p.ConversationPaperTransparency, "Legacy profile must default to translucent paper.");
+            p.ConversationPaperTransparency = false;
+            store.Save(p);
+            p = new DesktopPreferencesStore(root).Load();
+            Require(!p.ConversationPaperTransparency, "Explicit OFF must survive a new store and load.");
+            p.ConversationPaperTransparency = true;
+            store.Save(p);
+            Require(new DesktopPreferencesStore(root).Load().ConversationPaperTransparency, "Explicit ON must survive a new store and load.");
             p.HistoryPreviewLines = 5;
             store.Save(p);
             if (store.Load().HistoryPreviewLines != 5) throw new InvalidOperationException("The user's choice did not survive restart.");

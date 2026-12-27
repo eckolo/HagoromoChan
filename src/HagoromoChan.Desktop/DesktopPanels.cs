@@ -28,8 +28,10 @@ internal sealed partial class DesktopPanels
     private const byte ConversationPaperAlpha = 230;
     private static readonly Brush Ink = ColorBrush(0x342D2A);
     private static readonly Brush Gold = ColorBrush(0xCFA76A);
-    private static readonly Brush AssistantPaper = ColorBrush(0xFFF7E5, ConversationPaperAlpha);
-    private static readonly Brush UserPaper = ColorBrush(0xF1F3E9, ConversationPaperAlpha);
+    // These two mutable brushes belong to one panel set. Retained cards and
+    // probes share them; a settings change invalidates only their paint.
+    private readonly SolidColorBrush _assistantPaper = ColorBrush(0xFFF7E5, ConversationPaperAlpha);
+    private readonly SolidColorBrush _userPaper = ColorBrush(0xF1F3E9, ConversationPaperAlpha);
     private static readonly Brush ActionPaper = ColorBrush(0xEBDDC4);
     private static readonly Brush Dark = ColorBrush(0x263343);
     private static readonly Brush White = ColorBrush(0xF0F3F7);
@@ -154,6 +156,18 @@ internal sealed partial class DesktopPanels
         public bool TriedFormatting { get; set; }
         public RichTextBox? Formatted { get; set; }
         public TextBoxBase Body => (TextBoxBase)Content.Children[Content.Children.Count - 1];
+    }
+
+    public void SetConversationPaperTransparency(bool enabled)
+    {
+        byte alpha = enabled ? ConversationPaperAlpha : byte.MaxValue;
+        foreach (var paper in new[] { _assistantPaper, _userPaper })
+        {
+            var color = paper.Color;
+            if (color.A == alpha) continue;
+            color.A = alpha;
+            paper.Color = color;
+        }
     }
 
     public void SetHistoryAutoHideMinutes(int minutes)
@@ -1798,11 +1812,11 @@ internal sealed partial class DesktopPanels
     }
 
     private FrameworkElement BuildThreadCard(HistoryRow row, int? localYear = null) =>
-        BuildThreadSummary(row, () => NavigateThreadTitle(row.ThreadId), localYear ?? DateTime.Now.Year);
+        BuildThreadSummary(row, () => NavigateThreadTitle(row.ThreadId), localYear ?? DateTime.Now.Year, _assistantPaper);
 
     // Shared real summary-card entry, also used by isolated WPF checks before
     // the dependent conversation fixture and its known unrelated failures.
-    internal static FrameworkElement BuildThreadSummary(HistoryRow row, Action navigate, int localYear)
+    internal static FrameworkElement BuildThreadSummary(HistoryRow row, Action navigate, int localYear, Brush? paper = null)
     {
         var content = new StackPanel();
         var title = Label(row.Title ?? "スレッド", 13);
@@ -1868,7 +1882,7 @@ internal sealed partial class DesktopPanels
         button.Click += (_, _) => navigate();
         // The summary is itself a paper surface. Put the paper behind its
         // clickable content once; an opaque/nested fill would hide the desktop.
-        var frame = Frame(button, AssistantPaper, 3);
+        var frame = Frame(button, paper ?? ColorBrush(0xFFF7E5, ConversationPaperAlpha), 3);
         frame.BorderBrush = Gold;
         frame.Margin = new Thickness(7, 0, 7, Gap);
         return frame;
@@ -2065,7 +2079,7 @@ internal sealed partial class DesktopPanels
             content.Children.Add(files);
         }
         content.Children.Add(body);
-        var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
+        var bubble = Bubble(content, user ? _userPaper : _assistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
         var gesture = probe ? null : TrackHistoryClick(bubble, cardHeader, bookmark, message.Id);
         var card = new HistoryCard(bubble, content, read, bookmark, body, disclosure, format, back, metadata, label, headerAction, message.Text)
@@ -2406,7 +2420,7 @@ internal sealed partial class DesktopPanels
         editor.MinHeight = 44;
         editor.MaxHeight = plan.TextHeight;
         content.Children.Add(editor);
-        var bubble = Bubble(content, UserPaper, Opposite(side));
+        var bubble = Bubble(content, _userPaper, Opposite(side));
         bubble.Margin = new Thickness(0, 0, 0, Gap);
         return bubble;
     }
@@ -2447,7 +2461,7 @@ internal sealed partial class DesktopPanels
             SendFeedbackText.ToolTip = SendFeedbackText.Text;
             if (_composerBubble is null)
             {
-                _composerBubble = Bubble(_composerBody, UserPaper, Opposite(plan.Zone.Side));
+                _composerBubble = Bubble(_composerBody, _userPaper, Opposite(plan.Zone.Side));
                 _conversationRoot.Children.Insert(_conversationRoot.Children.Count - 1, _composerBubble);
                 _conversationRoot.Composer = _composerBubble;
             }
@@ -2464,7 +2478,7 @@ internal sealed partial class DesktopPanels
         }
         _conversationRoot.SetShowHintWithHistory(plan.PersistentHint);
         _historyUnavailable.Text = plan.Hint;
-        _historyUnavailable.Background = plan.PersistentHint ? AssistantPaper : null;
+        _historyUnavailable.Background = plan.PersistentHint ? _assistantPaper : null;
         _historyUnavailable.ToolTip = plan.HintTooltip;
         ApplyHistoryPlan(plan.History);
         UpdateHistoryComposerShortcut();
@@ -2615,7 +2629,7 @@ internal sealed partial class DesktopPanels
         }
     }
 
-    private static Brush ColorBrush(uint rgb, byte alpha = 255) => new SolidColorBrush(Color.FromArgb(
+    private static SolidColorBrush ColorBrush(uint rgb, byte alpha = 255) => new SolidColorBrush(Color.FromArgb(
         alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     private static TextBlock Label(string text, double fontSize = 14) => new()

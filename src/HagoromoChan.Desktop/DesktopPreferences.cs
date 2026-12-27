@@ -15,6 +15,8 @@ internal sealed class DesktopPreferences
     public int LayoutVersion { get; set; }
     public int HistoryPreviewLines { get; set; } = HistoryPresentation.DefaultPreviewLines;
     public int HistoryAutoHideMinutes { get; set; } = HistoryIdlePresentation.DefaultMinutes;
+    // Older profile files have no field; preserve the normal translucent paper default.
+    public bool ConversationPaperTransparency { get; set; } = true;
     public bool Topmost { get; set; } = true;
     public bool ReactionsEnabled { get; set; } = true;
     // Missing in older preference files, which always respected the Windows setting.

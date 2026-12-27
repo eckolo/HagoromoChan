@@ -563,48 +563,67 @@ internal static class Program
     // Sample the actual arranged WPF visual, first with an alpha channel and then
     // composited over two contrasting surfaces. Test the padding/body surfaces
     // rather than treating a brush property's existence as a rendering result.
-    private static bool PaperSampleMatches(FrameworkElement surface, Point sample, uint rgb)
+    private static bool PaperSampleMatches(FrameworkElement surface, Point sample, uint rgb,
+        byte alpha = 230, FrameworkElement? captureRoot = null)
     {
-        var width = Math.Max(1, (int)Math.Ceiling(surface.RenderSize.Width));
-        var height = Math.Max(1, (int)Math.Ceiling(surface.RenderSize.Height));
-        int x = (int)Math.Floor(sample.X), y = (int)Math.Floor(sample.Y);
-        if (x < 0 || x >= width || y < 0 || y >= height) return false;
-        var paper = new VisualBrush(surface)
+        // A live card is offset and clipped by NativeHistoryStack. Capturing
+        // that child as a new top-level brush at a forced 96dpi loses the
+        // actual arranged coordinate space. Use the retained conversation
+        // root and its real DPI, just like the other layout pixel checks.
+        var root = captureRoot ?? surface;
+        var position = ReferenceEquals(root, surface) ? sample : surface.TranslatePoint(sample, root);
+        var dpi = VisualTreeHelper.GetDpi(root);
+        if (!double.IsFinite(position.X) || !double.IsFinite(position.Y) ||
+            position.X < 0 || position.Y < 0 ||
+            position.X >= root.RenderSize.Width || position.Y >= root.RenderSize.Height)
         {
-            ViewboxUnits = BrushMappingMode.Absolute,
-            Viewbox = new Rect(0, 0, width, height),
-            Stretch = Stretch.Fill
-        };
+            Console.WriteLine($"INFORMATION paper sample outside root: {surface.GetType().Name} local={sample} translated={position} root={root.RenderSize} surface={surface.RenderSize}");
+            return false;
+        }
+        // Sample three physical pixels in each direction, then use the center
+        // pixel. The Viewbox is an absolute region in the original visual.
+        var width = 3 / dpi.DpiScaleX;
+        var height = 3 / dpi.DpiScaleY;
+        var region = new Rect(position.X - width / 2, position.Y - height / 2, width, height);
         var channels = new[] { (int)(rgb & 255), (int)((rgb >> 8) & 255), (int)(rgb >> 16) };
-        foreach (var background in new Brush?[] { null, Brushes.Black, Brushes.White })
+        var readings = new List<string>();
+        bool matches = true;
+        foreach (var (label, background) in new (string, Brush?)[] { ("alpha", null), ("black", Brushes.Black), ("white", Brushes.White) })
         {
             var drawing = new DrawingVisual();
             using (var dc = drawing.RenderOpen())
             {
-                var rect = new Rect(0, 0, width, height);
+                var rect = new Rect(new Point(), region.Size);
                 if (background is not null) dc.DrawRectangle(background, null, rect);
-                dc.DrawRectangle(paper, null, rect);
+                var brush = new VisualBrush(root)
+                {
+                    ViewboxUnits = BrushMappingMode.Absolute,
+                    Viewbox = region,
+                    Stretch = Stretch.Fill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top,
+                    AutoLayoutContent = false
+                };
+                dc.DrawRectangle(brush, null, rect);
             }
-            var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            var bitmap = new RenderTargetBitmap(3, 3, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
             bitmap.Render(drawing);
             var pixel = new byte[4];
-            bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
-            if (Math.Abs(pixel[3] - (background is null ? 230 : 255)) > 2) return false;
-            for (int channel = 0; channel < 3; channel++)
-            {
-                int expected = (int)Math.Round(channels[channel] * 230 / 255.0) +
-                    (background == Brushes.White ? 25 : 0);
-                if (Math.Abs(pixel[channel] - expected) > 3) return false;
-            }
+            bitmap.CopyPixels(new Int32Rect(1, 1, 1, 1), pixel, 4, 0);
+            var expected = channels.Select(channel => (int)Math.Round(channel * alpha / 255.0) +
+                (background == Brushes.White ? 255 - alpha : 0)).Append(background is null ? alpha : 255).ToArray();
+            bool good = Math.Abs(pixel[3] - expected[3]) <= 2 &&
+                Enumerable.Range(0, 3).All(channel => Math.Abs(pixel[channel] - expected[channel]) <= 3);
+            matches &= good;
+            readings.Add($"{label} actualBGRA={string.Join(",", pixel)} expectedBGRA={string.Join(",", expected)}");
         }
-        return true;
+        Console.WriteLine($"INFORMATION paper sample {surface.GetType().Name} local={sample} translated={position} root={root.RenderSize} surface={surface.RenderSize} dpi={dpi.DpiScaleX:F2}/{dpi.DpiScaleY:F2} opacity={surface.Opacity:F2} matches={matches}; {string.Join("; ", readings)}");
+        return matches;
     }
 
-    private static void RequirePaperBrush(Brush brush, uint rgb, string surface)
+    private static void RequirePaperBrush(Brush brush, uint rgb, string surface, byte alpha = 230)
     {
         Require(brush is SolidColorBrush solid && solid.Opacity == 1 &&
-            solid.Color == Color.FromArgb(230, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb),
-            surface + " must use exactly one 230/255 paper-tinted background.");
+            solid.Color == Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb),
+            surface + $" must use exactly one {alpha}/255 paper-tinted background.");
     }
 
     private static bool OpaqueInk(Brush brush) =>
@@ -615,6 +634,22 @@ internal static class Program
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
             Height = 140, ShowActivated = false, ShowInTaskbar = false };
         var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
+        // A saved OFF is applied to a fresh panel set before any paper is
+        // created, matching the MainWindow startup order.
+        var settingsDirectory = Path.Combine(Path.GetTempPath(), "conversation-paper-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(settingsDirectory);
+        try
+        {
+            var store = new DesktopPreferencesStore(settingsDirectory);
+            var preference = store.Load();
+            Require(preference.ConversationPaperTransparency, "Default paper ON was not loaded.");
+            preference.ConversationPaperTransparency = false;
+            store.Save(preference);
+            var restored = new DesktopPreferencesStore(settingsDirectory).Load();
+            Require(!restored.ConversationPaperTransparency, "Paper OFF did not load in a fresh store.");
+            panels.SetConversationPaperTransparency(restored.ConversationPaperTransparency);
+        }
+        finally { Directory.Delete(settingsDirectory, recursive: true); }
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
         object? Field(string name) => typeof(DesktopPanels).GetField(name, Flags)!.GetValue(panels);
         void Layout()
@@ -623,32 +658,35 @@ internal static class Program
             panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
             panels.Conversation.UpdateLayout();
         }
-        void CheckBubble(DockPanel bubble, uint rgb, string name)
+        var root = (FrameworkElement)panels.Conversation.Content;
+        void CheckBubble(DockPanel bubble, uint rgb, string name, byte alpha, bool negativeControls = false)
         {
-            Require(bubble.Opacity == 1 && bubble.IsHitTestVisible,
-                name + " must retain the normal presentation opacity and pointer interaction.");
+            Require(bubble.Opacity == 1 && bubble.IsHitTestVisible && bubble.IsVisible &&
+                bubble.ActualWidth > 0 && bubble.ActualHeight > 0,
+                name + " must be actually displayed with normal presentation opacity and pointer interaction.");
             var frame = (Border)bubble.Children[1];
             var tail = (System.Windows.Shapes.Polygon)bubble.Children[0];
-            RequirePaperBrush(frame.Background, rgb, name);
+            RequirePaperBrush(frame.Background, rgb, name, alpha);
             Require(ReferenceEquals(frame.Background, tail.Fill) && frame.Opacity == 1 && tail.Opacity == 1 &&
                 frame.BorderBrush is SolidColorBrush { Color.A: 255 } &&
                 tail.Stroke is SolidColorBrush { Color.A: 255 },
                 name + " must share the paper between frame and tail, not fade the outline.");
+            // Sample within the plain left padding at a point well away from
+            // the rounded corners, content, and the border's antialiasing.
             var padding = new Point(5, frame.ActualHeight / 2);
-            Require(PaperSampleMatches(frame, padding, rgb),
-                name + " WPF padding must transmit the dark and light background.");
-            Require(PaperSampleMatches(tail, new Point(tail.ActualWidth / 2, tail.ActualHeight / 2), rgb),
-                name + " WPF tail must transmit the same background.");
-            // The same assertion must reject the original opaque paper, and a
-            // whole-paper opacity applied instead of the intended background.
+            bool Sample() => PaperSampleMatches(frame, padding, rgb, alpha, root);
+            Require(Sample(), name + " WPF padding must match the selected paper over dark and light backgrounds.");
+            Require(PaperSampleMatches(tail, new Point(tail.ActualWidth / 2, tail.ActualHeight / 2), rgb, alpha, root),
+                name + " WPF tail must match the same selected paper.");
+            if (!negativeControls) return;
             var original = frame.Background;
             frame.Background = new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
-            Require(!PaperSampleMatches(frame, padding, rgb), name + " opaque-paper negative control was missed.");
+            Require(!Sample(), name + " opaque-paper negative control was missed.");
             frame.Background = original;
             frame.Opacity = .78;
-            Require(!PaperSampleMatches(frame, padding, rgb), name + " whole-frame fade negative control was missed.");
+            Require(!Sample(), name + " whole-frame fade negative control was missed.");
             frame.Opacity = 1;
-            Require(PaperSampleMatches(frame, padding, rgb), name + " restored-paper control failed.");
+            Require(Sample(), name + " restored-paper control failed.");
         }
 
         owner.Show();
@@ -673,7 +711,27 @@ internal static class Program
                 var bubble = (DockPanel)type.GetProperty("Card")!.GetValue(card)!;
                 var body = (TextBoxBase)type.GetProperty("Body")!.GetValue(card)!;
                 var bookmark = (Button)type.GetProperty("Bookmark")!.GetValue(card)!;
-                CheckBubble(bubble, rgb, role);
+                Require(((NativeHistoryStack)Field("_historyStack")!).Offers(bubble),
+                    "The fixture must sample an offered and arranged history card.");
+                if (role == "assistant")
+                {
+                    CheckBubble(bubble, rgb, role + " restored OFF", 255);
+                    panels.SetConversationPaperTransparency(true);
+                    Layout();
+                }
+                CheckBubble(bubble, rgb, role, 230, negativeControls: true);
+                var beforeSize = bubble.RenderSize;
+                var beforeBrush = ((Border)bubble.Children[1]).Background;
+                panels.SetConversationPaperTransparency(false);
+                Layout();
+                CheckBubble(bubble, rgb, role, 255);
+                Require(ReferenceEquals(card, ((System.Collections.IDictionary)Field("_liveHistory")!)[message.Id]) &&
+                    ReferenceEquals(beforeBrush, ((Border)bubble.Children[1]).Background) &&
+                    bubble.RenderSize == beforeSize,
+                    role + " toggle must repaint the retained card without replacing controls or changing layout.");
+                panels.SetConversationPaperTransparency(true);
+                Layout();
+                CheckBubble(bubble, rgb, role, 230);
                 Require(body.Opacity == 1 && body.Background is SolidColorBrush { Color.A: 0 } &&
                     OpaqueInk(body.Foreground) && bookmark.Opacity == 1 && OpaqueInk(bookmark.Foreground) &&
                     bookmark.Background is SolidColorBrush { Color.A: 255 },
@@ -683,9 +741,26 @@ internal static class Program
             panels.SetDraftText("操作する下書き");
             Layout();
             var composer = (DockPanel)Field("_composerBubble")!;
-            CheckBubble(composer, 0xF1F3E9, "Composer");
+            CheckBubble(composer, 0xF1F3E9, "Composer", 230, negativeControls: true);
             var editor = panels.MessageInput;
             editor.Select(1, 3);
+            var focus = Keyboard.FocusedElement;
+            var destination = panels.DraftDestination;
+            var composerSize = composer.RenderSize;
+            var lastPlan = Field("_lastConversationPlan");
+            var idleSince = Field("_historyIdleSince");
+            panels.SetConversationPaperTransparency(false);
+            Require(ReferenceEquals(lastPlan, Field("_lastConversationPlan")) &&
+                Equals(idleSince, Field("_historyIdleSince")),
+                "Paint change must not publish a plan or reset the idle clock.");
+            Layout();
+            CheckBubble(composer, 0xF1F3E9, "Composer", 255);
+            Require(ReferenceEquals(composer, Field("_composerBubble")) && composer.RenderSize == composerSize &&
+                Keyboard.FocusedElement == focus && panels.DraftDestination == destination,
+                "Paper toggle must repaint without plan publication, user-idle restart, focus or destination change.");
+            panels.SetConversationPaperTransparency(true);
+            Layout();
+            CheckBubble(composer, 0xF1F3E9, "Composer", 230);
             Require(editor.IsEnabled && !editor.IsReadOnly && editor.Opacity == 1 &&
                 editor.Background is SolidColorBrush { Color.A: 0 } && OpaqueInk(editor.Foreground) &&
                 OpaqueInk(editor.CaretBrush) && editor.SelectionStart == 1 && editor.SelectionLength == 3 &&
@@ -1796,6 +1871,7 @@ internal static class Program
                 "An unfixed composer must render its title text faintly.");
             void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
             ThreadDestination Destination() => (ThreadDestination)type.GetProperty("DraftDestination")!.GetValue(panels)!;
+            bool checkedSummaryPaperToggle = false;
             void OpenBySummary(string id)
             {
                 anchor.SetValue(panels, "thread:" + id);
@@ -1805,6 +1881,18 @@ internal static class Program
                 var pair = dictionary["thread:" + id]!;
                 var frame = (Border)pair.GetType().GetField("Item1")!.GetValue(pair)!;
                 var open = (Button)frame.Child;
+                if (!checkedSummaryPaperToggle)
+                {
+                    RequirePaperBrush(frame.Background, 0xFFF7E5, "Live summary");
+                    var brush = frame.Background;
+                    panels.SetConversationPaperTransparency(false);
+                    RequirePaperBrush(frame.Background, 0xFFF7E5, "Live summary OFF", 255);
+                    Require(ReferenceEquals(brush, frame.Background) && open.Background is SolidColorBrush { Color.A: 0 },
+                        "Retained summary must repaint its one background without replacing the action.");
+                    panels.SetConversationPaperTransparency(true);
+                    RequirePaperBrush(frame.Background, 0xFFF7E5, "Live summary ON");
+                    checkedSummaryPaperToggle = true;
+                }
                 var row = (DockPanel)open.Content;
                 Require(row.Children[0] is TextBlock arrow && arrow.Text == "›" &&
                     DockPanel.GetDock(arrow) == Dock.Right, "Thread summary must indicate rightward navigation.");
@@ -2598,6 +2686,12 @@ internal static class Program
             var gapHint = (TextBlock)type.GetField("_historyUnavailable", Flags)!.GetValue(panels)!;
             RequirePaperBrush(gapHint.Background, 0xFFF7E5, "Persistent history hint");
             Require(OpaqueInk(gapHint.Foreground), "Persistent hint text must not fade with its background.");
+            var hintPaint = gapHint.Background;
+            panels.SetConversationPaperTransparency(false);
+            RequirePaperBrush(gapHint.Background, 0xFFF7E5, "Persistent hint OFF", 255);
+            panels.SetConversationPaperTransparency(true);
+            RequirePaperBrush(gapHint.Background, 0xFFF7E5, "Persistent hint ON");
+            Require(ReferenceEquals(hintPaint, gapHint.Background), "Hint paint must update via the same retained paper.");
             Require(OfferedHistory().Contains(latestCloud.MessageId) && gapHint.ActualHeight > 0 &&
                 gapHint.Opacity == 1 && gapHint.Text.Contains("履歴欠損の可能性") && gapHint.Text.Contains("↑"),
                 "Even one displayed partial history card must retain a visible scoped gap/continuation notice.");
