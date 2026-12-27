@@ -249,7 +249,7 @@ internal static class Program
             NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
             panels.Attach();
             var original = new ChatMessage(1, "mark-one", "assistant", "読み返す発言", null, DateTimeOffset.UnixEpoch);
-            var later = new ChatMessage(2, "mark-two", "user", "通常の発言", null, DateTimeOffset.UnixEpoch.AddSeconds(1));
+            var later = new ChatMessage(2, "mark-two", "user", "**通常の発言** [fixture link](https://example.invalid/)", null, DateTimeOffset.UnixEpoch.AddSeconds(1));
             panels.UpdateHistory([original, later], [original.Id]);
             panels.ShowMessage(original.Id);
             Layout();
@@ -292,12 +292,15 @@ internal static class Program
                     "The passive speaker/time hit area must be a bookmark-only gesture.");
                 return (source, position);
             }
-            void Press(HistoryCardClickTracker.Target target, (object Source, Point Position) hit, int count,
+            bool Press(HistoryCardClickTracker.Target target, (object Source, Point Position) hit, int count,
                 ModifierKeys modifiers = ModifierKeys.None)
             {
-                var preserve = tracker.ContinuesPending(hit.Source, MouseButton.Left, count, modifiers);
+                var preserve = tracker.ContinuesPending(hit.Source, MouseButton.Left, count, modifiers, _ => hit.Position);
                 Invoke("RecordCardPointerInput", false, preserve);
-                tracker.Press(target, hit.Source, hit.Position, count, modifiers);
+                var e = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                    { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                tracker.PreviewPress(target, e, hit.Source, hit.Position, count, modifiers);
+                return e.Handled;
             }
             void Release(HistoryCardClickTracker.Target target, (object Source, Point Position) hit,
                 ModifierKeys modifiers = ModifierKeys.None) =>
@@ -333,14 +336,51 @@ internal static class Program
             originalTarget = Target(original.Id);
             metaHit = Metadata(original.Id, originalTarget);
             var body = (TextBoxBase)Card(original.Id).GetType().GetProperty("Body")!.GetValue(Card(original.Id))!;
-            var textHit = ((object)body, body.TranslatePoint(new Point(body.ActualWidth / 2, body.ActualHeight / 2), originalTarget.Bubble));
+            (object Source, Point Position) BodyHit(TextBoxBase box, HistoryCardClickTracker.Target target, Point local)
+            {
+                var position = box.TranslatePoint(local, target.Bubble);
+                return (target.Bubble.InputHitTest(position)!, position);
+            }
+            Point CharacterPoint(Rect rect) => new(rect.Left + Math.Max(.5, rect.Width / 2), rect.Top + rect.Height / 2);
+            Require(body is TextBox, "Plain-body fixture must exercise the genuine TextBox.");
+            var textHit = BodyHit(body, originalTarget, CharacterPoint(((TextBox)body).GetRectFromCharacterIndex(2)));
+            Require(HistoryCardClickTracker.Classify(originalTarget, textHit.Source, textHit.Position) ==
+                HistoryCardClickTracker.Region.BookmarkText, "A TextBox glyph hit is a bookmark text surface.");
             var buttonHit = ((object)CardButton(original.Id, "Read"), metaHit.Position);
-            Require(HistoryCardClickTracker.Classify(originalTarget, body) == HistoryCardClickTracker.Region.Ordinary &&
+            Require(HistoryCardClickTracker.Classify(originalTarget, body) == HistoryCardClickTracker.Region.BookmarkText &&
                 HistoryCardClickTracker.Classify(originalTarget, buttonHit.Item1) == HistoryCardClickTracker.Region.Excluded &&
                 HistoryCardClickTracker.Classify(originalTarget, new Hyperlink(new Run("link"))) == HistoryCardClickTracker.Region.Excluded,
-                "Selectable text, controls and hyperlink content never enter the bookmark double-click lease.");
+                "Body supports the gesture, but controls and hyperlink content never enter its lease.");
+            Require(!Press(originalTarget, textHit, 1), "First text press must reach native caret/drag selection.");
+            Release(originalTarget, textHit);
+            Require(Press(originalTarget, textHit, 2), "Second text press must be handled before native word selection.");
+            Release(originalTarget, textHit);
+            Require(Press(originalTarget, textHit, 3), "A trailing unmodified text click must not start another selection/toggle.");
+            Release(originalTarget, textHit);
+            tracker.FlushSingle();
+            Layout();
+            Require(changedMarks == marksBefore + 3 && saved.Count == 0, "Plain text double click toggles exactly once.");
+            originalTarget = Target(original.Id);
+            body = (TextBoxBase)Card(original.Id).GetType().GetProperty("Body")!.GetValue(Card(original.Id))!;
+            textHit = BodyHit(body, originalTarget, CharacterPoint(((TextBox)body).GetRectFromCharacterIndex(2)));
             GestureClick(originalTarget, textHit, 1);
             GestureClick(originalTarget, textHit, 2);
+            Layout();
+            Require(changedMarks == marksBefore + 4 && saved.Contains(original.Id), "A new double click toggles back.");
+            originalTarget = Target(original.Id);
+            metaHit = Metadata(original.Id, originalTarget);
+            body = (TextBoxBase)Card(original.Id).GetType().GetProperty("Body")!.GetValue(Card(original.Id))!;
+            textHit = BodyHit(body, originalTarget, CharacterPoint(((TextBox)body).GetRectFromCharacterIndex(2)));
+            Require(!Press(originalTarget, textHit, 1, ModifierKeys.Control), "Modified first press remains native.");
+            Release(originalTarget, textHit, ModifierKeys.Control);
+            Require(!Press(originalTarget, textHit, 2, ModifierKeys.Control), "Modified second press remains native.");
+            Release(originalTarget, textHit, ModifierKeys.Control);
+            Require(!Press(originalTarget, textHit, 1), "Drag start remains native.");
+            tracker.Move(originalTarget, new Point(textHit.Position.X + SystemParameters.MinimumHorizontalDragDistance + 1,
+                textHit.Position.Y), true);
+            Release(originalTarget, textHit);
+            Require(!Press(originalTarget, textHit, 2), "No text lease survives a drag.");
+            Release(originalTarget, textHit);
             GestureClick(originalTarget, buttonHit, 1);
             GestureClick(originalTarget, buttonHit, 2);
             GestureClick(originalTarget, metaHit, 1, ModifierKeys.Control);
@@ -354,8 +394,8 @@ internal static class Program
             Invoke("RecordConversationInput", false); // another explicit operation cancels the lease
             GestureClick(originalTarget, metaHit, 2);
             tracker.FlushSingle();
-            Require(changedMarks == marksBefore + 2 && saved.SetEquals([original.Id]) && read.Count == 0,
-                "Text double-click selection, buttons, modifiers, drag and intervening input cannot dispatch a bookmark toggle.");
+            Require(changedMarks == marksBefore + 4 && saved.SetEquals([original.Id]) && read.Count == 0,
+                "Buttons, modified selection, drag and intervening input cannot dispatch a bookmark toggle.");
 
             Click(CardButton(original.Id, "Read"));
             panels.UpdateHistory([original, later], []);
@@ -367,6 +407,50 @@ internal static class Program
             var destination = panels.DraftDestination;
             panels.RevealMessage(later.Id);
             Layout();
+            var richTarget = Target(later.Id);
+            var rich = (RichTextBox)Card(later.Id).GetType().GetProperty("Body")!.GetValue(Card(later.Id))!;
+            var paragraph = rich.Document.Blocks.OfType<Paragraph>().Single();
+            var run = paragraph.Inlines.OfType<Bold>().Single().Inlines.OfType<Run>().Single();
+            var link = paragraph.Inlines.OfType<Hyperlink>().Single();
+            var richHit = BodyHit(rich, richTarget, CharacterPoint(run.ContentStart.GetPositionAtOffset(2)!.GetCharacterRect(LogicalDirection.Forward)));
+            var linkRun = link.Inlines.OfType<Run>().Single();
+            var linkHit = BodyHit(rich, richTarget, CharacterPoint(linkRun.ContentStart.GetPositionAtOffset(2)!.GetCharacterRect(LogicalDirection.Forward)));
+            Require(HistoryCardClickTracker.Classify(richTarget, richHit.Source, richHit.Position) == HistoryCardClickTracker.Region.BookmarkText &&
+                HistoryCardClickTracker.Classify(richTarget, linkHit.Source, linkHit.Position) == HistoryCardClickTracker.Region.Excluded,
+                "Actual rich text glyph hit supports marking; the real document link hit retains link behavior.");
+            var beforeRich = changedMarks;
+            Require(!Press(richTarget, richHit, 1), "Rich first press remains native.");
+            Release(richTarget, richHit);
+            Require(Press(richTarget, richHit, 2), "Rich second press intercepts word selection before the native editor.");
+            Release(richTarget, richHit);
+            tracker.FlushSingle();
+            Layout();
+            Require(changedMarks == beforeRich + 1 && saved.Contains(later.Id), "Rich text double click toggles the same ID once.");
+            richTarget = Target(later.Id);
+            rich = (RichTextBox)Card(later.Id).GetType().GetProperty("Body")!.GetValue(Card(later.Id))!;
+            paragraph = rich.Document.Blocks.OfType<Paragraph>().Single();
+            run = paragraph.Inlines.OfType<Bold>().Single().Inlines.OfType<Run>().Single();
+            linkRun = paragraph.Inlines.OfType<Hyperlink>().Single().Inlines.OfType<Run>().Single();
+            richHit = BodyHit(rich, richTarget, CharacterPoint(run.ContentStart.GetPositionAtOffset(2)!.GetCharacterRect(LogicalDirection.Forward)));
+            linkHit = BodyHit(rich, richTarget, CharacterPoint(linkRun.ContentStart.GetPositionAtOffset(2)!.GetCharacterRect(LogicalDirection.Forward)));
+            Require(!Press(richTarget, linkHit, 1), "Link first press is not intercepted.");
+            Release(richTarget, linkHit);
+            Require(!Press(richTarget, linkHit, 2), "Link second press is not intercepted.");
+            Release(richTarget, linkHit);
+            Require(!Press(richTarget, richHit, 1, ModifierKeys.Shift), "Modified rich first press remains native.");
+            Release(richTarget, richHit, ModifierKeys.Shift);
+            Require(!Press(richTarget, richHit, 2, ModifierKeys.Shift), "Modified rich second press remains native.");
+            Release(richTarget, richHit, ModifierKeys.Shift);
+            Require(!Press(richTarget, richHit, 1), "Rich drag starts natively.");
+            tracker.Move(richTarget, new Point(richHit.Position.X + SystemParameters.MinimumHorizontalDragDistance + 1, richHit.Position.Y), true);
+            Release(richTarget, richHit);
+            Require(!Press(richTarget, richHit, 2), "Rich drag cancels the lease.");
+            Release(richTarget, richHit);
+            tracker.FlushSingle();
+            Require(changedMarks == beforeRich + 1, "Rich link, modified click and drag cannot toggle.");
+            Click(CardButton(later.Id, "Bookmark"));
+            Layout();
+            Require(saved.SetEquals([original.Id]), "Rich fixture leaves the ordinary bookmark state unchanged.");
             var previousAnchor = Field("_anchorId");
             var nav = (Button)Field("_bookmarkMode")!;
             Require(nav.IsEnabled && nav.IsVisible, "The independent bookmark navigation is available.");
@@ -416,15 +500,17 @@ internal static class Program
             Layout();
             var groupTarget = Target(grouped.Id);
             var groupPaper = Paper(groupTarget);
+            var groupBody = (TextBox)Card(grouped.Id).GetType().GetProperty("Body")!.GetValue(Card(grouped.Id))!;
+            var groupText = BodyHit(groupBody, groupTarget, CharacterPoint(groupBody.GetRectFromCharacterIndex(2)));
             var beforeGroup = changedMarks;
             var opened = type.GetField("_openedThread", Flags)!;
-            GestureClick(groupTarget, groupPaper, 1);
-            Require(opened.GetValue(panels) is null, "The competing paper single must be deferred until OS double-click time.");
-            GestureClick(groupTarget, groupPaper, 2);
+            GestureClick(groupTarget, groupText, 1);
+            Require(opened.GetValue(panels) is null, "The competing body single must be deferred until OS double-click time.");
+            GestureClick(groupTarget, groupText, 2);
             tracker.FlushSingle();
             Layout();
             Require(opened.GetValue(panels) is null && changedMarks == beforeGroup + 1 && saved.Contains(grouped.Id),
-                "A double click on a grouped preview toggles rather than opening the thread.");
+                "A body double click on a grouped preview toggles rather than opening the thread.");
             groupTarget = Target(grouped.Id);
             groupPaper = Paper(groupTarget);
             GestureClick(groupTarget, groupPaper, 1);

@@ -446,7 +446,7 @@ internal sealed partial class DesktopPanels
         {
             // Continue from the first still-visible row when the user resumes
             // operating the view. Earlier rows still require normal scrolling.
-            var preserve = _historyCardClicks.ContinuesPending(e.OriginalSource, e.ChangedButton, e.ClickCount, Keyboard.Modifiers);
+            var preserve = _historyCardClicks.ContinuesPending(e.OriginalSource, e.ChangedButton, e.ClickCount, Keyboard.Modifiers, e.GetPosition);
             var first = AnchorPosition();
             if (_historyIdle.Stage == HistoryIdleStage.Hidden && first >= 0 && first < _history.Length)
             {
@@ -2056,7 +2056,7 @@ internal sealed partial class DesktopPanels
             () => bookmark.IsEnabled, source => IsHistoryCardGestureExcluded(bubble, header, source),
             () => ActivateHistoryCard(id), () => ToggleBookmark(id));
         bubble.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((_, e) =>
-            _historyCardClicks.Press(target, e.OriginalSource, e.GetPosition(bubble), e.ClickCount, Keyboard.Modifiers)), true);
+            _historyCardClicks.PreviewPress(target, e, e.OriginalSource, e.GetPosition(bubble), e.ClickCount, Keyboard.Modifiers)), true);
         bubble.AddHandler(UIElement.PreviewMouseMoveEvent, new MouseEventHandler((_, e) =>
             _historyCardClicks.Move(target, e.GetPosition(bubble), e.LeftButton == MouseButtonState.Pressed)), true);
         bubble.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler((_, e) =>
