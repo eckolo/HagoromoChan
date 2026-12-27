@@ -1306,6 +1306,7 @@ internal sealed partial class DesktopPanels
         if (_attachmentPreviewPumpRunning || load is null)
             return;
         _attachmentPreviewPumpRunning = true;
+        var restart = false;
         try
         {
             while (!_closing && HistoryOpen && Conversation.IsVisible && !_arranging && !_arrangeQueued &&
@@ -1315,7 +1316,9 @@ internal sealed partial class DesktopPanels
                     .Select(id => (Id: id, Card: _liveHistory[id]))
                     .Where(entry => entry.Card.AttachmentStrip?.IsVisible == true && IsLaidOutHistoryCard(entry.Card.Card))
                     .SelectMany(entry => entry.Card.AttachmentPreviews.Select(preview => (entry.Id, Preview: preview)))
-                    .FirstOrDefault(entry => !entry.Preview.Attempted);
+                    .FirstOrDefault(entry => !entry.Preview.Attempted &&
+                        _historyById.TryGetValue(entry.Id, out var source) &&
+                        source.Attachments?.Contains(entry.Preview.File) == true);
                 if (next.Preview is not { } preview)
                     break;
                 preview.Attempted = true;
@@ -1334,6 +1337,7 @@ internal sealed partial class DesktopPanels
                     // Re-offering the same retained card may retry; obsolete
                     // completions never paint or invalidate the current view.
                     preview.Attempted = false;
+                    restart = true;
                     break;
                 }
                 preview.Image.Source = bitmap;
@@ -1346,7 +1350,13 @@ internal sealed partial class DesktopPanels
                     RequestArrange();
             }
         }
-        finally { _attachmentPreviewPumpRunning = false; }
+        finally
+        {
+            _attachmentPreviewPumpRunning = false;
+            if (restart && !_closing && HistoryOpen && Conversation.IsVisible)
+                Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Background,
+                    new Action(() => _ = LoadVisibleAttachmentPreviews()));
+        }
     }
 
     private static bool CanPreviewAttachment(MessageAttachment attachment) =>
