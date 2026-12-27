@@ -2269,10 +2269,10 @@ internal sealed partial class DesktopPanels
         QueueHistoryDisplayCommit();
     }
 
-    private sealed record ComposerPlan(bool Visible, bool CannotFit, double AttachmentHeight,
+    private sealed record ComposerPlan(bool Requested, bool Visible, bool CannotFit, double AttachmentHeight,
         double FeedbackHeight, double TextHeight, string Text, string Feedback, bool FeedbackVisible,
         bool MetadataVisible, bool AttachmentsVisible);
-    private sealed record ConversationPlan(OverlayPlacement Zone, double Width, double MaxHeight, double BodyWidth,
+    private sealed record ConversationPlan(OverlayPlacement Zone, bool HistoryRequested, double Width, double MaxHeight, double BodyWidth,
         double WorkAreaHistoryBudget, double MinimumComposerHeight, ComposerPlan Composer, HistoryPlan History,
         string Hint, bool PersistentHint, string? HintTooltip, double BottomShortage);
     private ConversationPlan? _lastConversationPlan;
@@ -2294,7 +2294,7 @@ internal sealed partial class DesktopPanels
         var minimumComposer = composerChrome + 44 +
             Math.Min(_draftAttachmentRows.Children.Count * DraftAttachmentRowHeight, DraftAttachmentRowHeight) +
             (feedbackVisible ? 38 : 0) + Gap;
-        var composer = new ComposerPlan(false, false, 0, 0, 0, MessageInput.Text, SendFeedbackText.Text,
+        var composer = new ComposerPlan(ComposerOpen, false, false, 0, 0, 0, MessageInput.Text, SendFeedbackText.Text,
             feedbackVisible, metadata, _draftAttachmentList.Visibility == Visibility.Visible);
         var minimumLine = bodyWidth >= BubbleLayout.MinimumBodyWidth ? 44 : double.PositiveInfinity;
         if (ComposerOpen && available >= composerChrome + minimumLine)
@@ -2361,7 +2361,7 @@ internal sealed partial class DesktopPanels
             root.Measure(new Size(width, maxHeight));
             shortage = stack.BottomShortage;
         }
-        return new(zone, width, maxHeight, bodyWidth, workAreaBudget, minimumComposer, composer, history,
+        return new(zone, HistoryOpen, width, maxHeight, bodyWidth, workAreaBudget, minimumComposer, composer, history,
             hint, persistentHint, tooltip, shortage);
     }
 
@@ -2417,7 +2417,7 @@ internal sealed partial class DesktopPanels
     {
         var previous = _lastConversationPlan;
         if (previous is not null && (!_historyProtectionDirty || plan.History.Rows.Length == 0) &&
-            _anchorId == plan.History.Anchor && previous.Zone == plan.Zone &&
+            _anchorId == plan.History.Anchor && previous.Zone == plan.Zone && previous.HistoryRequested == plan.HistoryRequested &&
             previous.Width == plan.Width && previous.MaxHeight == plan.MaxHeight &&
             previous.BodyWidth == plan.BodyWidth && previous.WorkAreaHistoryBudget == plan.WorkAreaHistoryBudget &&
             previous.MinimumComposerHeight == plan.MinimumComposerHeight && previous.Composer == plan.Composer &&
