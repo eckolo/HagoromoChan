@@ -87,6 +87,7 @@ internal static class Program
             ("PreviewPoseAnchors", CheckPreviewPoseAnchors),
             ("ComposerClipboardPaste", CheckComposerClipboardPaste),
             ("ThreadShortcutMouseRelease", CheckThreadShortcutMouseRelease),
+            ("ThreadSummaryHeader", CheckThreadSummaryHeader),
             ("ConversationLayout", CheckConversationLayout)
         };
         int failed = 0;
@@ -124,6 +125,86 @@ internal static class Program
         var cause = UnwrapSectionException(ex);
         return !app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished &&
             app.Windows.Count == openWindows && cause is not (OutOfMemoryException or AccessViolationException or StackOverflowException);
+    }
+
+    private static void CheckThreadSummaryHeader()
+    {
+        var old = new DateTimeOffset(new DateTime(2025, 12, 31, 23, 45, 6, DateTimeKind.Local));
+        var current = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 1, 0, DateTimeKind.Local));
+        var cloud = new CloudConversationThread("external", new CloudConversationMetadata(
+            new CloudConversationIdentity("chatgpt", "fixture", "external"), "work", "会話名", true, "p", "プロジェクト", current, null, null));
+        const string longTitle = "この題名は狭幅で文字を省略して表示します。完全な題名はツールチップで確認できます。";
+        var fixtures = new (CloudConversationThread? Cloud, DateTimeOffset? At, string? Expected, double Height)[]
+        {
+            (null, current, "1/1 00:01　｜　", 48),
+            (null, old, "2025/12/31 23:45　｜　", 48),
+            (cloud, current, "1/1 00:01　｜　", 64),
+            (cloud, old, "2025/12/31 23:45　｜　", 64),
+            (cloud, null, null, 64)
+        };
+        foreach (var (thread, at, expected, height) in fixtures)
+        foreach (var width in new[] { 320.0, 245.0 })
+        {
+            int opened = 0;
+            var row = new HistoryRow("thread:fixture", null, "fixture", longTitle, "Latest excerpt")
+            {
+                CloudThread = thread, LatestMessageAt = at, CloudSortTimeProvisional = at is null
+            };
+            var frame = (Border)DesktopPanels.BuildThreadSummary(row, () => opened++, 2026);
+            frame.Measure(new Size(width, double.PositiveInfinity));
+            frame.Arrange(new Rect(0, 0, width, frame.DesiredSize.Height));
+            frame.UpdateLayout();
+            var button = (ThreadSummaryButton)frame.Child;
+            var summary = (DockPanel)button.Content;
+            var arrow = (TextBlock)summary.Children[0];
+            var content = (StackPanel)summary.Children[1];
+            var index = thread is null ? 0 : 1;
+            Require(button.Height == height && arrow.Text == "›" && arrow.ActualWidth > 0 &&
+                ((TextBlock)content.Children[index + 1]).Text == "Latest excerpt",
+                "Original summary height, arrow and excerpt remain available in every case.");
+            TextBlock title;
+            if (expected is null)
+            {
+                title = (TextBlock)content.Children[index];
+                Require(content.Children.Count == index + 2 && !button.IsTimestampSource(title),
+                    "Unknown date must not reserve a date label, separator or gap.");
+            }
+            else
+            {
+                var heading = (DockPanel)content.Children[index];
+                var timestamp = (TextBlock)heading.Children[0];
+                title = (TextBlock)heading.Children[1];
+                var start = timestamp.TranslatePoint(new Point(0, 0), heading);
+                var titleStart = title.TranslatePoint(new Point(0, 0), heading);
+                Require(timestamp.Text == expected && timestamp.ToolTip is string full && full.EndsWith(at!.Value == old ? "23:45:06" : "00:01:00") &&
+                    timestamp.ActualWidth > 0 && Math.Abs(start.X) < 1 && titleStart.X >= timestamp.ActualWidth - 1 &&
+                    timestamp.ActualWidth + title.ActualWidth <= heading.ActualWidth + 1 &&
+                    timestamp.TextWrapping == TextWrapping.NoWrap && title.ActualWidth > 0,
+                    "Original date, separator and tooltip remain on the left; the long title fits only its remaining width.");
+                var location = timestamp.TranslatePoint(new Point(timestamp.ActualWidth * .9, timestamp.ActualHeight / 2), button);
+                Require(button.IsTimestampSource(button.InputHitTest(location) as DependencyObject),
+                    "The timestamp separator/whitespace hit-tests to the passive date, not the title action.");
+                // Raise the standard WPF mouse events through the real title
+                // control. Repeated left clicks on the date cannot invoke it.
+                for (var click = 0; click < 2; click++)
+                {
+                    var press = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                    { RoutedEvent = Mouse.MouseDownEvent };
+                    timestamp.RaiseEvent(press);
+                    var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                    { RoutedEvent = Mouse.MouseUpEvent };
+                    timestamp.RaiseEvent(release);
+                    Require(press.Handled && release.Handled && opened == 0 && !button.IsMouseCaptured,
+                        "Timestamp mouse press/release (including repeated clicks) must be consumed without opening.");
+                }
+            }
+            Require(title.Text == longTitle && title.TextTrimming == TextTrimming.CharacterEllipsis &&
+                title.ToolTip is string tooltip && tooltip.StartsWith(longTitle) &&
+                !button.IsTimestampSource(title) && !button.IsTimestampSource(arrow),
+                "The title, arrow and full-title tooltip retain their established action and text.");
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            Require(opened == 1, "The original summary action remains callable exactly once.");
+        }
     }
 
     private static void CheckConversationLayout()

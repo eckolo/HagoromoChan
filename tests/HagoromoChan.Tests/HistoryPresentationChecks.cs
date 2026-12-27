@@ -168,6 +168,65 @@ internal static class HistoryPresentationChecks
             "The new-message slot remains available without overwriting either reply draft.");
     }
 
+    public static void ThreadSummaryTimes()
+    {
+        var epoch = new DateTimeOffset(2024, 12, 31, 23, 0, 0, TimeSpan.Zero);
+        var times = new[] { epoch.AddMinutes(1), epoch.AddMinutes(2), epoch.AddHours(2), epoch.AddHours(3) };
+        ChatMessage Make(long seq, string id, string? thread, long position, int at, string role, string? reply = null) =>
+            new(seq, id, role, id, reply, times[at])
+            {
+                Thread = thread is null ? null : new ThreadMembership(thread, position),
+                ThreadTitle = thread
+            };
+        void Require(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+        }
+
+        // Independent cases: the most recent user request, reply, proactive
+        // notification, and any additional role all count as real utterances.
+        var cases = new[] { ("user", (string?)null), ("assistant", "request"), ("assistant", null), ("system", null) };
+        foreach (var (role, reply) in cases)
+        {
+            var a1 = Make(90, "a1", "A", 2, 0, "user");
+            var a2 = Make(1, "a2", "A", 1, 2, role, reply);
+            var b1 = Make(3, "b1", "B", 1, 1, "assistant");
+            var b2 = Make(4, "b2", "B", 2, 1, "assistant");
+            var single = Make(5, "single", "S", 1, 3, "assistant");
+            var loose = Make(6, "loose", null, 0, 0, "assistant");
+            ChatMessage[] source = [a1, a2, b1, b2, single, loose];
+            var unread = new HashSet<string>(["a1"]);
+            void Check(ChatMessage[] input, (string Id, DateTimeOffset? Time)[] expected, string label)
+            {
+                var rows = ConversationHistory.Project(input, unread, false, null);
+                Require(rows.Select(r => (r.Id, r.LatestMessageAt)).SequenceEqual(expected), label + ": " + role);
+                Require(rows.Where(r => !r.IsSummary).All(r => r.LatestMessageAt is null),
+                    "Individual cards never duplicate their original message date.");
+            }
+            (string, DateTimeOffset?)[] initial = [("loose", null), ("thread:B", times[1]), ("thread:A", times[2]), ("a1", null), ("single", null)];
+            Check(source, initial, "Original time, regardless of sequence or membership position");
+            Check(source.Reverse().ToArray(), initial, "Reprojection/restart order");
+            Check([a1 with { ThreadTitle = "改名" }, a2 with { ThreadTitle = "改名" }, b1, b2, single, loose],
+                initial, "Rename must not create a date or unread record");
+            Check([a1, a2 with { Thread = new ThreadMembership("B", 3), ThreadTitle = "B" }, b1, b2, single, loose],
+                [("loose", null), ("a1", null), ("thread:B", times[2]), ("single", null)], "Moving the latest message recomputes both memberships");
+            var arrival = Make(100, "arrived", "A", 3, 3, "user");
+            Check([..source, arrival],
+                [("loose", null), ("thread:B", times[1]), ("single", null), ("thread:A", times[3]), ("a1", null)],
+                "New utterance advances only its summary; equal time uses existing sequence ordering");
+            Require(ConversationHistory.Project(source, unread, false, "A").All(r => r.LatestMessageAt is null) &&
+                ConversationHistory.Project(source, unread, true, null).All(r => r.LatestMessageAt is null),
+                "Detail and chronological views keep their existing date headers.");
+        }
+
+        var local = new DateTimeOffset(new DateTime(2026, 12, 25, 23, 45, 6, DateTimeKind.Local));
+        Require(HistoryTimestampText.Message(local) == "12/25 23:45" &&
+            HistoryTimestampText.Summary(local, 2026) == "12/25 23:45" &&
+            HistoryTimestampText.Summary(local, 2027) == "2026/12/25 23:45" &&
+            HistoryTimestampText.Full(local) == "2026/12/25 23:45:06",
+            "Existing local format, different year and full tooltip must be deterministic.");
+    }
+
     public static void IdleDisplay()
     {
         var timer = new HistoryIdlePresentation();
