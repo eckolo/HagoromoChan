@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using HagoromoChan.Contracts;
 using HagoromoChan.Relay;
+using HagoromoChan.Testing;
 
 public static class ProtocolChecks
 {
@@ -216,6 +217,7 @@ public static class ProtocolChecks
             "racing/prior", "racing/current", "racing/unspecified"
         };
         var actual = new HashSet<string>();
+        var failures = new List<string>();
         foreach (var state in states)
         foreach (var route in routes)
         {
@@ -244,13 +246,30 @@ public static class ProtocolChecks
                     var target = store.AddUserMessage(NewMessage("target") with { Thread = new(true, null) });
                     b = target.Thread!.ThreadId;
                     store.AddReply(target.Id, "target answer");
-                    request = NewMessage("pending text", parent.Id) with { Thread = new(false, a) };
+                    // A request can be the only member of its original thread while
+                    // quoting an assistant from a different thread. Its now-empty old ID
+                    // remains a valid explicit destination, not an instruction to remap.
+                    request = NewMessage("pending text", parent.Id) with
+                    {
+                        Thread = route == "prior" && state == "queued" ? new(true, null) : new(false, a)
+                    };
                     requestId = request.RequestId;
                     using var input = new MemoryStream(bytes);
                     var file = PreparedAttachment.Read(fileId, "test.bin", input, bytes.Length);
                     store.AddUserMessageWithAttachments(request, [file], requireAttachmentPeer: true);
                     original = store.ReadMessages().Messages.Single(m => m.Id == requestId);
+                    a = original.Thread!.ThreadId;
                     var delivery = store.GetNextDelivery(DateTimeOffset.UtcNow)!;
+                    if (state == "queued")
+                    {
+                        // The retry lease, attempts and failure status must not be
+                        // reset by movement. Advance time only through the normal due argument.
+                        store.MarkDeliveryFailed(delivery.EventId, "timeout", DateTimeOffset.UtcNow.AddMinutes(10),
+                            delivery.Generation);
+                        delivery = store.GetNextDelivery(DateTimeOffset.UtcNow.AddMinutes(11))!;
+                        Equal(1, delivery.Attempts);
+                    }
+                    using var originalEvent = JsonDocument.Parse(WebhookClient.CreateEventBody(delivery));
                     Equal(requestId, delivery.Message.Id);
                     Equal("evt_" + requestId, delivery.EventId);
                     True(delivery.AttachmentIds.SequenceEqual([file.Descriptor.Id]), "Initial file binding.");
@@ -270,6 +289,21 @@ public static class ProtocolChecks
                         { channel_id = "other-channel", operation_id = moveId, message_id = requestId, thread_id = b } };
                     Equal(-32602, (await CallAsync(handler, "tools/call", conflictTarget)).GetProperty("error").GetProperty("code").GetInt32());
 
+                    var beforeInvalidMove = store.GetStatus();
+                    foreach (var invalidDestination in new[] { a, "not-a-guid", Guid.NewGuid().ToString("D") })
+                    {
+                        var invalidMove = new { name = "move_message_to_thread", arguments = new
+                        {
+                            channel_id = store.ChannelId, operation_id = moveId,
+                            message_id = requestId, thread_id = invalidDestination
+                        } };
+                        True(Result(await CallAsync(handler, "tools/call", invalidMove)).GetProperty("isError").GetBoolean(),
+                            "Same-thread, malformed and unknown destination must all fail.");
+                    }
+                    Equal(beforeInvalidMove, store.GetStatus());
+                    Equal(original.Thread, store.GetRequest(requestId).Thread);
+                    Equal(0, store.ReadThreadChanges().Changes.Count);
+
                     if (state == "answered")
                         ToolPayload(await CallAsync(handler, "tools/call", replyArgs));
                     var status = store.GetStatus();
@@ -287,6 +321,10 @@ public static class ProtocolChecks
                     Equal(receipt.GetProperty("change_sequence").GetInt64(), change.ChangeSequence);
                     Equal(b, change.Thread.ThreadId);
                     Equal(new OriginalThreadMembership(original.Thread), change.OriginalThread);
+                    var conflictingReplay = new { name = "move_message_to_thread", arguments = new
+                    { channel_id = store.ChannelId, operation_id = moveId, message_id = requestId, thread_id = a } };
+                    True(Result(await CallAsync(handler, "tools/call", conflictingReplay)).GetProperty("isError").GetBoolean(),
+                        "A reused operation ID with changed destination must not undo the move.");
                     var current = store.ReadMessages().Messages.Single(m => m.Id == requestId);
                     Equal(original.Sequence, current.Sequence);
                     Equal(original.CreatedAt, current.CreatedAt);
@@ -309,12 +347,26 @@ public static class ProtocolChecks
                     Equal(b, messages[^1].GetProperty("thread").GetProperty("thread_id").GetString());
                     if (state == "queued")
                     {
-                        var waiting = store.GetNextDelivery(DateTimeOffset.UtcNow)!;
+                        True(store.GetNextDelivery(DateTimeOffset.UtcNow) is null, "Move cannot make a not-yet-due retry eligible.");
+                        var waiting = store.GetNextDelivery(DateTimeOffset.UtcNow.AddMinutes(11))!;
                         Equal(delivery.EventId, waiting.EventId);
                         Equal(delivery.Generation, waiting.Generation);
                         Equal(delivery.Attempts, waiting.Attempts);
                         Equal(moved.Thread, waiting.Message.Thread);
                         True(waiting.AttachmentIds.SequenceEqual(delivery.AttachmentIds), "Move cannot change delivery attachment IDs.");
+                        using var movedEvent = JsonDocument.Parse(WebhookClient.CreateEventBody(waiting));
+                        var originalRoot = originalEvent.RootElement;
+                        var movedRoot = movedEvent.RootElement;
+                        foreach (var key in new[] { "eventId", "name", "timestamp", "cursor" })
+                            Equal(originalRoot.GetProperty(key).GetRawText(), movedRoot.GetProperty(key).GetRawText());
+                        var originalData = originalRoot.GetProperty("data");
+                        var movedData = movedRoot.GetProperty("data");
+                        foreach (var key in new[] { "request_id", "channel_id", "text", "in_reply_to",
+                            "attachment_version", "attachment_ids" })
+                            Equal(originalData.GetProperty(key).GetRawText(), movedData.GetProperty(key).GetRawText());
+                        Equal(target.Id, movedData.GetProperty("context")[0].GetProperty("message_id").GetString());
+                        True(originalData.GetProperty("context").GetRawText() != movedData.GetProperty("context").GetRawText(),
+                            "Unsent event context follows current membership; stored event identity is unchanged.");
                         store.MarkDelivered(waiting.EventId);
                     }
                     True(store.GetNextDelivery(DateTimeOffset.UtcNow) is null, "Delivered or completed requests must not be replayed.");
@@ -369,9 +421,16 @@ public static class ProtocolChecks
                 Equal(3, reopened.ReadThreadChanges().Changes.Count);
                 Equal(7, reopened.ReadMessages().Messages.Count);
             }
+            catch (Exception error)
+            {
+                var name = state + "/" + route;
+                failures.Add(name);
+                TestDiagnostic.Exception(TestDiagnosticLevel.Error, "Thread movement " + name, error);
+            }
             finally { Directory.Delete(directory, true); }
         }
         True(actual.SetEquals(expected), "All independent movement scenarios must run exactly once.");
+        True(failures.Count == 0, "Failed movement scenarios: " + string.Join(", ", failures));
         // Negative control: the independently fixed expected matrix cannot accept a missing case.
         True(!actual.Where(c => c != "queued/prior").ToHashSet().SetEquals(expected),
             "Missing movement scenario must be detected.");
