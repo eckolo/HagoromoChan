@@ -156,6 +156,9 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     string? ThreadId, string? Title, string? Excerpt)
 {
     public bool IsSummary => Message is null;
+    // View-only: an original, observed message time is never a list revision,
+    // membership change, or locally observed/synchronized time. Only summaries use it.
+    public DateTimeOffset? LatestMessageAt { get; init; }
     public bool ShowsThreadTitle => Title is not null;
     public bool IsStandaloneThreadCard { get; init; }
     public CloudConversationThread? CloudThread { get; init; }
@@ -301,7 +304,8 @@ internal static class ConversationHistory
                 rows.Add(MessageRow(message) with { IsStandaloneThreadCard = true });
             else if (latest.TryGetValue(message.Id, out var thread))
             {
-                rows.Add(new HistoryRow("thread:" + thread, null, thread, titles[thread], Excerpt(message.Text)));
+                rows.Add(new HistoryRow("thread:" + thread, null, thread, titles[thread], Excerpt(message.Text))
+                { LatestMessageAt = message.CreatedAt });
                 rows.AddRange(groups[thread].Where(m => unread.Contains(m.Id)).Select(MessageRow));
             }
         }
@@ -399,6 +403,7 @@ internal static class ConversationHistory
                     ? Excerpt(newest.Text) : thread.Metadata.LatestExcerpt ?? "")
             {
                 CloudThread = thread,
+                LatestMessageAt = time,
                 CloudSortTimeProvisional = provisional,
                 CloudUnreadOutsideRangeCount = outside.FirstOrDefault(item => item.ThreadId == thread.ThreadId)?.Count ?? 0
             };
@@ -416,6 +421,20 @@ internal static class ConversationHistory
         var info = new System.Globalization.StringInfo(line);
         return info.LengthInTextElements > 64 ? info.SubstringByTextElements(0, 64) + "…" : line;
     }
+}
+
+// Use the existing history date/time format. A summary older than the
+// current local year includes its year; its tooltip always includes the year.
+// The caller supplies the local year so formatting is independent of message
+// ordering, clock-driven mutations, or synchronization.
+internal static class HistoryTimestampText
+{
+    public static string Message(DateTimeOffset time) => time.LocalDateTime.ToString("M/d HH:mm");
+
+    public static string Summary(DateTimeOffset time, int localYear) =>
+        time.LocalDateTime.Year == localYear ? Message(time) : time.LocalDateTime.ToString("yyyy/M/d HH:mm");
+
+    public static string Full(DateTimeOffset time) => time.LocalDateTime.ToString("yyyy/M/d HH:mm:ss");
 }
 
 // Layout supplies only the final visible candidate. Selecting a destination

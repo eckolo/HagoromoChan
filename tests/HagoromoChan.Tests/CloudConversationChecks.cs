@@ -2056,6 +2056,9 @@ internal static class CloudConversationChecks
         Require(rows.Select(r => r.Id).SequenceEqual(["thread:" + old.ThreadId, "dot-local",
             "thread:" + unknown.ThreadId, "thread:" + newOne.ThreadId]),
             "Actual message times retain their order; a missing time has only a provisional list key.");
+        Require(rows.Select(r => r.LatestMessageAt).SequenceEqual(
+            new DateTimeOffset?[] { Epoch.AddMinutes(-1), null, null, Epoch.AddMinutes(1) }),
+            "Known original message dates alone are display labels; provider update dates are not.");
         var unresolved = rows.Single(r => r.ThreadId == unknown.ThreadId);
         Require(unresolved.CloudThread?.Metadata.Title is null && unresolved.Message is null &&
             unresolved.CloudThread?.Metadata.LatestMessageAt is null && unresolved.CloudSortTimeProvisional &&
@@ -2073,7 +2076,7 @@ internal static class CloudConversationChecks
                 SourceUpdatedAt = Epoch.AddMinutes(i) })).Append(old).Append(newOne).ToArray();
         var manyRows = ConversationHistory.Project([dot], new HashSet<string>(), false, null, many);
         Require(manyRows.Count(r => r.CloudThread is not null) == 389 &&
-            manyRows.Count(r => r.CloudSortTimeProvisional && r.Message is null && r.Excerpt == "") == 387 &&
+            manyRows.Count(r => r.CloudSortTimeProvisional && r.Message is null && r.Excerpt == "" && r.LatestMessageAt is null) == 387 &&
             manyRows[^1].ThreadId == "unknown-387" && manyRows[^1].CloudThread!.Metadata.LatestMessageAt is null &&
             manyRows.Where(r => !r.CloudSortTimeProvisional).Select(r => r.Id).SequenceEqual(
                 ["thread:" + old.ThreadId, "dot-local", "thread:" + newOne.ThreadId]),
@@ -2102,9 +2105,28 @@ internal static class CloudConversationChecks
             "Chronology shows actual messages, not fake empty histories.");
         store.ApplyCloudHistory(newOne.Metadata.Identity,[Entry("r1",1,"user"),Entry("r2",2)]);
         var cached = store.ReadCloudHistory(newOne.Metadata.Identity).Messages;
+        // Three independent actual-time sources: catalog, cache, or neither.
+        // A refreshed provider revision/name cannot supply a missing date.
+        var latestCatalog = newOne with { Metadata = newOne.Metadata with { LatestMessageAt = Epoch.AddMinutes(9) } };
+        var staleCatalog = newOne with { Metadata = newOne.Metadata with { LatestMessageAt = Epoch.AddMinutes(-8) } };
+        var renamedUnknown = unknown with { Metadata = unknown.Metadata with { Title = "改名", SourceUpdatedAt = Epoch.AddYears(5) } };
+        var onlyCache = newOne with { Metadata = newOne.Metadata with { LatestMessageAt = null } };
+        var discovered = renamedUnknown with { Metadata = renamedUnknown.Metadata with { LatestMessageAt = Epoch.AddMinutes(3) } };
+        foreach (var (thread, expectedTime) in new[] {
+            (latestCatalog, (DateTimeOffset?)Epoch.AddMinutes(9)),
+            (staleCatalog, (DateTimeOffset?)Epoch.AddMinutes(2)),
+            (onlyCache, (DateTimeOffset?)Epoch.AddMinutes(2)),
+            (renamedUnknown, (DateTimeOffset?)null),
+            (discovered, (DateTimeOffset?)Epoch.AddMinutes(3)) })
+        {
+            var projected = ConversationHistory.Project([], new HashSet<string>(), false, null, [thread], cached);
+            Require(projected.Length == 1 && projected[0].IsSummary && projected[0].LatestMessageAt == expectedTime &&
+                projected[0].CloudSortTimeProvisional == !expectedTime.HasValue,
+                "Latest actual time uses known catalog/cache evidence without inventing any unread or actual message rows.");
+        }
         var detail = ConversationHistory.Project([dot], new HashSet<string>(), false, newOne.ThreadId,
             store.ListCloudConversations("chatgpt", "fixture-owner"), cached);
-        Require(detail.Length == 2 && detail.All(r => r.CloudThread?.ThreadId == newOne.ThreadId) &&
+        Require(detail.Length == 2 && detail.All(r => r.CloudThread?.ThreadId == newOne.ThreadId && r.LatestMessageAt is null) &&
             detail[0].Message!.Role == "user" && detail[1].Message!.Role == "assistant",
             "Selected cloud detail must share the history row model without including Dot.");
     }

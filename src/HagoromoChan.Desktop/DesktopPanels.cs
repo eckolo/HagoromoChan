@@ -55,7 +55,7 @@ internal sealed partial class DesktopPanels
     private readonly Button _composerTitle = SymbolButton("", "新規");
     private readonly TextBlock _composerTitleText = Label("", 13);
     private readonly DockPanel _composerTitleBar = new() { Height = 28, Margin = new Thickness(0, 0, 0, 4) };
-    private readonly Dictionary<string, (FrameworkElement Element, HistoryRow Row)> _threadCards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (FrameworkElement Element, HistoryRow Row, int LocalYear)> _threadCards = new(StringComparer.Ordinal);
     private readonly ConversationDrafts _drafts = new();
     private readonly Dictionary<string, string> _knownThreadTitles = new(StringComparer.Ordinal);
     private bool _chronological;
@@ -1548,9 +1548,11 @@ internal sealed partial class DesktopPanels
         var byId = wanted.ToDictionary(row => row.Id, StringComparer.Ordinal);
         var retainedCards = _liveHistory.Where(entry => byId.ContainsKey(entry.Key))
             .Select(entry => (UIElement)entry.Value.Card).ToHashSet();
+        var localYear = DateTime.Now.Year;
         foreach (var (id, summary) in _threadCards.ToArray())
         {
-            if (byId.GetValueOrDefault(id) == summary.Row)
+            if (byId.GetValueOrDefault(id) == summary.Row &&
+                (summary.Row.LatestMessageAt is null || summary.LocalYear == localYear))
                 retainedCards.Add(summary.Element);
             else _threadCards.Remove(id);
         }
@@ -1567,7 +1569,7 @@ internal sealed partial class DesktopPanels
             if (row.Message is not { } message)
             {
                 if (!_threadCards.TryGetValue(id, out var summary))
-                    _threadCards[id] = summary = (BuildThreadCard(row), row);
+                    _threadCards[id] = summary = (BuildThreadCard(row, localYear), row, localYear);
                 SetHistoryCardOpacity(summary.Element, first + i);
                 var summaryIndex = _historyStack.Children.IndexOf(summary.Element);
                 if (summaryIndex != i)
@@ -1622,7 +1624,12 @@ internal sealed partial class DesktopPanels
         UpdateHistoryArrows();
     }
 
-    private FrameworkElement BuildThreadCard(HistoryRow row)
+    private FrameworkElement BuildThreadCard(HistoryRow row, int? localYear = null) =>
+        BuildThreadSummary(row, () => NavigateThreadTitle(row.ThreadId), localYear ?? DateTime.Now.Year);
+
+    // Shared real summary-card entry, also used by isolated WPF checks before
+    // the dependent conversation fixture and its known unrelated failures.
+    internal static FrameworkElement BuildThreadSummary(HistoryRow row, Action navigate, int localYear)
     {
         var content = new StackPanel();
         var title = Label(row.Title ?? "スレッド", 13);
@@ -1645,7 +1652,28 @@ internal sealed partial class DesktopPanels
             meta.ToolTip = meta.Text;
             content.Children.Add(meta);
         }
-        content.Children.Add(title);
+        // Keep the existing summary button (including arrow, title, excerpt
+        // and project) but explicitly exclude the new timestamp/its separator
+        // from pointer activation. A date is a passive view label, not a
+        // thread title, and an unknown date has no label or reserved width.
+        TextBlock? timeLabel = null;
+        if (row.LatestMessageAt is { } actual)
+        {
+            var heading = new DockPanel { ClipToBounds = true };
+            timeLabel = Label(HistoryTimestampText.Summary(actual, localYear) + "　｜　", 12);
+            timeLabel.TextWrapping = TextWrapping.NoWrap;
+            timeLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+            timeLabel.ClipToBounds = true;
+            timeLabel.Background = Brushes.Transparent;
+            timeLabel.Cursor = Cursors.Arrow;
+            timeLabel.VerticalAlignment = VerticalAlignment.Stretch;
+            timeLabel.ToolTip = HistoryTimestampText.Full(actual);
+            DockPanel.SetDock(timeLabel, Dock.Left);
+            heading.Children.Add(timeLabel);
+            heading.Children.Add(title);
+            content.Children.Add(heading);
+        }
+        else content.Children.Add(title);
         content.Children.Add(excerpt);
         var summary = new DockPanel { ClipToBounds = true };
         var direction = Label("›", 19);
@@ -1654,14 +1682,17 @@ internal sealed partial class DesktopPanels
         DockPanel.SetDock(direction, Dock.Right);
         summary.Children.Add(direction);
         summary.Children.Add(content);
-        var button = new Button
+        var button = new ThreadSummaryButton(timeLabel)
         {
             Content = summary, Background = AssistantPaper, Foreground = Ink, BorderBrush = Gold,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = row.CloudThread is null ? 48 : 64,
             Padding = new Thickness(8, 4, 8, 4)
         };
+        // Implicit styles are looked up by exact control type. Reuse the
+        // existing Button resource explicitly for this derived control.
+        button.SetResourceReference(FrameworkElement.StyleProperty, typeof(Button));
         DescribeButton(button, (row.Title ?? "スレッド") + "を開く");
-        button.Click += (_, _) => NavigateThreadTitle(row.ThreadId);
+        button.Click += (_, _) => navigate();
         var frame = Frame(button, ActionPaper, 3);
         frame.BorderBrush = Gold;
         frame.Margin = new Thickness(7, 0, 7, Gap);
@@ -1677,7 +1708,7 @@ internal sealed partial class DesktopPanels
         var phase = explanation && entry is { Role: "assistant", FinalAssistantAnswer: false }
             ? entry.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
         var body = explanation && entry is { BodyComplete: false } ? "　本文取得不可" : "";
-        return $"{role}{phase}{body}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
+        return $"{role}{phase}{body}　{HistoryTimestampText.Message(message.CreatedAt)}";
     }
 
     private void ApplyHistoryHeader(HistoryCard card, HistoryRow row, ChatMessage message)
