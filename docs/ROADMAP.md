@@ -115,6 +115,9 @@
 | MGMT-107 | 履歴利用性の要件補正とM104着手記録 | 管理 | MGMT-106、M32・M104・M105 | `milestone/MGMT-107-refine-history-usability` | [MGMT-107](milestones/MGMT-107.md) |
 | M108 | 作業状態に応じたイラストアクション（調査・作成） | 優先度は着手時に確認 | M09・M21・M53の共通再生、M33の選択設計、M05状態・M103待機境界と整合 | `milestone/M108-work-activity-motions` | [M108](milestones/M108.md) |
 | MGMT-109 | 作業中アクションの要件と初期設計案の登録 | 管理 | M108・M33、既存アクション体系の照合 | `milestone/MGMT-109-register-work-activity-motions` | [MGMT-109](milestones/MGMT-109.md) |
+| M110 | 履歴の折り畳み状態とカード復帰の回帰 | 着手時に確認 | M28・M83・M95・M104（統合済み）、MGMT-91診断契約 | `milestone/M110-history-collapse-restoration` | [M110](milestones/M110.md) |
+| MGMT-111 | 共通例外ログ統合後のWindows実機回帰 | 管理 | MGMT-91の統合、全体合格判定はM33・M110の関連残件解消後 | `milestone/MGMT-111-post-merge-windows-regression` | [MGMT-111](milestones/MGMT-111.md) |
+| MGMT-112 | 共通検査で判明した残件の登録・分離 | 管理 | MGMT-91、M33・M110・MGMT-111の範囲と採番照合 | `milestone/MGMT-112-register-regression-followups` | [MGMT-112](milestones/MGMT-112.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
