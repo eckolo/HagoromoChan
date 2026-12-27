@@ -109,9 +109,10 @@
 | M101 | SSP のデスクトップショートカット操作 | 優先度は着手時に確認 | M47・M58・M62・M75・M83・M89・M93の既存操作と整合 | `milestone/M101-desktop-shortcuts` | [M101](milestones/M101.md) |
 | MGMT-102 | M101・M103 の登録 | 管理 | MGMT-99・MGMT-100、既存マイルストーン照合 | `milestone/MGMT-102-register-desktop-shortcuts` | [MGMT-102](milestones/MGMT-102.md) |
 | M103 | プラグイン承認待ち中の SSP 応答継続 | 優先度は着手時に確認 | M04・M06・M73の既存経路と整合、公式承認インターフェースに従う | `milestone/M103-approval-wait-responsiveness` | [M103](milestones/M103.md) |
-| M104 | スクロールジェスチャの操作先維持 | 優先度は着手時に確認（高めを推奨） | M101・M47・M83・M26・M89。M79と設計整合、M05と回帰 | `milestone/M104-scroll-gesture-ownership` | [M104](milestones/M104.md) |
+| M104 | スクロールジェスチャの操作先維持 | 先行着手承認済み | M101・M47・M83・M26・M89。M79と設計整合、M05と回帰 | `milestone/M104-scroll-gesture-ownership` | [M104](milestones/M104.md) |
 | M105 | スレッド一覧の最終発言時刻 | 優先度は着手時に確認 | M58・M62。通常SSPはM05と独立、外部時刻はM05契約に整合 | `milestone/M105-thread-last-message-time` | [M105](milestones/M105.md) |
 | MGMT-106 | 履歴利用性の要件登録 | 管理 | M32・M104・M105、既存マイルストーン照合 | `milestone/MGMT-106-register-history-usability` | [MGMT-106](milestones/MGMT-106.md) |
+| MGMT-107 | 履歴利用性の要件補正とM104着手記録 | 管理 | MGMT-106、M32・M104・M105 | `milestone/MGMT-107-refine-history-usability` | [MGMT-107](milestones/MGMT-107.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
