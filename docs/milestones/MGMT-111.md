@@ -7,3 +7,9 @@
 - 対象外: 製品不具合の実装修正、テスト抑制や許容値の根拠ない変更。作業枝（予定）: `milestone/MGMT-111-post-merge-windows-regression`。
 - 完了条件: 最新候補のWindows実測、3入口の全検査成功の記録、残件の解消確認、実機未実施と合格の明確な区別。結果を文書に固定し、管理マージを確認。
 - 状態: 登録時点。実行待機。次回の関連実機確認でまとめて実行するため、今すぐ利用者に新たな操作を求めない。
+
+### 2026-12-27 JST 関連実機確認の受領
+
+- M105の固定候補 `b8d8f5e8440915c25c08afb80d68bc910529e50b` でWindows PowerShell共通入口を再実行。WindowsLayout build警告エラー0。StandardIdleBlinkの通常／新着×DPI1/1.25×半／完全閉じ全8相について `native/normalized outside=0, unexplained outside=0` を実測し、独立群PASS。最後のMGMT-91の厳密比較修正の実Windows未確認は解消した。LocalMotionResources・MotionPreviewCatalog・PreviewStartsUnrevealed・ComposerClipboardPaste・ThreadShortcutMouseReleaseおよびM105 ThreadSummaryHeaderもPASS（合計7群）。
+- PreviewPoseAnchorsの風cell1/2の冠範囲差分723/128画素、ConversationLayoutの旧Markdown復帰失敗は再現した。詳細はM33/M110へ。全体は安全境界でCritical中断、FAIL exit1、未実行の後続判定と全入口の合格は主張しない。
+- 実機確認を再度同一内容だけで依頼せず、M33/M110の既知残件を解消したのち最新統合候補で3入口全部を確認する。MGMT-111はこの全体判定まで未完了、M105以降の独立作業は妨げない。
