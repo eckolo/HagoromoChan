@@ -653,11 +653,30 @@ internal static class Program
             return ((System.Collections.IEnumerable)card.GetType().GetProperty("AttachmentPreviews")!.GetValue(card)!).Cast<object>().Single();
         }
         Image PreviewImage(object preview) => (Image)preview.GetType().GetProperty("Image")!.GetValue(preview)!;
+        bool Attempted(object preview) => (bool)preview.GetType().GetProperty("Attempted")!.GetValue(preview)!;
+        string Feedback(object preview) => ((TextBlock)preview.GetType().GetProperty("Feedback")!.GetValue(preview)!).Text;
+        string Diagnostics(string id)
+        {
+            var card = Card(id);
+            var element = (FrameworkElement)card.GetType().GetProperty("Card")!.GetValue(card)!;
+            var strip = (FrameworkElement)card.GetType().GetProperty("AttachmentStrip")!.GetValue(card)!;
+            var stack = (FrameworkElement)Field("_historyStack")!;
+            var origin = PresentationSource.FromVisual(element) is not null
+                ? element.TranslatePoint(new Point(0, 0), panels.Conversation) : new Point(double.NaN, double.NaN);
+            bool laidOut = (bool)type.GetMethod("IsLaidOutHistoryCard", Flags)!.Invoke(panels, [element])!;
+            return $"id={id}, visible={element.IsVisible}, strip={strip.IsVisible}, laidOut={laidOut}, " +
+                $"card={origin}/{element.ActualWidth}x{element.ActualHeight}, window={panels.Conversation.ActualWidth}x{panels.Conversation.ActualHeight}, " +
+                $"stackValid={stack.IsMeasureValid}/{stack.IsArrangeValid}, arrangeQueued={Field("_arrangeQueued")}, " +
+                $"displayCommitQueued={Field("_historyDisplayCommitQueued")}, pump={Field("_attachmentPreviewPumpRunning")}";
+        }
         void Layout()
         {
             panels.Conversation.UpdateLayout();
-            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
-            panels.Conversation.UpdateLayout();
+            // A completion resumes at Normal and can enqueue a Background
+            // display commit behind a Background test marker. Drain the actual
+            // dispatcher contract (normal/render/background) before checking,
+            // without a timed delay or calls to the preview pump itself.
+            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         }
         var pending = new List<(string Id, TaskCompletionSource<BitmapSource?> Completion, Action Unavailable)>();
         panels.LoadAttachmentPreviewRequested += (id, _, unavailable) =>
@@ -688,18 +707,28 @@ internal static class Program
             var newPreview = Preview(current.Id);
             var newCard = Card(current.Id);
             var before = (long)Field("_conversationPlanApplications")!;
+            Require(pending.Count == 1 && Attempted(oldPreview) && !Attempted(newPreview) &&
+                (bool)Field("_attachmentPreviewPumpRunning")!,
+                "One old request must still own the pump while the new card is offered. " + Diagnostics(current.Id));
+            var oldFeedback = Feedback(oldPreview);
+            var newFeedback = Feedback(newPreview);
             pending[0].Unavailable();
+            Require(Feedback(oldPreview) == oldFeedback && Feedback(newPreview) == newFeedback,
+                "A stale unavailable callback must not alter either the obsolete or the current card.");
             pending[0].Completion.SetResult(BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4));
             Layout();
             Require(PreviewImage(oldPreview).Source is null && PreviewImage(newPreview).Source is null &&
                 ReferenceEquals(newCard, Card(current.Id)) && (long)Field("_conversationPlanApplications")! == before,
                 "Old completion cannot paint or reflow the newly offered card.");
-            Require(pending.Count == 2 && pending[1].Id == current.Id,
-                "The currently offered request must start after an obsolete one retires.");
+            Require(!Attempted(oldPreview),
+                "The obsolete request must have retired, not merely still be awaiting its UI continuation. " + Diagnostics(current.Id));
+            Require(pending.Count == 2 && pending[1].Id == current.Id && Attempted(newPreview),
+                "The currently offered request must start after an obsolete one retires. " +
+                $"requests={string.Join(",", pending.Select(item => item.Id))}, " + Diagnostics(current.Id));
             pending[1].Completion.SetResult(BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4));
             Layout();
             Require(PreviewImage(newPreview).Source is not null && PreviewImage(newPreview).Visibility == Visibility.Visible,
-                "A relevant attachment completion still publishes its image.");
+                "A relevant attachment completion still publishes its image. " + Diagnostics(current.Id));
         }
         finally
         {

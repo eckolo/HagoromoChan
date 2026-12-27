@@ -1353,9 +1353,12 @@ internal sealed partial class DesktopPanels
         finally
         {
             _attachmentPreviewPumpRunning = false;
-            if (restart && !_closing && HistoryOpen && Conversation.IsVisible)
-                _ = Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Background,
-                    new Action(() => _ = LoadVisibleAttachmentPreviews()));
+            // Yield back to the same committed-display path used on arrange
+            // and LayoutUpdated. If a new layout is pending, its completion
+            // will offer the visible slots again instead of losing a request
+            // to an independent pump invocation during invalid geometry.
+            if (restart)
+                QueueHistoryDisplayCommit();
         }
     }
 
