@@ -20,3 +20,10 @@
 - 共通 Test.ps1 は今までの最低レベル順、一覧・名前指定、ビルドの分離、失敗後の独立実行、合否・失敗ID・外部終了値を維持。子プロセスの stderr は並行で排出し、本文ではなく文字数、工程、終了値で診断。正常終了で stderr があれば Warning、既知の検査失敗・ビルド失敗は Error、結果のない異常終了・起動不能は Critical。stderr を原因と断定しない。補助的な版情報取得・後片付けの異常は Warning。
 - 検証: Core.TestDiagnostics を新設し、同一の合成例外を3重大度で記録し、秘密値・本文・Data が出ないことを対照する。共有入口では全レベル・成功/失敗・結果行/ID/終了値・外部 stderr・原因不明終了・ビルド失敗・一覧/選択を模擬実行し、実 SDK の Core 回帰・Windows ターゲットビルドと区別する。実 Windows の結果は別記録とする。
 - 状態: 検証中。Dot cloud の今回の子作業環境は読取専用のため、本候補の実行検証は未実施。次の担当 AI（親作業者）が正規 checkout で共有入口の回帰とビルドを実施し、計測結果を追記する。利用者のアクションは現段階ではなし。
+
+## 確認候補の回帰（2026-12-27 JST）
+
+- 確認対象コード `53590ecddf3631a2376af20b6db2e85c144f1393`（8ファイルの候補、最新main `40ccc038279343765bc7a9857176a09b42b5df56` から分岐）。羽衣ちゃんのコンピュータに正規checkout、.NET SDK 10.0.401、Release Core122/122成功、Windows対象Desktop／WindowsLayoutChecksビルド警告・エラー0。Core.TestDiagnosticsで合成例外の3重大度、秘密値／本文非出力を確認。WindowsRuntimeとWindowsLayoutのWindows上の実行は未実施。
+- PowerShell 7.4.22 Linux実入口：`-TestName Core.TestDiagnostics -LogLevel Information` と `None` は1/1、一覧には全3入口（Windows専用ID含む）、存在しないCore名は子exit2・最終exit1。全体実行はCore122/122、WindowsRuntime/WindowsLayoutは明示SKIP、PARTIAL・exit0。通常の既定並列ビルドが旧main・本候補双方で0エラー／exit1になる環境要因を再現したため、検証環境内のみ実dotnetのbuild引数に `-m:1 -p:UseSharedCompilation=false` を加えるラッパーを用いた。製品の共通スクリプトやSDKの契約を変更せず、この結果はWindowsの既定ビルド成功を意味しない。
+- 共通Test.ps1を合成ネイティブ子プロセスで実行（Windows識別値は模擬、実Windowsと区別）。7つのLogLevelで各RUN/PASS/FAIL/失敗ID・exit1が一致。正常Core＋stderrはWarning、既知WindowsRuntime検査失敗はError、結果なしWindowsLayout異常exit17はCritical。Noneで重大度行0、合成秘密stderr本文0、全レベルで後続検査実行。Core／WindowsRuntimeビルドexit19でもrun SKIP・後続Layoutを実行、Trace/Noneで合否とIDを維持。原因不明のものは工程・終了値・stderr文字数のみ記録した。
+- 確認候補への追加差分は本記録のみ。製品・テスト実装は確認済みコードから変更なし。次の担当は利用者：Windows上の通常のテスト入口 `powershell.exe -NoProfile -File .\\scripts\\Test.ps1 -LogLevel Information`（候補のリポジトリルート）で全登録検査を実際に実行し、末尾のsummary／失敗ID・重大度（失敗した場合）を返す。既存の製品ビルド・通常SSP・認可・購読は変更不要。Windows PowerShell 5.1でのProcessStartInfo経路とWindowsRuntime/Layoutの実行を確認するまで完了統合しない。
