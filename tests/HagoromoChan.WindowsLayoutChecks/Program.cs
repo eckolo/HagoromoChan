@@ -9,6 +9,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using HagoromoChan.LayoutChecks;
+using HagoromoChan.Testing;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -28,17 +29,16 @@ internal static class Program
         catch (Exception ex)
         {
             var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
-            var reason = cause.Message.Replace('\r', ' ').Replace('\n', ' ');
-            Console.WriteLine($"TEST-FAIL WindowsLayout.RenderedHistory: {reason}");
             if (cause is LayoutCheckFailure)
             {
-                var caller = new System.Diagnostics.StackTrace(cause, true).GetFrame(1);
-                Console.WriteLine($"ERROR assertion: {reason} ({caller?.GetMethod()?.Name}:{caller?.GetFileLineNumber() ?? 0})");
+                Console.WriteLine("TEST-FAIL WindowsLayout.RenderedHistory: Layout assertion failed");
+                TestDiagnostic.Exception(TestDiagnosticLevel.Error, "WindowsLayout.RenderedHistory assertion",
+                    cause, syntheticAssertion: cause.Message);
             }
             else
             {
-                foreach (var line in ex.ToString().Split('\n'))
-                    Console.WriteLine("CRITICAL " + line.TrimEnd('\r'));
+                Console.WriteLine("TEST-FAIL WindowsLayout.RenderedHistory: Layout execution aborted");
+                TestDiagnostic.Exception(TestDiagnosticLevel.Critical, "WindowsLayout.RenderedHistory execution", cause);
             }
             return 1;
         }

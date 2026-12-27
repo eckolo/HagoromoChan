@@ -5,18 +5,60 @@ param(
     [ValidateNotNullOrEmpty()][string]$TestName,
     [ValidateSet('Trace', 'Debug', 'Information', 'Warning', 'Error', 'Critical', 'None')][string]$LogLevel = 'Trace'
 )
-if ($List -and $TestName) {
-    throw 'Choose either a listing mode or one exact test name.'
-}
-
-# Standard .NET severity order. Only explicitly leveled test diagnostics
-# are filtered; test results and errors written to stderr are independent.
+# Standard .NET severity order. Only diagnostics are filtered; result lines,
+# test IDs, build output and exit decisions remain independent.
 $logSeverity = @{ Trace = 0; Debug = 1; Information = 2; Warning = 3; Error = 4; Critical = 5; None = 6 }
 $minimumLogSeverity = $logSeverity[$LogLevel]
+
+function Write-TestDiagnostic([string]$Level, [string]$Detail) {
+    if ($logSeverity[$Level] -ge $minimumLogSeverity) {
+        Write-Host ($Level.ToUpperInvariant() + ' ' + $Detail)
+    }
+}
+function Write-TestException([string]$Level, [string]$Stage, $Record) {
+    $exception = $Record.Exception
+    Write-TestDiagnostic $Level ("{0}: {1} (HRESULT=0x{2:X8})" -f $Stage, $exception.GetType().FullName, $exception.HResult)
+}
+# ProcessStartInfo.ArgumentList is unavailable in Windows PowerShell 5.1.
+# This quoting also works with the .NET command-line parser on Unix.
+function Quote-TestArgument([string]$Value) {
+    return '"' + [regex]::Replace([regex]::Replace($Value, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
+}
+function Invoke-TestNative([string]$Executable, [string[]]$Arguments) {
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $Executable
+    $startInfo.WorkingDirectory = (Get-Location).Path
+    $startInfo.Arguments = (($Arguments | ForEach-Object { Quote-TestArgument $_ }) -join ' ')
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $startInfo
+    try {
+        if (-not $process.Start()) { throw 'Native test process did not start.' }
+        # Drain stderr concurrently to prevent pipe deadlock. Its arbitrary
+        # payload can contain credentials or conversation text; retain only
+        # its presence/size, not its contents, in the diagnostic.
+        $stderr = $process.StandardError.ReadToEndAsync()
+        while ($null -ne ($line = $process.StandardOutput.ReadLine())) { Write-Output $line }
+        $process.WaitForExit()
+        [pscustomobject]@{ ExitCode = $process.ExitCode; StderrCharacters = $stderr.GetAwaiter().GetResult().Length }
+    } finally { $process.Dispose() }
+}
+function Write-TestNativeStatus([string]$Stage, $Status, [bool]$ReportedFailure = $false, [bool]$Build = $false) {
+    if ($Status.ExitCode -ne 0 -and (-not $ReportedFailure -or $Status.StderrCharacters -gt 0)) {
+        $level = if ($Build -or $ReportedFailure) { 'Error' } else { 'Critical' }
+        Write-TestDiagnostic $level ("{0}: native exit={1}; stderr characters={2}; cause not inferred" -f $Stage, $Status.ExitCode, $Status.StderrCharacters)
+    } elseif ($Status.ExitCode -eq 0 -and $Status.StderrCharacters -gt 0) {
+        Write-TestDiagnostic 'Warning' ("{0}: stderr characters={1}; exit=0 (continued)" -f $Stage, $Status.StderrCharacters)
+    }
+}
 
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 ignores this; PS7 must leave native exits to the runner.
 $PSNativeCommandUseErrorActionPreference = $false
+try {
+if ($List -and $TestName) { throw 'Choose either a listing mode or one exact test name.' }
 $repo = Split-Path -Parent $PSScriptRoot
 $manifest = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'TestSuites.json') | ConvertFrom-Json
 $checks = @($manifest)
@@ -34,7 +76,7 @@ foreach ($check in $checks) {
 $requested = if ($TestName) { $TestName } else { 'All' }
 if ($TestName) {
     if ($TestName -cnotmatch '^[A-Za-z][A-Za-z0-9.-]+$') {
-        Write-Host "Unknown test: $TestName. Use -List."
+        Write-Host "Unknown test. Use -List."
         exit 2
     }
     $checks = @($checks | Where-Object {
@@ -59,10 +101,20 @@ try {
     $revision = 'unknown'
     if ($git) {
         try {
-            $value = & $git.Source rev-parse --short HEAD 2>$null
-            if ($LASTEXITCODE -eq 0 -and $value) { $revision = $value }
+            $revisionLines = @()
+            $revisionStatus = $null
+            Invoke-TestNative $git.Source @('rev-parse', '--short', 'HEAD') | ForEach-Object {
+                if ($_ -is [string]) { $revisionLines += $_ } else { $revisionStatus = $_ }
+            }
+            if ($revisionStatus.ExitCode -eq 0 -and $revisionLines.Count -eq 1 -and $revisionLines[0] -cmatch '^[0-9a-f]+$') {
+                $revision = $revisionLines[0]
+                Write-TestNativeStatus 'Revision lookup' $revisionStatus
+            } else {
+                Write-TestDiagnostic 'Warning' ("Revision lookup unavailable: exit={0}; stderr characters={1}" -f $revisionStatus.ExitCode, $revisionStatus.StderrCharacters)
+            }
         } catch {
             # Revision display is optional and must not block any check.
+            Write-TestException 'Warning' 'Revision lookup' $_
         }
     }
     if ($List) {
@@ -75,17 +127,29 @@ try {
             $project = Join-Path 'tests' $check.project
             $artifacts = Join-Path $artifactsRoot $check.name
             try {
-                & $dotnet build $project -c Release --no-incremental --artifacts-path $artifacts | Out-Host
-                if ($LASTEXITCODE -ne 0) { $listingFailed = $true; continue }
+                $status = $null
+                Invoke-TestNative $dotnet @('build', $project, '-c', 'Release', '--no-incremental', '--artifacts-path', $artifacts) | ForEach-Object {
+                    if ($_ -is [string]) { Write-Host $_ } else { $status = $_ }
+                }
+                Write-TestNativeStatus "$($check.name) list build" $status $false $true
+                if ($status.ExitCode -ne 0) { $listingFailed = $true; continue }
                 $dll = Get-TestAssembly $check $artifacts
                 if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
                     throw "Fresh test assembly not found: $dll"
                 }
                 $listingArguments = @($dll) + @($check.listArguments)
-                & $dotnet @listingArguments
-                if ($LASTEXITCODE -ne 0) { $listingFailed = $true }
+                $status = $null
+                Invoke-TestNative $dotnet $listingArguments | ForEach-Object {
+                    if ($_ -is [string]) {
+                        if ($_ -cmatch '^(TRACE|DEBUG|INFORMATION|WARNING|ERROR|CRITICAL) ') {
+                            if ($logSeverity[$Matches[1]] -ge $minimumLogSeverity) { Write-Host $_ }
+                        } else { Write-Output $_ }
+                    } else { $status = $_ }
+                }
+                Write-TestNativeStatus "$($check.name) list" $status
+                if ($status.ExitCode -ne 0) { $listingFailed = $true }
             } catch {
-                Write-Host "ERROR $($check.name) list: $($_.Exception.Message)"
+                Write-TestException 'Critical' "$($check.name) list" $_
                 $listingFailed = $true
             }
         }
@@ -112,10 +176,14 @@ try {
         Write-Host "RUN  $name build"
         $code = $null
         try {
-            & $dotnet build $project -c Release --no-incremental --artifacts-path $artifacts
-            $code = $LASTEXITCODE
+            $status = $null
+            Invoke-TestNative $dotnet @('build', $project, '-c', 'Release', '--no-incremental', '--artifacts-path', $artifacts) | ForEach-Object {
+                if ($_ -is [string]) { Write-Host $_ } else { $status = $_ }
+            }
+            $code = $status.ExitCode
+            Write-TestNativeStatus "$name build" $status $false $true
         } catch {
-            Write-Host "ERROR ${name} build: $($_.Exception.Message)"
+            Write-TestException 'Critical' "$name build" $_
         }
         if ($null -eq $code -or $code -ne 0) {
             $failed = $true
@@ -138,9 +206,10 @@ try {
             if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
                 throw "Fresh test assembly not found: $dll"
             }
-            # Only stdout is parsed. Native stderr remains visible and does
-            # not become a terminating PowerShell error on 5.1.
-            & $dotnet @testArguments | ForEach-Object {
+            # Result records are parsed independently of the display threshold.
+            $status = $null
+            Invoke-TestNative $dotnet $testArguments | ForEach-Object {
+                if ($_ -isnot [string]) { $status = $_; return }
                 $isDiagnostic = $_ -cmatch '^(TRACE|DEBUG|INFORMATION|WARNING|ERROR|CRITICAL) '
                 if (-not $isDiagnostic -or $logSeverity[$Matches[1]] -ge $minimumLogSeverity) {
                     Write-Host $_
@@ -154,9 +223,10 @@ try {
                     }
                 }
             }
-            $code = $LASTEXITCODE
+            $code = $status.ExitCode
+            Write-TestNativeStatus "$name run" $status ($reportedTestIds.Count -gt 0)
         } catch {
-            Write-Host "ERROR ${name} run: $($_.Exception.Message)"
+            Write-TestException 'Critical' "$name run" $_
         }
         if ($null -eq $code -or $code -ne 0) {
             $failed = $true
@@ -199,7 +269,12 @@ try {
             # Remove only this GUID-named test directory, never existing bin/obj.
             Remove-Item -LiteralPath $artifactsRoot -Recurse -Force
         } catch {
-            Write-Warning "Could not remove this run's temporary artifacts: $artifactsRoot"
+            Write-TestException 'Warning' 'Temporary test artifact cleanup' $_
         }
     }
+}
+} catch {
+    Write-TestException 'Critical' 'Shared test runner setup' $_
+    Write-Host 'FAIL test runner (exit=1)'
+    exit 1
 }

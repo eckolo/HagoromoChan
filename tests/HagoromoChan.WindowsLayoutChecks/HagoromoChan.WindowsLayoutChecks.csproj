@@ -8,4 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/HagoromoChan.Desktop/HagoromoChan.Desktop.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/TestDiagnostic.cs" Link="Shared/TestDiagnostic.cs" />
+  </ItemGroup>
 </Project>
