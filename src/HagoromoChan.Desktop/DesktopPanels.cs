@@ -103,6 +103,8 @@ internal sealed partial class DesktopPanels
     private readonly Dictionary<string, HistoryCard> _liveHistory = new(StringComparer.Ordinal);
     private readonly HistoryPresentation _historyPresentation = new();
     private readonly HistoryIdlePresentation _historyIdle = new();
+    private readonly HistoryCardClickTracker _historyCardClicks = new();
+    private bool _recordingCardPointerInput;
     private readonly DispatcherTimer _historyIdleTimer = new(DispatcherPriority.Background)
         { Interval = TimeSpan.FromMilliseconds(500) };
     private long _historyIdleSince = TimeProvider.System.GetTimestamp();
@@ -137,6 +139,7 @@ internal sealed partial class DesktopPanels
     private sealed record HistoryCard(DockPanel Card, DockPanel Content, Button Read, Button Bookmark, TextBox Plain,
         Button Disclosure, Button Format, Button Back, TextBlock Metadata, TextBlock Header, Button HeaderAction, string Source)
     {
+        public HistoryCardClickTracker.Target? Gesture { get; init; }
         public bool Collapsed { get; set; }
         public bool CloudBodyUnavailable { get; init; }
         public TextBlock? CloudSubtitle { get; init; }
@@ -168,6 +171,7 @@ internal sealed partial class DesktopPanels
 
     internal void RecordConversationInput(bool restart = false)
     {
+        if (!_recordingCardPointerInput) _historyCardClicks.Cancel();
         _conversationIntent++;
         _historyIdleSince = TimeProvider.System.GetTimestamp();
         var before = _historyIdle.Stage;
@@ -185,6 +189,13 @@ internal sealed partial class DesktopPanels
         var restored = bookmarkVisible && _historyIdle.ProtectVisibleBookmark();
         if (_historyIdle.Advance(elapsed, HistoryOpen && (_historyStack.IsMouseCaptureWithin || bookmarkVisible)) || restored)
             Arrange();
+    }
+
+    private void RecordCardPointerInput(bool restart, bool preserve)
+    {
+        _recordingCardPointerInput = preserve;
+        try { RecordConversationInput(restart); }
+        finally { _recordingCardPointerInput = false; }
     }
 
     private void ComposerIdleProtectionChanged() => QueueHistoryDisplayCommit();
@@ -425,23 +436,24 @@ internal sealed partial class DesktopPanels
         Conversation.AddHandler(Mouse.PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) =>
         {
             if (_historyStack.IsMouseCaptureWithin || _composerBody.IsMouseCaptureWithin)
-                RecordConversationInput();
+                RecordCardPointerInput(restart: false, preserve: true);
         }), true);
         _composerBody.PreviewDragEnter += (_, e) => SetComposerDragActive(e.Data.GetDataPresent(DataFormats.FileDrop, false));
         _composerBody.PreviewDragOver += (_, e) => SetComposerDragActive(e.Data.GetDataPresent(DataFormats.FileDrop, false));
         _composerBody.PreviewDragLeave += (_, _) => SetComposerDragActive(false);
         _composerBody.PreviewDrop += (_, _) => SetComposerDragActive(false);
-        Conversation.PreviewMouseDown += (_, _) =>
+        Conversation.PreviewMouseDown += (_, e) =>
         {
             // Continue from the first still-visible row when the user resumes
             // operating the view. Earlier rows still require normal scrolling.
+            var preserve = _historyCardClicks.ContinuesPending(e.OriginalSource, e.ChangedButton, e.ClickCount, Keyboard.Modifiers);
             var first = AnchorPosition();
             if (_historyIdle.Stage == HistoryIdleStage.Hidden && first >= 0 && first < _history.Length)
             {
                 _anchorId = _history[first].Id;
-                RecordConversationInput(restart: true);
+                RecordCardPointerInput(restart: true, preserve);
             }
-            else RecordConversationInput();
+            else RecordCardPointerInput(restart: false, preserve);
         };
         _historyStack.LayoutUpdated += (_, _) =>
         {
@@ -454,7 +466,11 @@ internal sealed partial class DesktopPanels
             if (!_activatingComposer && HistoryOpen)
                 QueueHistoryRead(HistoryReadGesture.Activation, [], ignoreComposerFocus: false);
         };
-        Conversation.PreviewMouseWheel += (_, e) => HandleConversationShortcutWheel(e);
+        Conversation.PreviewMouseWheel += (_, e) =>
+        {
+            _historyCardClicks.Cancel();
+            HandleConversationShortcutWheel(e);
+        };
 
         var connectionRow = new DockPanel();
         DockPanel.SetDock(ConnectionIndicator, Dock.Left);
@@ -1212,6 +1228,7 @@ internal sealed partial class DesktopPanels
 
     private void LeaveHistoryDisplay()
     {
+        _historyCardClicks.Cancel();
         if (BookmarkViewOpen) RestoreBookmarkReturn();
         _expandedHistoryCard = null;
         _historyIdleTimer.Stop();
@@ -1757,7 +1774,8 @@ internal sealed partial class DesktopPanels
     {
         card.Metadata.Text = HistoryMetadata(message, row.CloudThread, row.CloudEntry)
             + (row.ShowsThreadTitle ? "　｜　" : "");
-        card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true);
+        card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true) +
+            (row.Bookmarkable || _bookmarks.Contains(row.Id) ? "\nダブルクリックでブックマーク切替" : "");
         card.Header.Text = row.Title ?? "";
         card.Header.ToolTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved
             ? card.Header.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : card.Header.Text;
@@ -1933,9 +1951,10 @@ internal sealed partial class DesktopPanels
         content.Children.Add(body);
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
-        TrackHistoryClick(bubble, cardHeader, () => ActivateHistoryCard(message.Id));
+        var gesture = TrackHistoryClick(bubble, cardHeader, bookmark, message.Id);
         var card = new HistoryCard(bubble, content, read, bookmark, body, disclosure, format, back, metadata, label, headerAction, message.Text)
         {
+            Gesture = gesture,
             CloudSubtitle = cloudSubtitle,
             CloudBodyUnavailable = cloudBodyUnavailable,
             AttachmentDisclosure = imageDisclosure, AttachmentStrip = attachmentStrip,
@@ -2028,35 +2047,22 @@ internal sealed partial class DesktopPanels
         return false;
     }
 
-    private static void TrackHistoryClick(DockPanel bubble, DockPanel header, Action activate)
+    private HistoryCardClickTracker.Target TrackHistoryClick(DockPanel bubble, DockPanel header, Button bookmark, string id)
     {
-        Point? pressed = null;
+        var target = new HistoryCardClickTracker.Target(bubble, header,
+            () => !_closing && HistoryOpen && Conversation.IsVisible && !_historyReadMaskedByRetreat &&
+                _liveHistory.TryGetValue(id, out var card) && ReferenceEquals(card.Card, bubble) &&
+                _historyStack.Offers(card.Card),
+            () => bookmark.IsEnabled, source => IsHistoryCardGestureExcluded(bubble, header, source),
+            () => ActivateHistoryCard(id), () => ToggleBookmark(id));
         bubble.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((_, e) =>
-        {
-            pressed = e.ClickCount == 1 && !IsHistoryCardGestureExcluded(bubble, header, e.OriginalSource) ? e.GetPosition(bubble) : null;
-        }), true);
+            _historyCardClicks.Press(target, e.OriginalSource, e.GetPosition(bubble), e.ClickCount, Keyboard.Modifiers)), true);
         bubble.AddHandler(UIElement.PreviewMouseMoveEvent, new MouseEventHandler((_, e) =>
-        {
-            if (pressed is not { } start) return;
-            var point = e.GetPosition(bubble);
-            if (e.LeftButton != MouseButtonState.Pressed ||
-                Math.Abs(point.X - start.X) >= SystemParameters.MinimumHorizontalDragDistance ||
-                Math.Abs(point.Y - start.Y) >= SystemParameters.MinimumVerticalDragDistance)
-                pressed = null;
-        }), true);
+            _historyCardClicks.Move(target, e.GetPosition(bubble), e.LeftButton == MouseButtonState.Pressed)), true);
         bubble.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler((_, e) =>
-        {
-            if (pressed is { } start && !IsHistoryCardGestureExcluded(bubble, header, e.OriginalSource))
-            {
-                var point = e.GetPosition(bubble);
-                if (new Rect(bubble.RenderSize).Contains(point) &&
-                    Math.Abs(point.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                    Math.Abs(point.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance)
-                    activate();
-            }
-            pressed = null;
-        }), true);
-        bubble.MouseLeave += (_, _) => pressed = null;
+            _historyCardClicks.Release(target, e.OriginalSource, e.GetPosition(bubble), Keyboard.Modifiers)), true);
+        bubble.MouseLeave += (_, _) => _historyCardClicks.Leave(target);
+        return target;
     }
 
     private static bool IsWheelOver(UIElement element, MouseWheelEventArgs e) =>

@@ -259,12 +259,104 @@ internal static class Program
                 !Equals(mark.ToolTip, check.ToolTip),
                 "Bookmark and unread are independent visible actions on one real card.");
             var saved = new HashSet<string>(StringComparer.Ordinal);
-            panels.BookmarksChanged += ids => saved = ids;
+            var changedMarks = 0;
+            panels.BookmarksChanged += ids => { saved = ids; changedMarks++; };
             Click(mark);
             Layout();
             Require(saved.SetEquals([original.Id]) && read.Count == 0 &&
                 Equals(CardButton(original.Id, "Bookmark").Content, "★") && CardButton(original.Id, "Read").IsVisible &&
                 panels.CombinedUnreadCount == 1, "Clicking the mark cannot consume a read receipt.");
+
+            // Drive the same tracker called by the real preview mouse routes
+            // on actual WPF cards. WPF's ClickCount is OS supplied and has no
+            // public setter, so supply the OS-equivalent count at that boundary.
+            var tracker = (HistoryCardClickTracker)Field("_historyCardClicks")!;
+            HistoryCardClickTracker.Target Target(string id) => (HistoryCardClickTracker.Target)
+                Card(id).GetType().GetProperty("Gesture")!.GetValue(Card(id))!;
+            (object Source, Point Position) Paper(HistoryCardClickTracker.Target target)
+            {
+                var frame = (Border)target.Bubble.Children[1];
+                var position = frame.TranslatePoint(new Point(frame.BorderThickness.Left + 2, frame.ActualHeight / 2),
+                    target.Bubble);
+                var source = target.Bubble.InputHitTest(position)!;
+                Require(HistoryCardClickTracker.Classify(target, source) == HistoryCardClickTracker.Region.BookmarkAndOrdinary,
+                    "A real paper padding hit must support the reversible single/double gesture.");
+                return (source, position);
+            }
+            (object Source, Point Position) Metadata(string id, HistoryCardClickTracker.Target target)
+            {
+                var text = (TextBlock)Card(id).GetType().GetProperty("Metadata")!.GetValue(Card(id))!;
+                var position = text.TranslatePoint(new Point(text.ActualWidth / 2, text.ActualHeight / 2), target.Bubble);
+                var source = target.Bubble.InputHitTest(position)!;
+                Require(HistoryCardClickTracker.Classify(target, source) == HistoryCardClickTracker.Region.BookmarkOnly,
+                    "The passive speaker/time hit area must be a bookmark-only gesture.");
+                return (source, position);
+            }
+            void Press(HistoryCardClickTracker.Target target, (object Source, Point Position) hit, int count,
+                ModifierKeys modifiers = ModifierKeys.None)
+            {
+                var preserve = tracker.ContinuesPending(hit.Source, MouseButton.Left, count, modifiers);
+                Invoke("RecordCardPointerInput", false, preserve);
+                tracker.Press(target, hit.Source, hit.Position, count, modifiers);
+            }
+            void Release(HistoryCardClickTracker.Target target, (object Source, Point Position) hit,
+                ModifierKeys modifiers = ModifierKeys.None) =>
+                tracker.Release(target, hit.Source, hit.Position, modifiers);
+            void GestureClick(HistoryCardClickTracker.Target target, (object Source, Point Position) hit, int count,
+                ModifierKeys modifiers = ModifierKeys.None)
+            {
+                Press(target, hit, count, modifiers);
+                Release(target, hit, modifiers);
+            }
+            var originalTarget = Target(original.Id);
+            var metaHit = Metadata(original.Id, originalTarget);
+            var paperHit = Paper(originalTarget);
+            var marksBefore = changedMarks;
+            GestureClick(originalTarget, metaHit, 1);
+            tracker.FlushSingle();
+            Require(changedMarks == marksBefore, "A metadata single click must remain passive.");
+            GestureClick(originalTarget, metaHit, 1);
+            Require(tracker.ContinuesPending(metaHit.Source, MouseButton.Left, 2, ModifierKeys.None), "First eligible release must survive to the second OS click.");
+            GestureClick(originalTarget, metaHit, 2);
+            GestureClick(originalTarget, metaHit, 3);
+            tracker.FlushSingle();
+            Layout();
+            Require(changedMarks == marksBefore + 1 && saved.Count == 0 && panels.CombinedUnreadCount == 1 && read.Count == 0,
+                "Metadata double click toggles once; triple and timer cannot toggle or consume unread.");
+            originalTarget = Target(original.Id);
+            paperHit = Paper(originalTarget);
+            GestureClick(originalTarget, paperHit, 1);
+            GestureClick(originalTarget, paperHit, 2);
+            Layout();
+            Require(changedMarks == marksBefore + 2 && saved.SetEquals([original.Id]),
+                "Paper padding double click invokes the same bookmark toggle.");
+            originalTarget = Target(original.Id);
+            metaHit = Metadata(original.Id, originalTarget);
+            var body = (TextBoxBase)Card(original.Id).GetType().GetProperty("Body")!.GetValue(Card(original.Id))!;
+            var textHit = ((object)body, body.TranslatePoint(new Point(body.ActualWidth / 2, body.ActualHeight / 2), originalTarget.Bubble));
+            var buttonHit = ((object)CardButton(original.Id, "Read"), metaHit.Position);
+            Require(HistoryCardClickTracker.Classify(originalTarget, body) == HistoryCardClickTracker.Region.Ordinary &&
+                HistoryCardClickTracker.Classify(originalTarget, buttonHit.Item1) == HistoryCardClickTracker.Region.Excluded &&
+                HistoryCardClickTracker.Classify(originalTarget, new Hyperlink(new Run("link"))) == HistoryCardClickTracker.Region.Excluded,
+                "Selectable text, controls and hyperlink content never enter the bookmark double-click lease.");
+            GestureClick(originalTarget, textHit, 1);
+            GestureClick(originalTarget, textHit, 2);
+            GestureClick(originalTarget, buttonHit, 1);
+            GestureClick(originalTarget, buttonHit, 2);
+            GestureClick(originalTarget, metaHit, 1, ModifierKeys.Control);
+            GestureClick(originalTarget, metaHit, 2, ModifierKeys.Control);
+            Press(originalTarget, metaHit, 1);
+            tracker.Move(originalTarget, new Point(metaHit.Position.X + SystemParameters.MinimumHorizontalDragDistance + 1,
+                metaHit.Position.Y), true);
+            Release(originalTarget, metaHit);
+            GestureClick(originalTarget, metaHit, 2);
+            GestureClick(originalTarget, metaHit, 1);
+            Invoke("RecordConversationInput", false); // another explicit operation cancels the lease
+            GestureClick(originalTarget, metaHit, 2);
+            tracker.FlushSingle();
+            Require(changedMarks == marksBefore + 2 && saved.SetEquals([original.Id]) && read.Count == 0,
+                "Text double-click selection, buttons, modifiers, drag and intervening input cannot dispatch a bookmark toggle.");
+
             Click(CardButton(original.Id, "Read"));
             panels.UpdateHistory([original, later], []);
             Layout();
@@ -306,8 +398,55 @@ internal static class Program
             Require(saved.Count == 0 && panels.CombinedUnreadCount == 0, "Explicit unmark is persistent and does not affect unread.");
             Click(CardButton(original.Id, "Bookmark"));
             Layout();
-            panels.ToggleHistory();
+
+            // A grouped unread preview has a real ordinary single click that
+            // opens the thread. Deferral must preserve it, but a double click
+            // on the same paper must not perform that first action.
+            var grouped = new ChatMessage(3, "mark-group-old", "assistant", "別スレッドの新着", null,
+                DateTimeOffset.UnixEpoch.AddSeconds(2))
+            {
+                Thread = new ThreadMembership("mark-group", 1), ThreadTitle = "試験スレッド",
+                Attachments = [new MessageAttachment(Guid.NewGuid(), "fixture.txt", 12, new string('0', 64))]
+            };
+            var groupLatest = new ChatMessage(4, "mark-group-latest", "user", "次の発言", null,
+                DateTimeOffset.UnixEpoch.AddSeconds(3))
+            { Thread = new ThreadMembership("mark-group", 2), ThreadTitle = "試験スレッド" };
+            panels.UpdateHistory([original, later, grouped, groupLatest], [grouped.Id]);
+            panels.OpenUnread();
             Layout();
+            var groupTarget = Target(grouped.Id);
+            var groupPaper = Paper(groupTarget);
+            var beforeGroup = changedMarks;
+            var opened = type.GetField("_openedThread", Flags)!;
+            GestureClick(groupTarget, groupPaper, 1);
+            Require(opened.GetValue(panels) is null, "The competing paper single must be deferred until OS double-click time.");
+            GestureClick(groupTarget, groupPaper, 2);
+            tracker.FlushSingle();
+            Layout();
+            Require(opened.GetValue(panels) is null && changedMarks == beforeGroup + 1 && saved.Contains(grouped.Id),
+                "A double click on a grouped preview toggles rather than opening the thread.");
+            groupTarget = Target(grouped.Id);
+            groupPaper = Paper(groupTarget);
+            GestureClick(groupTarget, groupPaper, 1);
+            tracker.FlushSingle(); // equivalent to OS interval expiry
+            Layout();
+            Require(Equals(opened.GetValue(panels), "mark-group") && changedMarks == beforeGroup + 1,
+                "A paper single click still opens the same unread preview after the interval.");
+            Invoke("CloseThread");
+            panels.OpenUnread();
+            Layout();
+            groupTarget = Target(grouped.Id);
+            var attachment = ((DockPanel)Card(grouped.Id).GetType().GetProperty("Content")!.GetValue(Card(grouped.Id))!)
+                .Children.OfType<StackPanel>().Single().Children.OfType<DockPanel>().Single().Children.OfType<TextBlock>().Single();
+            Require(HistoryCardClickTracker.Classify(groupTarget, attachment) == HistoryCardClickTracker.Region.Ordinary,
+                "Attachment names remain ordinary, not bookmark double-click surfaces.");
+            groupPaper = Paper(groupTarget);
+            GestureClick(groupTarget, groupPaper, 1);
+            panels.ToggleHistory();
+            tracker.FlushSingle();
+            Layout();
+            Require(opened.GetValue(panels) is null && changedMarks == beforeGroup + 1,
+                "Closing history cancels a pending paper single and never reopens a thread.");
             Require(!panels.HistoryOpen && saved.Contains(original.Id), "Manual history close is not overridden by bookmark protection.");
         }
         finally
