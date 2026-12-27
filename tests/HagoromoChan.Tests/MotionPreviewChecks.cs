@@ -47,6 +47,7 @@ internal static class MotionPreviewChecks
         if (!MotionPatternCoverage.LocalPatternsMatch() || !MotionPatternCoverage.PreviewPatternsMatch() ||
             !MotionPatternCoverage.PosePatternsMatch())
             throw new InvalidOperationException("A motion pattern inventory or cell geometry changed; update its independent regression expectations.");
+        MotionPatternCoverage.AssertMotionDefinitions();
         // Negative controls: changing the count or adding an unreviewed member
         // must not pass merely because the remaining known members still match.
         if (!MotionPatternCoverage.CoversExactly(["a", "b"], ["b", "a"]) ||

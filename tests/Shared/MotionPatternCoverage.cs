@@ -50,6 +50,28 @@ internal static class MotionPatternCoverage
     internal static bool PosePatternsMatch() =>
         CoversExactly(Enum.GetNames<ReactionPose>(), PoseNames);
 
+    internal static void AssertMotionDefinitions()
+    {
+        // Preview enumeration alone cannot detect removal of an aliased
+        // definition (such as Shutdown). The full registry is private, so
+        // inspect its structure without invoking a method or changing production visibility.
+        var field = typeof(CharacterReactionState).GetField("Motions",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.DeclaredOnly)
+            ?? throw new MissingFieldException("The motion definition registry field no longer exists.");
+        if (!field.FieldType.IsGenericType ||
+            field.FieldType.GetGenericTypeDefinition() != typeof(IReadOnlyDictionary<,>) ||
+            field.FieldType.GetGenericArguments()[0] != typeof(ReactionPose) ||
+            field.GetValue(null) is not System.Collections.IDictionary dictionary)
+            throw new InvalidCastException("The motion definition registry is no longer a readable pose dictionary.");
+
+        var keys = dictionary.Keys.Cast<object>().ToArray();
+        if (keys.Any(key => key is not ReactionPose))
+            throw new InvalidCastException("The motion definition registry contains a non-pose key.");
+        if (!CoversExactly(keys.Cast<ReactionPose>().Select(pose => pose.ToString()), PoseNames))
+            throw new InvalidOperationException("Motion definition keys changed; review all independently expected poses, including preview aliases.");
+    }
+
     internal static bool ResourcePatternsMatch(IEnumerable<string> keys) =>
         CoversExactly(keys, LocalKeys);
 }

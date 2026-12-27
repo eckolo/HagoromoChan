@@ -1856,6 +1856,7 @@ internal static class Program
         Require(MotionPatternCoverage.LocalPatternsMatch(), "all local-action sheets and cell geometry are mapped");
         Require(MotionPatternCoverage.PreviewPatternsMatch() && MotionPatternCoverage.PosePatternsMatch(),
             "all motion preview and pose patterns have reviewed expectations");
+        MotionPatternCoverage.AssertMotionDefinitions();
         var keys = LocalMotionCells.Keys;
         // The WPF wildcard resource declaration must not allow an additional
         // unregistered local-action sheet to escape the independent inventory.
