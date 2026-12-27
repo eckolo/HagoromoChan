@@ -560,6 +560,7 @@ internal sealed partial class DesktopPanels
 
     public void HideSurfaces()
     {
+        OwnedWheelCanceled?.Invoke();
         _conversationIntent++;
         _requested.Clear();
         LeaveHistoryDisplay();
@@ -579,7 +580,10 @@ internal sealed partial class DesktopPanels
         if (_composing && ComposerOpen && !visibility.Input) return;
         var wasOpen = ConversationOpen;
         if (deliberate)
+        {
+            OwnedWheelCanceled?.Invoke();
             RecordConversationInput(restart: visibility.History && (!HistoryOpen || messageId is not null));
+        }
         if (messageId is not null)
         {
             _expandedHistoryCard = null;

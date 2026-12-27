@@ -1571,6 +1571,22 @@ internal static class Program
             Require(HistoryIsOpen() && ComposerIsOpen() && Destination() == stableDestination &&
                 editor.Text == "維持するショートカット用下書き",
                 "Reversing the wheel must restore the latest view and preserve the draft/destination.");
+            // The retained logical route is invoked without a current WPF
+            // hit target. The native hook itself requires the separate
+            // cross-process Windows acceptance check.
+            var gestureTarget = type.Assembly.GetType("HagoromoChan.Desktop.ScrollGestureTarget")!;
+            var navigationTarget = Enum.Parse(gestureTarget, "Navigation");
+            Invoke("ResetWheelJourney");
+            Invoke("ContinueOwnedWheel", navigationTarget, -360);
+            Layout("retained route after the pointer left the shrinking history surface");
+            Require(!HistoryIsOpen() && ComposerIsOpen() && Destination() == stableDestination &&
+                editor.Text == "維持するショートカット用下書き",
+                "Routed continuation must preserve the existing one-stage transition, destination and draft.");
+            Invoke("ContinueOwnedWheel", navigationTarget, 120);
+            Layout("retained route reverses without a current hover target");
+            Require(HistoryIsOpen() && ComposerIsOpen() && Destination() == stableDestination &&
+                editor.Text == "維持するショートカット用下書き",
+                "Routed reversal restores the same history and keeps the unchanged draft.");
             Invoke("SetDraftText", "");
             Invoke("ResetEmptyReplyOnThreadList");
             var olderThread = tail with { Sequence = 700, Id = "shortcut-older-thread",
@@ -1673,8 +1689,9 @@ internal static class Program
                 requests.Last() == (cloudId, latestCloud.MessageId),
                 "Ordinary Up at the external boundary must request the genuine older anchor without opening input.");
             WheelOnNavigation(120);
+            Invoke("ContinueOwnedWheel", Enum.Parse(type.Assembly.GetType("HagoromoChan.Desktop.ScrollGestureTarget")!, "Navigation"), 120);
             Require(!ComposerIsOpen() && requests.Count == beforeOlder + 1,
-                "While the same older anchor is pending, repeated Up cannot duplicate the request or open input.");
+                "While the same older anchor is pending, repeated Up including a retained route cannot duplicate the request or open input.");
             Invoke("OpenBoth");
             Layout("external draft retained after boundary request");
             var oldCloud = new CloudCachedMessage("cloud-fixture-old", cloudId,

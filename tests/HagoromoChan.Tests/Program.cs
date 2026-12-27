@@ -107,6 +107,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CharacterReactionTests.MotionPreferences", "System, app-only and disabled motion preferences preserve prior choices", CharacterReactionTests.MotionPreferences),
     ("Core.CursorGazeTests.Proximity", "Nearby cursors hold the gaze across distance and DPI boundaries", CursorGazeTests.Proximity),
     ("Core.CursorGazeTests.PanelActivity", "Panel input immediately redirects the gaze and repeated interaction extends it", CursorGazeTests.PanelActivity),
+    ("Core.ScrollGestureLeaseChecks.BoundedOwnership", "SSP wheel ownership is origin-scoped, expiring and deliberately cancellable", ScrollGestureLeaseChecks.BoundedOwnership),
     ("Core.DesktopUiChecks.Placement", "Desktop overlay placement and work-area bounds", DesktopUiChecks.Placement),
     ("Core.DesktopUiChecks.HistoryReadGestures", "History activation and effective navigation clear only laid-out answer IDs", DesktopUiChecks.HistoryReadGestures),
     ("Core.DesktopUiChecks.Preferences", "Desktop unread checkpoints and preferences survive restart", DesktopUiChecks.Preferences),

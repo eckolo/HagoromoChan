@@ -209,7 +209,11 @@ public partial class MainWindow : Window
         }
     }
 
-    internal void NoteSessionEnding() => _sessionEnding = true;
+    internal void NoteSessionEnding()
+    {
+        _sessionEnding = true;
+        CancelOwnedWheel();
+    }
 
     internal void RequestLocalExit()
     {
@@ -283,6 +287,7 @@ public partial class MainWindow : Window
         StopReactions();
         _placementTimer.Stop();
         StopDesktopRetreat();
+        _ownedWheel?.Dispose();
         _panels.PrepareForShutdown();
         if (_contextMenu is { IsOpen: true } menu)
             menu.IsOpen = false;

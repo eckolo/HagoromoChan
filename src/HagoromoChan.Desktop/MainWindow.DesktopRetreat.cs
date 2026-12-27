@@ -45,6 +45,7 @@ public partial class MainWindow
 
     private void StopDesktopRetreat()
     {
+        CancelOwnedWheel();
         _desktopRetreatClock.Stop();
         _desktopRetreatClock.Tick -= SampleDesktopRetreat;
         EndDesktopRetreat(invalidate: true);
@@ -66,7 +67,10 @@ public partial class MainWindow
         const int DpiChange = 0x02E0;
         const int SessionChange = 0x02B1;
         if (message is DisplayChange or DpiChange or SessionChange)
+        {
+            CancelOwnedWheel();
             EndDesktopRetreat(invalidate: true);
+        }
         return 0;
     }
 
@@ -193,6 +197,7 @@ public partial class MainWindow
 
     private bool TryMaskRetreatSurfaces()
     {
+        CancelOwnedWheel();
         // There are three long-lived, layered WPF HWNDs. Ensure and mask the hidden
         // ones too, so any new request can show them while still passing input through.
         foreach (var window in new Window[] { this, _panels.Conversation, _panels.Status })
