@@ -1602,6 +1602,244 @@ internal static class Program
             Require(composerTitleText.Text.Length == 0 && Invoke("ComposerShortcutThread") is null,
                 "A blank title with only unthreaded rows must not open a thread.");
 
+            Phase("Cloud metadata-only thread, read-only destination and paged history");
+            var cloudId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+            var cloudIdentity = new CloudConversationIdentity("chatgpt", "owner-fixture", "opaque-fixture");
+            var cloudMetadata = new CloudConversationMetadata(cloudIdentity, "work", "クラウド会話",
+                true, "project-fixture", "試験プロジェクト", DateTimeOffset.UnixEpoch.AddMinutes(4),
+                DateTimeOffset.UnixEpoch.AddMinutes(3), "最新の抜粋");
+            var external = new CloudConversationThread(cloudId, cloudMetadata);
+            var requests = new List<(string ThreadId, string? Before)>();
+            Action<string, string?> requestObserver = (threadId, before) => requests.Add((threadId, before));
+            type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [requestObserver]);
+            var provisionalExternal = external with { Metadata = cloudMetadata with { LatestExcerpt = null } };
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { provisionalExternal },
+                Array.Empty<CloudCachedMessage>(), new[] { new CloudThreadHistoryState(cloudId, false, false,
+                    "一覧の再確認待ち", false, false, true) }, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("restored catalog metadata appears in the existing list");
+            Require(Invoke("IsOfferedHistoryRow", "thread:" + cloudId) is true,
+                "The metadata-only conversation must have a real summary card.");
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("metadata-only cloud thread opens in the existing detail");
+            Require(Destination().ThreadId == cloudId &&
+                (bool)type.GetProperty("DraftTargetsCloud", Flags)!.GetValue(panels)! &&
+                composerTitleText.Text == "クラウド会話" &&
+                ((TextBlock)type.GetField("_composerCloudMetadata", Flags)!.GetValue(panels)!).Text.Contains("試験プロジェクト") &&
+                requests.Count == 0,
+                "Opening a provisional cached summary preserves the destination but does not request history before confirmation.");
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Require(requests.SequenceEqual(new[] { (cloudId, (string?)null) }) && Destination().ThreadId == cloudId,
+                "Current catalog confirmation automatically requests the opened thread once without user reopening it.");
+            Invoke("SetDraftText", "クラウド下書き");
+            var latestCloud = new CloudCachedMessage("cloud-fixture-latest", cloudId,
+                new("remote-latest", "assistant", "クラウド履歴", DateTimeOffset.UnixEpoch.AddMinutes(3),
+                    DateTimeOffset.UnixEpoch.AddMinutes(3), 2, true, true));
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                new[] { latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true, null) },
+                new[] { latestCloud.MessageId });
+            Layout("cloud history returned from the simulated reader");
+            Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1,
+                "Verified external answer contributes to the same unread count.");
+            Require(OfferedHistory().Contains(latestCloud.MessageId) && Destination().ThreadId == cloudId &&
+                editor.Text == "クラウド下書き", "History arrival must not redirect or overwrite the cloud draft.");
+            var externalCard = live[latestCloud.MessageId]!;
+            var externalCardType = externalCard.GetType();
+            var externalTitle = (TextBlock)externalCardType.GetProperty("Header")!.GetValue(externalCard)!;
+            var externalProject = (TextBlock)externalCardType.GetProperty("CloudSubtitle")!.GetValue(externalCard)!;
+            var externalRole = (TextBlock)externalCardType.GetProperty("Metadata")!.GetValue(externalCard)!;
+            var composerProject = (TextBlock)type.GetField("_composerCloudMetadata", Flags)!.GetValue(panels)!;
+            Require(externalTitle.Text == "クラウド会話" && externalRole.Text.StartsWith("Work回答") &&
+                externalProject.Text == "Work　プロジェクト：試験プロジェクト" &&
+                !externalRole.Text.Contains("プロジェクト") &&
+                composerProject.Text == externalProject.Text &&
+                !ReferenceEquals(VisualTreeHelper.GetParent(composerProject), VisualTreeHelper.GetParent(composerTitleText)),
+                "External message, title, and project must use separate labels, including the composer subtitle.");
+            var externalFrame = (FrameworkElement)externalCardType.GetProperty("Card")!.GetValue(externalCard)!;
+            var roleY = externalRole.TranslatePoint(new Point(), externalFrame).Y;
+            var titleY = externalTitle.TranslatePoint(new Point(), externalFrame).Y;
+            var projectY = externalProject.TranslatePoint(new Point(), externalFrame).Y;
+            var titleButton = (Button)externalCardType.GetProperty("HeaderAction")!.GetValue(externalCard)!;
+            Require(projectY < titleY && Math.Abs(titleY - roleY) < 3 && externalProject.ActualHeight > 0 &&
+                ReferenceEquals(VisualTreeHelper.GetParent(titleButton), VisualTreeHelper.GetParent(externalRole)) &&
+                externalTitle.FontSize == externalRole.FontSize,
+                "A separate small project line sits above the existing same-row title and role style, not a separate large title.");
+            Require(composerProject.TranslatePoint(new Point(), window).Y <
+                composerTitleText.TranslatePoint(new Point(), window).Y,
+                "The small composer metadata line must also appear above its standard title.");
+
+            // Real one-record partial history: the empty-history hint used to
+            // be hidden whenever the single card fitted, and with the composer
+            // closed the wheel was diverted to opening the input surface.
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                new[] { latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true,
+                    "履歴欠損の可能性あり（取得済み発言を表示）", false, false, false, true) },
+                new[] { latestCloud.MessageId });
+            Invoke("CloseComposer");
+            Layout("partial cloud history and notice without the composer");
+            var gapHint = (TextBlock)type.GetField("_historyUnavailable", Flags)!.GetValue(panels)!;
+            Require(OfferedHistory().Contains(latestCloud.MessageId) && gapHint.ActualHeight > 0 &&
+                gapHint.Opacity == 1 && gapHint.Text.Contains("履歴欠損の可能性") && gapHint.Text.Contains("↑"),
+                "Even one displayed partial history card must retain a visible scoped gap/continuation notice.");
+            var beforeOlder = requests.Count;
+            Invoke("ResetWheelJourney");
+            WheelOnNavigation(120);
+            Require(!ComposerIsOpen() && requests.Count == beforeOlder + 1 &&
+                requests.Last() == (cloudId, latestCloud.MessageId),
+                "Ordinary Up at the external boundary must request the genuine older anchor without opening input.");
+            WheelOnNavigation(120);
+            Invoke("ContinueOwnedWheel", Enum.Parse(type.Assembly.GetType("HagoromoChan.Desktop.ScrollGestureTarget")!, "Navigation"), 120);
+            Require(!ComposerIsOpen() && requests.Count == beforeOlder + 1,
+                "While the same older anchor is pending, repeated Up including a retained route cannot duplicate the request or open input.");
+            Invoke("OpenBoth");
+            Layout("external draft retained after boundary request");
+            var oldCloud = new CloudCachedMessage("cloud-fixture-old", cloudId,
+                new("remote-old", "user", "以前の質問", DateTimeOffset.UnixEpoch.AddMinutes(2),
+                    DateTimeOffset.UnixEpoch.AddMinutes(2), 1, true, false));
+            var renamedCloud = external with { Metadata = cloudMetadata with { Title = "改名後の会話" } };
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Layout("older page added and title changed without changing draft");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き" &&
+                composerTitleText.Text == "改名後の会話", "Rename/paging must use the same cloud thread.");
+            Require(gapHint.Opacity == 0 || gapHint.ActualHeight == 0,
+                "Resolved gap must release its persistent notice budget.");
+            Invoke("RevealMessage", oldCloud.MessageId);
+            Layout("external request role has no invented sender");
+            var requestCard = live[oldCloud.MessageId]!;
+            var requestLabel = (TextBlock)requestCard.GetType().GetProperty("Metadata")!.GetValue(requestCard)!;
+            Require(requestLabel.Text.StartsWith("依頼") && !requestLabel.Text.Contains("あなた") &&
+                !requestLabel.Text.Contains("羽衣ちゃん") && requestLabel.ToolTip?.ToString()?.Contains("個人名は提供元で未確認") == true,
+                "A user-role external request may be sent by Dot: do not attribute it to the desktop owner.");
+
+            Phase("Transient cloud transport recovery preserves only verified same-session navigation");
+            var cloudSession = Guid.NewGuid();
+            Invoke("RevealMessage", oldCloud.MessageId);
+            Layout("positioned on an older external card");
+            var savedAnchor = type.GetField("_anchorId", Flags)!.GetValue(panels);
+            Invoke("SuspendCloudHistory", 2L, cloudSession);
+            Layout("external projection hidden during local transport interruption");
+            Require(Destination().ThreadId != cloudId && editor.Text != "クラウド下書き" &&
+                !OfferedHistory().Any(id => id.StartsWith("cloud-fixture", StringComparison.Ordinal)),
+                "Transport uncertainty must hide external bodies and detach the external draft.");
+            Invoke("UpdateCloudHistory", 3L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Require(Invoke("RestoreCloudHistory", cloudSession) is true, "The same authenticated session can resume.");
+            Layout("exact external detail and draft restored");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き" &&
+                Equals(type.GetField("_anchorId", Flags)!.GetValue(panels), savedAnchor),
+                "Same-session recovery restores the former message anchor and cloud-specific draft.");
+            Invoke("SuspendCloudHistory", 4L, cloudSession);
+            Layout("second transient interruption");
+            Invoke("SetDraftText", "新しい通常下書き");
+            // The actual editor input is a deliberate navigation/edit intent.
+            Invoke("RecordConversationInput", false);
+            Invoke("UpdateCloudHistory", 5L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Require(Invoke("RestoreCloudHistory", cloudSession) is false, "An intervening user edit prohibits automatic reselection.");
+            Layout("ordinary draft remains after interrupted cloud recovery");
+            Require(Destination().ThreadId != cloudId && editor.Text == "新しい通常下書き",
+                "Recovery cannot redirect or overwrite a new ordinary draft.");
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("explicitly reopened external thread");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き", "Scoped draft is still retained.");
+            Invoke("SuspendCloudHistory", 6L, cloudSession);
+            Invoke("ClearCloudHistory", 7L);
+            Invoke("UpdateCloudHistory", 8L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Require(Invoke("RestoreCloudHistory", cloudSession) is false, "Definitive loss discards the transient checkpoint.");
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("explicit selection after definitive revocation");
+            Invoke("UpdateCloudHistory", 9L, "chatgpt", "other-owner", Array.Empty<CloudConversationThread>(),
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Invoke("UpdateCloudHistory", 8L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Layout("a stale prior-account callback is ignored");
+            Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 0,
+                "Prior-account unread may not remain visible.");
+            Require(Destination().ThreadId != cloudId && editor.Text != "クラウド下書き" &&
+                !OfferedHistory().Any(id => id.StartsWith("cloud-fixture", StringComparison.Ordinal)),
+                "An obsolete account snapshot must not show its history or draft.");
+            bool foreignRejected = false;
+            try
+            {
+                var foreign = renamedCloud with
+                {
+                    Metadata = renamedCloud.Metadata with
+                    {
+                        Identity = cloudIdentity with { AccountScope = "other-owner" }
+                    }
+                };
+                Invoke("UpdateCloudHistory", 10L, "chatgpt", "other-owner", new[] { foreign },
+                    Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException)
+            {
+                foreignRejected = true;
+            }
+            Require(foreignRejected, "A local thread UUID cannot be rebound to another account.");
+            Invoke("UpdateCloudHistory", 10L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("returning to the authorized original account");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き",
+                "The original scoped cloud draft remains available.");
+            Phase("Unread outside the verified history window");
+            var hiddenCloud = new CloudCachedMessage("cloud-fixture-hidden", cloudId,
+                new("remote-hidden", "assistant", "範囲外の既知回答", DateTimeOffset.UnixEpoch.AddMinutes(1),
+                    DateTimeOffset.UnixEpoch.AddMinutes(1), 0, true, true));
+            var hiddenUnread = new CloudUnreadOutsideRange(cloudId, 1, hiddenCloud.MessageId, hiddenCloud.Entry.CreatedAt);
+            Invoke("UpdateCloudHistoryWithUnread", 10L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true, null) },
+                new[] { hiddenCloud.MessageId }, new[] { hiddenUnread });
+            Layout("hidden unread counts but is not a fabricated history card");
+            Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1 &&
+                !OfferedHistory().Contains(hiddenCloud.MessageId), "Hidden persisted unread counts without a fake row.");
+            var cloudReads = new List<string>();
+            Action<IReadOnlyList<string>> observeCloudRead = ids => cloudReads.AddRange(ids);
+            type.GetEvent("CloudHistoryRead", Flags)!.GetAddMethod(true)!.Invoke(panels, [observeCloudRead]);
+            Invoke("OpenUnread");
+            Layout("unread button requests exact current older boundary");
+            Require(requests.Last() == (cloudId, oldCloud.MessageId) && cloudReads.Count == 0,
+                "Locating an outside-range unread must request an actual anchor and not mark any message read.");
+            Invoke("UpdateCloudHistoryWithUnread", 10L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { hiddenCloud, oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                new[] { hiddenCloud.MessageId }, Array.Empty<CloudUnreadOutsideRange>());
+            Layout("exact target arrives, no automatic read");
+            Require(Equals(anchor.GetValue(panels), hiddenCloud.MessageId) && OfferedHistory().Contains(hiddenCloud.MessageId) &&
+                cloudReads.Count == 0 && (int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1,
+                "The same real unread is now locatable once without consuming it.");
+            Phase("Large cloud catalog with missing latest-message metadata");
+            Invoke("CloseThread");
+            var missingTimes = Enumerable.Range(1, 388).Select(i => new CloudConversationThread($"fixture-provisional-{i}",
+                cloudMetadata with { Identity = cloudIdentity with { ConversationId = $"missing-time-{i}" },
+                    Title = null, LatestMessageAt = null, LatestExcerpt = null,
+                    SourceUpdatedAt = DateTimeOffset.UnixEpoch.AddMinutes(10 + i) })).ToArray();
+            var wholeCatalog = missingTimes.Append(renamedCloud).ToArray();
+            Invoke("UpdateCloudHistory", 10L, "chatgpt", "owner-fixture", wholeCatalog,
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("unopened recent conversation is directly visible without reading its history");
+            var recentUnknown = missingTimes[^1].ThreadId;
+            Require(Invoke("IsOfferedHistoryRow", "thread:" + recentUnknown) is true,
+                "Recent provisional list ordering must keep metadata-only cloud conversations accessible.");
+            var catalogProjection = (Array)type.GetField("_history", Flags)!.GetValue(panels)!;
+            Require(catalogProjection.Cast<object>().Count(row => row.GetType().GetProperty("CloudThread")!.GetValue(row) is not null) == 389,
+                "The full metadata catalog, not only conversations with history, must enter SSP thread-list projection.");
+            Invoke("NavigateThreadTitle", recentUnknown, true);
+            Layout("unopened provisional conversation remains directly selectable");
+            Require(Destination().ThreadId == recentUnknown && requests.Last() == (recentUnknown, (string?)null),
+                "A metadata-only list row opens the exact external conversation and requests only its history.");
+            type.GetEvent("CloudHistoryRead", Flags)!.GetRemoveMethod(true)!.Invoke(panels, [observeCloudRead]);
+            type.GetEvent("CloudHistoryRequested", Flags)!.GetRemoveMethod(true)!.Invoke(panels, [requestObserver]);
+            Console.WriteLine("PASS cloud thread view: metadata, lazy history and scope guard");
+
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally

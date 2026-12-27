@@ -6,7 +6,7 @@ namespace HagoromoChan.Desktop;
 
 internal sealed partial class DesktopPanels
 {
-    private enum VerticalStep { None, History, OpenComposer, OpenComposerOnly, OpenHistory, CloseHistory, CloseBoth }
+    private enum VerticalStep { None, History, CloudOlder, OpenComposer, OpenComposerOnly, OpenHistory, CloseHistory, CloseBoth }
     private enum WheelSurface { History, Composer, Navigation, Mascot }
     private const int WheelUnit = 120;
     private const long StageWheelQuietMs = 160;
@@ -36,15 +36,20 @@ internal sealed partial class DesktopPanels
                                 : VerticalStep.CloseBoth
                 : direction < 0 ? VerticalStep.OpenComposer : VerticalStep.None;
 
+        var external = CloudThread(_openedThread) is not null;
         if (_history.Length == 0)
-            return direction < 0 ? ComposerOpen ? VerticalStep.None : VerticalStep.OpenComposerOnly
+            return direction < 0 && external ? CanRequestOlderCloudPage ? VerticalStep.CloudOlder : VerticalStep.None
+                : direction < 0 ? ComposerOpen ? VerticalStep.None : VerticalStep.OpenComposerOnly
                                  : ComposerOpen ? VerticalStep.CloseBoth : VerticalStep.None;
         var index = HistoryNavigationPosition();
         if (index == _history.Length && _historyIdle.Stage == HistoryIdleStage.Hidden)
             return direction < 0 && _historyMaximum > 0 ? VerticalStep.History : VerticalStep.None;
         if (_historyMaximum <= 0 || index < 0 || index >= _history.Length || !IsOfferedHistoryRow(_history[index].Id))
             return VerticalStep.None;
-        if (direction < 0 && !ComposerOpen)
+        // Read-only external detail must be able to reach its provider
+        // cursor without opening the composer first. Ordinary SSP retains
+        // the existing input-stage priority.
+        if (direction < 0 && !ComposerOpen && !external)
             return CanRestoreShortcutHistory() ? VerticalStep.OpenComposer : VerticalStep.None;
         if (SoleScrollableHistoryCard() is { } card)
         {
@@ -55,6 +60,7 @@ internal sealed partial class DesktopPanels
         }
         if (index + direction >= 0 && index + direction < _history.Length)
             return VerticalStep.History;
+        if (direction < 0 && CanRequestOlderCloudPage) return VerticalStep.CloudOlder;
         return direction > 0 ? VerticalStep.CloseHistory : VerticalStep.None;
     }
 
@@ -111,6 +117,11 @@ internal sealed partial class DesktopPanels
             if (step == VerticalStep.History)
             {
                 MoveHistory(direction);
+                return;
+            }
+            if (step == VerticalStep.CloudOlder)
+            {
+                RequestCloudHistory(_openedThread, older: true);
                 return;
             }
             if (step == VerticalStep.None)
@@ -249,6 +260,11 @@ internal sealed partial class DesktopPanels
             var step = InspectVertical(direction);
             if (step == VerticalStep.None)
                 break;
+            if (step == VerticalStep.CloudOlder)
+            {
+                RequestCloudHistory(_openedThread, older: true);
+                break;
+            }
             if (step != VerticalStep.History)
             {
                 if (!movedHistory && ApplyVerticalStage(step))

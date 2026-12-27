@@ -135,6 +135,40 @@ public class WebhookClient : IDisposable
         return body;
     }
 
+    public virtual async Task SendWorkWakeAsync(WorkWakeRegistration registration, string operationId,
+        CancellationToken cancellationToken)
+    {
+        var eventId = "work_" + operationId;
+        var body = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            eventId,
+            name = McpHandler.WorkWakeEvent,
+            timestamp = DateTimeOffset.UtcNow,
+            data = new { channel_id = McpHandler.WorkWakeChannel, operation_id = operationId }
+        });
+        await PostAsync(registration.Subscription, eventId, body, readResponse: false, cancellationToken,
+            workRegistration: registration);
+    }
+
+    public virtual async Task SendCloudReaderWakeAsync(Subscription subscription, CloudReaderWake wake,
+        CancellationToken cancellationToken)
+    {
+        var eventId = "cloud_read_" + wake.OperationId.ToString("D");
+        var body = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            eventId,
+            name = CloudReaderMcpHandler.EventName,
+            timestamp = DateTimeOffset.UtcNow,
+            data = new
+            {
+                channel_id = CloudReaderMcpHandler.ChannelId,
+                session_id = wake.SessionId,
+                operation_id = wake.OperationId
+            }
+        });
+        await PostAsync(subscription, eventId, body, readResponse: false, cancellationToken);
+    }
+
     private static object[] BuildInlineContext(PendingDelivery delivery)
     {
         var messages = new List<object>();
@@ -261,8 +295,16 @@ public class WebhookClient : IDisposable
         }
     }
 
+    public static string WorkWakeSignatures(WorkWakeRegistration registration, string eventId, long timestamp,
+        ReadOnlySpan<byte> body)
+    {
+        var primary = CreateSignature(registration.Subscription.Secret, eventId, timestamp, body);
+        var secondary = registration.PreviousSecretAt(DateTimeOffset.FromUnixTimeSeconds(timestamp));
+        return secondary is null ? primary : primary + " " + CreateSignature(secondary, eventId, timestamp, body);
+    }
+
     private async Task<byte[]> PostAsync(Subscription subscription, string eventId, byte[] body,
-        bool readResponse, CancellationToken cancellationToken)
+        bool readResponse, CancellationToken cancellationToken, WorkWakeRegistration? workRegistration = null)
     {
         var uri = ValidateCallbackUri(subscription.CallbackUrl);
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -277,7 +319,9 @@ public class WebhookClient : IDisposable
         request.Headers.Add("webhook-timestamp", timestamp.ToString(CultureInfo.InvariantCulture));
         request.Headers.Add("webhook-signature", readResponse
             ? CreateSignature(subscription.Secret, eventId, timestamp, body)
-            : DeliverySignatures(subscription, eventId, timestamp, body));
+            : workRegistration is null
+                ? DeliverySignatures(subscription, eventId, timestamp, body)
+                : WorkWakeSignatures(workRegistration, eventId, timestamp, body));
         request.Headers.Add("X-MCP-Subscription-Id", subscription.Id);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
