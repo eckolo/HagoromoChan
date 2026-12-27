@@ -2972,37 +2972,136 @@ internal static class Program
         finally { window.Close(); }
     }
 
+    // The original full-width 115-row anchor assertion was made before the
+    // approved expressive breeze cells. The neutral artwork's eyebrow/upper
+    // forehead panels extend into that band, under the two sides of the fringe.
+    // These fixed source-coordinate panels are the only color exceptions:
+    // the top, ornament, side hair, central fringe and the entire alpha band
+    // remain fixed. Do not derive the expected mask from the candidate pixels.
+    private static bool InBreezeForeheadReaction(int x, int y) =>
+        y >= 96 && y < 115 && ((x >= 90 && x < 140) || (x >= 150 && x < 204));
+
+    private static byte[] PoseRegionPixels(BitmapSource source, Int32Rect region)
+    {
+        var stride = 4 * region.Width;
+        var pixels = new byte[stride * region.Height];
+        source.CopyPixels(region, pixels, stride, 0);
+        return pixels;
+    }
+
+    private static int PoseRegionDifferences(BitmapSource baseline, BitmapSource frame, Int32Rect region)
+    {
+        var expected = PoseRegionPixels(baseline, region);
+        var actual = PoseRegionPixels(frame, region);
+        int count = 0;
+        for (int i = 0; i < expected.Length; i += 4)
+            if (!expected.AsSpan(i, 4).SequenceEqual(actual.AsSpan(i, 4))) count++;
+        return count;
+    }
+
+    private static (int Fixed, int Alpha, int Reaction) BreezeCrownDifferences(byte[] baseline, byte[] frame)
+    {
+        const int width = 288, height = 115;
+        Require(baseline.Length == width * height * 4 && frame.Length == baseline.Length,
+            "The breeze crown reference must retain the complete native anchor band.");
+        int fixedPixels = 0, alphaPixels = 0, reactionPixels = 0;
+        for (int i = 0; i < baseline.Length; i += 4)
+        {
+            if (baseline[i + 3] != frame[i + 3]) alphaPixels++;
+            if (baseline.AsSpan(i, 4).SequenceEqual(frame.AsSpan(i, 4))) continue;
+            int pixel = i / 4;
+            if (InBreezeForeheadReaction(pixel % width, pixel / width)) reactionPixels++;
+            else fixedPixels++;
+        }
+        return (fixedPixels, alphaPixels, reactionPixels);
+    }
+
+    private static void CheckBreezeCrownControls(byte[] baseline)
+    {
+        // A single-bit color change at a fixed point must be detected even
+        // within the lower part of the old band: central fringe, side hair
+        // and ornament side. No raster tolerance is used.
+        foreach (var (x, y) in new[] { (145, 50), (80, 90), (145, 104), (80, 108), (220, 108) })
+        {
+            var changed = (byte[])baseline.Clone();
+            changed[(y * 288 + x) * 4] ^= 1;
+            Require(BreezeCrownDifferences(baseline, changed) == (1, 0, 0),
+                $"Breeze crown control missed a fixed color pixel at {x},{y}.");
+        }
+        // A legitimate color change in either forehead panel is distinct from
+        // changing the silhouette there. Even inside a permitted panel an
+        // alpha change must be detected.
+        foreach (var (x, y) in new[] { (110, 110), (170, 108) })
+        {
+            var reaction = (byte[])baseline.Clone();
+            var offset = (y * 288 + x) * 4;
+            reaction[offset] ^= 1;
+            Require(BreezeCrownDifferences(baseline, reaction) == (0, 0, 1),
+                $"Breeze crown control rejected a forehead color reaction at {x},{y}.");
+            reaction[offset + 3] ^= 1;
+            Require(BreezeCrownDifferences(baseline, reaction) == (0, 1, 1),
+                $"Breeze crown control missed an alpha change within a forehead panel at {x},{y}.");
+        }
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
         var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
             new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
         var failures = new List<string>();
+        var body = new Int32Rect(0, 220, 288, 148);
+        var crown = new Int32Rect(0, 0, 288, 115);
+        var neutralBody = PoseRegionPixels(neutral, body);
+        var neutralCrown = PoseRegionPixels(neutral, crown);
+        CheckBreezeCrownControls(neutralCrown);
+        // These eye, mouth and side-hair regions are independently placed
+        // from the neutral pose and the fixed face-registration review.
+        var leftEye = new Int32Rect(90, 125, 50, 38);
+        var rightEye = new Int32Rect(150, 125, 54, 38);
+        var mouth = new Int32Rect(134, 160, 26, 21);
+        var leftTips = new Int32Rect(0, 125, 70, 95);
+        var rightTips = new Int32Rect(213, 125, 75, 95);
         foreach (var key in new[] { LocalMotionCells.GlanceLeft, LocalMotionCells.GlanceRight, LocalMotionCells.Breeze })
         {
             var source = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap($"LocalActions/{key}.png"),
                 PixelFormats.Pbgra32, null, 0);
+            Require(source.PixelWidth == 3 * 288 && source.PixelHeight == 368,
+                $"Idle pose atlas dimensions changed: {key}");
             foreach (int cell in new[] { 0, 1, 2 })
             {
                 var frame = new CroppedBitmap(source, new Int32Rect(cell * 288, 0, 288, 368));
-                var regions = new List<Int32Rect> { new(0, 220, 288, 148) };
-                if (key == LocalMotionCells.Breeze) regions.Add(new(0, 0, 288, 115));
-                foreach (var region in regions)
+                var actualBody = PoseRegionPixels(frame, body);
+                if (!neutralBody.AsSpan().SequenceEqual(actualBody))
                 {
-                    var stride = 4 * region.Width;
-                    byte[] baseline = new byte[stride * region.Height], actual = new byte[stride * region.Height];
-                    neutral.CopyPixels(region, baseline, stride, 0);
-                    frame.CopyPixels(region, actual, stride, 0);
-                    if (!baseline.AsSpan().SequenceEqual(actual))
-                    {
-                        var diff = BlinkPixelDifference(baseline, actual, region.Width, (_, _) => false, out _);
-                        failures.Add($"{key} cell {cell}: fixed crown or lower-body registration changed, region={region}; {diff}");
-                    }
+                    var diff = BlinkPixelDifference(neutralBody, actualBody, body.Width, (_, _) => false, out _);
+                    failures.Add($"{key} cell {cell}: fixed lower-body registration changed, region={body}; {diff}");
+                }
+                if (key != LocalMotionCells.Breeze) continue;
+                var actualCrown = PoseRegionPixels(frame, crown);
+                var comparison = BreezeCrownDifferences(neutralCrown, actualCrown);
+                var left = PoseRegionDifferences(neutral, frame, leftEye);
+                var right = PoseRegionDifferences(neutral, frame, rightEye);
+                var oral = PoseRegionDifferences(neutral, frame, mouth);
+                var hairLeft = PoseRegionDifferences(neutral, frame, leftTips);
+                var hairRight = PoseRegionDifferences(neutral, frame, rightTips);
+                // The first cell leads with both hair tips, not the face.
+                // The other cells contain the approved expression/recovery.
+                bool expressionMatches = cell == 0
+                    ? comparison.Reaction == 0 && left == 0 && right == 0 && oral == 0
+                    : comparison.Reaction > 0 && left > 0 && right > 0 && oral > 0;
+                var detail = $"fixed={comparison.Fixed}, alpha={comparison.Alpha}, forehead={comparison.Reaction}, " +
+                    $"leftEye={left}, rightEye={right}, mouth={oral}, leftTips={hairLeft}, rightTips={hairRight}";
+                Console.WriteLine($"INFORMATION breeze cell {cell}: {detail}");
+                if (comparison.Fixed != 0 || comparison.Alpha != 0 || !expressionMatches || hairLeft == 0 || hairRight == 0)
+                {
+                    var diff = BlinkPixelDifference(neutralCrown, actualCrown, crown.Width, InBreezeForeheadReaction, out _);
+                    failures.Add($"{key} cell {cell}: crown, silhouette, reaction phase or two-sided hair movement changed; {detail}; {diff}");
                 }
             }
         }
         Require(failures.Count == 0, string.Join(" | ", failures));
-        Console.WriteLine("PASS idle pose fixed body and breeze crown source pixels");
+        Console.WriteLine("PASS idle pose fixed body, breeze crown and silhouette, expressive reaction and two-sided hair lead");
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,
