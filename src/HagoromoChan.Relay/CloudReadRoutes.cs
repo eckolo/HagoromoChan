@@ -27,7 +27,7 @@ public static class CloudReadRoutes
         });
         routes.MapPost("/read", (CloudReadMarkRequest request, CloudReadSession session) =>
         {
-            try { session.MarkRead(request.SessionId, request.MessageIds); return Results.NoContent(); }
+            try { session.MarkRead(request.SessionId, request.MessageIds, request.Bookmark); return Results.NoContent(); }
             catch (UnauthorizedAccessException) { return Results.StatusCode(StatusCodes.Status403Forbidden); }
         });
         routes.MapPost("/history", async (CloudReadHistoryRequest request, CloudReadSession session,

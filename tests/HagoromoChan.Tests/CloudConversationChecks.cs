@@ -1994,14 +1994,16 @@ internal static class CloudConversationChecks
         var foreign = store.UpsertCloudConversation(Meta("bookmark-owner", scope: "foreign"));
         var partial = Entry("unknown", 2) with { Text = "", BodyComplete = false, FinalAssistantAnswer = false,
             FinalityKnown = false, BodyPreview = "preview only" };
-        store.ApplyCloudHistory(owner.Metadata.Identity, [Entry("complete", 1), partial]);
+        var unknownFinality = Entry("not-final", 3) with { FinalAssistantAnswer = false, FinalityKnown = false };
+        store.ApplyCloudHistory(owner.Metadata.Identity, [Entry("complete", 1), partial, unknownFinality]);
         store.ApplyCloudHistory(hidden.Metadata.Identity, [Entry("hidden", 1)]);
         store.ApplyCloudHistory(foreign.Metadata.Identity, [Entry("foreign", 1)]);
         var complete = store.ReadCloudHistoryEntries(owner.Metadata.Identity, ["complete"]).Single();
         var partialId = store.ReadCloudHistoryEntries(owner.Metadata.Identity, ["unknown"]).Single().MessageId;
+        var unknownFinalityId = store.ReadCloudHistoryEntries(owner.Metadata.Identity, ["not-final"]).Single().MessageId;
         var hiddenId = store.ReadCloudHistoryEntries(hidden.Metadata.Identity, ["hidden"]).Single().MessageId;
         var foreignId = store.ReadCloudHistoryEntries(foreign.Metadata.Identity, ["foreign"]).Single().MessageId;
-        string[] selected = [complete.MessageId, partialId, hiddenId, foreignId, "cloud_" + Guid.NewGuid().ToString("N")];
+        string[] selected = [complete.MessageId, partialId, unknownFinalityId, hiddenId, foreignId, "cloud_" + Guid.NewGuid().ToString("N")];
         var sync = new CloudReadSession(store);
         var reader = new AuthorizedReader("fixture-owner")
         {
@@ -2030,8 +2032,9 @@ internal static class CloudConversationChecks
         Require(ConversationHistory.Project([], new HashSet<string>(), true, null, selectedView.Catalog,
             selectedView.History, bookmarks: mark, cloudBookmarkMessages: selectedView.BookmarkHistory).Length == 0,
             "Out-of-range cached mark does not pretend continuity of chronological history.");
-        Require(ConversationHistory.Bookmarked([], mark, selectedView.Catalog, [], selectedView.BookmarkHistory!).Single().Id == complete.MessageId,
-            "Bookmark mode can retrieve a saved exact row without altering history range.");
+        Require(ConversationHistory.Bookmarked([], mark, selectedView.Catalog, [], selectedView.BookmarkHistory!).Single() is
+            { CloudBookmarkCacheOnly: true } cached && cached.Id == complete.MessageId,
+            "Bookmark mode can retrieve a saved exact row, explicitly provisional against the current provider revision.");
         sync.Detach(session);
         Require(sync.ViewIfChanged(session, baseView.Revision, selected)!.BookmarkHistory is null, "Revocation hides bookmarked content without deleting IDs.");
         var other = new AuthorizedReader("foreign") { Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([foreign.Metadata], null)) };
@@ -2040,6 +2043,45 @@ internal static class CloudConversationChecks
         var switched = sync.ViewIfChanged(session, baseView.Revision, [complete.MessageId])!;
         Require(switched.SessionId == replacement && switched.BookmarkHistory!.Length == 0, "Old account selection cannot surface old-account body in new session.");
         Require(mark.Contains(complete.MessageId), "Authorization loss does not delete saved mark identity.");
+    }
+
+    public static void BookmarkUnreadReceiptBoundary()
+    {
+        using var store = new ChatStore(":memory:");
+        var identity = Key("bookmark-unread");
+        var meta = Meta("bookmark-unread") with { LatestMessageAt = Epoch };
+        store.UpsertCloudConversation(meta);
+        store.EnsureCloudObservation(identity);
+        store.ApplyObservedCloudHistory(identity, [Entry("baseline", 0)], true, null);
+        store.ApplyObservedCloudHistory(identity, [Entry("old-unread", 1)], true, "baseline-page");
+        var old = store.ReadCloudUnread(identity).Single();
+        var users = Enumerable.Range(2, 100).Select(i => Entry("user-" + i, i, "user")).ToArray();
+        store.ApplyObservedCloudHistory(identity, users, true, "older-page");
+        store.ApplyObservedCloudHistory(identity, [Entry("old-unread", 1), Entry("baseline", 0)], false, null);
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([meta], null)),
+            History = (_, _) => throw new InvalidOperationException("Bookmark selection is never provider retrieval.")
+        };
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var before = sync.View();
+        Require(before.UnreadOutsideRange?.Single().OldestMessageId == old && before.History.All(m => m.MessageId != old),
+            "A persisted complete unread exists outside the restored normal range.");
+        sync.MarkRead(session, [old], bookmark: true);
+        Require(store.ReadCloudUnread(identity).SequenceEqual([old]), "Explicit bookmark read cannot consume an ID never offered.");
+        var view = sync.ViewIfChanged(session, before.Revision, [old])!;
+        Require(view.BookmarkHistory?.Single().MessageId == old && view.BookmarkUnreadIds!.SequenceEqual([old]) &&
+            view.UnreadIds!.SequenceEqual([old]) && view.UnreadOutsideRange!.Single().Count == 1,
+            "Selected exact bookmark exposes real already-counted unread without changing the normal range or count.");
+        sync.MarkRead(session, [old]);
+        Require(store.ReadCloudUnread(identity).SequenceEqual([old]), "Normal read receipts cannot consume out-of-range bookmarks.");
+        sync.MarkRead(session, [old], bookmark: true);
+        Require(store.ReadCloudUnread(identity).Length == 0 && sync.View().UnreadOutsideRange!.Length == 0,
+            "Only explicitly selected exact verified bookmark read consumes the same existing unread once.");
+        sync.MarkRead(session, [old], bookmark: true);
+        Require(store.ReadCloudUnread(identity).Length == 0, "Repeated explicit read is harmless.");
     }
 
     public static void CloudReadLoopback() => CloudReadLoopbackAsync().GetAwaiter().GetResult();

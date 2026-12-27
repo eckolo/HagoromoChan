@@ -125,6 +125,7 @@ public partial class MainWindow : Window
         _panels.DraftChanged += RefreshComposer;
         _panels.CloudHistoryRequested += RequestCloudHistory;
         _panels.CloudHistoryRead += MarkCloudRead;
+        _panels.CloudBookmarkRead += MarkCloudBookmarkRead;
         _panels.SaveHistoryAttachmentRequested += SaveHistoryAttachment;
         _panels.LoadAttachmentPreviewRequested += LoadHistoryAttachmentPreview;
         WireAttachmentInput();

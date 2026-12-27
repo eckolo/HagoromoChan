@@ -28,6 +28,7 @@ internal sealed partial class DesktopPanels
 
     internal event Action<string, string?>? CloudHistoryRequested;
     internal event Action<IReadOnlyList<string>>? CloudHistoryRead;
+    internal event Action<IReadOnlyList<string>>? CloudBookmarkRead;
     internal int CombinedUnreadCount => _unread.Count + _cloudUnreadOutsideRange.Sum(item => item.Count);
     internal IReadOnlyCollection<string> CloudUnreadIds => _cloudUnread;
     internal bool DraftTargetsCloud => _drafts.Destination.ThreadId is { } id &&
@@ -70,7 +71,8 @@ internal sealed partial class DesktopPanels
         var threads = catalog.ToDictionary(t => t.ThreadId, StringComparer.Ordinal);
         if (catalog.Any(t => t.Metadata.Identity.Provider != provider || t.Metadata.Identity.AccountScope != accountScope) ||
             cache.Any(m => !threads.ContainsKey(m.ThreadId)) ||
-            bookmarks.Any(m => !threads.ContainsKey(m.ThreadId) || !m.Entry.BodyComplete ||
+            bookmarks.Any(m => !threads.ContainsKey(m.ThreadId) ||
+                !(m.Entry is { Role: "user", BodyComplete: true } || m.Entry.HasCompleteFinalAnswer) ||
                 _allMessages.Any(dot => dot.Id == m.MessageId) ||
                 cache.Any(existing => existing.MessageId == m.MessageId &&
                     (existing.ThreadId != m.ThreadId || existing.Entry.SourceMessageId != m.Entry.SourceMessageId))) ||
@@ -369,8 +371,7 @@ internal sealed partial class DesktopPanels
     private void MarkCombinedHistoryRead(IReadOnlyList<string> ids)
     {
         var local = ids.Where(id => _allMessages.Any(message => message.Id == id)).ToArray();
-        var external = ids.Where(id => _cloudUnread.Contains(id) ||
-            _bookmarks.Contains(id) && _cloudBookmarkUnread.Contains(id)).ToArray();
+        var external = ids.Where(_cloudUnread.Contains).ToArray();
         if (local.Length > 0) _markRead(local);
         if (external.Length > 0) CloudHistoryRead?.Invoke(external);
     }

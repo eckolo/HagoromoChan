@@ -108,7 +108,7 @@ public sealed record CloudReadView(Guid? SessionId, string? Provider, string? Ac
 public sealed record CloudReadViewRequest(Guid? SessionId, long? Revision, string[] BookmarkMessageIds);
 
 public sealed record CloudReadHistoryRequest(Guid SessionId, string ThreadId, string? BeforeMessageId);
-public sealed record CloudReadMarkRequest(Guid SessionId, string[] MessageIds);
+public sealed record CloudReadMarkRequest(Guid SessionId, string[] MessageIds, bool Bookmark = false);
 
 public static class CloudReadHttp
 {

@@ -122,6 +122,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.HistoryPresentationChecks.IdleDisplay", "History idle warning, contiguous unread suffix, return and off setting", HistoryPresentationChecks.IdleDisplay),
     ("Core.HistoryPresentationChecks.Bookmarks", "Bookmark persistence, grouped union, exact projection and display-only idle protection", HistoryPresentationChecks.Bookmarks),
     ("Core.CloudConversationChecks.BookmarkCacheAuthorization", "Exact cached bookmarks stay inside currently observed authorized scope and never change history cursors", CloudConversationChecks.BookmarkCacheAuthorization),
+    ("Core.CloudConversationChecks.BookmarkUnreadReceiptBoundary", "Normal read cannot consume a cached bookmark outside the normal window; explicit verified bookmark read is independent", CloudConversationChecks.BookmarkUnreadReceiptBoundary),
     ("Core.HistoryPresentationChecks.PreviewPreferences", "History display preferences persist and invalid values use defaults", HistoryPresentationChecks.PreviewPreferences),
     ("Core.ConversationUiChecks.DraftHeightAndLosslessPages", "Long bubble draft grows, then pages losslessly within chrome and DPI budgets", ConversationUiChecks.DraftHeightAndLosslessPages),
     ("Core.TerminalMaskChecks.Run", "Terminal mask distinguishes fixed-grid crop from raster mismatch", TerminalMaskChecks.Run),

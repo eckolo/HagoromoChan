@@ -766,7 +766,7 @@ public sealed class CloudReadSession(ChatStore store)
         return window;
     }
 
-    public void MarkRead(Guid session, IReadOnlyList<string> messages)
+    public void MarkRead(Guid session, IReadOnlyList<string> messages, bool bookmark = false)
     {
         ArgumentNullException.ThrowIfNull(messages);
         if (messages.Count > 1000 || messages.Any(string.IsNullOrWhiteSpace))
@@ -782,8 +782,8 @@ public sealed class CloudReadSession(ChatStore store)
             {
                 var identity = s.Observed[thread].Metadata.Identity;
                 var visible = store.ReadCloudUnread(identity).Where(id =>
-                    requested.Contains(id) && (window.Visible.TryGetValue(id, out var item) &&
-                        item.Entry.HasCompleteFinalAnswer || s.BookmarkOffered.Contains(id))).ToArray();
+                    requested.Contains(id) && (bookmark ? s.BookmarkOffered.Contains(id) :
+                        window.Visible.TryGetValue(id, out var item) && item.Entry.HasCompleteFinalAnswer)).ToArray();
                 if (visible.Length > 0)
                 {
                     store.MarkCloudRead(identity, visible);

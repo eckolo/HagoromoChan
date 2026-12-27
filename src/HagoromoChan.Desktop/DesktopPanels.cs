@@ -1643,8 +1643,8 @@ internal sealed partial class DesktopPanels
                 if (existing >= 0) _historyStack.Children.RemoveAt(existing);
                 _historyStack.Children.Insert(i, card.Card);
             }
-            card.Read.Visibility = IsHistoryUnread(id) ? Visibility.Visible : Visibility.Collapsed;
-            UpdateBookmarkMark(card.Bookmark, id, !row.CloudBodyUnavailable);
+            card.Read.Visibility = IsHistoryUnread(id) && row.Bookmarkable ? Visibility.Visible : Visibility.Collapsed;
+            UpdateBookmarkMark(card.Bookmark, id, row.Bookmarkable);
             card.Back.Visibility = _openedThread is null && !BookmarkViewOpen ? Visibility.Collapsed : Visibility.Visible;
             FitHistoryHeaderActions(card, bodyWidth, row.ShowsThreadTitle);
             _renderedKeys.Add(id);
@@ -1769,7 +1769,8 @@ internal sealed partial class DesktopPanels
         {
             var phase = row.CloudEntry is { Role: "assistant", FinalAssistantAnswer: false } evidence
                 ? evidence.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
-            subtitle.Text = CloudConversationLabels.Subtitle(cloud) + phase;
+            subtitle.Text = CloudConversationLabels.Subtitle(cloud) + phase +
+                (row.CloudBookmarkCacheOnly ? "　保存済み本文（現版未照合）" : "");
             subtitle.ToolTip = subtitle.Text;
         }
     }
@@ -1794,10 +1795,10 @@ internal sealed partial class DesktopPanels
         header.Children.Add(back);
         var copy = SymbolButton("⧉", "この発言の全文をコピー", () => Copy(message.Text));
         if (cloudBodyUnavailable) copy.Visibility = Visibility.Collapsed;
-        var read = SymbolButton("✓", "この回答を既読にする", () => MarkCombinedHistoryRead([message.Id]));
+        var read = SymbolButton("✓", "この回答を既読にする", () => MarkHistoryCardRead(message.Id));
         read.Visibility = Visibility.Collapsed;
         var bookmark = SymbolButton("☆", "ブックマークに追加", () => ToggleBookmark(message.Id));
-        UpdateBookmarkMark(bookmark, message.Id, !cloudBodyUnavailable);
+        UpdateBookmarkMark(bookmark, message.Id, historyRow.Bookmarkable);
         var disclosure = SymbolButton(DisclosureStateGlyph(false), "全文を表示", () =>
         {
             if (_liveHistory.TryGetValue(message.Id, out var card))

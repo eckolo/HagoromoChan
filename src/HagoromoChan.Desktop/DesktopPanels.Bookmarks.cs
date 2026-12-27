@@ -19,7 +19,19 @@ internal sealed partial class DesktopPanels
     private bool HasVisibleBookmark => HistoryOpen && Conversation.IsVisible && !_historyReadMaskedByRetreat &&
         HistoryIdlePresentation.HasVisibleBookmark(_bookmarks, _renderedKeys.Where(id =>
             _liveHistory.TryGetValue(id, out var card) && IsLaidOutHistoryCard(card.Card)));
-    private bool IsHistoryUnread(string id) => _unread.Contains(id) || _cloudBookmarkUnread.Contains(id);
+    private bool IsHistoryUnread(string id) => _unread.Contains(id) ||
+        _bookmarks.Contains(id) && _cloudBookmarkUnread.Contains(id);
+
+    private void MarkHistoryCardRead(string id)
+    {
+        // Only this explicit card control can acknowledge the separately
+        // offered exact cache row. Normal activation/navigation receipts keep
+        // the original verified history-window rule.
+        if (!_unread.Contains(id) && _bookmarks.Contains(id) && _cloudBookmarkUnread.Contains(id) &&
+            _liveHistory.TryGetValue(id, out var card) && IsLaidOutHistoryCard(card.Card))
+            CloudBookmarkRead?.Invoke([id]);
+        else MarkCombinedHistoryRead([id]);
+    }
 
     internal event Action<HashSet<string>>? BookmarksChanged;
 
@@ -33,8 +45,8 @@ internal sealed partial class DesktopPanels
     private void ToggleBookmark(string id)
     {
         if (_closing || _composing || !_liveHistory.TryGetValue(id, out var card) ||
-            !_historyStack.Offers(card.Card) || card.CloudBodyUnavailable && !_bookmarks.Contains(id) ||
-            !_history.Any(row => row.Id == id && row.Message is not null)) return;
+            !_historyStack.Offers(card.Card) || !_history.Any(row => row.Id == id && row.Message is not null &&
+                (row.Bookmarkable || _bookmarks.Contains(id)))) return;
         RecordConversationInput(restart: true);
         if (!_bookmarks.Remove(id))
         {
@@ -57,7 +69,7 @@ internal sealed partial class DesktopPanels
             _bookmarks.Count(item => item.StartsWith("cloud_", StringComparison.Ordinal)) >= 10000;
         button.IsEnabled = (available || marked) && !atLimit;
         button.Opacity = button.IsEnabled ? 1 : .45;
-        DescribeButton(button, atLimit ? "外部ブックマークの上限（10,000件）" : !available && !marked ? "本文未取得のためブックマークできません" :
+        DescribeButton(button, atLimit ? "外部ブックマークの上限（10,000件）" : !available && !marked ? "本文・回答確定未確認のためブックマークできません" :
             marked ? "ブックマークを解除" : "ブックマークに追加");
         ToolTipService.SetShowOnDisabled(button, true);
     }

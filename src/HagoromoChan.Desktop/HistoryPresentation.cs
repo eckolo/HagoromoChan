@@ -179,6 +179,9 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public int CloudUnreadOutsideRangeCount { get; init; }
     public bool CloudSortTimeProvisional { get; init; }
     public bool CloudBodyUnavailable => CloudEntry is { BodyComplete: false };
+    public bool Bookmarkable => CloudEntry is null || CloudEntry is { Role: "user", BodyComplete: true } ||
+        CloudEntry is { HasCompleteFinalAnswer: true };
+    public bool CloudBookmarkCacheOnly { get; init; }
 }
 
 // The provider's role does not identify the individual who authored a
@@ -366,7 +369,9 @@ internal static class ConversationHistory
                 return new HistoryRow(message.Id, message, thread.ThreadId, Title(thread), null)
                 {
                     CloudThread = thread,
-                    CloudEntry = item.Entry
+                    CloudEntry = item.Entry,
+                    CloudBookmarkCacheOnly = includeBookmarks && !messages.Any(original =>
+                        original.MessageId == item.MessageId && original.Entry == item.Entry)
                 };
             }).ToArray();
         }
@@ -380,7 +385,7 @@ internal static class ConversationHistory
         {
             // Only the pages that are actually loaded can enter chronological
             // display. Metadata rows are never counted as messages.
-            return local.Concat(catalog.SelectMany(Rows))
+            return local.Concat(catalog.SelectMany(thread => Rows(thread)))
                 .OrderBy(r => r.Message!.CreatedAt)
                 .ThenBy(r => r.Message!.Sequence)
                 .ThenBy(r => r.Id, StringComparer.Ordinal).ToArray();
@@ -430,7 +435,7 @@ internal static class ConversationHistory
                 CloudUnreadOutsideRangeCount = outside.FirstOrDefault(item => item.ThreadId == thread.ThreadId)?.Count ?? 0
             };
             var block = new List<HistoryRow> { summary };
-            block.AddRange(Rows(thread, includeBookmarks: true).Where(r => unread.Contains(r.Id) || !r.CloudBodyUnavailable && bookmarks?.Contains(r.Id) == true));
+            block.AddRange(Rows(thread, includeBookmarks: true).Where(r => unread.Contains(r.Id) || r.Bookmarkable && bookmarks?.Contains(r.Id) == true));
             blocks.Add((time ?? thread.Metadata.SourceUpdatedAt, long.MaxValue, summary.Id, block.ToArray()));
         }
         return blocks.OrderBy(b => b.Time).ThenBy(b => b.Tie).ThenBy(b => b.Id, StringComparer.Ordinal)
@@ -443,7 +448,9 @@ internal static class ConversationHistory
     {
         return Project(source, new HashSet<string>(StringComparer.Ordinal), true, null, catalog,
             additional.Concat(history).DistinctBy(m => m.MessageId, StringComparer.Ordinal).ToArray())
-            .Where(row => !row.IsSummary && !row.CloudBodyUnavailable && bookmarks.Contains(row.Id)).ToArray();
+            .Where(row => !row.IsSummary && row.Bookmarkable && bookmarks.Contains(row.Id))
+            .Select(row => row.CloudEntry is { } entry && !history.Any(item => item.MessageId == row.Id && item.Entry == entry)
+                ? row with { CloudBookmarkCacheOnly = true } : row).ToArray();
     }
 
     private static string Excerpt(string text)

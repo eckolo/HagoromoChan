@@ -773,7 +773,7 @@ public sealed partial class ChatStore
                     SELECT h.thread_id FROM cloud_history_display h
                     JOIN cloud_conversations c ON c.thread_id=h.thread_id
                     WHERE h.message_id=$id AND c.provider=$provider AND c.account_scope=$scope
-                    AND h.body_complete=1
+                    AND h.body_complete=1 AND (h.role='user' OR h.final_assistant_answer=1)
                     """;
                 lookup.Parameters.AddWithValue("$id", id);
                 lookup.Parameters.AddWithValue("$provider", provider);
@@ -782,7 +782,8 @@ public sealed partial class ChatStore
                 using var cmd = connection.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = "SELECT " + CloudMessageColumns +
-                    " FROM cloud_history_display WHERE thread_id=$thread AND message_id=$id AND body_complete=1";
+                    " FROM cloud_history_display WHERE thread_id=$thread AND message_id=$id AND body_complete=1" +
+                    " AND (role='user' OR final_assistant_answer=1)";
                 cmd.Parameters.AddWithValue("$thread", thread);
                 cmd.Parameters.AddWithValue("$id", id);
                 using var row = cmd.ExecuteReader();

@@ -118,13 +118,16 @@ public partial class MainWindow
         RefreshStatus();
     }
 
-    private async void MarkCloudRead(IReadOnlyList<string> messages)
+    private void MarkCloudRead(IReadOnlyList<string> messages) => _ = MarkCloudReadCore(messages, false);
+    private void MarkCloudBookmarkRead(IReadOnlyList<string> messages) => _ = MarkCloudReadCore(messages, true);
+
+    private async Task MarkCloudReadCore(IReadOnlyList<string> messages, bool bookmark)
     {
         if (_cloudSession is not { } s || messages.Count == 0) return;
         try
         {
             foreach (var batch in messages.Distinct(StringComparer.Ordinal).Chunk(1000))
-                await _relay.MarkCloudReadAsync(new CloudReadMarkRequest(s, batch), _lifetime.Token);
+                await _relay.MarkCloudReadAsync(new CloudReadMarkRequest(s, batch, bookmark), _lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (IsRecoverable(error)) { }
