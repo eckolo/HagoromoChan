@@ -24,23 +24,16 @@ internal static class Program
         try
         {
             TestDiagnostic.ConfigureRedirectedConsole();
-            Run();
-            return 0;
+            return Run();
         }
         catch (Exception ex)
         {
             var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
-            if (cause is LayoutCheckFailure)
-            {
-                Console.WriteLine("TEST-FAIL WindowsLayout.RenderedHistory: Layout assertion failed");
-                TestDiagnostic.Exception(TestDiagnosticLevel.Error, "WindowsLayout.RenderedHistory assertion",
-                    cause, syntheticAssertion: cause.Message);
-            }
-            else
-            {
-                Console.WriteLine("TEST-FAIL WindowsLayout.RenderedHistory: Layout execution aborted");
-                TestDiagnostic.Exception(TestDiagnosticLevel.Critical, "WindowsLayout.RenderedHistory execution", cause);
-            }
+            // An exception escaping the independent section boundary means
+            // continuation is unavailable (initialization, damage or cleanup).
+            Console.WriteLine("TEST-FAIL WindowsLayout.RenderedHistory: Layout execution aborted");
+            TestDiagnostic.Exception(TestDiagnosticLevel.Critical, "WindowsLayout.RenderedHistory execution", cause,
+                syntheticAssertion: cause is LayoutCheckFailure ? cause.Message : null);
             return 1;
         }
     }
@@ -71,7 +64,7 @@ internal static class Program
             "Ordinary mouse buttons and modified gestures must not invoke navigation.");
     }
 
-    private static void Run()
+    private static int Run()
     {
         // A real Desktop App schedules OnStartup on the dispatcher. The
         // Loaded retry below pumps that dispatcher; production startup here
@@ -82,13 +75,59 @@ internal static class Program
         {
             Source = new Uri("/HagoromoChan.Desktop;component/DesktopResources.xaml", UriKind.Relative)
         });
-        CheckLocalMotionResources();
-        CheckStandardIdleBlink();
-        CheckMotionPreviewCatalog();
-        CheckPreviewStartsUnrevealed();
-        CheckPreviewPoseAnchors();
-        CheckComposerClipboardPaste();
-        CheckThreadShortcutMouseRelease();
+        // Each of these fixtures creates its own synthetic inputs. A failed
+        // assertion must not hide independent later checks. The full history
+        // scenario remains one dependent group and does not resume mid-state.
+        var sections = new (string Name, Action Check)[]
+        {
+            ("LocalMotionResources", CheckLocalMotionResources),
+            ("StandardIdleBlink", CheckStandardIdleBlink),
+            ("MotionPreviewCatalog", CheckMotionPreviewCatalog),
+            ("PreviewStartsUnrevealed", CheckPreviewStartsUnrevealed),
+            ("PreviewPoseAnchors", CheckPreviewPoseAnchors),
+            ("ComposerClipboardPaste", CheckComposerClipboardPaste),
+            ("ThreadShortcutMouseRelease", CheckThreadShortcutMouseRelease),
+            ("ConversationLayout", CheckConversationLayout)
+        };
+        int failed = 0;
+        foreach (var section in sections)
+        {
+            var openWindows = app.Windows.Count;
+            Console.WriteLine($"RUN section {section.Name}");
+            try
+            {
+                section.Check();
+                if (app.Windows.Count != openWindows || app.Dispatcher.HasShutdownStarted || app.Dispatcher.HasShutdownFinished)
+                    throw new InvalidOperationException("Independent fixture did not restore its WPF window/dispatcher boundary.");
+                Console.WriteLine($"PASS section {section.Name}");
+            }
+            catch (Exception ex) when (CanContinueSection(app, openWindows, ex))
+            {
+                failed++;
+                var cause = UnwrapSectionException(ex);
+                TestDiagnostic.Exception(TestDiagnosticLevel.Error, "WindowsLayout.RenderedHistory " + section.Name,
+                    cause, syntheticAssertion: cause is LayoutCheckFailure ? cause.Message : null);
+                Console.WriteLine($"FAIL section {section.Name}");
+            }
+        }
+        Console.WriteLine($"{sections.Length - failed}/{sections.Length} independent layout sections passed.");
+        if (failed == 0) return 0;
+        Console.WriteLine($"TEST-FAIL WindowsLayout.RenderedHistory: {failed} independent layout section(s) failed");
+        return 1;
+    }
+
+    private static Exception UnwrapSectionException(Exception ex) =>
+        ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
+
+    private static bool CanContinueSection(Application app, int openWindows, Exception ex)
+    {
+        var cause = UnwrapSectionException(ex);
+        return !app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished &&
+            app.Windows.Count == openWindows && cause is not (OutOfMemoryException or AccessViolationException or StackOverflowException);
+    }
+
+    private static void CheckConversationLayout()
+    {
         var type = typeof(DesktopPanels);
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
         DesktopPanels? panelTarget = null;
@@ -2006,45 +2045,161 @@ internal static class Program
         return pixels;
     }
 
+    // Independent native 288x368 eye mask, not derived from the product's
+    // pixel-writing loop or from the resulting differences.
+    private static readonly Int32Rect[] ExpectedBlinkEyes =
+        [new(98, 127, 41, 38), new(146, 124, 54, 41)];
+
+    private static bool InExpectedBlinkEye(int x, int y) =>
+        ExpectedBlinkEyes.Any(rect => x >= rect.X && x < rect.X + rect.Width &&
+            y >= rect.Y && y < rect.Y + rect.Height);
+
+    private static ImageDrawing BlinkSourceDrawing(ImageSource image)
+    {
+        var group = (image as DrawingImage)?.Drawing as DrawingGroup;
+        var images = group?.Children.OfType<ImageDrawing>().ToArray();
+        Require(images is { Length: 1 } && images[0].ImageSource is BitmapSource,
+            "Blink fixture must use one registered bitmap drawing.");
+        return images![0];
+    }
+
+    private static byte[] BlinkSourcePixels(BitmapSource bitmap)
+    {
+        Require(bitmap.PixelWidth == 288 && bitmap.PixelHeight == 368, "Blink native source dimensions changed.");
+        var pixels = new byte[288 * 368 * 4];
+        new FormatConvertedBitmap(bitmap, PixelFormats.Pbgra32, null, 0).CopyPixels(pixels, 288 * 4, 0);
+        return pixels;
+    }
+
+    private static DrawingImage BlinkReferenceDrawing(DrawingImage baseline, ImageDrawing source,
+        BitmapSource bitmap)
+    {
+        var group = new DrawingGroup();
+        using (var context = group.Open())
+        {
+            context.DrawRectangle(Brushes.Transparent, null, baseline.Drawing.Bounds);
+            context.DrawImage(bitmap, source.Rect);
+        }
+        var drawing = new DrawingImage(group);
+        drawing.Freeze();
+        return drawing;
+    }
+
+    private static string BlinkPixelDifference(byte[] expected, byte[] actual, int width,
+        Func<int, int, bool> allowed, out bool changedOnlyInside)
+    {
+        Require(expected.Length == actual.Length && expected.Length % (width * 4) == 0,
+            "Blink pixel comparison dimensions changed.");
+        int changed = 0, outside = 0, maxOutsideDelta = 0;
+        int left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
+        int outsideLeft = int.MaxValue, outsideTop = int.MaxValue, outsideRight = -1, outsideBottom = -1;
+        for (int i = 0; i < expected.Length; i += 4)
+        {
+            int delta = 0;
+            for (int channel = 0; channel < 4; channel++)
+                delta = Math.Max(delta, Math.Abs(expected[i + channel] - actual[i + channel]));
+            if (delta == 0) continue;
+            var pixel = i / 4;
+            int x = pixel % width, y = pixel / width;
+            changed++;
+            left = Math.Min(left, x); top = Math.Min(top, y);
+            right = Math.Max(right, x); bottom = Math.Max(bottom, y);
+            if (allowed(x, y)) continue;
+            outside++;
+            outsideLeft = Math.Min(outsideLeft, x); outsideTop = Math.Min(outsideTop, y);
+            outsideRight = Math.Max(outsideRight, x); outsideBottom = Math.Max(outsideBottom, y);
+            maxOutsideDelta = Math.Max(maxOutsideDelta, delta);
+        }
+        changedOnlyInside = changed > 0 && outside == 0;
+        string Bounds(int count, int l, int t, int r, int b) =>
+            count == 0 ? "none" : $"[{l},{t}..{r},{b}]";
+        return $"changed={changed} bbox={Bounds(changed, left, top, right, bottom)} " +
+            $"outside={outside} outsideBBox={Bounds(outside, outsideLeft, outsideTop, outsideRight, outsideBottom)} maxOutsideDelta={maxOutsideDelta}";
+    }
+
     private static void CheckStandardIdleBlink()
     {
         var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
         var drawing = new CharacterReactionArtwork(original,
             Path.Combine(Path.GetTempPath(), "hagoromo-layout-" + Guid.NewGuid()), bundledArtwork: true);
+        var failures = new List<string>();
         foreach (bool unread in new[] { false, true })
         foreach (double dpi in new[] { 1d, 1.25d })
         {
             const double height = 260;
-            drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
-            var state = new CharacterReactionState(nextRandom: (min, _) => min,
-                idleArtworkAvailable: drawing.HasStandardIdleArtwork);
-            state.ObserveStartup(true, true, 0);
-            if (unread) state.SetUnread(true, 1020);
-            byte[] Render(long at)
+            var label = $"unread={unread}, dpi={dpi}";
+            try
             {
-                var frame = state.Sample(at);
-                return RenderMascotPixels(drawing.Frame(frame.Artwork, frame.ArtworkProgress,
-                    frame.GazeX, frame.GazeY, frame.ArtworkCell), original, height, dpi);
+                drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
+                var state = new CharacterReactionState(nextRandom: (min, _) => min,
+                    idleArtworkAvailable: drawing.HasStandardIdleArtwork);
+                state.ObserveStartup(true, true, 0);
+                if (unread) state.SetUnread(true, 1020);
+                (ImageSource Image, string Frame) Sample(long at)
+                {
+                    var frame = state.Sample(at);
+                    return (drawing.Frame(frame.Artwork, frame.ArtworkProgress, frame.GazeX, frame.GazeY, frame.ArtworkCell),
+                        $"{at}ms:{frame.Pose}/{frame.Artwork}/{frame.ArtworkCell} progress={frame.ArtworkProgress} gaze={frame.GazeX},{frame.GazeY}");
+                }
+                var neutral = Sample(1020);
+                var half = Sample(6020);
+                var closed = Sample(6060);
+                var raster = RenderMascotPixels(neutral.Image, original, height, dpi);
+                var halfRaster = RenderMascotPixels(half.Image, original, height, dpi);
+                var closedRaster = RenderMascotPixels(closed.Image, original, height, dpi);
+                Require(!raster.AsSpan().SequenceEqual(halfRaster) && !halfRaster.AsSpan().SequenceEqual(closedRaster),
+                    "Blink neutral, in-between and closed renderings are identical.");
+                int width = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight);
+                int rows = (int)Math.Ceiling(height * dpi);
+                Require(raster.Length == rows * width * 4, "Unexpected blink raster dimensions.");
+                var baseline = BlinkSourceDrawing(neutral.Image);
+                var baselineBitmap = (BitmapSource)baseline.ImageSource;
+                var baselinePixels = BlinkSourcePixels(baselineBitmap);
+                var baselineImage = (DrawingImage)neutral.Image;
+                // A reference bitmap with exactly the independent native eye mask
+                // is rendered with the same WPF image path, matching the filtering
+                // footprint without accepting pixels elsewhere in a broad band.
+                var maskPixels = new byte[baselinePixels.Length];
+                for (int y = 0; y < 368; y++)
+                for (int x = 0; x < 288; x++)
+                    if (InExpectedBlinkEye(x, y))
+                        for (int channel = 0; channel < 4; channel++)
+                            maskPixels[(y * 288 + x) * 4 + channel] = 255;
+                var maskBitmap = BitmapSource.Create(288, 368, baselineBitmap.DpiX, baselineBitmap.DpiY,
+                    PixelFormats.Pbgra32, null, maskPixels, 288 * 4);
+                var mask = RenderMascotPixels(BlinkReferenceDrawing(baselineImage, baseline, maskBitmap), original, height, dpi);
+                var maskCount = mask.Where((_, i) => i % 4 == 3).Count(alpha => alpha != 0);
+                Require(mask.Length == raster.Length && maskCount > 0 && maskCount < rows * width / 4,
+                    "Rendered independent eye mask is unavailable or exceeds the eye footprint.");
+                bool InRenderedEye(int x, int y) => mask[(y * width + x) * 4 + 3] != 0;
+                // A normalized baseline is a diagnostic control only; actual
+                // rendered differences outside the mask still fail.
+                var normalizedBitmap = BitmapSource.Create(288, 368, baselineBitmap.DpiX, baselineBitmap.DpiY,
+                    PixelFormats.Pbgra32, null, baselinePixels, 288 * 4);
+                var normalized = RenderMascotPixels(BlinkReferenceDrawing(baselineImage, baseline, normalizedBitmap), original, height, dpi);
+                foreach (var (name, sample, rendered) in new[] { ("half", half, halfRaster), ("closed", closed, closedRaster) })
+                {
+                    var image = BlinkSourceDrawing(sample.Image);
+                    Require(image.Rect == baseline.Rect, "Blink changed the bitmap drawing bounds.");
+                    var bitmap = (BitmapSource)image.ImageSource;
+                    var nativeDiff = BlinkPixelDifference(baselinePixels, BlinkSourcePixels(bitmap), 288,
+                        InExpectedBlinkEye, out bool nativeOk);
+                    var renderDiff = BlinkPixelDifference(raster, rendered, width, InRenderedEye, out bool renderedOk);
+                    var normalizedDiff = BlinkPixelDifference(normalized, rendered, width, InRenderedEye, out _);
+                    var referenceDiff = BlinkPixelDifference(raster, normalized, width, InRenderedEye, out _);
+                    var diagnostic = $"{label}, {name}, renderedMaskPixels={maskCount}, frames={neutral.Frame}->{sample.Frame}, " +
+                        $"formats={baselineBitmap.Format}->{bitmap.Format}, rect={image.Rect}; native {nativeDiff}; " +
+                        $"live {renderDiff}; normalized-baseline {normalizedDiff}; baseline-format-control {referenceDiff}";
+                    if (!nativeOk || !renderedOk) failures.Add(diagnostic);
+                    else Console.WriteLine("DEBUG blink " + diagnostic);
+                }
             }
-            var neutral = Render(1020);
-            var half = Render(6020);
-            var closed = Render(6060);
-            Require(!neutral.AsSpan().SequenceEqual(half) && !half.AsSpan().SequenceEqual(closed),
-                "Blink neutral, in-between and closed renderings are identical.");
-            int stride = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight) * 4;
-            int rows = (int)Math.Ceiling(height * dpi);
-            Require(neutral.Length == rows * stride, "Unexpected blink raster dimensions.");
-            foreach (var pixels in new[] { half, closed })
+            catch (LayoutCheckFailure ex)
             {
-                // At these display sizes the entire eye patch lies in this band.
-                // A few filtering pixels are allowed around its vertical bounds.
-                int bandStart = (int)(rows * .37);
-                int bandEnd = (int)(rows * .57);
-                Require(neutral.AsSpan(0, bandStart * stride).SequenceEqual(pixels.AsSpan(0, bandStart * stride)) &&
-                    neutral.AsSpan(bandEnd * stride).SequenceEqual(pixels.AsSpan(bandEnd * stride)),
-                    "Blink moved pixels above or below the eye region.");
+                failures.Add(label + ": " + ex.Message);
             }
         }
+        Require(failures.Count == 0, "Blink pixel comparison failed: " + string.Join(" | ", failures));
         Console.WriteLine("PASS standard and unread idle blinks preserve the respective silhouettes and hands");
     }
 

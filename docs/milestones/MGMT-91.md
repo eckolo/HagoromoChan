@@ -45,3 +45,10 @@
 - 次の検証: Coreの定義検査と全件、Windows対象ビルド、WPF埋込リソース一覧採取、同一版を実Windowsで共通入口から実行して、反射修正後の後続判定まで確認。静的照合とWindows実測は別記録。利用者の通常稼働SSP停止は不要。
 
 - 補強追補: 状態enum・プレビュー一覧の照合だけではプレビュー別名の定義（Shutdown等）が削除されてもプレビュー件数が不変となり得る。既存製品に全MotionDefinitionを列挙する公開入口がないため、テストのみにprivate static Motionsの構造検査を追加。フィールド名・IReadOnlyDictionaryのキー型・実際の辞書型・キー19件独立完全一致を検査し、欠落／追加／型変更を明示失敗にする。メソッドのreflection invokeや製品変更はしない。Core.MotionPreview.DefinitionsとWindowsLayoutの双方を対象とする。
+
+### Windows 3回目の瞬き検査と独立検査継続の候補
+
+- 実Windows `1466d81235195d4d96642a0f2256fcffaca13a49`: build成功0警告/0エラー、local-action厳密素材/crop/anchor合格、後続CheckStandardIdleBlinkで `Blink moved pixels above or below the eye region`。反射修正は実測成功。Core122/122、Windowsターゲットbuild、PE埋込素材9/9、alias定義脱落の陰性対照はAI環境で確認済み。残るWindows判定の結果は未取得。
+- mainの同一検査・M33仕様との照合: 原素材実寸Mascot530×780、Reactions864×1104の288×368セル、Unread288×368。foot-bottom anchorから両DPIの描画位置で眼領域は旧0.37〜0.57帯に収まるため、帯上端が直接原因とは断定できない。親担当のPIL/numpy Pbgra32相当計算では通常/新着両方の半閉じ3214画素・完全閉じ3359画素の差分bbox=99,125〜199,164（右下exclusive）、独立2眼矩形外0。元閉じ素材をそのまま使うと領域外56681/56249画素差分。状態コードのLinux実行でも1020ms通常Idle/frozenまたはUnread/unread、6020/6060ms eye-blinkまたはunread-blinkのcell0/1と正しい。WPFの実画像形式・合成差の原因は未確定。
+- テスト修正: 仕様の目元外固定を緩和しない。独立ネイティブ2眼矩形のPbgra32ソース画素完全比較、実画面への同じWPF描画経路の独立マスク（面積の上限も検査）、実際の描画位置の一致、基準画像だけPbgra32化する原因切分け対照を追加。実renderの眼領域外に1画素でも差があれば失敗を維持し、通常/新着、両DPI、半/完全閉じ、状態/コマ、pixel format、変更個数・bbox・最大チャンネル差を診断に出す。判定基準の弱化・製品画像/描画修正はしない。M33側の真の製品不具合なら別途追跡する。
+- 既存WindowsLayout検査IDは維持。独立した7件の事前検査と1件の一連の会話レイアウトを8群として実行し、他群へ安全に進める失敗はError＋群名、群別結果を記録、全体非ゼロ。WPF dispatcher停止・Window境界不一致・致命的資源例外は継続不能Criticalで中断する。相互依存のある会話レイアウト内部は途中から継続しない。通常起動中のSSPには触れない。次の実機確認は候補のWindowsLayout 1件を通常共通入口から再実行し、全8群の結果と上記診断を採取する。
