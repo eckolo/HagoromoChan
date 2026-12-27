@@ -678,12 +678,12 @@ internal static class Program
             var current = new ChatMessage(2, "new-preview", "assistant", "新しい添付", null, DateTimeOffset.UnixEpoch.AddSeconds(1))
                 { Attachments = [new MessageAttachment(Guid.NewGuid(), "new-fixture.png", 100, new string('1', 64))], Thread = new ThreadMembership("second", 1), ThreadTitle = "second" };
             panels.UpdateHistory([old], []);
-            panels.ShowMessage(old.Id);
+            panels.RevealMessage(old.Id);
             Layout();
             Require(pending.Count == 1 && pending[0].Id == old.Id, "The first real attachment request must be held.");
             var oldPreview = Preview(old.Id);
             panels.UpdateHistory([current], []);
-            panels.ShowMessage(current.Id);
+            panels.RevealMessage(current.Id);
             Layout();
             var newPreview = Preview(current.Id);
             var newCard = Card(current.Id);
