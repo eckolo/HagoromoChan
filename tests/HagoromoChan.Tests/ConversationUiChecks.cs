@@ -180,19 +180,33 @@ internal static class ConversationUiChecks
         True(portrait.Bounds.Bottom < 750, "Vertical fallback keeps mascot available.");
 
         var full = portrait with { Bounds = portrait.Bounds with { Y = 10, Height = 980 } };
-        var measured = new List<OverlayPlacement>();
-        var resets = 0;
-        var accepted = OverlayLayout.PrepareFinalConversation(portrait, full,
-            candidate => { measured.Add(candidate); return candidate == portrait; }, () => resets++);
-        Equal(full, accepted);
-        True(measured.SequenceEqual(new[] { portrait, full }) && resets == 1,
-            "Only the final plan is published after bounded private measurement.");
+        var measured = new List<(OverlayPlacement Zone, bool Probe)>();
+        (OverlayPlacement Zone, bool Shortage, int Token) Prepare(OverlayPlacement candidate, bool probe)
+        {
+            measured.Add((candidate, probe));
+            return (candidate, candidate == portrait, measured.Count);
+        }
+        var accepted = OverlayLayout.ChooseConversationPlan(portrait, full, Prepare, plan => plan.Shortage);
+        Equal(full, accepted.Zone);
+        Equal(2, accepted.Token);
+        True(measured.SequenceEqual(new[] { (portrait, true), (full, false) }),
+            "Choose the measured final value with at most two private candidates.");
         measured.Clear();
-        accepted = OverlayLayout.PrepareFinalConversation(portrait, full,
-            candidate => { measured.Add(candidate); return false; }, () => resets++);
-        Equal(portrait, accepted);
-        True(measured.SequenceEqual(new[] { portrait }) && resets == 1,
-            "A fitting preferred zone requires neither a retry nor a rollback.");
+        accepted = OverlayLayout.ChooseConversationPlan(portrait, full, Prepare, _ => false);
+        Equal(portrait, accepted.Zone);
+        Equal(1, accepted.Token);
+        True(measured.SequenceEqual(new[] { (portrait, true) }),
+            "A fitting preferred zone requires no second measurement.");
+        measured.Clear();
+        accepted = OverlayLayout.ChooseConversationPlan(portrait, null, Prepare, plan => plan.Shortage);
+        Equal(portrait, accepted.Zone);
+        True(measured.SequenceEqual(new[] { (portrait, false) }),
+            "No expanded option means no need to probe shortage.");
+        measured.Clear();
+        accepted = OverlayLayout.ChooseConversationPlan(full, portrait, Prepare, _ => true);
+        Equal(full, accepted.Zone);
+        True(measured.SequenceEqual(new[] { (full, false) }),
+            "A smaller fallback is not an alternative expansion.");
 
         foreach (var dpi in new[] { 1.0, 1.25, 1.5, 2.0, 3.0, 4.0 })
         {

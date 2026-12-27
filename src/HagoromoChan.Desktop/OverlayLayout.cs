@@ -102,16 +102,15 @@ internal static class OverlayLayout
             left >= right ? OverlaySide.Left : OverlaySide.Right);
     }
 
-    // Prepared candidates are private to the layout pass. The caller moves the
-    // native window only once, using the returned final placement.
-    public static OverlayPlacement PrepareFinalConversation(OverlayPlacement preferred, OverlayPlacement? expanded,
-        Func<OverlayPlacement, bool> prepare, Action discardTrial)
+    // Selection returns the actual prepared value, not just its rectangle.
+    // The callback is only a private calculation; rollback of published
+    // state is unnecessary and is deliberately not part of the contract.
+    public static T ChooseConversationPlan<T>(OverlayPlacement preferred, OverlayPlacement? expanded,
+        Func<OverlayPlacement, bool, T> prepare, Func<T, bool> needsExpansion)
     {
-        if (!prepare(preferred) || expanded is not { } fallback || fallback.Bounds.Height <= preferred.Bounds.Height)
-            return preferred;
-        discardTrial();
-        prepare(fallback);
-        return fallback;
+        var hasFallback = expanded is { } fallback && fallback.Bounds.Height > preferred.Bounds.Height;
+        var first = prepare(preferred, hasFallback);
+        return hasFallback && needsExpansion(first) ? prepare(expanded!.Value, false) : first;
     }
 
     // Keep the status frame in the mascot's own width, including after resize

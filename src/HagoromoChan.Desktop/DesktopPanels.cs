@@ -2229,9 +2229,8 @@ internal sealed partial class DesktopPanels
                     var dpi = VisualTreeHelper.GetDpi(realized ? Conversation : _owner);
                     return (PlanConversation(target, fullHeight, scale, size.Width, size.Height, dpi, probe), scale, size);
                 }
-                var selected = Prepare(zone, expanded is not null);
-                if (expanded is { } fallback && selected.Plan.BottomShortage > 1)
-                    selected = Prepare(fallback, false);
+                var selected = OverlayLayout.ChooseConversationPlan(zone, expanded, Prepare,
+                    candidate => candidate.Plan.BottomShortage > 1);
                 zone = selected.Plan.Zone;
                 PublishConversation(selected.Plan);
                 PublishSurface(Conversation, zone.Bounds);
