@@ -21,7 +21,7 @@ internal sealed class HistoryPresentation
 
     internal void RestoreLayout(LayoutSnapshot snapshot)
     {
-        _protected = snapshot.Protected;
+        _protected = new(snapshot.Protected, StringComparer.Ordinal);
         _open.Clear();
         _open.UnionWith(snapshot.Open);
         _manual.Clear();
