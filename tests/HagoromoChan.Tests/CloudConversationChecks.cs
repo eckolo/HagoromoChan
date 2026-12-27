@@ -1569,25 +1569,73 @@ internal static class CloudConversationChecks
             clock, () => grantValid);
         gateway.RegisterVerified(new Subscription("fixture-registration", "https://example.com/reader",
             "whsec_" + Convert.ToBase64String(new byte[32]), clock.Now.AddDays(1)));
+        // Read-only fixture observation. CatalogComplete is published by the
+        // coordinator before the gateway's complete scan Task has returned.
+        // The dispatcher only sets NextScan after observing THAT Task complete.
+        // Keep the real gateway and clock; await the exact Task, not a guessed
+        // sleep or a retry of NextWake after moving the clock.
+        var activeField = typeof(CloudReaderGateway).GetField("active",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("Reader gateway active fixture inspection changed.");
+        object ActiveScanState() => activeField.GetValue(gateway) ??
+            throw new InvalidOperationException("The authorized gateway must have active scan state.");
+        object? ScanProperty(string name)
+        {
+            var state = ActiveScanState();
+            var property = state.GetType().GetProperty(name) ??
+                throw new InvalidOperationException("Reader gateway scan fixture inspection changed: " + name);
+            return property.GetValue(state);
+        }
+        Task RunningScan() => ScanProperty("Enumeration") as Task ??
+            throw new InvalidOperationException("The requested reader scan must be running.");
+        DateTimeOffset Due() => (DateTimeOffset)ScanProperty("NextScan")!;
+        void AwaitScan(Task scan, string phase)
+        {
+            // Retain the old fixture's maximum 100 * 5ms wait without
+            // retrying the real operation or advancing the simulated clock.
+            try { scan.WaitAsync(TimeSpan.FromMilliseconds(500)).GetAwaiter().GetResult(); }
+            catch (TimeoutException error)
+            {
+                throw new InvalidOperationException("Reader scan did not finish: " + phase, error);
+            }
+        }
         var wake = gateway.NextWake()!.Value.Wake;
         var operation = gateway.Pending(wake.SessionId, wake.OperationId)!;
-        gateway.Complete(wake.SessionId, new(operation, "available", new([Meta("visible")], null), null));
-        for (int i = 0; i < 100 && !coordinator.View().CatalogComplete; i++) Thread.Sleep(5);
+        var initialScan = RunningScan();
+        Require(!initialScan.IsCompleted && Due() == DateTimeOffset.MaxValue && gateway.NextWake() is null,
+            "A still-pending initial scan has no scheduled successor or duplicate delivery.");
+        var observedAt = clock.Now;
+        Require(gateway.Complete(wake.SessionId, new(operation, "available", new([Meta("visible")], null), null)),
+            "The initial scoped response must be accepted.");
+        AwaitScan(initialScan, "initial catalog");
         Require(coordinator.View().CatalogComplete && coordinator.View().Catalog.Length == 1,
             "Authorized grant may show only current observed records.");
-        gateway.NextWake();
-        clock.Now += TimeSpan.FromMinutes(10);
-        var recentWake = gateway.NextWake()!.Value.Wake;
+        Require(ReferenceEquals(ScanProperty("Enumeration"), initialScan) && Due() == DateTimeOffset.MaxValue &&
+            clock.Now == observedAt, "Publishing catalog coverage must not silently advance the scheduler.");
+        Require(gateway.NextWake() is null && ScanProperty("Enumeration") is null &&
+            Due() == observedAt.AddMinutes(5),
+            "Retiring the exact completed initial scan at fixed time must schedule the five-minute recent check.");
+        clock.Now = observedAt.AddMinutes(5).AddTicks(-1);
+        Require(gateway.NextWake() is null && ScanProperty("Enumeration") is null,
+            "The next scan cannot start even one tick before the due time.");
+        clock.Now = observedAt.AddMinutes(5);
+        var recentWake = gateway.NextWake()?.Wake ??
+            throw new InvalidOperationException("No recent reader wake at the exact scheduled due time.");
         var recent = gateway.Pending(recentWake.SessionId, recentWake.OperationId)!;
-        Require(recent.Kind == "catalog_recent" && recent.FullCatalogRescanVersion == 1,
+        Require(recentWake.SessionId == wake.SessionId && recentWake.OperationId != wake.OperationId &&
+            recent.Kind == "catalog_recent" && recent.FullCatalogRescanVersion == 1,
             "A completed initial scan schedules a bounded recent check, not another initial sweep.");
-        gateway.Complete(recentWake.SessionId, new(recent, "available", new([Meta("visible")], null, RequiresFullRescan: true), null));
-        CloudReaderWake? rescan = null;
-        for (var i = 0; i < 100 && rescan is null; i++)
-        {
-            rescan = gateway.NextWake()?.Wake;
-            if (rescan is null) Thread.Sleep(5);
-        }
+        var recentScan = RunningScan();
+        Require(!ReferenceEquals(initialScan, recentScan) && !recentScan.IsCompleted &&
+            Due() == DateTimeOffset.MaxValue && gateway.NextWake() is null,
+            "A claimed recent scan must not wake a second time while its exact provider request is pending.");
+        Require(gateway.Complete(recentWake.SessionId, new(recent, "available", new([Meta("visible")], null, RequiresFullRescan: true), null)),
+            "The full-rescan request in the recent response must be accepted.");
+        AwaitScan(recentScan, "recent catalog");
+        Require(coordinator.View().RecentScanState == "full_rescan_requested" && clock.Now == observedAt.AddMinutes(5) &&
+            ReferenceEquals(ScanProperty("Enumeration"), recentScan),
+            "A completed recent scan records the rescan request without any clock advance.");
+        var rescan = gateway.NextWake()?.Wake;
         Require(rescan is { } actualRescan && actualRescan.SessionId == wake.SessionId &&
             gateway.Pending(actualRescan.SessionId, actualRescan.OperationId) is { Kind: "catalog", Cursor: null } &&
             coordinator.View().Catalog.Length == 1,

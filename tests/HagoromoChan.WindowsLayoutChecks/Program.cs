@@ -2317,14 +2317,50 @@ internal static class Program
                 Thread = new ThreadMembership("shortcut-topic", 1), ThreadTitle = "一つ上の話題" };
             Invoke("UpdateHistory", new[] { olderThread, tail }, Array.Empty<string>());
             Invoke("SelectLatest");
+            Layout("blank composer title at the latest-only anchor");
+            // SelectLatest intentionally anchors the final row. It is not
+            // a request to reveal the preceding thread as well. Prove the old
+            // test setup has no visible thread before testing the fallback.
+            HistoryRow[] ShortcutRows(string field) => (HistoryRow[])type.GetField(field, Flags)!.GetValue(panels)!;
+            string[] LaidOutShortcutRows() => ShortcutRows("_renderedRows")
+                .Where(row => Invoke("IsLaidOutHistoryRow", row) is true).Select(row => row.Id).ToArray();
+            string ShortcutDetails() => $"anchor={anchor.GetValue(panels)}, pin={type.GetField("_pinnedHistoryAnchor", Flags)!.GetValue(panels)}, " +
+                $"projected={string.Join(",", ShortcutRows("_history").Select(row => row.Id))}, " +
+                $"candidates={string.Join(",", ShortcutRows("_renderedRows").Select(row => row.Id))}, " +
+                $"offered={string.Join(",", OfferedHistory())}, actual={string.Join(",", LaidOutShortcutRows())}, " +
+                $"title=[{composerTitleText.Text}], shortcut={Invoke("ComposerShortcutThread") ?? "<none>"}, " +
+                $"composerOpen={ComposerIsOpen()}, historyOpen={HistoryIsOpen()}";
+            Console.WriteLine("INFORMATION blank title latest-only: " + ShortcutDetails());
+            Require(ComposerIsOpen() && HistoryIsOpen() && Equals(anchor.GetValue(panels), tail.Id) &&
+                ShortcutRows("_history").Select(row => row.Id).SequenceEqual([olderThread.Id, tail.Id]) &&
+                ShortcutRows("_renderedRows").Select(row => row.Id).SequenceEqual([tail.Id]) &&
+                OfferedHistory().SequenceEqual([tail.Id]) && LaidOutShortcutRows().SequenceEqual([tail.Id]),
+                "The latest-only fixture must exclude its preceding thread from the actual visible range. " + ShortcutDetails());
+            Require(composerTitleText.Text.Length == 0 && Invoke("ComposerShortcutThread") is null,
+                "A blank title must not use a thread merely present in the history projection. " + ShortcutDetails());
+
+            // With both surfaces open, a fresh Up is genuine history
+            // navigation. Unlike mutating the private anchor or forcing a
+            // fake visible card, this exercises the actual button route.
+            ClickArrow(topArrow);
             Layout("blank composer title falls back to a visible thread above an unthreaded row");
-            Require(OfferedHistory().Contains(olderThread.Id) && OfferedHistory().Contains(tail.Id) &&
-                composerTitleText.Text.Length == 0 && Equals(Invoke("ComposerShortcutThread"), "shortcut-topic"),
-                "A blank title must skip the visible unthreaded last row and use the lowest visible thread.");
+            Console.WriteLine("INFORMATION blank title both rows: " + ShortcutDetails());
+            Require(ComposerIsOpen() && HistoryIsOpen() && Equals(anchor.GetValue(panels), olderThread.Id) &&
+                Equals(type.GetField("_pinnedHistoryAnchor", Flags)!.GetValue(panels), olderThread.Id) &&
+                ShortcutRows("_renderedRows").Select(row => row.Id).SequenceEqual([olderThread.Id, tail.Id]) &&
+                OfferedHistory().SequenceEqual([olderThread.Id, tail.Id]) &&
+                LaidOutShortcutRows().SequenceEqual([olderThread.Id, tail.Id]),
+                "Fallback requires both cards actually displayed in the expected order after Up. " + ShortcutDetails());
+            Require(composerTitleText.Text.Length == 0 && Equals(Invoke("ComposerShortcutThread"), "shortcut-topic"),
+                "A blank title must skip the visible unthreaded last row and use the lowest visible thread. " + ShortcutDetails());
+
             Invoke("UpdateHistory", new[] { tail }, Array.Empty<string>());
             Layout("blank composer title without a visible thread");
-            Require(composerTitleText.Text.Length == 0 && Invoke("ComposerShortcutThread") is null,
-                "A blank title with only unthreaded rows must not open a thread.");
+            Console.WriteLine("INFORMATION blank title after thread removal: " + ShortcutDetails());
+            Require(OfferedHistory().SequenceEqual([tail.Id]) && LaidOutShortcutRows().SequenceEqual([tail.Id]) &&
+                composerTitleText.Text.Length == 0 && Invoke("ComposerShortcutThread") is null,
+                "A blank title with only unthreaded rows must not open a thread. " + ShortcutDetails());
+            Console.WriteLine("PASS blank composer title: latest-only, visible predecessor and removal");
 
             Phase("Cloud metadata-only thread, read-only destination and paged history");
             var cloudId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
