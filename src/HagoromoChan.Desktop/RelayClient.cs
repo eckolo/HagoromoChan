@@ -27,6 +27,46 @@ internal sealed class RelayClient : IDisposable
         _tokenPath = Path.Combine(dataDirectory, "relay.token");
     }
 
+    public async Task<CloudReadView?> GetCloudViewAsync(Guid? knownSession, long? knownRevision,
+        CancellationToken cancellationToken, string[]? bookmarkIds = null)
+    {
+        var path = CloudReadHttp.Prefix + "/view";
+        if (bookmarkIds is null && knownSession is { } session && knownRevision is { } revision)
+            path += $"?sessionId={session:D}&revision={revision}";
+        using var request = new HttpRequestMessage(bookmarkIds is null ? HttpMethod.Get : HttpMethod.Post, path);
+        if (bookmarkIds is not null)
+            request.Content = JsonContent.Create(new CloudReadViewRequest(knownSession, knownRevision, bookmarkIds));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+            await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
+        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (bookmarkIds is not null && response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotFound)
+            return await GetCloudViewAsync(null, null, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            if (knownSession.HasValue && knownRevision.HasValue) return null;
+            throw new InvalidDataException("クラウド会話の完全な認可状態を再取得できません。");
+        }
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<CloudReadView>(cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidDataException("クラウド履歴の応答が空です。");
+    }
+
+    public Task RequestCloudHistoryAsync(CloudReadHistoryRequest selection, CancellationToken cancellationToken) =>
+        PostCloudAsync("/history", selection, cancellationToken);
+
+    public Task MarkCloudReadAsync(CloudReadMarkRequest selection, CancellationToken cancellationToken) =>
+        PostCloudAsync("/read", selection, cancellationToken);
+
+    private async Task PostCloudAsync(string path, object selection, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, CloudReadHttp.Prefix + path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+            await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
+        request.Content = JsonContent.Create(selection);
+        using var result = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        result.EnsureSuccessStatusCode();
+    }
+
     public Task<RelayStatus> GetStatusAsync(CancellationToken cancellationToken) =>
         SendAsync<RelayStatus>(HttpMethod.Get, "/api/status", null, cancellationToken);
 
@@ -56,6 +96,39 @@ internal sealed class RelayClient : IDisposable
 
     public Task<RelayStatus> RetryDeliveryAsync(CancellationToken cancellationToken) =>
         SendAsync<RelayStatus>(HttpMethod.Post, "/api/retry", null, cancellationToken);
+
+    public Task<WorkPullStatus> DiscoverWorkAsync(CancellationToken cancellationToken) =>
+        SendAsync<WorkPullStatus>(HttpMethod.Post, $"{CloudImportHttp.Prefix}/work-discovery", null, cancellationToken);
+
+    public Task<CloudSource> RegisterDiscoveredWorkAsync(string operationId, string conversationId, CancellationToken cancellationToken) =>
+        SendAsync<CloudSource>(HttpMethod.Post,
+            $"{CloudImportHttp.Prefix}/work-discovery/{Uri.EscapeDataString(operationId)}/select/{Uri.EscapeDataString(conversationId)}", null, cancellationToken);
+
+    public Task<WorkPullStatus> ListWorkAnswersAsync(string sourceId, CancellationToken cancellationToken) =>
+        SendAsync<WorkPullStatus>(HttpMethod.Post,
+            $"{CloudImportHttp.Prefix}/sources/{Uri.EscapeDataString(sourceId)}/work-answers", null, cancellationToken);
+
+    public Task<WorkPullStatus> SelectWorkAnswerAsync(string operationId, string messageId, CancellationToken cancellationToken) =>
+        SendAsync<WorkPullStatus>(HttpMethod.Post,
+            $"{CloudImportHttp.Prefix}/work-answers/{Uri.EscapeDataString(operationId)}/select/{Uri.EscapeDataString(messageId)}", null, cancellationToken);
+
+    public Task<WorkPullStatus> StartWorkRetrievalAsync(string sourceId, CancellationToken cancellationToken) =>
+        SendAsync<WorkPullStatus>(HttpMethod.Post,
+            $"{CloudImportHttp.Prefix}/sources/{Uri.EscapeDataString(sourceId)}/work-retrieval", null, cancellationToken);
+
+    public Task<WorkPullStatus> ReadWorkRetrievalAsync(string operationId, CancellationToken cancellationToken) =>
+        SendAsync<WorkPullStatus>(HttpMethod.Get,
+            $"{CloudImportHttp.Prefix}/work-retrieval/{Uri.EscapeDataString(operationId)}", null, cancellationToken);
+
+    public Task<CloudSource[]> GetCloudSourcesAsync(CancellationToken cancellationToken) =>
+        SendAsync<CloudSource[]>(HttpMethod.Get, $"{CloudImportHttp.Prefix}/sources", null, cancellationToken);
+
+    public Task<CloudSource> SaveCloudSourceAsync(SaveCloudSourceRequest source, CancellationToken cancellationToken) =>
+        SendAsync<CloudSource>(HttpMethod.Post, $"{CloudImportHttp.Prefix}/sources", source, cancellationToken);
+
+    public Task<CloudAnswerPage> ReadCloudAnswersAsync(string sourceId, long cursor, CancellationToken cancellationToken) =>
+        SendAsync<CloudAnswerPage>(HttpMethod.Get,
+            $"{CloudImportHttp.Prefix}/sources/{Uri.EscapeDataString(sourceId)}/answers?after={cursor}&limit=20", null, cancellationToken);
 
     internal const int MaxAttachmentFileBytes = 10 * 1024 * 1024;
 

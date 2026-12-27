@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using HagoromoChan.Contracts;
 
@@ -9,8 +10,41 @@ public partial class App : Application
     private FileStream? _instanceLock;
     private IDisposable? _stopRegistration;
 
+    // Use one stable shell identity for the desktop UI across launches.
+    private const string ShellApplicationId = "Eckolo.HagoromoChan.Desktop";
+
+    [DllImport("shell32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args.Contains("--preview-motion", StringComparer.Ordinal))
+        {
+            base.OnStartup(e);
+            if (!MotionPreviewSpec.TryParse(e.Args, out var spec) || spec is null)
+            {
+                Console.Error.WriteLine("[Desktop] Invalid motion preview arguments.");
+                Shutdown(2);
+                return;
+            }
+            try
+            {
+                var preview = new MotionPreviewWindow(spec);
+                MainWindow = preview;
+                preview.Show();
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException or ArgumentException)
+            {
+                Console.Error.WriteLine($"[Desktop] Preview failed: {error.Message}");
+                Shutdown(1);
+            }
+            return;
+        }
+
+        var shellIdentityResult = SetCurrentProcessExplicitAppUserModelID(ShellApplicationId);
+        if (shellIdentityResult < 0)
+            Console.Error.WriteLine($"[Desktop] Could not set shell application identity: HRESULT=0x{shellIdentityResult:X8}");
+
         base.OnStartup(e);
 
         try

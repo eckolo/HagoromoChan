@@ -8,25 +8,36 @@ namespace HagoromoChan.Relay;
 
 public sealed class McpHandler
 {
+    public WorkRetrieval WorkPull { get; }
     private readonly ChatStore store;
     private readonly WebhookClient webhooks;
     private readonly ILogger<McpHandler>? logger;
     private readonly AttachmentPreparation? attachmentPreparation;
+    private readonly CloudReaderMcpHandler? cloudReader;
+    private readonly Func<bool>? cloudReaderEnabled;
+    private bool SharedCloudReaderEnabled => cloudReader is not null && cloudReaderEnabled?.Invoke() == true;
 
     public McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger = null)
         : this(store, webhooks, logger, null) { }
 
     internal McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger,
-        AttachmentPreparation? attachmentPreparation)
+        AttachmentPreparation? attachmentPreparation, CloudReaderMcpHandler? cloudReader = null,
+        Func<bool>? cloudReaderEnabled = null)
     {
         this.store = store;
+        WorkPull = new(store);
         this.webhooks = webhooks;
         this.logger = logger;
         this.attachmentPreparation = attachmentPreparation;
+        this.cloudReader = cloudReader;
+        this.cloudReaderEnabled = cloudReaderEnabled;
     }
 
     public const string EventName = "message.created";
     public const string SupportedChannel = "hagoromo-mini";
+    public const string WorkWakeEvent = "work.retrieval.requested";
+    public const string WorkWakeChannel = "hagoromo-work-retrieval";
+    internal WorkWakeRegistration? WorkWakeSubscription => store.GetWorkWakeRegistration();
     private const string LatestProtocol = "2025-11-25";
     private static readonly TimeSpan SubscriptionLifetime = TimeSpan.FromDays(7);
     private readonly SemaphoreSlim subscriptionGate = new(1, 1);
@@ -58,6 +69,22 @@ public sealed class McpHandler
             if (parameters.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object))
                 throw InvalidParams("Parameters must be an object.");
 
+            // Dispatch only the exact names in the explicit shared opt-in.
+            // Normal/Work events and their storage are never delegated.
+            if (CloudReaderMcpHandler.Handles(method.GetString()!, parameters))
+            {
+                if (!SharedCloudReaderEnabled)
+                {
+                    if (method.GetString() == "events/unsubscribe")
+                    {
+                        try { CloudReaderMcpHandler.RemoveDisabledSharedRegistration(parameters, store); }
+                        catch (WebhookDeliveryException) { throw InvalidParams("Invalid reader callback."); }
+                        return new { jsonrpc = "2.0", id = id.Clone(), result = new { } };
+                    }
+                    return Error(id.Clone(), -32001, "Cloud reader is not enabled for this connection.");
+                }
+                return await cloudReader!.HandleAsync(request, cancellationToken);
+            }
             object result = method.GetString() switch
             {
                 "initialize" => Initialize(parameters),
@@ -106,7 +133,7 @@ public sealed class McpHandler
                 phase, number, DateTimeOffset.UtcNow, rpcCode);
     }
 
-    private static object Initialize(JsonElement parameters)
+    private object Initialize(JsonElement parameters)
     {
         var requested = RequiredString(parameters, "protocolVersion");
         var protocol = requested is "2025-03-26" or "2025-06-18" or LatestProtocol
@@ -121,17 +148,17 @@ public sealed class McpHandler
                 "Use reply with the matching request_id to deliver the final answer to the app. " +
                 "For a standalone message with no desktop request, use send_message only within the owner's authorized task and plugin permissions. " +
                 "Never use it instead of reply for a request, and retry with the same message_id and exact text. " +
-                "The app receives only text explicitly submitted through reply or send_message."
+                "For an explicitly selected answer from a registered cloud Chat or Work, use import_cloud_answer. " +
+                "Do not import automatically or treat an imported answer as a Dot reply." +
+                " Cloud reader operations require local authorization and a verified reader subscription; only process the exact cloud.read.requested event using the dedicated reader tools. Never use reply/send_message for reader results."
         };
     }
 
     private object ListTools(JsonElement parameters)
     {
         ValidateCursor(parameters);
-        return new
+        var tools = new List<object>
         {
-            tools = new object[]
-            {
                 new
                 {
                     name = "get_context",
@@ -168,7 +195,8 @@ public sealed class McpHandler
                 {
                     name = "move_message_to_thread",
                     description = "Move exactly one stored message to an existing thread only on the owner's explicit request. " +
-                        "Supply exact IDs; ask if either ID is ambiguous. This does not send, copy, delete, or mark the message read. " +
+                        "User messages can be moved before or after their final reply. Supply exact IDs; ask if either ID is ambiguous. " +
+                        "This changes only thread membership; it does not send, copy, delete, mark read, or complete a request. " +
                         "Reuse the same nonzero operation UUID and arguments after an uncertain result.",
                     inputSchema = new
                     {
@@ -185,10 +213,114 @@ public sealed class McpHandler
                     },
                     annotations = new { readOnlyHint = false, destructiveHint = true, idempotentHint = true, openWorldHint = false }
                 }
-            }.Concat(store.BodyRetrievalEnabled ? [DescribeBodyTool()] : [])
-                .Concat(store.AttachmentDeliveryEnabled ? [DescribeAttachmentTool()] : [])
-                .Concat(CanStageIncoming ? [DescribeAttachmentWriteTool()] : []).ToArray()
         };
+        if (store.BodyRetrievalEnabled) tools.Add(DescribeBodyTool());
+        if (store.AttachmentDeliveryEnabled) tools.Add(DescribeAttachmentTool());
+        if (CanStageIncoming) tools.Add(DescribeAttachmentWriteTool());
+        tools.Add(new
+        {
+            name = "import_cloud_answer",
+            description = "Store one answer explicitly selected by the owner in its originating cloud Chat or Work. " +
+                "Use the source_id issued by this app when the same conversation was registered. " +
+                "Use a new UUID for each intentional forwarding, and reuse its ID, source and exact text on retry. " +
+                "Do not use as spontaneous forwarding or as a Dot reply. This does not read or send to ChatGPT.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    source_id = new { type = "string", description = "Registration ID supplied by the owner for the originating conversation." },
+                    import_id = new { type = "string", description = "Unique UUID in D format for this forwarding." },
+                    text = new { type = "string", minLength = 1, maxLength = 32768, description = "The selected answer, verbatim." }
+                },
+                required = new[] { "source_id", "import_id", "text" },
+                additionalProperties = false
+            },
+            annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+        });
+        tools.Add(new
+        {
+            name = "get_pending_work_retrieval",
+            description = "Read an explicit SSP Work request. Triggered workers must pass the exact wake operation_id. Only authorized Work readers may call.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new { operation_id = new { type = "string" } },
+                additionalProperties = false
+            },
+            annotations = new { readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+        });
+        tools.Add(new
+        {
+            name = "complete_work_retrieval",
+            description = "Resolve an explicit Windows SSP request. For available, supply the requested completed assistant answer's original ID and exact complete body (the selected ID, when supplied) from the authorized matching Work transcript. Do not summarize, infer, copy a user prompt, or post to that Work.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    operation_id = new { type = "string" }, source_id = new { type = "string" },
+                    conversation_id = new { type = "string" },
+                    state = new { type = "string", @enum = new[] { "available", "unavailable", "not_authorized", "not_found" } },
+                    message_id = new { type = "string" }, text = new { type = "string", maxLength = 32768 }
+                },
+                required = new[] { "operation_id", "source_id", "conversation_id", "state" }, additionalProperties = false
+            },
+            annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+        });
+        tools.Add(new
+        {
+            name = "complete_work_discovery",
+            description = "Return up to 25 authorized cloud Work choices for an explicit SSP discovery request. Include only verified case-sensitive opaque Work conversation IDs and independently verified titles, never ordinary Chat; return an empty list when no authorized Work is available.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    operation_id = new { type = "string" },
+                    choices = new
+                    {
+                        type = "array", maxItems = 25,
+                        items = new
+                        {
+                            type = "object",
+                            properties = new { conversation_id = new { type = "string" }, title = new { type = "string", maxLength = 200 } },
+                            required = new[] { "conversation_id", "title" }, additionalProperties = false
+                        }
+                    }
+                },
+                required = new[] { "operation_id", "choices" }, additionalProperties = false
+            },
+            annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+        });
+        tools.Add(new
+        {
+            name = "complete_work_answer_choices",
+            description = "Return up to 25 verified completed assistant answers for the exact requested Work conversation. Labels are display-only; preserve the original case-sensitive message IDs. Do not provide incomplete or ambiguous items.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    operation_id = new { type = "string" }, source_id = new { type = "string" },
+                    conversation_id = new { type = "string" },
+                    choices = new
+                    {
+                        type = "array", maxItems = 25,
+                        items = new
+                        {
+                            type = "object",
+                            properties = new { message_id = new { type = "string" }, label = new { type = "string", maxLength = 200 } },
+                            required = new[] { "message_id", "label" }, additionalProperties = false
+                        }
+                    }
+                },
+                required = new[] { "operation_id", "source_id", "conversation_id", "choices" }, additionalProperties = false
+            },
+            annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
+        });
+        tools.AddRange(CloudReaderMcpHandler.ToolDefinitions());
+        return new { tools };
     }
 
     private bool CanStageIncoming => store.AttachmentDeliveryEnabled && attachmentPreparation is not null;
@@ -414,6 +546,10 @@ public sealed class McpHandler
     private object CallTool(JsonElement parameters)
     {
         var name = RequiredString(parameters, "name");
+        if (name is "get_pending_work_retrieval" or "complete_work_retrieval" or "complete_work_discovery" or "complete_work_answer_choices")
+            return HandleWorkTool(name, RequiredObject(parameters, "arguments"));
+        if (name == "import_cloud_answer")
+            return ImportCloudAnswer(RequiredObject(parameters, "arguments"));
         if (CanStageIncoming && name == "stage_attachment_chunk")
             return StageAttachmentChunk(RequiredObject(parameters, "arguments"));
         if (store.AttachmentDeliveryEnabled && name == "get_attachment_chunk")
@@ -491,6 +627,101 @@ public sealed class McpHandler
         }
     }
 
+    private object HandleWorkTool(string name, JsonElement arguments)
+    {
+        if (name == "get_pending_work_retrieval")
+        {
+            ValidateProperties(arguments, ["operation_id"]);
+            var exact = arguments.TryGetProperty("operation_id", out _) ? RequiredString(arguments, "operation_id") : null;
+            var item = WorkPull.Next(exact);
+            return WorkToolResult(new { pending = item is null ? null : new
+            {
+                operation_id = item.OperationId, action = item.Action, source_id = item.SourceId, conversation_id = item.ConversationId, message_id = item.MessageId
+            } });
+        }
+
+        if (name == "complete_work_answer_choices")
+        {
+            ValidateProperties(arguments, ["operation_id", "source_id", "conversation_id", "choices"]);
+            if (!arguments.TryGetProperty("choices", out var supplied) || supplied.ValueKind != JsonValueKind.Array ||
+                supplied.GetArrayLength() > 25)
+                throw InvalidParams("Expected bounded Work answer choices.");
+            var choices = supplied.EnumerateArray().Select(entry =>
+            {
+                if (entry.ValueKind != JsonValueKind.Object)
+                    throw InvalidParams("Each Work choice must be an object.");
+                ValidateProperties(entry, ["message_id", "label"]);
+                return new WorkAnswerCandidate(RequiredString(entry, "message_id"), RequiredString(entry, "label"));
+            }).ToArray();
+            try
+            {
+                var receipt = WorkPull.CompleteAnswerChoices(RequiredString(arguments, "operation_id"),
+                    RequiredString(arguments, "source_id"), RequiredString(arguments, "conversation_id"), choices);
+                return WorkToolResult(new { count = receipt.AnswerChoices!.Length });
+            }
+            catch (ValidationException) { return ToolError("invalid_work_answer_choices"); }
+            catch (ConflictException) { return ToolError("different_work_answer_choices_already_exists"); }
+            catch (KeyNotFoundException) { return ToolError("work_answer_choices_request_not_found"); }
+        }
+
+        if (name == "complete_work_discovery")
+        {
+            ValidateProperties(arguments, ["operation_id", "choices"]);
+            if (!arguments.TryGetProperty("choices", out var supplied) || supplied.ValueKind != JsonValueKind.Array ||
+                supplied.GetArrayLength() > 25)
+                throw InvalidParams("Expected bounded Work choices.");
+            var choices = supplied.EnumerateArray().Select(entry =>
+            {
+                if (entry.ValueKind != JsonValueKind.Object)
+                    throw InvalidParams("Each Work choice must be an object.");
+                ValidateProperties(entry, ["conversation_id", "title"]);
+                return new WorkSourceCandidate(RequiredString(entry, "conversation_id"), RequiredString(entry, "title"));
+            }).ToArray();
+            try
+            {
+                var receipt = WorkPull.CompleteDiscovery(RequiredString(arguments, "operation_id"), choices);
+                return WorkToolResult(new { count = receipt.Choices!.Length });
+            }
+            catch (ValidationException) { return ToolError("invalid_work_discovery_result"); }
+            catch (ConflictException) { return ToolError("different_work_discovery_result_already_exists"); }
+            catch (KeyNotFoundException) { return ToolError("work_discovery_request_not_found"); }
+        }
+
+        ValidateProperties(arguments, ["operation_id", "source_id", "conversation_id", "state", "message_id", "text"]);
+        string? Optional(string key) => arguments.TryGetProperty(key, out _) ? RequiredString(arguments, key) : null;
+        try
+        {
+            var receipt = WorkPull.Complete(new(RequiredString(arguments, "operation_id"),
+                RequiredString(arguments, "source_id"), RequiredString(arguments, "conversation_id"),
+                RequiredString(arguments, "state"), Optional("message_id"), Optional("text")));
+            return WorkToolResult(new { state = receipt.State, stored = receipt.Answer is not null });
+        }
+        catch (ValidationException) { return ToolError("invalid_work_retrieval_result"); }
+        catch (ConflictException) { return ToolError("different_work_retrieval_result_already_exists"); }
+        catch (KeyNotFoundException) { return ToolError("work_retrieval_request_not_found"); }
+    }
+
+    private static object WorkToolResult(object data) => new
+    {
+        content = new[] { new { type = "text", text = JsonSerializer.Serialize(data) } },
+        structuredContent = data,
+        isError = false
+    };
+
+    private object ImportCloudAnswer(JsonElement arguments)
+    {
+        ValidateProperties(arguments, ["source_id", "import_id", "text"]);
+        try
+        {
+            var answer = store.ImportCloudAnswer(RequiredString(arguments, "source_id"),
+                RequiredString(arguments, "import_id"), RequiredString(arguments, "text"));
+            return ToolResult(new { source_id = answer.SourceId, import_id = answer.ImportId, stored = true });
+        }
+        catch (ValidationException) { return ToolError("invalid_cloud_answer"); }
+        catch (ConflictException) { return ToolError("different_import_already_exists"); }
+        catch (KeyNotFoundException) { return ToolError("source_not_registered"); }
+    }
+
     private object MoveMessageToThread(JsonElement arguments)
     {
         ValidateProperties(arguments, ["channel_id", "operation_id", "message_id", "thread_id"]);
@@ -523,9 +754,7 @@ public sealed class McpHandler
     private object ListEvents(JsonElement parameters)
     {
         ValidateCursor(parameters);
-        return new
-        {
-            events = new[]
+        var events = new List<object>
             {
                 new
                 {
@@ -583,9 +812,32 @@ public sealed class McpHandler
                         required = new[] { "request_id", "channel_id", "text", "in_reply_to", "context" },
                         additionalProperties = false
                     }
+                },
+                new
+                {
+                    name = WorkWakeEvent,
+                    description = "An explicit SSP Work retrieval operation is pending. The payload is a wake hint only.",
+                    delivery = new[] { "webhook" },
+                    inputSchema = new
+                    {
+                        type = "object",
+                        properties = new { channel_id = new { type = "string", @enum = new[] { WorkWakeChannel } } },
+                        required = new[] { "channel_id" }, additionalProperties = false
+                    },
+                    payloadSchema = new
+                    {
+                        type = "object",
+                        properties = new
+                        {
+                            channel_id = new { type = "string", @enum = new[] { WorkWakeChannel } },
+                            operation_id = new { type = "string" }
+                        },
+                        required = new[] { "channel_id", "operation_id" }, additionalProperties = false
+                    }
                 }
-            }
-        };
+            };
+        events.AddRange(CloudReaderMcpHandler.EventDefinitions());
+        return new { events = events.ToArray() };
     }
 
     private async Task<object> SubscribeAsync(JsonElement parameters, long? attempt, CancellationToken cancellationToken)
@@ -600,7 +852,7 @@ public sealed class McpHandler
             lifetime = TimeSpan.FromMilliseconds(Math.Min(milliseconds, (long)SubscriptionLifetime.TotalMilliseconds));
         }
 
-        var subscription = new Subscription(SubscriptionId(callback.Url), callback.Url, callback.Secret!, DateTimeOffset.UtcNow.Add(lifetime))
+        var subscription = new Subscription(SubscriptionId(callback.Url, callback.Event), callback.Url, callback.Secret!, DateTimeOffset.UtcNow.Add(lifetime))
         {
             BodyRetrievalProtocol = callback.BodyRetrievalProtocol,
             AttachmentReceiveProtocol = callback.AttachmentReceiveProtocol
@@ -617,7 +869,10 @@ public sealed class McpHandler
         await subscriptionGate.WaitAsync(cancellationToken);
         try
         {
-            var previous = store.GetSubscription();
+            var isWork = callback.Event == WorkWakeEvent;
+            var previous = isWork ? WorkWakeSubscription?.Subscription : store.GetSubscription();
+            if (isWork && previous is not null && previous.RefreshBefore > DateTimeOffset.UtcNow && previous.Id != subscription.Id)
+                throw new ConflictException("The Work wake subscription has an active owner.");
             try
             {
                 LogSubscription(attempt, "verifying-callback");
@@ -629,8 +884,12 @@ public sealed class McpHandler
             }
             // Start the granted lifetime after verification, which can involve a network request.
             subscription = subscription with { RefreshBefore = DateTimeOffset.UtcNow.Add(lifetime) };
-            store.SaveSubscription(subscription);
-            webhooks.RememberSecretRotation(previous, subscription);
+            if (isWork) store.SaveWorkWakeSubscription(subscription, DateTimeOffset.UtcNow);
+            else
+            {
+                store.SaveSubscription(subscription);
+                webhooks.RememberSecretRotation(previous, subscription);
+            }
             LogSubscription(attempt, "saved");
             return new { id = subscription.Id, refreshBefore = subscription.RefreshBefore, cursor = (string?)null, truncated = false };
         }
@@ -646,7 +905,9 @@ public sealed class McpHandler
         await subscriptionGate.WaitAsync(cancellationToken);
         try
         {
-            store.Unsubscribe(SubscriptionId(callback.Url));
+            var id = SubscriptionId(callback.Url, callback.Event);
+            if (callback.Event == WorkWakeEvent) store.RemoveWorkWakeSubscription(id);
+            else store.Unsubscribe(id);
             return new { };
         }
         finally
@@ -655,16 +916,17 @@ public sealed class McpHandler
         }
     }
 
-    private (string Url, string? Secret, int? BodyRetrievalProtocol, int? AttachmentReceiveProtocol) ValidateEventParameters(JsonElement parameters, bool requireSecret)
+    private (string Event, string Url, string? Secret, int? BodyRetrievalProtocol, int? AttachmentReceiveProtocol) ValidateEventParameters(JsonElement parameters, bool requireSecret)
     {
-        if (RequiredString(parameters, "name") != EventName)
+        var eventName = RequiredString(parameters, "name");
+        if (eventName is not (EventName or WorkWakeEvent))
             throw InvalidParams("Unknown event.");
         var arguments = RequiredObject(parameters, "arguments");
         ValidateProperties(arguments, ["channel_id", "body_retrieval_version", "attachment_receive_version"]);
         int? protocol = null;
         if (arguments.TryGetProperty("body_retrieval_version", out var bodyVersion))
         {
-            if (!store.BodyRetrievalEnabled || bodyVersion.ValueKind != JsonValueKind.Number ||
+            if (eventName == WorkWakeEvent || !store.BodyRetrievalEnabled || bodyVersion.ValueKind != JsonValueKind.Number ||
                 !bodyVersion.TryGetInt32(out var version) || version != ConversationTextLimits.BodyRetrievalVersion)
                 throw InvalidParams("Unsupported message body retrieval protocol.");
             protocol = version;
@@ -672,12 +934,12 @@ public sealed class McpHandler
         int? attachmentProtocol = null;
         if (arguments.TryGetProperty("attachment_receive_version", out var attachmentVersion))
         {
-            if ((requireSecret && !store.AttachmentDeliveryEnabled) || attachmentVersion.ValueKind != JsonValueKind.Number ||
+            if (eventName == WorkWakeEvent || (requireSecret && !store.AttachmentDeliveryEnabled) || attachmentVersion.ValueKind != JsonValueKind.Number ||
                 !attachmentVersion.TryGetInt32(out var version) || version != ChatStore.AttachmentProtocolVersion)
                 throw InvalidParams("Unsupported attachment receive protocol.");
             attachmentProtocol = version;
         }
-        if (RequiredString(arguments, "channel_id") != store.ChannelId)
+        if (RequiredString(arguments, "channel_id") != (eventName == WorkWakeEvent ? WorkWakeChannel : store.ChannelId))
             throw InvalidParams("Unknown channel.");
         var delivery = RequiredObject(parameters, "delivery");
         if (RequiredString(delivery, "mode") != "webhook")
@@ -692,13 +954,14 @@ public sealed class McpHandler
         {
             throw InvalidParams("The callback URL is invalid.");
         }
-        return (url, secret, protocol, attachmentProtocol);
+        return (eventName, url, secret, protocol, attachmentProtocol);
     }
 
-    private string SubscriptionId(string callbackUrl)
+    private string SubscriptionId(string callbackUrl, string eventName)
     {
         // Each relay has one authenticated owner. Channel and event complete its subscription identity.
-        var identity = callbackUrl + "\n" + EventName + "\n" + store.ChannelId;
+        var identity = callbackUrl + "\n" + eventName + "\n" +
+            (eventName == WorkWakeEvent ? WorkWakeChannel : store.ChannelId);
         return "sub_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();
     }
 

@@ -1,7 +1,10 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Input;
 using Markdig;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
@@ -13,26 +16,37 @@ using WpfList = System.Windows.Documents.List;
 
 namespace HagoromoChan.Desktop;
 
-// A deliberately limited presentation projection. It never produces HTML,
-// navigable links, images, a resource URI, or a new stored message body.
+// Local presentation only. Web links can open the browser from explicit
+// activation; rendering never navigates or loads external resources.
 internal static class HistoryMarkdown
 {
     private const int MaximumFormattedLength = 32_768;
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().DisableHtml().UsePreciseSourceLocation().Build();
     private static readonly FontFamily CodeFont = new("Consolas, Yu Gothic UI, Meiryo");
 
-    public static FlowDocument? TryCreateDocument(string source)
+    private static readonly Brush LinkInk = new SolidColorBrush(Color.FromRgb(0x10, 0x47, 0x86));
+
+    private sealed class RenderState(Action<Uri> openLink)
     {
+        public bool Styled { get; set; }
+        public bool HasLinks { get; set; }
+        public Action<Uri> OpenLink { get; } = openLink;
+    }
+
+    public static FlowDocument? TryCreateDocument(string source, out bool hasLinks, Action<Uri>? openLink = null)
+    {
+        hasLinks = false;
         if (source.Length is 0 or > MaximumFormattedLength)
             return null;
         try
         {
             var tree = Markdown.Parse(source, Pipeline);
             var document = new FlowDocument { PagePadding = new Thickness(0) };
-            var styled = false;
+            var state = new RenderState(openLink ?? OpenInBrowser);
             foreach (var block in tree)
-                document.Blocks.Add(ConvertBlock(block, source, ref styled));
-            return styled ? document : null;
+                document.Blocks.Add(ConvertBlock(block, source, state));
+            hasLinks = state.HasLinks;
+            return state.Styled ? document : null;
         }
         catch (Exception error) when (error is NotSupportedException or ArgumentException or InvalidOperationException)
         {
@@ -42,34 +56,34 @@ internal static class HistoryMarkdown
         }
     }
 
-    private static WpfBlock ConvertBlock(MarkdownBlock block, string source, ref bool styled)
+    private static WpfBlock ConvertBlock(MarkdownBlock block, string source, RenderState state)
     {
         switch (block)
         {
             case HeadingBlock heading:
-                styled = true;
-                var headingParagraph = MakeParagraph(heading.Inline, source, ref styled);
+                state.Styled = true;
+                var headingParagraph = MakeParagraph(heading.Inline, source, state);
                 headingParagraph.FontWeight = FontWeights.Bold;
                 headingParagraph.FontSize = heading.Level switch { 1 => 19, 2 => 17, _ => 15 };
                 return headingParagraph;
             case ParagraphBlock paragraph:
-                return MakeParagraph(paragraph.Inline, source, ref styled);
+                return MakeParagraph(paragraph.Inline, source, state);
             case FencedCodeBlock code:
-                styled = true;
+                state.Styled = true;
                 return new Paragraph(new Run(code.Lines.ToString()))
                 {
                     FontFamily = CodeFont, Background = Brushes.WhiteSmoke, Margin = new Thickness(0, 0, 0, 5)
                 };
             case QuoteBlock quote:
-                styled = true;
+                state.Styled = true;
                 var section = new Section { BorderBrush = Brushes.LightSlateGray,
                     BorderThickness = new Thickness(2, 0, 0, 0), Padding = new Thickness(6, 0, 0, 0),
                     Margin = new Thickness(0, 0, 0, 4) };
                 foreach (var inner in quote)
-                    section.Blocks.Add(ConvertBlock(inner, source, ref styled));
+                    section.Blocks.Add(ConvertBlock(inner, source, state));
                 return section;
             case ListBlock list:
-                styled = true;
+                state.Styled = true;
                 var rendered = new WpfList
                 {
                     MarkerStyle = list.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
@@ -81,7 +95,7 @@ internal static class HistoryMarkdown
                     if (inner is not ListItemBlock item) throw new NotSupportedException();
                     var entry = new ListItem();
                     foreach (var paragraphBlock in item)
-                        entry.Blocks.Add(ConvertBlock(paragraphBlock, source, ref styled));
+                        entry.Blocks.Add(ConvertBlock(paragraphBlock, source, state));
                     rendered.ListItems.Add(entry);
                 }
                 return rendered;
@@ -90,14 +104,14 @@ internal static class HistoryMarkdown
         }
     }
 
-    private static Paragraph MakeParagraph(ContainerInline? contents, string source, ref bool styled)
+    private static Paragraph MakeParagraph(ContainerInline? contents, string source, RenderState state)
     {
         var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 4) };
-        Append(paragraph.Inlines, contents, source, ref styled);
+        Append(paragraph.Inlines, contents, source, state);
         return paragraph;
     }
 
-    private static void Append(InlineCollection output, ContainerInline? contents, string source, ref bool styled)
+    private static void Append(InlineCollection output, ContainerInline? contents, string source, RenderState state)
     {
         for (var token = contents?.FirstChild; token is not null; token = token.NextSibling)
         {
@@ -111,24 +125,74 @@ internal static class HistoryMarkdown
                     element = lineBreak.IsHard ? new LineBreak() : new Run(" ");
                     break;
                 case CodeInline code:
-                    styled = true;
+                    state.Styled = true;
                     element = new Run(code.Content) { FontFamily = CodeFont, Background = Brushes.WhiteSmoke };
                     break;
                 case EmphasisInline { DelimiterChar: '*' or '_' } emphasis:
-                    styled = true;
+                    state.Styled = true;
                     Span span = emphasis.DelimiterCount == 2 ? new Bold() : new Italic();
-                    Append(span.Inlines, emphasis, source, ref styled);
+                    Append(span.Inlines, emphasis, source, state);
                     element = span;
                     break;
+                case LinkInline { IsImage: false } named when WebUri(named.Url) is { } target:
+                    var hyperlink = MakeLink(target, state);
+                    Append(hyperlink.Inlines, named, source, state);
+                    if (hyperlink.Inlines.Count == 0)
+                        hyperlink.Inlines.Add(new Run(target.AbsoluteUri));
+                    element = hyperlink;
+                    break;
+                case AutolinkInline auto when WebUri(auto.Url) is { } target:
+                    var automatic = MakeLink(target, state);
+                    automatic.Inlines.Add(new Run(auto.Url));
+                    element = automatic;
+                    break;
                 case LinkInline or AutolinkInline:
-                    // Keep the destination and image syntax literal. No
-                    // Hyperlink, NavigateUri, Image, or network access.
                     element = new Run(Original(source, token));
                     break;
                 default:
                     throw new NotSupportedException();
             }
             output.Add(element);
+        }
+    }
+
+    private static Uri? WebUri(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Any(char.IsControl) ||
+            !Uri.TryCreate(value, UriKind.Absolute, out var uri) || !uri.IsWellFormedOriginalString() ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrEmpty(uri.Host) || uri.UserInfo.Length != 0)
+            return null;
+        return uri;
+    }
+
+    private static Hyperlink MakeLink(Uri target, RenderState state)
+    {
+        state.Styled = state.HasLinks = true;
+        var link = new Hyperlink
+        {
+            Foreground = LinkInk, TextDecorations = TextDecorations.Underline,
+            Cursor = Cursors.Hand, ToolTip = target.AbsoluteUri
+        };
+        // Do not set NavigateUri: the view itself has no navigation route.
+        link.Click += (_, e) =>
+        {
+            e.Handled = true;
+            state.OpenLink(target);
+        };
+        return link;
+    }
+
+    private static void OpenInBrowser(Uri target)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(target.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+        {
+            MessageBox.Show("既定のブラウザーでリンクを開けませんでした。", "HagoromoChan",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 

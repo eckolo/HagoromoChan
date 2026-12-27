@@ -1,9 +1,64 @@
 using HagoromoChan.Contracts;
+using HagoromoChan.Testing;
 using HagoromoChan.Relay;
 using Microsoft.Data.Sqlite;
 
+if (args is ["--preview-m05"])
+{
+    Environment.ExitCode = await M05LocalPreview.RunAsync();
+    return;
+}
+
+try
+{
+TestDiagnostic.ConfigureRedirectedConsole();
 var tests = new (string Id, string Name, Action Run)[]
 {
+    ("Core.TestDiagnostics", "Caught test exceptions use safe shared diagnostic output", CheckTestDiagnostics),
+    ("Core.CloudConversationChecks.CatalogIdentityAndRestart", "Cloud conversation registry is scoped, title-independent and restart-safe", CloudConversationChecks.CatalogIdentityAndRestart),
+    ("Core.CloudTitleEvidenceChecks.ProvisionalTitleAndProject", "Provisional title is visible and separately versioned, reconciles safely", CloudTitleEvidenceChecks.ProvisionalTitleAndProject),
+    ("Core.CloudTitleEvidenceChecks.LegacyPromotedRevision", "A legacy promoted revision retains the unresolved title marker", CloudTitleEvidenceChecks.LegacyPromotedRevision),
+    ("Core.CloudTitleEvidenceChecks.IndependentTitleMatch", "Independent title match preserves actual list and title revisions", CloudTitleEvidenceChecks.IndependentTitleMatch),
+    ("Core.CloudConversationChecks.IndependentProjectNameEvidence", "Project title revisions are independent of conversation updates, scoped and restart-safe", CloudConversationChecks.IndependentProjectNameEvidence),
+    ("Core.CloudConversationChecks.CatalogPagination", "Initial cloud catalog follows empty continuation pages and validates scope", CloudConversationChecks.CatalogPagination),
+    ("Core.CloudConversationChecks.HistoryEvidenceAndUnknownFinality", "Known rows, omitted bodies, uncertain finality, verified promotion and rollback isolation", CloudConversationChecks.HistoryEvidenceAndUnknownFinality),
+    ("Core.CloudConversationChecks.HistoryPagesAndIsolation", "Cloud history keyset pages are exact, atomic and isolated from Dot", CloudConversationChecks.HistoryPagesAndIsolation),
+    ("Core.CloudConversationChecks.CatalogMetadataAndDisplayExcerpt", "Catalog coverage is separate from metadata and multiline previews are lossless in history", CloudConversationChecks.CatalogMetadataAndDisplayExcerpt),
+    ("Core.CloudConversationChecks.ProjectionOrderingAndSelection", "Cloud metadata and cached history share the existing conversation projection", CloudConversationChecks.ProjectionOrderingAndSelection),
+    ("Core.CloudConversationChecks.PersistedRangeAndUnread", "Verified history range and new assistant unread state persist atomically", CloudConversationChecks.PersistedRangeAndUnread),
+    ("Core.CloudConversationChecks.UnreadOutsideRestoredWindow", "Unread outside a restored history window is scoped, counted and not read until loaded", CloudConversationChecks.UnreadOutsideRestoredWindow),
+    ("Core.CloudConversationChecks.UnknownObservationDoesNotReplayHistory", "Initial unknown observation and older backfill never manufacture unread", CloudConversationChecks.UnknownObservationDoesNotReplayHistory),
+    ("Core.CloudConversationChecks.AuthorizedReadSession", "Authorized cloud reader enumerates scoped visible identities and reads exact history pages", CloudConversationChecks.AuthorizedReadSession),
+    ("Core.CloudConversationChecks.CatalogResumeAndAuthorizedRescan", "Catalog resumes exact cursor and a recent rescan request cannot pretend full coverage", CloudConversationChecks.CatalogResumeAndAuthorizedRescan),
+    ("Core.CloudConversationChecks.DisjointCacheDoesNotFakeContinuity", "Disjoint saved history cannot pretend to be a continuous current history page", CloudConversationChecks.DisjointCacheDoesNotFakeContinuity),
+    ("Core.CloudConversationChecks.OlderPageTimestampTies", "Older history cursor validation is independent of opaque IDs at equal time", CloudConversationChecks.OlderPageTimestampTies),
+    ("Core.CloudConversationChecks.LateCloudReadAfterScopeChange", "Late cloud read results cannot change the new authorization session", CloudConversationChecks.LateCloudReadAfterScopeChange),
+    ("Core.CloudConversationChecks.CloudReaderMailboxContract", "Reader mailbox scopes exact operations, deduplicates replies and rejects late data", CloudConversationChecks.CloudReaderMailboxContract),
+    ("Core.CloudConversationChecks.CloudSyncStatusPresentation", "Compact cloud status distinguishes enumeration, failure, continuation and history progress", CloudConversationChecks.CloudSyncStatusPresentation),
+    ("Core.CloudConversationChecks.CloudReaderMailboxDeadline", "Reader mailbox expires unanswered operations without accepting stale data", CloudConversationChecks.CloudReaderMailboxDeadline),
+    ("Core.CloudConversationChecks.CloudReaderChunkedResult", "Bounded exact cloud result fragments validate the digest, scope, expiry, retries and complete Japanese JSON", CloudConversationChecks.CloudReaderChunkedResult),
+    ("Core.CloudConversationChecks.IndependentReaderProtocol", "Dedicated verified reader event and exact MCP results remain isolated from Dot", CloudConversationChecks.IndependentReaderProtocol),
+    ("Core.CloudConversationChecks.SharedReaderProtocol", "Explicit shared plugin mode retains normal and Work subscriptions while routing reader requests independently", CloudConversationChecks.SharedReaderProtocol),
+    ("Core.CloudConversationChecks.ReaderGrantNormalStartup", "Normal profile startup enables local reader binding by default without changing Dot authentication", CloudConversationChecks.ReaderGrantNormalStartup),
+    ("Core.CloudConversationChecks.ReaderGrantConnectionModes", "Shared reader is explicit and mode changes revoke legacy grants", CloudConversationChecks.ReaderGrantConnectionModes),
+    ("Core.CloudConversationChecks.ReaderRegistrationRestart", "Verified reader registration restores only the matching live grant with a new session", CloudConversationChecks.ReaderRegistrationRestart),
+    ("Core.CloudConversationChecks.ReaderGrantRevocation", "Reader grant revocation detaches projection and initial catalog switches to recent checks", CloudConversationChecks.ReaderGrantRevocation),
+    ("Core.CloudConversationChecks.BoundedRecentCatalogAndDurableCandidates", "Recent catalog checks retain unobserved identities and durable change candidates", CloudConversationChecks.BoundedRecentCatalogAndDurableCandidates),
+    ("Core.CloudConversationChecks.CatchupStagesAndResolvesExactRevision", "Catch-up across bounded passes retains intermediate answers and resolves only its exact revision", CloudConversationChecks.CatchupStagesAndResolvesExactRevision),
+    ("Core.CloudConversationChecks.PartialHistoryKeepsVerifiedRangeAndRecovery", "Partial history exposes identified rows without certifying missing spans and reconciles safely", CloudConversationChecks.PartialHistoryKeepsVerifiedRangeAndRecovery),
+    ("Core.CloudConversationChecks.SinglePartialHistoryCanPageAfterRepeatedRefresh", "One-row partial history retains its provider cursor across recent refreshes", CloudConversationChecks.SinglePartialHistoryCanPageAfterRepeatedRefresh),
+    ("Core.CloudConversationChecks.PartialCatchupContinuesAndRejectsForeignData", "Partial empty pages follow actual cursors without relaxing identity", CloudConversationChecks.PartialCatchupContinuesAndRejectsForeignData),
+    ("Core.CloudConversationChecks.CatchupRejectsIncompleteAndRestarts", "Catch-up rejects incomplete pages and restarts from latest after authorization change", CloudConversationChecks.CatchupRejectsIncompleteAndRestarts),
+    ("Core.CloudConversationChecks.ManualLatestCatchupBeforeCatalogChange", "Manual latest refresh cannot skip intervening answers before metadata changes", CloudConversationChecks.ManualLatestCatchupBeforeCatalogChange),
+    ("Core.CloudConversationChecks.CloudRecoveryRequiresSameSessionAndIntent", "Transient cloud recovery requires the identical authenticated session and unchanged user intent", CloudConversationChecks.CloudRecoveryRequiresSameSessionAndIntent),
+    ("Core.CloudConversationChecks.CloudHistoryHttpAcceptsBeforeProviderCompletes", "Local history acknowledgement does not cancel delayed provider work", CloudConversationChecks.CloudHistoryHttpAcceptsBeforeProviderCompletes),
+    ("Core.CloudConversationChecks.CloudReadLoopback", "Local cloud read view and selection accept only an active authorized session", CloudConversationChecks.CloudReadLoopback),
+    ("Core.CloudImportChecks.LocalRoutes", "Cloud import operations retain old-client route aliases", CloudImportChecks.LocalRoutes),
+    ("Core.CloudImportChecks.Run", "imports preserve Dot isolation, exact retries and source identity", CloudImportChecks.Run),
+    ("Core.CloudImportChecks.PreviewSeed", "preview fixtures persist separately without touching Dot", CloudImportChecks.PreviewSeed),
+    ("Core.CloudImportChecks.WorkWake", "scoped Work wake cannot claim another operation or alter the Dot subscription", CloudImportChecks.WorkWake),
+    ("Core.CloudImportChecks.WorkWakeDurable", "Work subscription and signing rotation survive restart independently", CloudImportChecks.WorkWakeDurable),
+    ("Core.CloudImportChecks.DefaultMcp", "default MCP advertises scoped import and preserves the legacy tools", CloudImportChecks.DefaultMcp),
     ("Core.Persistence", "Messages and channel binding persist across a restart", Persistence),
     ("Core.AttachmentStorageChecks.PersistenceAndBinding", "Attachment snapshot stays intact, scoped and idempotent across restart", AttachmentStorageChecks.PersistenceAndBinding),
     ("Core.AttachmentPreviewChecks.HeadersAndBudget", "Preview requires matching bounded PNG or JPEG dimensions", AttachmentPreviewChecks.HeadersAndBudget),
@@ -30,6 +85,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ManualRetries", "Manual retry resets transient failures while preserving terminal failures", ManualRetries),
     ("Core.LateFailureAfterManualRetry", "A late failure cannot undo manual retry, including after restart", LateFailureAfterManualRetry),
     ("Core.LateFailureAfterRenewal", "A late failure using an old key cannot undo verified renewal", LateFailureAfterRenewal),
+    ("Core.HistoryPresentationChecks.ThreadSummaryTimes", "Thread summaries show only actual original utterance times", HistoryPresentationChecks.ThreadSummaryTimes),
     ("Core.HistoryPresentationChecks.ThreadedHistoryAndDrafts", "Grouped history, detail, chronology and thread-specific drafts", HistoryPresentationChecks.ThreadedHistoryAndDrafts),
     ("Core.ThreadMembership", "Thread membership survives restart without changing reply pairing", ThreadMembershipPersistence),
     ("Core.ThreadMovement", "Thread moves persist and replay without changing history or reply identity", ThreadMovement),
@@ -40,6 +96,9 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ProactiveChecks.ValidityAndConcurrentRetry", "Standalone input validation and concurrent retries are safe", ProactiveChecks.ValidityAndConcurrentRetry),
     ("Core.ProactiveChecks.McpTool", "MCP standalone message tool is isolated from existing replies", ProactiveChecks.McpTool),
     ("Core.ProactiveChecks.DesktopUnread", "Standalone messages share unread persistence without duplicate notifications", ProactiveChecks.DesktopUnread),
+    ("Core.MotionPreview.Contract", "One-shot timing and explicit buffer options", MotionPreviewChecks.Contract),
+    ("Core.MotionPreview.Definitions", "All registered motion clips share validated timelines", MotionPreviewChecks.FirstClassDefinitions),
+    ("Core.MotionPreview.Catalog", "Documented preview commands match their definitions", MotionPreviewChecks.Catalog),
     ("Core.CharacterReactionTests.Inbox", "Initial history, partial reads and duplicate replies do not replay reactions", CharacterReactionTests.Inbox),
     ("Core.CharacterReactionTests.Playback", "Character reactions preserve priority, interaction suspension and expiration", CharacterReactionTests.Playback),
     ("Core.CharacterReactionTests.ConversationGestures", "Opening and dismissing preserve finite gestures and drop stale queued visibility", CharacterReactionTests.ConversationGestures),
@@ -48,15 +107,22 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CharacterReactionTests.Unread", "Unread rest follows reconciled IDs and yields only at valid phases", CharacterReactionTests.Unread),
     ("Core.CharacterReactionTests.Waiting", "Thinking and direct gaze respect boundaries, restart and settle matching replies", CharacterReactionTests.Waiting),
     ("Core.CharacterReactionTests.ActionBoundariesAndShutdown", "Indexed idle expressions and bounded idempotent shutdown", CharacterReactionTests.ActionBoundariesAndShutdown),
+    ("Core.CharacterReactionTests.StandardIdleSelection", "Quiet intervals, weights, cooldowns and no-op slots", CharacterReactionTests.StandardIdleSelection),
+    ("Core.CharacterReactionTests.StandardIdlePlayback", "Standard idle shares playback and yields to activity, arrivals and shutdown", CharacterReactionTests.StandardIdlePlayback),
+    ("Core.CharacterReactionTests.UnreadIdleBlink", "Unread blink preserves pose, gaze schedule, arrivals and custom packs", CharacterReactionTests.UnreadIdleBlink),
     ("Core.CharacterReactionTests.MotionPreferences", "System, app-only and disabled motion preferences preserve prior choices", CharacterReactionTests.MotionPreferences),
     ("Core.CursorGazeTests.Proximity", "Nearby cursors hold the gaze across distance and DPI boundaries", CursorGazeTests.Proximity),
     ("Core.CursorGazeTests.PanelActivity", "Panel input immediately redirects the gaze and repeated interaction extends it", CursorGazeTests.PanelActivity),
+    ("Core.ScrollGestureLeaseChecks.BoundedOwnership", "SSP wheel ownership is origin-scoped, expiring and deliberately cancellable", ScrollGestureLeaseChecks.BoundedOwnership),
     ("Core.DesktopUiChecks.Placement", "Desktop overlay placement and work-area bounds", DesktopUiChecks.Placement),
     ("Core.DesktopUiChecks.HistoryReadGestures", "History activation and effective navigation clear only laid-out answer IDs", DesktopUiChecks.HistoryReadGestures),
     ("Core.DesktopUiChecks.Preferences", "Desktop unread checkpoints and preferences survive restart", DesktopUiChecks.Preferences),
     ("Core.DesktopUiChecks.CheckpointIdentity", "Desktop checkpoint detects a replaced history and ignores unconfirmed pages", DesktopUiChecks.CheckpointIdentity),
     ("Core.HistoryPresentationChecks.RecentRange", "Manual collapse admits more recent cards without automatic collapse feeding back", HistoryPresentationChecks.RecentRange),
     ("Core.HistoryPresentationChecks.IdleDisplay", "History idle warning, contiguous unread suffix, return and off setting", HistoryPresentationChecks.IdleDisplay),
+    ("Core.HistoryPresentationChecks.Bookmarks", "Bookmark persistence, grouped union, exact projection and display-only idle protection", HistoryPresentationChecks.Bookmarks),
+    ("Core.CloudConversationChecks.BookmarkCacheAuthorization", "Exact cached bookmarks stay inside currently observed authorized scope and never change history cursors", CloudConversationChecks.BookmarkCacheAuthorization),
+    ("Core.CloudConversationChecks.BookmarkUnreadReceiptBoundary", "Normal read cannot consume a cached bookmark outside the normal window; explicit verified bookmark read is independent", CloudConversationChecks.BookmarkUnreadReceiptBoundary),
     ("Core.HistoryPresentationChecks.PreviewPreferences", "History display preferences persist and invalid values use defaults", HistoryPresentationChecks.PreviewPreferences),
     ("Core.ConversationUiChecks.DraftHeightAndLosslessPages", "Long bubble draft grows, then pages losslessly within chrome and DPI budgets", ConversationUiChecks.DraftHeightAndLosslessPages),
     ("Core.TerminalMaskChecks.Run", "Terminal mask distinguishes fixed-grid crop from raster mismatch", TerminalMaskChecks.Run),
@@ -93,14 +159,14 @@ if (args is ["--test-name", var testId])
     selectedTests = tests.Append(windowsControl).Where(test => string.Equals(test.Id, testId, StringComparison.Ordinal)).ToArray();
     if (selectedTests.Length != 1)
     {
-        Console.Error.WriteLine($"Unknown Core test: {testId}. Use --list.");
+        Console.WriteLine("Unknown Core test. Use --list.");
         Environment.ExitCode = 2;
         return;
     }
 }
 else if (args.Length != 0)
 {
-    Console.Error.WriteLine("Unknown Core test option.");
+    Console.WriteLine("Unknown Core test option.");
     Environment.ExitCode = 2;
     return;
 }
@@ -117,11 +183,38 @@ foreach (var test in selectedTests)
     {
         failures++;
         Console.WriteLine($"TEST-FAIL {test.Id}: {test.Name}");
-        Console.Error.WriteLine(exception);
+        TestDiagnostic.Exception(TestDiagnosticLevel.Error, test.Id, exception);
     }
 }
 Console.WriteLine($"{selectedTests.Length - failures}/{selectedTests.Length} regression tests passed.");
 Environment.ExitCode = failures == 0 ? 0 : 1;
+}
+catch (Exception exception)
+{
+    // Registry or runner state is unusable: no further check can run here.
+    TestDiagnostic.Exception(TestDiagnosticLevel.Critical, "Core registry/run", exception);
+    Environment.ExitCode = 1;
+}
+
+static void CheckTestDiagnostics()
+{
+    const string secret = "synthetic-secret-and-conversation-body";
+    using var writer = new StringWriter();
+    Exception exception;
+    try { throw new InvalidOperationException(secret, new Exception(secret)); }
+    catch (Exception caught) { exception = caught; }
+    exception.Data["secret"] = secret;
+    foreach (var level in new[] { TestDiagnosticLevel.Warning, TestDiagnosticLevel.Error, TestDiagnosticLevel.Critical })
+        TestDiagnostic.Exception(level, "test fixture", exception, writer);
+    var lines = writer.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+    Equal(3, lines.Length);
+    Equal(true, lines[0].StartsWith("WARNING test fixture: System.InvalidOperationException", StringComparison.Ordinal));
+    Equal(true, lines[1].StartsWith("ERROR test fixture: System.InvalidOperationException", StringComparison.Ordinal));
+    Equal(true, lines[2].StartsWith("CRITICAL test fixture: System.InvalidOperationException", StringComparison.Ordinal));
+    Equal(false, writer.ToString().Contains(secret, StringComparison.Ordinal));
+    Equal(true, lines.All(line => line.Contains("HRESULT=0x", StringComparison.Ordinal)));
+    Console.WriteLine("INFORMATION test diagnostic encoding: 日本語の診断ログ");
+}
 
 static SendMessageRequest Request(string text = "こんにちは", string? inReplyTo = null) =>
     new(Guid.NewGuid().ToString("D"), text, inReplyTo);
@@ -464,8 +557,14 @@ static void ThreadMembershipPersistence()
             True(id != secondId && first.Thread?.Position == 1, "Root identity or position is incorrect");
             True(store.AddUserMessage(root) == first, "Repeating the root created a different assignment");
             Throws<ConflictException>(() => store.AddUserMessage(root with { Thread = new ThreadDestination(false, secondId) }));
-            var followup = Request("continued") with { Thread = new ThreadDestination(false, id) };
-            True(store.AddUserMessage(followup).Thread?.Position == 2, "Follow-up position is incorrect");
+            var drafts = new HagoromoChan.Desktop.ConversationDrafts();
+            drafts.Observe(id); // The old passive candidate path does not select a destination.
+            True(drafts.Destination.StartNew, "A passive offer should not implicitly redirect a new draft");
+            drafts.Observe(id, explicitOpen: true); // Shared by manual entry and local send acceptance.
+            var followup = Request("continued") with { Thread = drafts.Destination };
+            var storedFollowup = store.AddUserMessage(followup);
+            True(storedFollowup.Thread == new ThreadMembership(id, 2),
+                "A second send before the first reply must be stored in the accepted thread, not create a new one");
             var response = store.AddReply(root.RequestId, "answer");
             True(response.InReplyTo == root.RequestId && response.Thread == new ThreadMembership(id, 3), "Reply pair and membership did not both persist");
             True(store.AddReply(root.RequestId, "answer") == response, "Repeating the answer allocated another position");
@@ -530,7 +629,6 @@ static void ThreadMovement()
         var request = Request("real message identity") with { Thread = start };
         var op = Guid.NewGuid().ToString("D");
         var op2 = Guid.NewGuid().ToString("D");
-        var operationForPending = Guid.NewGuid().ToString("D");
         var looseOp = Guid.NewGuid().ToString("D");
         ChatMessage original;
         ChatMessage reply;
@@ -542,7 +640,6 @@ static void ThreadMovement()
             original = store.AddUserMessage(request);
             a = original.Thread!.ThreadId;
             b = store.AddUserMessage(Request("second") with { Thread = start }).Thread!.ThreadId;
-            Throws<ValidationException>(() => store.MoveMessageToThread(operationForPending, original.Id, b));
             reply = store.AddReply(request.RequestId, "the answer");
             legacy = store.AddProactiveMessage(Guid.NewGuid().ToString("D"), "unthreaded");
             historyCursor = store.ReadMessages().NextCursor;

@@ -46,6 +46,10 @@ public sealed partial class ChatStore : IDisposable
             pragmas.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;";
             pragmas.ExecuteNonQuery();
             InitializeSchema();
+            InitializeCloudImports();
+            InitializeCloudConversations();
+            InitializeWorkWake();
+            InitializeCloudReaderRegistration();
         }
         catch
         {
@@ -281,8 +285,8 @@ public sealed partial class ChatStore : IDisposable
 
             var message = FindMessage(messageId, transaction)
                 ?? throw new KeyNotFoundException("指定した発言が見つかりません。");
-            if (message.Role == "user" && FindMessage("reply_" + messageId, transaction) is null)
-                throw new ValidationException("回答待ちの発言は移動できません。");
+            // Membership changes are independent of the request/outbox lifecycle.
+            // Keep original intent for send retries and never mutate the request or reply pair.
             if (message.Thread?.ThreadId == destination)
                 throw new ValidationException("発言はすでに指定のスレッドにあります。");
 

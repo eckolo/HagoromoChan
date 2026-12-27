@@ -120,7 +120,7 @@ internal static class ProactiveChecks
 
         var tools = (await Call("tools/list", new { })).GetProperty("result").GetProperty("tools")
             .EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!);
-        Equal(4, tools.Count);
+        Equal(12, tools.Count);
         True(tools.ContainsKey("move_message_to_thread"), "Single-message movement has a separate tool.");
         True(tools.ContainsKey("reply") && tools.ContainsKey("get_context"), "Keep existing tools.");
         var tool = tools["send_message"];
@@ -187,6 +187,34 @@ internal static class ProactiveChecks
         var restored = JsonSerializer.Deserialize<DesktopPreferences>(JsonSerializer.Serialize(preferences))!;
         restored.Observe(page.Messages, page.NextCursor);
         True(restored.UnreadIds.SetEquals(new[] { reply.Id }), "Checkpoint survives restart.");
+        // Membership-only refresh follows the same history projection, unread
+        // checkpoint and reaction inbox as the normal Desktop poll.
+        var source = store.AddUserMessage(new(Guid.NewGuid().ToString("D"), "source", null)
+            { Thread = new(true, null) });
+        var target = store.AddUserMessage(new(Guid.NewGuid().ToString("D"), "target", null)
+            { Thread = new(true, null) });
+        var inbox = new ReactionInbox();
+        var snapshot = store.ReadMessages();
+        restored.Observe(snapshot.Messages, snapshot.NextCursor);
+        inbox.ObserveCompletedRead(snapshot.Messages, snapshot.NextCursor);
+        var before = restored.UnreadIds.ToHashSet();
+        store.MoveMessageToThread(Guid.NewGuid().ToString("D"), source.Id, target.Thread!.ThreadId);
+        store.MoveMessageToThread(Guid.NewGuid().ToString("D"), reply.Id, target.Thread.ThreadId);
+        store.MoveMessageToThread(Guid.NewGuid().ToString("D"), proactive.Id, target.Thread.ThreadId);
+        var after = store.ReadMessages();
+        Equal(snapshot.NextCursor, after.NextCursor);
+        restored.Observe(after.Messages, after.NextCursor);
+        True(restored.UnreadIds.SetEquals(before), "Movement does not revive read or remove unread messages.");
+        Equal(0, inbox.ObserveCompletedRead(after.Messages, after.NextCursor).Count);
+        var projected = ConversationHistory.Project(after.Messages, restored.UnreadIds, false, null);
+        True(projected.All(row => row.ThreadId != source.Thread!.ThreadId),
+            "An emptied topic is hidden without deleting its messages.");
+        var summary = projected.Single(row => row.Id == "thread:" + target.Thread.ThreadId);
+        Equal<DateTimeOffset?>(target.CreatedAt, summary.LatestMessageAt);
+        var detail = ConversationHistory.Project(after.Messages, restored.UnreadIds, false, target.Thread.ThreadId);
+        True(detail.Select(row => row.Id).SequenceEqual(new[] { target.Id, source.Id, reply.Id, proactive.Id }),
+            "Both assistant entrances and pending user messages display in their new membership order.");
+
     }
 
     private static void True(bool value, string message)

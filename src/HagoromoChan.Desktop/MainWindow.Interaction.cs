@@ -18,11 +18,33 @@ public partial class MainWindow : Window
 {
     private bool _farewellAfterMenu;
     private bool ConversationVisible => _panels.ConversationOpen && _panels.Conversation.IsVisible;
+    private NativeScrollGesture? _ownedWheel;
+    private bool DesktopGestureBlocked => !_initialized || _closing || _exitRequested || _sessionEnding ||
+        _pointerDown || _dragging || _contextMenu is { IsOpen: true } || DesktopRetreatIsEngaged;
+
+    private void BeginOwnedWheel(ScrollGestureTarget target, Window surface)
+    {
+        _ownedWheel ??= new NativeScrollGesture(Dispatcher,
+            () => !DesktopGestureBlocked && _panels.OwnedWheelAllowed && Mouse.Captured is null,
+            (route, delta) =>
+            {
+                if (route != ScrollGestureTarget.Mascot) ObservePanelCursorActivity();
+                _panels.ContinueOwnedWheel(route, delta);
+            });
+        _ownedWheel.Begin(target, surface);
+    }
+
+    private void CancelOwnedWheel() => _ownedWheel?.Cancel();
 
     private void WireDesktopEvents()
     {
         _placementTimer.Tick += (_, _) => CheckPlacement();
         WirePanelCursorGaze();
+        _panels.DesktopShortcutBlocked = () => DesktopGestureBlocked;
+        _panels.OwnedWheelStarted = BeginOwnedWheel;
+        _panels.OwnedWheelCanceled = CancelOwnedWheel;
+        _panels.WireThreadShortcuts();
+        MascotSurface.PreviewMouseWheel += (_, e) => _panels.HandleMascotShortcutWheel(e);
         MascotSurface.PreviewMouseLeftButtonDown += BeginPointer;
         MascotSurface.PreviewMouseMove += MovePointer;
         MascotSurface.PreviewMouseLeftButtonUp += EndPointer;
@@ -40,6 +62,7 @@ public partial class MainWindow : Window
         MascotSurface.PreviewMouseRightButtonUp += (_, e) =>
         {
             e.Handled = true;
+            _panels.RecordConversationInput();
             OpenSettings();
         };
     }
@@ -95,7 +118,10 @@ public partial class MainWindow : Window
         RefreshReactionSuspension();
         e.Handled = true;
         if (moved)
+        {
+            _panels.RecordConversationInput();
             RememberPosition();
+        }
         else if (clicked)
         {
             if (_panels.ConversationOpen)
@@ -269,6 +295,14 @@ public partial class MainWindow : Window
         _contextMenu = menu;
         menu.Items.Add(ToggleMenuCommand("話しかける", _panels.ComposerOpen, ToggleComposer));
         menu.Items.Add(ToggleMenuCommand("会話履歴", _panels.HistoryOpen, ToggleHistory));
+        menu.Items.Add(MenuCommand("取り込んだクラウド回答", () =>
+        {
+            var existing = OwnedWindows.OfType<CloudImportsWindow>().FirstOrDefault();
+            if (existing is not null)
+                existing.Activate();
+            else
+                new CloudImportsWindow(_relay, _lifetime.Token) { Owner = this }.Show();
+        }));
         // On very small work areas a status surface may have no safe nearby slot.
         // Keep its existing diagnostic and retry actions reachable without moving it away.
         if (_panels.StatusNeedsAlternateAccess)

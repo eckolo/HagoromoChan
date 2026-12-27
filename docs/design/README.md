@@ -6,6 +6,7 @@
 - [表示計画と画面への反映](ui-render-planning.md)
 - [会話履歴](conversation-history.md)
 - [会話スレッド](conversation-threads.md)
+- [クラウド会話とスレッドの同期](cloud-conversation-sync.md)
 - [能動発言](proactive-messages.md)
 - [メッセージの送信と長文取得](message-delivery.md)
 - [会話の添付ファイルと画像プレビュー](message-attachments.md)

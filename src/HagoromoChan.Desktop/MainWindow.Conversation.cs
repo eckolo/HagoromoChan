@@ -17,6 +17,7 @@ namespace HagoromoChan.Desktop;
 public partial class MainWindow : Window
 {
     private string? _sendFeedback;
+    private DesktopPanels.SendPresentation? _sendPresentation;
     private string OversizeDraftFeedback(string text) =>
         _status?.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion
         ? "未送信：送信内容のJSONが1 MiBを超えています。下書きは全文保持しています。"
@@ -43,10 +44,7 @@ public partial class MainWindow : Window
             _storageBlocked = false;
             if (_pending is not null)
             {
-                if (_pending.AttachmentPreparation is not null && _pending.Thread is { } destination)
-                    _panels.RestoreDraft(destination, _pending.Text);
-                else
-                    _panels.SetDraftText(_pending.Text);
+                _panels.RestoreDraft(_pending.Thread ?? new ThreadDestination(true, null), _pending.Text);
                 ShowSendFeedback("前回の送信結果を確認しています。未受理の場合は再試行できます。");
             }
             else
@@ -224,6 +222,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_pending is null && _panels.DraftTargetsCloud && !_storageBlocked)
+        {
+            ShowSendFeedback(null);
+            return;
+        }
         if (_storageBlocked)
         {
             _sending = true;
@@ -271,6 +274,7 @@ public partial class MainWindow : Window
             if (_pending is null)
             {
                 var request = DescribeDraft(Guid.NewGuid().ToString("D"));
+                var presentation = _panels.CaptureSendPresentation();
                 var selected = SelectedAttachments.ToArray();
                 if (selected.Length != 0)
                 {
@@ -283,6 +287,7 @@ public partial class MainWindow : Window
                 // Persist the request ID and exact text before any network side effect.
                 await _pendingStore.SaveAsync(request, _lifetime.Token);
                 _pending = request;
+                _sendPresentation = presentation;
                 _reactionRequestId = request.RequestId;
                 firstAttempt = true;
             }
@@ -329,6 +334,7 @@ public partial class MainWindow : Window
                     if (expiredAttachment && _pending?.Thread is { } destination && SelectedAttachments.Count == 0)
                         _attachmentReselect.Add(destination);
                     _pending = null;
+                    _sendPresentation = null;
                     _reactions.Fail(Environment.TickCount64);
                     ShowSendFeedback((expiredAttachment
                         ? "未送信：添付の準備期限が切れました。添付メニューから選び直すか、添付なしにしてください。"
@@ -358,32 +364,31 @@ public partial class MainWindow : Window
 
     private void FinishAcceptedMessage()
     {
-        var id = _pending?.RequestId;
-        var sentDestination = _pending?.Thread;
-        var hadAttachments = _pending?.AttachmentPreparation is not null;
+        if (_pending is not { } accepted) return;
+        var sentDestination = accepted.Thread ?? new ThreadDestination(true, null);
+        var presentation = _sendPresentation;
         try
         {
             _pendingStore.Clear();
             _pending = null;
             _pendingAccepted = false;
-            if (hadAttachments && sentDestination is not null)
+            _sendPresentation = null;
+            if (accepted.AttachmentPreparation is not null)
                 DiscardDraftAttachments(sentDestination);
-            _panels.SetDraftText("");
+            _panels.ClearAcceptedDraft(sentDestination, accepted.Text);
             ShowSendFeedback(null);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             ShowSendFeedback("送信は受理されました。確認済みデータの整理を再試行してください。" +
                 Environment.NewLine + error.Message);
+            return;
         }
 
         // Both POST success and acceptance recovered by polling use the
         // same presentation path after the authoritative row is available.
-        if (id is not null)
-        {
-            RefreshHistory();
-            _panels.ShowAcceptedMessage(id);
-        }
+        RefreshHistory();
+        _panels.ShowAcceptedMessage(accepted.RequestId, presentation);
     }
 
     private void RefreshComposer()
@@ -413,7 +418,7 @@ public partial class MainWindow : Window
         SendButton.ToolTip = sendDescription;
         System.Windows.Automation.AutomationProperties.SetName(SendButton, sendDescription);
         SendButton.IsEnabled = !_closing && !_exitRequested && !_controlRequest && !_sending && (_storageBlocked || _pending is not null
-            || (_historyLoaded && (!string.IsNullOrWhiteSpace(_panels.DraftText) || SelectedAttachments.Count > 0)
+            || (_historyLoaded && !_panels.DraftTargetsCloud && (!string.IsNullOrWhiteSpace(_panels.DraftText) || SelectedAttachments.Count > 0)
                 && DraftFitsConnection() && !AttachmentReselectionRequired && (SelectedAttachments.Count == 0 || CanSendAttachments)));
         RefreshAttachmentButton();
         RefreshSendFeedback();
@@ -470,7 +475,9 @@ public partial class MainWindow : Window
             ? "未送信：現在の購読は添付に対応していません。本文と添付の下書きは残っています。" : null;
         var needsReselect = AttachmentReselectionRequired
             ? "未送信：添付メニューでファイルを選び直すか、添付なしにしてください。" : null;
-        var message = oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
+        var cloudUnavailable = _pending is null && _panels.DraftTargetsCloud
+            ? "クラウド会話は閲覧のみ対応しています。下書きは保持します。" : null;
+        var message = cloudUnavailable ?? oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
         SendFeedbackText.Text = message;
         SendFeedbackText.ToolTip = message;
         SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
@@ -576,7 +583,7 @@ public partial class MainWindow : Window
         _panels.UpdateHistory(_messages.Select(item => item.Message).ToArray(), _preferences.UnreadIds);
         // The first complete read reconciles the persisted checkpoint before the pose follows it.
         if (_historyLoaded)
-            _reactions.SetUnread(_preferences.UnreadIds.Count > 0, Environment.TickCount64);
+            _reactions.SetUnread(_panels.CombinedUnreadCount > 0, Environment.TickCount64);
     }
 
     private void ObserveReplies(bool firstCompleteRead)
@@ -630,6 +637,11 @@ public partial class MainWindow : Window
     {
         if (!_initialized || _closing)
             return;
+        _panels.CloudStatus.Text = _cloudSyncStatus is { } cloudStatus
+            ? (_expandedStatus ? cloudStatus.Details : cloudStatus.Summary) : "";
+        _panels.CloudStatus.ToolTip = _cloudSyncStatus?.Details;
+        _panels.CloudStatus.Visibility = string.IsNullOrWhiteSpace(_panels.CloudStatus.Text)
+            ? Visibility.Collapsed : Visibility.Visible;
         if (_compactSuppressed && !_expandedStatus)
         {
             _panels.SetVisible(_panels.Status, false);
@@ -643,7 +655,7 @@ public partial class MainWindow : Window
         _panels.StatusDetail.Visibility = details.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         _panels.OpenInputButton.Visibility = !string.IsNullOrWhiteSpace(SendFeedbackText.Text)
             && !_panels.ComposerOpen ? Visibility.Visible : Visibility.Collapsed;
-        var unread = _preferences.UnreadIds.Count;
+        var unread = _panels.CombinedUnreadCount;
         _panels.UnreadButton.Content = $"新着 {unread}";
         _panels.UnreadButton.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
         var waiting = _status is { } status && (status.QueuedCount > 0 || status.AwaitingReplyCount > 0);
@@ -657,7 +669,7 @@ public partial class MainWindow : Window
             (_runtime is null || !_runtime.RelayReady || !_runtime.TunnelReady);
         var shouldShow = _expandedStatus || runtimeProblem || _connectionProblem || _status is { Subscribed: false } || waiting || _sending
             || _preferencesSaveBlocked || details.Length != 0 || !string.IsNullOrEmpty(ConnectionErrorText.Text)
-            || unread > 0;
+            || unread > 0 || _panels.CloudStatus.Visibility == Visibility.Visible;
         if (_sending && string.IsNullOrEmpty(QueueText.Text))
             QueueText.Text = "送信受付を確認中…";
         else if (!_sending && QueueText.Text == "送信受付を確認中…")

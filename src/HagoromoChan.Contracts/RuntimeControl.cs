@@ -20,6 +20,7 @@ public sealed record RuntimeSnapshot(string Session, string Phase, int? DesktopP
 public static class RuntimeControl
 {
     public const string ManagedAttachmentSetting = "--managed-attachments";
+    public const string ManagedCloudConversationsSetting = "--managed-cloud-conversations";
     public const string SessionVariable = "HAGOROMO_MANAGED_SESSION";
     public const string StopVariable = "HAGOROMO_STOP_EVENT";
     public const string PipeVariable = "HAGOROMO_CONTROL_PIPE";
