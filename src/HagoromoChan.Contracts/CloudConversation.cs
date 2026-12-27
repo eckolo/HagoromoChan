@@ -101,7 +101,11 @@ public sealed record CloudReadView(Guid? SessionId, string? Provider, string? Ac
     bool CatalogRunning, bool CatalogComplete, string? CatalogNotice,
     CloudConversationThread[] Catalog, CloudCachedMessage[] History,
     CloudThreadHistoryState[] States, string[]? UnreadIds = null, long Revision = 0, int PendingRefreshCount = 0, string? RecentScanState = null,
-    CloudUnreadOutsideRange[]? UnreadOutsideRange = null, bool CatalogReadFailed = false);
+    CloudUnreadOutsideRange[]? UnreadOutsideRange = null, bool CatalogReadFailed = false,
+    CloudCachedMessage[]? BookmarkHistory = null, string[]? BookmarkUnreadIds = null);
+
+// Local view selection: these are existing cached IDs, not provider requests.
+public sealed record CloudReadViewRequest(Guid? SessionId, long? Revision, string[] BookmarkMessageIds);
 
 public sealed record CloudReadHistoryRequest(Guid SessionId, string ThreadId, string? BeforeMessageId);
 public sealed record CloudReadMarkRequest(Guid SessionId, string[] MessageIds);

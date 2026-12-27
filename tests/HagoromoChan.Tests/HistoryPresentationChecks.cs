@@ -323,6 +323,72 @@ internal static class HistoryPresentationChecks
         Require(timer.Minutes == 3, "An unsupported choice must use the default.");
     }
 
+    public static void Bookmarks()
+    {
+        static void Require(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+        }
+        ChatMessage M(long seq, string id, string role, string? thread = null) =>
+            new(seq, id, role, "body " + id, null, DateTimeOffset.UnixEpoch.AddSeconds(seq))
+            { Thread = thread is null ? null : new ThreadMembership(thread, seq), ThreadTitle = thread };
+        var old = M(1, "old", "user", "A");
+        var both = M(2, "both", "assistant", "A");
+        var unreadOnly = M(3, "unread", "assistant", "A");
+        var loose = M(4, "legacy", "assistant");
+        var singleton = M(5, "single", "user", "B");
+        ChatMessage[] messages = [old, both, unreadOnly, loose, singleton];
+        var directory = Path.Combine(Path.GetTempPath(), "history-marks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var store = new DesktopPreferencesStore(directory);
+            var prefs = store.Load();
+            Require(prefs.BookmarkIds.Count == 0, "Old settings default to no marks.");
+            prefs.Observe(messages, 5);
+            prefs.UnreadIds.UnionWith([both.Id, unreadOnly.Id]);
+            prefs.BookmarkIds.UnionWith([old.Id, both.Id, loose.Id, singleton.Id, "not-loaded"]);
+            store.Save(prefs);
+            prefs = store.Load();
+            Require(prefs.BookmarkIds.SetEquals(["old", "both", "legacy", "single", "not-loaded"]), "Marks survive restart by exact ID.");
+            var grouped = ConversationHistory.Project(messages, prefs.UnreadIds, false, null, bookmarks: prefs.BookmarkIds);
+            Require(grouped.Select(r => r.Id).SequenceEqual(["thread:A", "old", "both", "unread", "legacy", "single"]),
+                "Grouped preview union must contain both marks once, including one-message and legacy history.");
+            var marked = ConversationHistory.Bookmarked(messages, prefs.BookmarkIds, [], [], []);
+            Require(marked.Select(r => r.Id).SequenceEqual(["old", "both", "legacy", "single"]),
+                "Exact chronological mark view omits unread-only, summary and missing IDs.");
+            prefs.UnreadIds.Remove(both.Id);
+            prefs.Observe(messages, 5);
+            Require(prefs.BookmarkIds.Contains(both.Id) && prefs.UnreadIds.SetEquals([unreadOnly.Id]), "Read and repeated observation cannot remove a bookmark.");
+            var moved = old with { Thread = new ThreadMembership("B", 6), ThreadTitle = "renamed" };
+            messages[0] = moved;
+            Require(ConversationHistory.Bookmarked(messages, prefs.BookmarkIds, [], [], []).First().ThreadId == "B",
+                "Move and rename change projection, never mark identity.");
+            Require(prefs.BookmarkIds.Remove(old.Id) && prefs.UnreadIds.SetEquals([unreadOnly.Id]), "Explicit unmark never changes unread.");
+            store.Save(prefs);
+            Require(!store.Load().BookmarkIds.Contains(old.Id), "Unmark persists across restart.");
+            var timer = new HistoryIdlePresentation();
+            foreach (var minutes in new[] { 2, 3, 5 })
+            {
+                timer.Configure(minutes);
+                var offered = new[] { both.Id };
+                Require(HistoryIdlePresentation.HasVisibleBookmark(prefs.BookmarkIds, offered), "A currently offered marked card is protected.");
+                timer.Advance(TimeSpan.FromMinutes(minutes), protectHistory: true);
+                Require(timer.Stage == HistoryIdleStage.Normal && timer.RowStage(0, 1, true) == HistoryIdleStage.Hidden,
+                    "Display hold keeps history normal without stopping elapsed input hide.");
+                Require(!HistoryIdlePresentation.HasVisibleBookmark(prefs.BookmarkIds, [unreadOnly.Id]), "Remote/offscreen marks never hold the visible range.");
+                timer.Advance(TimeSpan.FromMinutes(minutes), protectHistory: false);
+                Require(timer.Stage == HistoryIdleStage.Hidden, "Leaving protection reuses elapsed expiry; no clock reset.");
+                timer.Restart();
+                Require(timer.Stage == HistoryIdleStage.Normal, "Explicit navigation resumes normal presentation.");
+            }
+            var noUnread = new HashSet<string>();
+            Require(HistoryIdlePresentation.ProtectedStart(marked, noUnread) == marked.Length,
+                "Bookmark does not count as unread-suffix protection.");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     public static void PreviewPreferences()
     {
         var root = Path.Combine(Path.GetTempPath(), "history-preview-settings-" + Guid.NewGuid().ToString("N"));

@@ -36,6 +36,8 @@ public sealed class CloudReadSession(ChatStore store)
         public CloudCatalogRegistration? CatalogRegistration { get; } = catalogRegistration;
         public Dictionary<string, CloudConversationThread> Cached { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, CloudConversationThread> Observed { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> BookmarkSelection { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> BookmarkOffered { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, HistoryWindow> Windows { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, DateTimeOffset> PendingChanges { get; } = new(StringComparer.Ordinal);
         public CatalogProgress? CatalogProgress { get; set; }
@@ -123,13 +125,21 @@ public sealed class CloudReadSession(ChatStore store)
 
     public CloudReadView View() => ViewIfChanged(null, null)!;
 
-    public CloudReadView? ViewIfChanged(Guid? knownSession, long? knownRevision)
+    public CloudReadView? ViewIfChanged(Guid? knownSession, long? knownRevision,
+        IReadOnlyList<string>? bookmarkIds = null)
     {
+        // The view endpoint is local-only and only accepts bounded cached IDs.
+        // No ID is interpreted as an account, cursor or provider message ID.
+        if (bookmarkIds is not null && (bookmarkIds.Count > 10000 || bookmarkIds.Any(id =>
+            id is null || !id.StartsWith("cloud_", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(id[6..], "N", out var value) || value == Guid.Empty)))
+            throw new ValidationException("Invalid cached bookmark IDs.");
         lock (gate)
         {
             if (active is not { } s)
                 return new(null, null, null, false, false, null, [], [], []);
-            if (knownSession == s.Id && knownRevision == s.Revision) return null;
+            var selectionChanged = bookmarkIds is not null && !s.BookmarkSelection.SetEquals(bookmarkIds);
+            if (knownSession == s.Id && knownRevision == s.Revision && !selectionChanged) return null;
             var unread = new List<string>();
             var outside = new List<CloudUnreadOutsideRange>();
             foreach (var (thread, window) in s.Windows)
@@ -139,6 +149,22 @@ public sealed class CloudReadSession(ChatStore store)
                 var hidden = positions.Where(item => !window.Visible.ContainsKey(item.MessageId)).ToArray();
                 if (hidden.Length > 0)
                     outside.Add(new(thread, hidden.Length, hidden[0].MessageId, hidden[0].CreatedAt));
+            }
+            CloudCachedMessage[]? bookmarks = null;
+            string[]? bookmarkUnread = null;
+            if (bookmarkIds is not null)
+            {
+                var selection = bookmarkIds.ToHashSet(StringComparer.Ordinal);
+                bookmarks = store.ReadCloudBookmarks(s.Provider, s.Scope,
+                    s.Observed.Keys.ToHashSet(StringComparer.Ordinal), selection);
+                s.BookmarkSelection.Clear();
+                s.BookmarkSelection.UnionWith(selection);
+                // Existing unread observations only. An unopened cache row
+                // does not independently create a new-arrival count.
+                bookmarkUnread = bookmarks.Where(item => item.Entry.HasCompleteFinalAnswer && unread.Contains(item.MessageId))
+                    .Select(item => item.MessageId).ToArray();
+                s.BookmarkOffered.Clear();
+                s.BookmarkOffered.UnionWith(bookmarkUnread);
             }
             return new(s.Id, s.Provider, s.Scope, s.CatalogRunning, s.CatalogComplete, s.CatalogNotice,
                 s.Observed.Values.Concat(s.Cached.Values).OrderBy(t => t.ThreadId, StringComparer.Ordinal).ToArray(),
@@ -153,7 +179,8 @@ public sealed class CloudReadSession(ChatStore store)
                         .Select(id => new CloudThreadHistoryState(id, false, false, "一覧の再確認待ち", false, false, true))).ToArray(),
                 unread.Distinct(StringComparer.Ordinal).OrderBy(id => id, StringComparer.Ordinal).ToArray(),
                 s.Revision, s.PendingChanges.Count, s.RecentScanState,
-                outside.OrderBy(item => item.ThreadId, StringComparer.Ordinal).ToArray(), s.CatalogReadFailed);
+                outside.OrderBy(item => item.ThreadId, StringComparer.Ordinal).ToArray(), s.CatalogReadFailed,
+                bookmarks, bookmarkUnread);
         }
     }
 
@@ -755,7 +782,8 @@ public sealed class CloudReadSession(ChatStore store)
             {
                 var identity = s.Observed[thread].Metadata.Identity;
                 var visible = store.ReadCloudUnread(identity).Where(id =>
-                    window.Visible.TryGetValue(id, out var item) && item.Entry.HasCompleteFinalAnswer && requested.Contains(id)).ToArray();
+                    requested.Contains(id) && (window.Visible.TryGetValue(id, out var item) &&
+                        item.Entry.HasCompleteFinalAnswer || s.BookmarkOffered.Contains(id))).ToArray();
                 if (visible.Length > 0)
                 {
                     store.MarkCloudRead(identity, visible);

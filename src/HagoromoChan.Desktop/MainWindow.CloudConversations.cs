@@ -20,7 +20,9 @@ public partial class MainWindow
         {
             try
             {
-                var view = await _relay.GetCloudViewAsync(_cloudSession, _cloudRevision, cancellationToken);
+                var bookmarkIds = _preferences.BookmarkIds.Where(id => id.StartsWith("cloud_", StringComparison.Ordinal) &&
+                    Guid.TryParseExact(id[6..], "N", out var value) && value != Guid.Empty).ToArray();
+                var view = await _relay.GetCloudViewAsync(_cloudSession, _cloudRevision, cancellationToken, bookmarkIds);
                 if (view is null)
                 {
                     // The same authorized revision is already displayed.
@@ -43,8 +45,11 @@ public partial class MainWindow
                     }
                     // Only the separately persisted, verified new-answer IDs
                     // are unread. Initial/backfill history cannot add badges.
-                    _panels.UpdateCloudHistoryWithUnread(_cloudGeneration, view.Provider, view.AccountScope,
-                        view.Catalog, view.History, view.States, view.UnreadIds ?? [], view.UnreadOutsideRange ?? []);
+                    if ((view.BookmarkHistory ?? []).Any(item => !bookmarkIds.Contains(item.MessageId, StringComparer.Ordinal)))
+                        throw new InvalidDataException("未指定のクラウドブックマークが返されました。");
+                    _panels.UpdateCloudHistoryWithBookmarks(_cloudGeneration, view.Provider, view.AccountScope,
+                        view.Catalog, view.History, view.States, view.UnreadIds ?? [], view.UnreadOutsideRange ?? [],
+                        view.BookmarkHistory ?? [], view.BookmarkUnreadIds ?? []);
                     if (_suspendedCloudSession.HasValue)
                     {
                         // Restore checks the exact session, provider, scope

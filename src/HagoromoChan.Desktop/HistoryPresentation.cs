@@ -124,8 +124,11 @@ internal sealed class HistoryIdlePresentation
         return changed;
     }
 
-    public HistoryIdleStage RowStage(int index, int protectedStart) =>
-        index >= protectedStart ? HistoryIdleStage.Normal : Stage;
+    public HistoryIdleStage RowStage(int index, int protectedStart, bool ignoreTemporaryProtection = false) =>
+        index >= protectedStart ? HistoryIdleStage.Normal : ignoreTemporaryProtection ? _elapsedStage : Stage;
+
+    public static bool HasVisibleBookmark(IReadOnlySet<string> bookmarks, IEnumerable<string> offered) =>
+        offered.Any(bookmarks.Contains);
 
     public HistoryIdleStage ComposerStage(bool protectInput, bool hasHistoryScope, IEnumerable<HistoryIdleStage> offered)
     {
@@ -271,10 +274,13 @@ internal static class ConversationHistory
         IReadOnlySet<string> unread, bool chronological, string? openedThread,
         IReadOnlyList<CloudConversationThread>? cloudThreads = null,
         IReadOnlyList<CloudCachedMessage>? cloudMessages = null,
-        IReadOnlyList<CloudUnreadOutsideRange>? cloudUnreadOutsideRange = null)
+        IReadOnlyList<CloudUnreadOutsideRange>? cloudUnreadOutsideRange = null,
+        IReadOnlySet<string>? bookmarks = null,
+        IReadOnlyList<CloudCachedMessage>? cloudBookmarkMessages = null)
     {
         if (cloudThreads is { Count: > 0 })
-            return ProjectWithCloud(source, unread, chronological, openedThread, cloudThreads, cloudMessages ?? [], cloudUnreadOutsideRange ?? []);
+            return ProjectWithCloud(source, unread, chronological, openedThread, cloudThreads, cloudMessages ?? [],
+                cloudUnreadOutsideRange ?? [], bookmarks, cloudBookmarkMessages ?? []);
 
         var ordered = source.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).ToArray();
         var groups = ordered.Where(m => m.Thread is not null)
@@ -306,7 +312,7 @@ internal static class ConversationHistory
             {
                 rows.Add(new HistoryRow("thread:" + thread, null, thread, titles[thread], Excerpt(message.Text))
                 { LatestMessageAt = message.CreatedAt });
-                rows.AddRange(groups[thread].Where(m => unread.Contains(m.Id)).Select(MessageRow));
+                rows.AddRange(groups[thread].Where(m => unread.Contains(m.Id) || bookmarks?.Contains(m.Id) == true).Select(MessageRow));
             }
         }
         return rows.ToArray();
@@ -318,7 +324,8 @@ internal static class ConversationHistory
     private static HistoryRow[] ProjectWithCloud(IReadOnlyList<ChatMessage> source,
         IReadOnlySet<string> unread, bool chronological, string? openedThread,
         IReadOnlyList<CloudConversationThread> catalog, IReadOnlyList<CloudCachedMessage> messages,
-        IReadOnlyList<CloudUnreadOutsideRange> outside)
+        IReadOnlyList<CloudUnreadOutsideRange> outside, IReadOnlySet<string>? bookmarks,
+        IReadOnlyList<CloudCachedMessage> bookmarkMessages)
     {
         var threads = catalog.ToDictionary(t => t.ThreadId, StringComparer.Ordinal);
         var groups = messages.Where(m => threads.ContainsKey(m.ThreadId))
@@ -326,9 +333,14 @@ internal static class ConversationHistory
                 .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
                 .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).ToArray());
         string Title(CloudConversationThread thread) => CloudConversationLabels.Title(thread);
-        HistoryRow[] Rows(CloudConversationThread thread)
+        HistoryRow[] Rows(CloudConversationThread thread, bool includeBookmarks = false)
         {
-            if (!groups.TryGetValue(thread.ThreadId, out var cached)) return [];
+            var cached = groups.GetValueOrDefault(thread.ThreadId) ?? [];
+            if (includeBookmarks)
+                cached = bookmarkMessages.Where(m => m.ThreadId == thread.ThreadId && bookmarks?.Contains(m.MessageId) == true)
+                    .Concat(cached).DistinctBy(m => m.MessageId, StringComparer.Ordinal)
+                    .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
+                    .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).ToArray();
             return cached.Select((item, index) =>
             {
                 // This is a display projection, not a Dot store or receipt.
@@ -352,7 +364,7 @@ internal static class ConversationHistory
             return threads.TryGetValue(openedThread, out var bound)
                 ? Rows(bound) : Project(source, unread, chronological, openedThread);
 
-        var local = Project(source, unread, chronological, null);
+        var local = Project(source, unread, chronological, null, bookmarks: bookmarks);
         var byId = source.ToDictionary(m => m.Id, StringComparer.Ordinal);
         if (chronological)
         {
@@ -408,11 +420,20 @@ internal static class ConversationHistory
                 CloudUnreadOutsideRangeCount = outside.FirstOrDefault(item => item.ThreadId == thread.ThreadId)?.Count ?? 0
             };
             var block = new List<HistoryRow> { summary };
-            block.AddRange(cloudRows.Where(r => unread.Contains(r.Id)));
+            block.AddRange(Rows(thread, includeBookmarks: true).Where(r => unread.Contains(r.Id) || !r.CloudBodyUnavailable && bookmarks?.Contains(r.Id) == true));
             blocks.Add((time ?? thread.Metadata.SourceUpdatedAt, long.MaxValue, summary.Id, block.ToArray()));
         }
         return blocks.OrderBy(b => b.Time).ThenBy(b => b.Tie).ThenBy(b => b.Id, StringComparer.Ordinal)
             .SelectMany(b => b.Rows).ToArray();
+    }
+
+    public static HistoryRow[] Bookmarked(IReadOnlyList<ChatMessage> source, IReadOnlySet<string> bookmarks,
+        IReadOnlyList<CloudConversationThread> catalog, IReadOnlyList<CloudCachedMessage> history,
+        IReadOnlyList<CloudCachedMessage> additional)
+    {
+        return Project(source, new HashSet<string>(StringComparer.Ordinal), true, null, catalog,
+            additional.Concat(history).DistinctBy(m => m.MessageId, StringComparer.Ordinal).ToArray())
+            .Where(row => !row.IsSummary && !row.CloudBodyUnavailable && bookmarks.Contains(row.Id)).ToArray();
     }
 
     private static string Excerpt(string text)

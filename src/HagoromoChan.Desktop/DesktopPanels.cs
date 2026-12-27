@@ -15,7 +15,7 @@ namespace HagoromoChan.Desktop;
 internal sealed partial class DesktopPanels
 {
     private const double NavHeight = 44;
-    private const double NavWidth = 154;
+    private const double NavWidth = 186;
     private const double Gap = 6;
     private const double DraftAttachmentRowHeight = 24;
     private string[] _draftAttachmentNames = [];
@@ -51,6 +51,7 @@ internal sealed partial class DesktopPanels
     private readonly RepeatButton _newer = Repeat("↓");
     private readonly Border _navFrame;
     private readonly Button _historyMode = SymbolButton("▣", "スレッド一覧");
+    private readonly Button _bookmarkMode = SymbolButton("☆", "ブックマークを表示");
     private readonly Button _composerLeadingAction = SymbolButton("↪", "返信先に設定");
     private readonly Button _composerTitle = SymbolButton("", "新規");
     private readonly TextBlock _composerTitleText = Label("", 13);
@@ -133,7 +134,7 @@ internal sealed partial class DesktopPanels
         public bool Attempted { get; set; }
     }
 
-    private sealed record HistoryCard(DockPanel Card, DockPanel Content, Button Read, TextBox Plain,
+    private sealed record HistoryCard(DockPanel Card, DockPanel Content, Button Read, Button Bookmark, TextBox Plain,
         Button Disclosure, Button Format, Button Back, TextBlock Metadata, TextBlock Header, Button HeaderAction, string Source)
     {
         public bool Collapsed { get; set; }
@@ -180,7 +181,7 @@ internal sealed partial class DesktopPanels
     {
         // A captured selection or drag can keep the history's current rows,
         // but elapsed time still advances and the composer is evaluated separately.
-        if (_historyIdle.Advance(elapsed, HistoryOpen && _historyStack.IsMouseCaptureWithin))
+        if (_historyIdle.Advance(elapsed, HistoryOpen && (_historyStack.IsMouseCaptureWithin || HasVisibleBookmark)))
             Arrange();
     }
 
@@ -215,7 +216,8 @@ internal sealed partial class DesktopPanels
 
         var offered = _historyStack.Children.Cast<UIElement>().Select((card, index) => (card, index))
             .Where(pair => _historyStack.Offers(pair.card))
-            .Select(pair => _historyIdle.RowStage(_renderedHistoryStart + pair.index, _historyProtectedStart));
+            .Select(pair => _historyIdle.RowStage(_renderedHistoryStart + pair.index, _historyProtectedStart,
+                HasVisibleBookmark && !_historyStack.IsMouseCaptureWithin));
         var stage = _historyIdle.ComposerStage(
             ComposerInteractionActive || _draft.Length != 0 || _draftAttachmentNames.Length != 0,
             HistoryOpen && _history.Length != 0, offered);
@@ -377,7 +379,8 @@ internal sealed partial class DesktopPanels
             if (HistoryOpen && !ComposerOpen) openComposer();
         };
         _historyMode.Click += (_, _) => ToggleHistoryMode();
-        foreach (var button in new ButtonBase[] { _older, _newer, _historyMode, HistoryComposerButton })
+        _bookmarkMode.Click += (_, _) => ToggleBookmarkView();
+        foreach (var button in new ButtonBase[] { _older, _newer, _historyMode, _bookmarkMode, HistoryComposerButton })
         {
             button.Width = double.NaN;
             button.MinWidth = 0;
@@ -490,6 +493,7 @@ internal sealed partial class DesktopPanels
         _statusContent.Children.Add(RuntimeDetail);
         Status = Surface("通知・状態", Frame(_statusContent, Dark, 8), () => SetVisible(Status!, false));
         _windows = [Conversation, Status];
+        RefreshBookmarkButton();
     }
 
     public void Attach()
@@ -565,6 +569,7 @@ internal sealed partial class DesktopPanels
         _requested.Clear();
         LeaveHistoryDisplay();
         _visibility = default;
+        RefreshBookmarkButton();
         _composerDragActive = false;
         UpdateHistoryIdleTimer();
         _wheelRemainder = 0;
@@ -595,6 +600,7 @@ internal sealed partial class DesktopPanels
 
         if (HistoryOpen && !visibility.History) LeaveHistoryDisplay();
         _visibility = visibility;
+        RefreshBookmarkButton();
         if (!visibility.Input) _composerDragActive = false;
         UpdateHistoryIdleTimer();
         if (visibility.Any) _requested.Add(Conversation);
@@ -628,6 +634,7 @@ internal sealed partial class DesktopPanels
 
     private void PresentMessage(string id, bool deliberate)
     {
+        if (BookmarkViewOpen && !deliberate) return; // a passive receive does not replace the bookmark view
         _historyPresentation.Expand(id);
         // New unread messages are present in the grouped projection. If a
         // different thread is open, do not replace it on a passive receive.
@@ -640,6 +647,7 @@ internal sealed partial class DesktopPanels
     public void RevealMessage(string id)
     {
         if (_composing || !_historyById.TryGetValue(id, out var message)) return;
+        if (BookmarkViewOpen) ReturnFromBookmarks();
         if (!_history.Any(row => row.Id == id) && message.Thread is { } membership)
             OpenThread(membership.ThreadId);
         PresentMessage(id, deliberate: true);
@@ -648,6 +656,7 @@ internal sealed partial class DesktopPanels
     public void OpenUnread()
     {
         if (_closing || _composing || CombinedUnreadCount == 0) return;
+        if (BookmarkViewOpen) ReturnFromBookmarks();
         // Preserve the current thread preference, then compare actual
         // original timestamps including persisted positions outside the
         // current window. No placeholder gets a message ID or read receipt.
@@ -733,7 +742,10 @@ internal sealed partial class DesktopPanels
             _openedThread = null;
             _anchorId = _returnAnchor;
         }
-        _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads, _cloudHistory, _cloudUnreadOutsideRange);
+        _history = BookmarkViewOpen
+            ? ConversationHistory.Bookmarked(_allMessages, _bookmarks, _cloudThreads, _cloudHistory, _cloudBookmarkHistory)
+            : ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads,
+                _cloudHistory, _cloudUnreadOutsideRange, _bookmarks, _cloudBookmarkHistory);
         _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);
         // A moved final message can empty the source while a draft still
         // targets it. Its label must not fall back to “new” or change routing.
@@ -744,8 +756,8 @@ internal sealed partial class DesktopPanels
             if (title is not null) _knownThreadTitles[group.Key] = title;
         }
         RefreshThreadChrome();
-        _historyMode.Content = _openedThread is not null ? "‹" : _chronological ? "☰" : "▣";
-        DescribeButton(_historyMode, _openedThread is not null ? "スレッド一覧に戻る"
+        _historyMode.Content = BookmarkViewOpen || _openedThread is not null ? "‹" : _chronological ? "☰" : "▣";
+        DescribeButton(_historyMode, BookmarkViewOpen ? "元の履歴へ戻る" : _openedThread is not null ? "スレッド一覧に戻る"
             : _chronological ? "スレッド一覧へ切り替える" : "時系列表示へ切り替える");
         if (!_history.Any(r => r.Id == _anchorId))
         {
@@ -756,11 +768,13 @@ internal sealed partial class DesktopPanels
             _anchorId = replacement?.Id ?? _history.LastOrDefault()?.Id;
         }
         _historyProtectionDirty = true;
+        RefreshBookmarkButton();
     }
 
     private void NavigateThreadTitle(string? threadId, bool showHistory = false)
     {
         if (_composing) return;
+        if (BookmarkViewOpen) { ReturnFromBookmarks(); return; }
         if (_openedThread is not null)
         {
             CloseThread();
@@ -772,7 +786,9 @@ internal sealed partial class DesktopPanels
 
     private void OpenThread(string id, bool showHistory = false)
     {
-        if (_composing || _openedThread == id) return;
+        if (_composing) return;
+        if (BookmarkViewOpen) ReturnFromBookmarks();
+        if (_openedThread == id) return;
         RecordConversationInput(restart: true);
         EnterThread(id, _openedThread is null ? _anchorId : _returnAnchor);
         ArrangeHistoryAtRecentRange(showHistory);
@@ -828,7 +844,9 @@ internal sealed partial class DesktopPanels
 
     private void CloseThread()
     {
-        if (_composing || _openedThread is null) return;
+        if (_composing) return;
+        if (BookmarkViewOpen) { ReturnFromBookmarks(); return; }
+        if (_openedThread is null) return;
         ProjectThreadList();
         Arrange();
         VisibilityChanged?.Invoke();
@@ -854,6 +872,7 @@ internal sealed partial class DesktopPanels
     private void ToggleHistoryMode()
     {
         if (_composing || !HistoryOpen) return;
+        if (BookmarkViewOpen) { ReturnFromBookmarks(); return; }
         if (_openedThread is not null)
         {
             CloseThread();
@@ -1151,7 +1170,7 @@ internal sealed partial class DesktopPanels
 
     private void QueueHistoryRead(HistoryReadGesture gesture, HistoryPageIdentity[] before, bool ignoreComposerFocus)
     {
-        if (_closing || _historyReadMaskedByRetreat || !Conversation.IsVisible || !HistoryOpen)
+        if (_closing || BookmarkViewOpen || _historyReadMaskedByRetreat || !Conversation.IsVisible || !HistoryOpen)
             return;
         // Remember only pages offered by this gesture. A pending receive/layout
         // cannot expand the set before WPF commits the arrange.
@@ -1161,7 +1180,7 @@ internal sealed partial class DesktopPanels
             return;
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
-            if (_closing || _historyReadMaskedByRetreat || !Conversation.IsVisible || !HistoryOpen || _openedThread != openThreadId)
+            if (_closing || BookmarkViewOpen || _historyReadMaskedByRetreat || !Conversation.IsVisible || !HistoryOpen || _openedThread != openThreadId)
                 return;
             var composerFocused = !ignoreComposerFocus && _composerBody.IsKeyboardFocusWithin;
             var active = Conversation.IsActive;
@@ -1186,6 +1205,7 @@ internal sealed partial class DesktopPanels
 
     private void LeaveHistoryDisplay()
     {
+        if (BookmarkViewOpen) RestoreBookmarkReturn();
         _expandedHistoryCard = null;
         _historyIdleTimer.Stop();
         _historyPresentation.LeftDisplay(_displayedHistory);
@@ -1202,7 +1222,7 @@ internal sealed partial class DesktopPanels
 
     private string? VisibleThreadCandidate()
     {
-        if (!HistoryOpen) return null;
+        if (!HistoryOpen || BookmarkViewOpen) return null;
         if (_openedThread is not null) return _openedThread;
         // Include summaries for already-read threads, not just cards
         // eligible for message read receipts.
@@ -1239,7 +1259,7 @@ internal sealed partial class DesktopPanels
             // rounding; that must not undo a user's disclosure choice.
             var next = _renderedKeys.Where(id => _liveHistory.TryGetValue(id, out var card) &&
                 _historyStack.Offers(card.Card)).ToHashSet(StringComparer.Ordinal);
-            if (!_composing && !MessageInput.IsReadOnly)
+            if (!BookmarkViewOpen && !_composing && !MessageInput.IsReadOnly)
             {
                 _drafts.Observe(VisibleThreadCandidate());
                 RefreshDraftSurface();
@@ -1470,7 +1490,7 @@ internal sealed partial class DesktopPanels
         {
             ClearHistory();
             _historyMaximum = 0;
-            _historyUnavailable.Visibility = HistoryOpen && (_history.Length != 0 || OpenedCloudNotice() is not null)
+            _historyUnavailable.Visibility = HistoryOpen && (_history.Length != 0 || BookmarkViewOpen || OpenedCloudNotice() is not null)
                 ? Visibility.Visible : Visibility.Collapsed;
             UpdateHistoryArrows();
             return;
@@ -1616,12 +1636,27 @@ internal sealed partial class DesktopPanels
                 if (existing >= 0) _historyStack.Children.RemoveAt(existing);
                 _historyStack.Children.Insert(i, card.Card);
             }
-            card.Read.Visibility = _unread.Contains(id) ? Visibility.Visible : Visibility.Collapsed;
-            card.Back.Visibility = _openedThread is null ? Visibility.Collapsed : Visibility.Visible;
+            card.Read.Visibility = IsHistoryUnread(id) ? Visibility.Visible : Visibility.Collapsed;
+            UpdateBookmarkMark(card.Bookmark, id, !row.CloudBodyUnavailable);
+            card.Back.Visibility = _openedThread is null && !BookmarkViewOpen ? Visibility.Collapsed : Visibility.Visible;
+            FitHistoryHeaderActions(card, bodyWidth, row.ShowsThreadTitle);
             _renderedKeys.Add(id);
         }
         _historyStack.SetPreviewMinimums(previewMinimums);
         UpdateHistoryArrows();
+    }
+
+    // Preserve title access and established button order at narrow widths;
+    // only compact header actions when the body budget actually requires it.
+    private static void FitHistoryHeaderActions(HistoryCard card, double bodyWidth, bool titleVisible)
+    {
+        if (card.Metadata.Parent is not DockPanel heading || heading.Parent is not DockPanel header) return;
+        var buttons = header.Children.OfType<Button>().Where(button => button.Visibility == Visibility.Visible).ToArray();
+        var target = Math.Clamp((bodyWidth - (titleVisible ? 112 : 80)) / Math.Max(1, buttons.Length) - 4, 18, 32);
+        foreach (var button in buttons)
+            button.Width = ReferenceEquals(button, card.Bookmark) ? Math.Min(26, target) : target;
+        var remaining = bodyWidth - buttons.Sum(button => button.Width + button.Margin.Left + button.Margin.Right);
+        card.Metadata.MaxWidth = Math.Max(0, remaining - (titleVisible ? 24 : 0));
     }
 
     private FrameworkElement BuildThreadCard(HistoryRow row, int? localYear = null) =>
@@ -1721,7 +1756,7 @@ internal sealed partial class DesktopPanels
             ? card.Header.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : card.Header.Text;
         card.HeaderAction.Visibility = row.ShowsThreadTitle ? Visibility.Visible : Visibility.Collapsed;
         if (row.ShowsThreadTitle)
-            DescribeButton(card.HeaderAction,
+            DescribeButton(card.HeaderAction, BookmarkViewOpen ? "元の履歴へ戻る" :
                 card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
         if (card.CloudSubtitle is { } subtitle && row.CloudThread is { } cloud)
         {
@@ -1754,6 +1789,8 @@ internal sealed partial class DesktopPanels
         if (cloudBodyUnavailable) copy.Visibility = Visibility.Collapsed;
         var read = SymbolButton("✓", "この回答を既読にする", () => MarkCombinedHistoryRead([message.Id]));
         read.Visibility = Visibility.Collapsed;
+        var bookmark = SymbolButton("☆", "ブックマークに追加", () => ToggleBookmark(message.Id));
+        UpdateBookmarkMark(bookmark, message.Id, !cloudBodyUnavailable);
         var disclosure = SymbolButton(DisclosureStateGlyph(false), "全文を表示", () =>
         {
             if (_liveHistory.TryGetValue(message.Id, out var card))
@@ -1781,6 +1818,7 @@ internal sealed partial class DesktopPanels
         (Button Button, HistoryHeaderVisibility Group)[] headerActions =
         [
             (read, HistoryHeaderVisibility.TemporaryOnMatchingCards),
+            (bookmark, HistoryHeaderVisibility.TemporaryOnAllCards),
             (format, HistoryHeaderVisibility.PersistentOnMatchingCards),
             (disclosure, HistoryHeaderVisibility.PersistentOnMatchingCards),
             (copy, HistoryHeaderVisibility.PersistentOnAllCards)
@@ -1891,7 +1929,7 @@ internal sealed partial class DesktopPanels
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
         TrackHistoryClick(bubble, cardHeader, () => ActivateHistoryCard(message.Id));
-        var card = new HistoryCard(bubble, content, read, body, disclosure, format, back, metadata, label, headerAction, message.Text)
+        var card = new HistoryCard(bubble, content, read, bookmark, body, disclosure, format, back, metadata, label, headerAction, message.Text)
         {
             CloudSubtitle = cloudSubtitle,
             CloudBodyUnavailable = cloudBodyUnavailable,
@@ -1953,9 +1991,17 @@ internal sealed partial class DesktopPanels
     private void ActivateHistoryCard(string messageId)
     {
         if (_composing) return;
-        // Only a click on an unread preview in the grouped list drills in.
-        // Detail and chronological cards keep their normal expand gesture.
-        if (!_chronological && _openedThread is null && _unread.Contains(messageId) &&
+        // Read and bookmark previews retain independent actions. A bookmark-only
+        // preview opens the exact marked card in the reversible bookmark view.
+        if (!BookmarkViewOpen && !_chronological && _openedThread is null &&
+            !_unread.Contains(messageId) && _bookmarks.Contains(messageId) &&
+            _history.FirstOrDefault(row => row.Id == messageId && row.ShowsThreadTitle &&
+                !row.IsStandaloneThreadCard) is not null)
+        {
+            OpenBookmarks(messageId);
+            return;
+        }
+        if (!BookmarkViewOpen && !_chronological && _openedThread is null && _unread.Contains(messageId) &&
             _history.FirstOrDefault(row => row.Id == messageId && row.ShowsThreadTitle &&
                 !row.IsStandaloneThreadCard)?.ThreadId is { } threadId)
         {
@@ -2183,7 +2229,9 @@ internal sealed partial class DesktopPanels
 
         var persistentCloudNotice = HistoryOpen && OpenedCloudHasGap;
         _conversationRoot.SetShowHintWithHistory(persistentCloudNotice);
-        _historyUnavailable.Text = OpenedCloudNotice() ?? "右クリックで入力を閉じると履歴を表示できます。";
+        _historyUnavailable.Text = BookmarkViewOpen && _history.Length == 0
+            ? "表示できるブックマークはありません（未取得・認可未確認の発言は表示しません）。"
+            : OpenedCloudNotice() ?? "右クリックで入力を閉じると履歴を表示できます。";
         _historyUnavailable.Background = persistentCloudNotice ? AssistantPaper : null;
         _historyUnavailable.ToolTip = persistentCloudNotice ? _cloudStates.FirstOrDefault(s => s.ThreadId == _openedThread)?.Notice : null;
         RenderHistory(bodyWidth, available, zone.Side, scale, dpi);

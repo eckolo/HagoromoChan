@@ -88,6 +88,7 @@ internal static class Program
             ("ComposerClipboardPaste", CheckComposerClipboardPaste),
             ("ThreadShortcutMouseRelease", CheckThreadShortcutMouseRelease),
             ("ThreadSummaryHeader", CheckThreadSummaryHeader),
+            ("HistoryBookmarks", CheckHistoryBookmarks),
             ("ConversationLayout", CheckConversationLayout)
         };
         int failed = 0;
@@ -216,6 +217,103 @@ internal static class Program
                 Require(opened == 1, "The original summary action remains callable exactly once.");
             }
             finally { window.Close(); }
+        }
+    }
+
+    private static void CheckHistoryBookmarks()
+    {
+        var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140,
+            ShowActivated = false, ShowInTaskbar = false };
+        var read = new HashSet<string>(StringComparer.Ordinal);
+        var panels = new DesktopPanels(owner, () => { }, () => { }, ids => read.UnionWith(ids), () => { });
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var type = typeof(DesktopPanels);
+        object? Field(string name) => type.GetField(name, Flags)?.GetValue(panels)
+            ?? throw new LayoutCheckFailure("Bookmark fixture field missing: " + name);
+        object? Invoke(string name, params object[] args) => type.GetMethod(name, Flags)!.Invoke(panels, args);
+        void Layout()
+        {
+            panels.Conversation.UpdateLayout();
+            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            panels.Conversation.UpdateLayout();
+        }
+        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+        object Card(string id) => ((System.Collections.IDictionary)Field("_liveHistory")!)[id]
+            ?? throw new LayoutCheckFailure("Bookmark fixture card not offered: " + id);
+        Button CardButton(string id, string name) => (Button)Card(id).GetType().GetProperty(name)!.GetValue(Card(id))!;
+        HistoryIdlePresentation Idle() => (HistoryIdlePresentation)Field("_historyIdle")!;
+        owner.Show();
+        try
+        {
+            var area = NativeDesktop.WorkArea(owner);
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
+            panels.Attach();
+            var original = new ChatMessage(1, "mark-one", "assistant", "読み返す発言", null, DateTimeOffset.UnixEpoch);
+            var later = new ChatMessage(2, "mark-two", "user", "通常の発言", null, DateTimeOffset.UnixEpoch.AddSeconds(1));
+            panels.UpdateHistory([original, later], [original.Id]);
+            panels.ShowMessage(original.Id);
+            Layout();
+            var mark = CardButton(original.Id, "Bookmark");
+            var check = CardButton(original.Id, "Read");
+            Require(mark.IsVisible && check.IsVisible && mark.Content.Equals("☆") &&
+                !Equals(mark.ToolTip, check.ToolTip),
+                "Bookmark and unread are independent visible actions on one real card.");
+            var saved = new HashSet<string>(StringComparer.Ordinal);
+            panels.BookmarksChanged += ids => saved = ids;
+            Click(mark);
+            Layout();
+            Require(saved.SetEquals([original.Id]) && read.Count == 0 &&
+                Equals(CardButton(original.Id, "Bookmark").Content, "★") && CardButton(original.Id, "Read").IsVisible &&
+                panels.CombinedUnreadCount == 1, "Clicking the mark cannot consume a read receipt.");
+            Click(CardButton(original.Id, "Read"));
+            panels.UpdateHistory([original, later], []);
+            Layout();
+            Require(read.SetEquals([original.Id]) && saved.Contains(original.Id) &&
+                Equals(CardButton(original.Id, "Bookmark").Content, "★") && panels.CombinedUnreadCount == 0,
+                "Explicit read clears its own state without changing the saved mark.");
+            panels.SetDraftText("保持する下書き");
+            var destination = panels.DraftDestination;
+            panels.RevealMessage(later.Id);
+            Layout();
+            var previousAnchor = Field("_anchorId");
+            var nav = (Button)Field("_bookmarkMode")!;
+            Require(nav.IsEnabled && nav.IsVisible, "The independent bookmark navigation is available.");
+            Click(nav);
+            Layout();
+            Require((bool)type.GetProperty("BookmarkViewOpen", Flags)!.GetValue(panels)! &&
+                ((HistoryRow[])Field("_history")!).Select(row => row.Id).SequenceEqual([original.Id]) &&
+                panels.DraftText == "保持する下書き" && panels.DraftDestination == destination,
+                "Bookmark view shows the exact saved message and does not switch drafts.");
+            Require((bool)type.GetProperty("HasVisibleBookmark", Flags)!.GetValue(panels)!,
+                "The offered marked card is a genuinely displayed layout slot.");
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+            Layout();
+            Require(Idle().Stage == HistoryIdleStage.Normal && panels.HistoryOpen,
+                "A displayed bookmark must hold history past its usual expiry.");
+            Click(nav);
+            Layout();
+            Require(!((bool)type.GetProperty("BookmarkViewOpen", Flags)!.GetValue(panels)!) &&
+                Equals(Field("_anchorId"), previousAnchor) && panels.DraftText == "保持する下書き" &&
+                panels.DraftDestination == destination, "A single return restores the former anchor and draft.");
+            Invoke("AdvanceHistoryIdle", TimeSpan.FromMinutes(3));
+            Layout();
+            Require(Idle().Stage == HistoryIdleStage.Hidden,
+                "A marked message not offered at the ordinary latest anchor must not protect the view.");
+            panels.RevealMessage(original.Id);
+            Layout();
+            Click(CardButton(original.Id, "Bookmark"));
+            Layout();
+            Require(saved.Count == 0 && panels.CombinedUnreadCount == 0, "Explicit unmark is persistent and does not affect unread.");
+            Click(CardButton(original.Id, "Bookmark"));
+            Layout();
+            panels.ToggleHistory();
+            Layout();
+            Require(!panels.HistoryOpen && saved.Contains(original.Id), "Manual history close is not overridden by bookmark protection.");
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
+            if (owner.IsVisible) owner.Close();
         }
     }
 
@@ -726,7 +824,7 @@ internal static class Program
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
                 Layout(name);
             }
-            var headerNames = new[] { "この回答を既読にする", "原文を表示", "折りたたむ", "この発言の全文をコピー" };
+            var headerNames = new[] { "この回答を既読にする", "ブックマークに追加", "原文を表示", "折りたたむ", "この発言の全文をコピー" };
             void CheckHistoryHeader(string[] expected)
             {
                 var header = (DockPanel)ActiveContent().Content.Children[0];
@@ -929,6 +1027,7 @@ internal static class Program
                 (UIElement)type.GetField("_older", Flags)!.GetValue(panels)!,
                 (UIElement)type.GetField("_newer", Flags)!.GetValue(panels)!,
                 (UIElement)type.GetField("_historyMode", Flags)!.GetValue(panels)!,
+                (UIElement)type.GetField("_bookmarkMode", Flags)!.GetValue(panels)!,
                 composerShortcut
             }), "The bottom navigation must put the display toggle between the arrows and composer shortcut.");
             var positionBeforeInput = anchor.GetValue(panels);

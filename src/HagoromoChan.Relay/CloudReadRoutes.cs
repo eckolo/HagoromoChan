@@ -15,6 +15,16 @@ public static class CloudReadRoutes
             var view = session.ViewIfChanged(sessionId, revision);
             return view is null ? Results.NoContent() : Results.Json(view);
         });
+        routes.MapPost("/view", (CloudReadViewRequest request, CloudReadSession session) =>
+        {
+            try
+            {
+                if (request.BookmarkMessageIds is null) return Results.BadRequest();
+                var view = session.ViewIfChanged(request.SessionId, request.Revision, request.BookmarkMessageIds);
+                return view is null ? Results.NoContent() : Results.Json(view);
+            }
+            catch (ValidationException) { return Results.BadRequest(); }
+        });
         routes.MapPost("/read", (CloudReadMarkRequest request, CloudReadSession session) =>
         {
             try { session.MarkRead(request.SessionId, request.MessageIds); return Results.NoContent(); }

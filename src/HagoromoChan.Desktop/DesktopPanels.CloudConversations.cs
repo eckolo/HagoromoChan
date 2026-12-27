@@ -52,7 +52,14 @@ internal sealed partial class DesktopPanels
     internal void UpdateCloudHistoryWithUnread(long generation, string provider, string accountScope,
         IReadOnlyList<CloudConversationThread> catalog,
         IReadOnlyList<CloudCachedMessage> cache, IReadOnlyList<CloudThreadHistoryState> states,
-        IEnumerable<string> unread, IReadOnlyList<CloudUnreadOutsideRange> outside)
+        IEnumerable<string> unread, IReadOnlyList<CloudUnreadOutsideRange> outside) =>
+        UpdateCloudHistoryWithBookmarks(generation, provider, accountScope, catalog, cache, states, unread, outside, [], []);
+
+    internal void UpdateCloudHistoryWithBookmarks(long generation, string provider, string accountScope,
+        IReadOnlyList<CloudConversationThread> catalog,
+        IReadOnlyList<CloudCachedMessage> cache, IReadOnlyList<CloudThreadHistoryState> states,
+        IEnumerable<string> unread, IReadOnlyList<CloudUnreadOutsideRange> outside,
+        IReadOnlyList<CloudCachedMessage> bookmarks, IReadOnlyList<string> bookmarkUnread)
     {
         if (generation <= 0 || string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(accountScope))
             throw new ArgumentException("Cloud view scope is invalid.");
@@ -63,6 +70,10 @@ internal sealed partial class DesktopPanels
         var threads = catalog.ToDictionary(t => t.ThreadId, StringComparer.Ordinal);
         if (catalog.Any(t => t.Metadata.Identity.Provider != provider || t.Metadata.Identity.AccountScope != accountScope) ||
             cache.Any(m => !threads.ContainsKey(m.ThreadId)) ||
+            bookmarks.Any(m => !threads.ContainsKey(m.ThreadId) || !m.Entry.BodyComplete ||
+                _allMessages.Any(dot => dot.Id == m.MessageId)) ||
+            bookmarks.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).Count() != bookmarks.Count ||
+            bookmarkUnread.Any(id => !bookmarks.Any(m => m.MessageId == id && m.Entry.HasCompleteFinalAnswer)) ||
             states.Any(s => !threads.ContainsKey(s.ThreadId)) ||
             cache.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).Count() != cache.Count ||
             cache.Any(item => _allMessages.Any(dot => dot.Id == item.MessageId)) ||
@@ -72,7 +83,7 @@ internal sealed partial class DesktopPanels
             throw new ArgumentException("Cloud history snapshot has an invalid conversation scope.");
         var provisional = states.Where(s => s.CatalogPending).Select(s => s.ThreadId)
             .ToHashSet(StringComparer.Ordinal);
-        if (cache.Any(m => provisional.Contains(m.ThreadId)) ||
+        if (cache.Any(m => provisional.Contains(m.ThreadId)) || bookmarks.Any(m => provisional.Contains(m.ThreadId)) ||
             outside.Any(m => provisional.Contains(m.ThreadId)) ||
             catalog.Any(t => provisional.Contains(t.ThreadId) && t.Metadata.LatestExcerpt is not null))
             throw new ArgumentException("Provisional catalog rows cannot expose history.");
@@ -88,6 +99,10 @@ internal sealed partial class DesktopPanels
             throw new ArgumentException("Cloud unread range is invalid.");
         var knownMessageIds = cache.Where(m => m.Entry.HasCompleteFinalAnswer).Select(m => m.MessageId).ToHashSet(StringComparer.Ordinal);
         var unreadSet = allUnread.Where(knownMessageIds.Contains).ToHashSet(StringComparer.Ordinal);
+        if (bookmarkUnread.Any(id => !allUnread.Contains(id)))
+            throw new ArgumentException("Cloud bookmark unread state is invalid.");
+        var selectedBookmarks = bookmarks.Where(m => _bookmarks.Contains(m.MessageId)).ToArray();
+        var selectedUnread = bookmarkUnread.Where(_bookmarks.Contains).ToHashSet(StringComparer.Ordinal);
         if (outside.Sum(item => (long)item.Count) > allUnread.Count - unreadSet.Count)
             throw new ArgumentException("Cloud unread range count is inconsistent.");
         var scopeChanged = generation != _cloudViewGeneration;
@@ -112,6 +127,7 @@ internal sealed partial class DesktopPanels
         }
         if (!scopeChanged && _cloudThreads.SequenceEqual(catalog) && _cloudHistory.SequenceEqual(cache) &&
             _cloudStates.SequenceEqual(states) && _cloudUnread.SetEquals(unreadSet) &&
+            _cloudBookmarkHistory.SequenceEqual(selectedBookmarks) && _cloudBookmarkUnread.SetEquals(selectedUnread) &&
             _cloudUnreadOutsideRange.SequenceEqual(outside))
         {
             ContinueCloudUnreadNavigation();
@@ -136,6 +152,8 @@ internal sealed partial class DesktopPanels
         _cloudPageRequests.RemoveWhere(r => !threads.ContainsKey(r.ThreadId));
         _cloudThreads = catalog.ToArray();
         _cloudHistory = cache.ToArray();
+        _cloudBookmarkHistory = selectedBookmarks;
+        _cloudBookmarkUnread = selectedUnread;
         _cloudStates = states.ToArray();
         _cloudUnread = unreadSet;
         _cloudUnreadOutsideRange = outside.ToArray();
@@ -210,7 +228,10 @@ internal sealed partial class DesktopPanels
 
     private void ReprojectCombinedHistory()
     {
-        var cloudRows = ConversationHistory.Project([], _cloudUnread, true, null, _cloudThreads, _cloudHistory);
+        // The exact bookmark cache is only used to resolve displayed IDs.
+        // It never participates in the provider cursor or unread totals.
+        var cloudRows = ConversationHistory.Project([], _cloudUnread, true, null, _cloudThreads,
+            _cloudBookmarkHistory.Concat(_cloudHistory).DistinctBy(m => m.MessageId, StringComparer.Ordinal).ToArray());
         _historyById = _allMessages.Concat(cloudRows.Select(r => r.Message!))
             .ToDictionary(message => message.Id, StringComparer.Ordinal);
         _historyPresentation.KeepOnly(_historyById.Keys.ToHashSet(StringComparer.Ordinal));
@@ -249,7 +270,7 @@ internal sealed partial class DesktopPanels
     private void ContinueCloudUnreadNavigation()
     {
         if (_cloudUnreadNavigation is not { } target) return;
-        if (_closing || _composing || target.Intent != _conversationIntent ||
+        if (_closing || _composing || BookmarkViewOpen || target.Intent != _conversationIntent ||
             target.Generation != _cloudViewGeneration || _openedThread != target.ThreadId)
         {
             _cloudUnreadNavigation = null;
@@ -320,7 +341,7 @@ internal sealed partial class DesktopPanels
     {
         get
         {
-            if (CloudHistoryRequested is null || CloudThread(_openedThread) is not { } opened) return false;
+            if (BookmarkViewOpen || CloudHistoryRequested is null || CloudThread(_openedThread) is not { } opened) return false;
             var state = _cloudStates.FirstOrDefault(s => s.ThreadId == opened.ThreadId);
             if (state is { Loading: true } or { HasMoreOlder: false } or { CatalogPending: true }) return false;
             return !_cloudPageRequests.Contains((opened.ThreadId, OldestCloudMessage(opened.ThreadId)));
@@ -334,7 +355,7 @@ internal sealed partial class DesktopPanels
 
     private bool RequestCloudHistory(string? threadId, bool older)
     {
-        if (CloudHistoryRequested is null || CloudThread(threadId) is not { } thread) return false;
+        if (BookmarkViewOpen || CloudHistoryRequested is null || CloudThread(threadId) is not { } thread) return false;
         var before = older ? OldestCloudMessage(thread.ThreadId) : null;
         if (older && !CanRequestOlderCloudPage) return false;
         if (_cloudStates.Any(s => s.ThreadId == thread.ThreadId && (s.Loading || s.CatalogPending))) return false;
@@ -346,7 +367,8 @@ internal sealed partial class DesktopPanels
     private void MarkCombinedHistoryRead(IReadOnlyList<string> ids)
     {
         var local = ids.Where(id => _allMessages.Any(message => message.Id == id)).ToArray();
-        var external = ids.Where(_cloudUnread.Contains).ToArray();
+        var external = ids.Where(id => _cloudUnread.Contains(id) ||
+            _bookmarks.Contains(id) && _cloudBookmarkUnread.Contains(id)).ToArray();
         if (local.Length > 0) _markRead(local);
         if (external.Length > 0) CloudHistoryRead?.Invoke(external);
     }

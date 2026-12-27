@@ -28,15 +28,19 @@ internal sealed class RelayClient : IDisposable
     }
 
     public async Task<CloudReadView?> GetCloudViewAsync(Guid? knownSession, long? knownRevision,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string[]? bookmarkIds = null)
     {
         var path = CloudReadHttp.Prefix + "/view";
-        if (knownSession is { } session && knownRevision is { } revision)
+        if (bookmarkIds is null && knownSession is { } session && knownRevision is { } revision)
             path += $"?sessionId={session:D}&revision={revision}";
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var request = new HttpRequestMessage(bookmarkIds is null ? HttpMethod.Get : HttpMethod.Post, path);
+        if (bookmarkIds is not null)
+            request.Content = JsonContent.Create(new CloudReadViewRequest(knownSession, knownRevision, bookmarkIds));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
             await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
         using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (bookmarkIds is not null && response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotFound)
+            return await GetCloudViewAsync(null, null, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NoContent)
         {
             if (knownSession.HasValue && knownRevision.HasValue) return null;
