@@ -1665,6 +1665,7 @@ internal sealed partial class DesktopPanels
             timeLabel.TextTrimming = TextTrimming.CharacterEllipsis;
             timeLabel.ClipToBounds = true;
             timeLabel.Background = Brushes.Transparent;
+            timeLabel.Cursor = Cursors.Arrow;
             timeLabel.VerticalAlignment = VerticalAlignment.Stretch;
             timeLabel.ToolTip = HistoryTimestampText.Full(actual);
             DockPanel.SetDock(timeLabel, Dock.Left);
@@ -1687,6 +1688,9 @@ internal sealed partial class DesktopPanels
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = row.CloudThread is null ? 48 : 64,
             Padding = new Thickness(8, 4, 8, 4)
         };
+        // Implicit styles are looked up by exact control type. Reuse the
+        // existing Button resource explicitly for this derived control.
+        button.SetResourceReference(FrameworkElement.StyleProperty, typeof(Button));
         DescribeButton(button, (row.Title ?? "スレッド") + "を開く");
         button.Click += (_, _) => navigate();
         var frame = Frame(button, ActionPaper, 3);

@@ -151,59 +151,71 @@ internal static class Program
                 CloudThread = thread, LatestMessageAt = at, CloudSortTimeProvisional = at is null
             };
             var frame = (Border)DesktopPanels.BuildThreadSummary(row, () => opened++, 2026);
-            frame.Measure(new Size(width, double.PositiveInfinity));
-            frame.Arrange(new Rect(0, 0, width, frame.DesiredSize.Height));
-            frame.UpdateLayout();
-            var button = (ThreadSummaryButton)frame.Child;
-            var summary = (DockPanel)button.Content;
-            var arrow = (TextBlock)summary.Children[0];
-            var content = (StackPanel)summary.Children[1];
-            var index = thread is null ? 0 : 1;
-            Require(button.Height == height && arrow.Text == "›" && arrow.ActualWidth > 0 &&
-                ((TextBlock)content.Children[index + 1]).Text == "Latest excerpt",
-                "Original summary height, arrow and excerpt remain available in every case.");
-            TextBlock title;
-            if (expected is null)
+            // A live WPF presentation source is required for genuine visibility
+            // and hit-testing, rather than only detached-element measurement.
+            var window = new Window
             {
-                title = (TextBlock)content.Children[index];
-                Require(content.Children.Count == index + 2 && !button.IsTimestampSource(title),
-                    "Unknown date must not reserve a date label, separator or gap.");
-            }
-            else
+                Width = width, Height = height + 24, WindowStyle = WindowStyle.None,
+                ShowActivated = false, ShowInTaskbar = false, Content = frame
+            };
+            try
             {
-                var heading = (DockPanel)content.Children[index];
-                var timestamp = (TextBlock)heading.Children[0];
-                title = (TextBlock)heading.Children[1];
-                var start = timestamp.TranslatePoint(new Point(0, 0), heading);
-                var titleStart = title.TranslatePoint(new Point(0, 0), heading);
-                Require(timestamp.Text == expected && timestamp.ToolTip is string full && full.EndsWith(at!.Value == old ? "23:45:06" : "00:01:00") &&
-                    timestamp.ActualWidth > 0 && Math.Abs(start.X) < 1 && titleStart.X >= timestamp.ActualWidth - 1 &&
-                    timestamp.ActualWidth + title.ActualWidth <= heading.ActualWidth + 1 &&
-                    timestamp.TextWrapping == TextWrapping.NoWrap && title.ActualWidth > 0,
-                    "Original date, separator and tooltip remain on the left; the long title fits only its remaining width.");
-                var location = timestamp.TranslatePoint(new Point(timestamp.ActualWidth * .9, timestamp.ActualHeight / 2), button);
-                Require(button.IsTimestampSource(button.InputHitTest(location) as DependencyObject),
-                    "The timestamp separator/whitespace hit-tests to the passive date, not the title action.");
-                // Raise the standard WPF mouse events through the real title
-                // control. Repeated left clicks on the date cannot invoke it.
-                for (var click = 0; click < 2; click++)
+                window.Show();
+                window.UpdateLayout();
+                var button = (ThreadSummaryButton)frame.Child;
+                Require(ReferenceEquals(button.Style, Application.Current.FindResource(typeof(Button))),
+                    "The derived summary control must use the original application Button style.");
+                var summary = (DockPanel)button.Content;
+                var arrow = (TextBlock)summary.Children[0];
+                var content = (StackPanel)summary.Children[1];
+                var index = thread is null ? 0 : 1;
+                Require(button.Height == height && arrow.Text == "›" && arrow.ActualWidth > 0 &&
+                    ((TextBlock)content.Children[index + 1]).Text == "Latest excerpt",
+                    "Original summary height, arrow and excerpt remain available in every case.");
+                TextBlock title;
+                if (expected is null)
                 {
-                    var press = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
-                    { RoutedEvent = Mouse.MouseDownEvent };
-                    timestamp.RaiseEvent(press);
-                    var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
-                    { RoutedEvent = Mouse.MouseUpEvent };
-                    timestamp.RaiseEvent(release);
-                    Require(press.Handled && release.Handled && opened == 0 && !button.IsMouseCaptured,
-                        "Timestamp mouse press/release (including repeated clicks) must be consumed without opening.");
+                    title = (TextBlock)content.Children[index];
+                    Require(content.Children.Count == index + 2 && !button.IsTimestampSource(title),
+                        "Unknown date must not reserve a date label, separator or gap.");
                 }
+                else
+                {
+                    var heading = (DockPanel)content.Children[index];
+                    var timestamp = (TextBlock)heading.Children[0];
+                    title = (TextBlock)heading.Children[1];
+                    var start = timestamp.TranslatePoint(new Point(0, 0), heading);
+                    var titleStart = title.TranslatePoint(new Point(0, 0), heading);
+                    Require(timestamp.Text == expected && timestamp.ToolTip is string full && full.EndsWith(at!.Value == old ? "23:45:06" : "00:01:00") &&
+                        timestamp.ActualWidth > 0 && Math.Abs(start.X) < 1 && titleStart.X >= timestamp.ActualWidth - 1 &&
+                        timestamp.ActualWidth + title.ActualWidth <= heading.ActualWidth + 1 &&
+                        timestamp.TextWrapping == TextWrapping.NoWrap && timestamp.Cursor == Cursors.Arrow && title.ActualWidth > 0,
+                        "Original date, separator and tooltip remain on the left; the long title fits only its remaining width.");
+                    var location = timestamp.TranslatePoint(new Point(timestamp.ActualWidth * .9, timestamp.ActualHeight / 2), button);
+                    Require(button.IsTimestampSource(button.InputHitTest(location) as DependencyObject),
+                        "The timestamp separator/whitespace hit-tests to the passive date, not the title action.");
+                    // Raise the standard WPF mouse events through the real title
+                    // control. Repeated left clicks on the date cannot invoke it.
+                    for (var click = 0; click < 2; click++)
+                    {
+                        var press = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = Mouse.MouseDownEvent };
+                        timestamp.RaiseEvent(press);
+                        var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = Mouse.MouseUpEvent };
+                        timestamp.RaiseEvent(release);
+                        Require(press.Handled && release.Handled && opened == 0 && !button.IsMouseCaptured,
+                            "Timestamp mouse press/release (including repeated clicks) must be consumed without opening.");
+                    }
+                }
+                Require(title.Text == longTitle && title.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    title.ToolTip is string tooltip && tooltip.StartsWith(longTitle) &&
+                    !button.IsTimestampSource(title) && !button.IsTimestampSource(arrow),
+                    "The title, arrow and full-title tooltip retain their established action and text.");
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+                Require(opened == 1, "The original summary action remains callable exactly once.");
             }
-            Require(title.Text == longTitle && title.TextTrimming == TextTrimming.CharacterEllipsis &&
-                title.ToolTip is string tooltip && tooltip.StartsWith(longTitle) &&
-                !button.IsTimestampSource(title) && !button.IsTimestampSource(arrow),
-                "The title, arrow and full-title tooltip retain their established action and text.");
-            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
-            Require(opened == 1, "The original summary action remains callable exactly once.");
+            finally { window.Close(); }
         }
     }
 
