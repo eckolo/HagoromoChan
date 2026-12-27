@@ -23,10 +23,13 @@ internal sealed partial class DesktopPanels
     private const double HistoryAttachmentPreviewHeight = 120;
     private bool _attachmentPreviewPumpRunning;
     private const double IdleSurfaceOpacity = .78;
+    // Normal paper transmits a small amount of desktop light independently of
+    // the existing inactivity fade (which controls the entire presented card).
+    private const byte ConversationPaperAlpha = 230;
     private static readonly Brush Ink = ColorBrush(0x342D2A);
     private static readonly Brush Gold = ColorBrush(0xCFA76A);
-    private static readonly Brush AssistantPaper = ColorBrush(0xFFF7E5);
-    private static readonly Brush UserPaper = ColorBrush(0xF1F3E9);
+    private static readonly Brush AssistantPaper = ColorBrush(0xFFF7E5, ConversationPaperAlpha);
+    private static readonly Brush UserPaper = ColorBrush(0xF1F3E9, ConversationPaperAlpha);
     private static readonly Brush ActionPaper = ColorBrush(0xEBDDC4);
     private static readonly Brush Dark = ColorBrush(0x263343);
     private static readonly Brush White = ColorBrush(0xF0F3F7);
@@ -1854,7 +1857,7 @@ internal sealed partial class DesktopPanels
         summary.Children.Add(content);
         var button = new ThreadSummaryButton(timeLabel)
         {
-            Content = summary, Background = AssistantPaper, Foreground = Ink, BorderBrush = Gold,
+            Content = summary, Background = Brushes.Transparent, Foreground = Ink, BorderBrush = Gold,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = row.CloudThread is null ? 48 : 64,
             Padding = new Thickness(8, 4, 8, 4)
         };
@@ -1863,7 +1866,9 @@ internal sealed partial class DesktopPanels
         button.SetResourceReference(FrameworkElement.StyleProperty, typeof(Button));
         DescribeButton(button, (row.Title ?? "スレッド") + "を開く");
         button.Click += (_, _) => navigate();
-        var frame = Frame(button, ActionPaper, 3);
+        // The summary is itself a paper surface. Put the paper behind its
+        // clickable content once; an opaque/nested fill would hide the desktop.
+        var frame = Frame(button, AssistantPaper, 3);
         frame.BorderBrush = Gold;
         frame.Margin = new Thickness(7, 0, 7, Gap);
         return frame;
@@ -2610,8 +2615,8 @@ internal sealed partial class DesktopPanels
         }
     }
 
-    private static Brush ColorBrush(uint rgb) => new SolidColorBrush(Color.FromRgb(
-        (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+    private static Brush ColorBrush(uint rgb, byte alpha = 255) => new SolidColorBrush(Color.FromArgb(
+        alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     private static TextBlock Label(string text, double fontSize = 14) => new()
     {
