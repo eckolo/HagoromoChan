@@ -16,6 +16,7 @@
     <Compile Include="../../src/HagoromoChan.Desktop/CursorGaze.cs" Link="Desktop/CursorGaze.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/HistoryReadPolicy.cs" Link="Desktop/HistoryReadPolicy.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/TextPaging.cs" Link="Desktop/TextPaging.cs" />
+    <Compile Include="../../src/HagoromoChan.Desktop/ScrollGestureLease.cs" Link="Desktop/ScrollGestureLease.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../HagoromoChan.WindowsLayoutChecks/TerminalMask.cs" Link="TerminalMask.cs" />

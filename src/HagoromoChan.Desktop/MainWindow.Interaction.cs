@@ -18,13 +18,31 @@ public partial class MainWindow : Window
 {
     private bool _farewellAfterMenu;
     private bool ConversationVisible => _panels.ConversationOpen && _panels.Conversation.IsVisible;
+    private NativeScrollGesture? _ownedWheel;
+    private bool DesktopGestureBlocked => !_initialized || _closing || _exitRequested || _sessionEnding ||
+        _pointerDown || _dragging || _contextMenu is { IsOpen: true } || DesktopRetreatIsEngaged;
+
+    private void BeginOwnedWheel(ScrollGestureTarget target, Window surface)
+    {
+        _ownedWheel ??= new NativeScrollGesture(Dispatcher,
+            () => !DesktopGestureBlocked && _panels.OwnedWheelAllowed && Mouse.Captured is null,
+            (route, delta) =>
+            {
+                if (route != ScrollGestureTarget.Mascot) ObservePanelCursorActivity();
+                _panels.ContinueOwnedWheel(route, delta);
+            });
+        _ownedWheel.Begin(target, surface);
+    }
+
+    private void CancelOwnedWheel() => _ownedWheel?.Cancel();
 
     private void WireDesktopEvents()
     {
         _placementTimer.Tick += (_, _) => CheckPlacement();
         WirePanelCursorGaze();
-        _panels.DesktopShortcutBlocked = () => !_initialized || _closing || _exitRequested || _sessionEnding ||
-            _pointerDown || _dragging || _contextMenu is { IsOpen: true } || DesktopRetreatIsEngaged;
+        _panels.DesktopShortcutBlocked = () => DesktopGestureBlocked;
+        _panels.OwnedWheelStarted = BeginOwnedWheel;
+        _panels.OwnedWheelCanceled = CancelOwnedWheel;
         _panels.WireThreadShortcuts();
         MascotSurface.PreviewMouseWheel += (_, e) => _panels.HandleMascotShortcutWheel(e);
         MascotSurface.PreviewMouseLeftButtonDown += BeginPointer;

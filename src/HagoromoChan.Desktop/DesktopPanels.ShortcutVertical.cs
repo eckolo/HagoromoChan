@@ -16,6 +16,10 @@ internal sealed partial class DesktopPanels
     private bool _changedStageInWheelBurst;
     private long _verticalButtonStageGesture;
     internal Func<bool>? DesktopShortcutBlocked { private get; set; }
+    internal Action<ScrollGestureTarget, Window>? OwnedWheelStarted { private get; set; }
+    internal Action? OwnedWheelCanceled { private get; set; }
+
+    internal bool OwnedWheelAllowed => !VerticalShortcutBlocked;
 
     private bool VerticalShortcutBlocked => _closing || _composing ||
         _composerDragActive || (Conversation.IsVisible && !Conversation.IsEnabled) ||
@@ -119,6 +123,8 @@ internal sealed partial class DesktopPanels
 
     internal void HandleMascotShortcutWheel(MouseWheelEventArgs e)
     {
+        if (!e.Handled && e.Delta != 0 && !VerticalShortcutBlocked)
+            OwnedWheelStarted?.Invoke(ScrollGestureTarget.Mascot, _owner);
         if (HandleVerticalWheel(WheelSurface.Mascot, e.Delta))
             e.Handled = true;
     }
@@ -129,11 +135,13 @@ internal sealed partial class DesktopPanels
             return;
         if (_draftAttachmentList.IsVisible && IsWheelOver(_draftAttachmentList, e))
         {
+            OwnedWheelStarted?.Invoke(ScrollGestureTarget.DraftAttachments, Conversation);
             ResetWheelJourney();
             RecordConversationInput();
-            return; // The native attachment scroller owns the whole gesture.
+            return; // The native attachment scroller owns the initial event.
         }
         var overDraft = ComposerOpen && IsWheelOver(MessageInput, e);
+        if (overDraft) OwnedWheelStarted?.Invoke(ScrollGestureTarget.DraftEditor, Conversation);
         if (overDraft && ScrollBody(MessageInput, e.Delta))
         {
             ResetWheelJourney();
@@ -146,8 +154,53 @@ internal sealed partial class DesktopPanels
         var surface = IsWheelOver(_navFrame, e) ? WheelSurface.Navigation :
             _composerBubble is { IsVisible: true } composer && IsWheelOver(composer, e) ? WheelSurface.Composer :
             _historyStack.IsVisible && IsWheelOver(_historyStack, e) ? WheelSurface.History : (WheelSurface?)null;
-        if (surface is { } actual && HandleVerticalWheel(actual, e.Delta))
-            e.Handled = true;
+        if (surface is { } actual)
+        {
+            if (!overDraft)
+                OwnedWheelStarted?.Invoke(actual switch
+                {
+                    WheelSurface.Navigation => ScrollGestureTarget.Navigation,
+                    WheelSurface.Composer => ScrollGestureTarget.Composer,
+                    _ => ScrollGestureTarget.History
+                }, Conversation);
+            if (HandleVerticalWheel(actual, e.Delta)) e.Handled = true;
+        }
+    }
+
+    // The hook has already claimed only a continuation of a real local wheel.
+    // Retain its logical route even if the originating HWND now shrank or hid.
+    // Do not raise system input or consult the current hover position.
+    internal void ContinueOwnedWheel(ScrollGestureTarget target, int delta)
+    {
+        if (delta == 0 || VerticalShortcutBlocked) return;
+        if (target == ScrollGestureTarget.DraftAttachments)
+        {
+            if (!ComposerOpen || !_draftAttachmentList.IsVisible) return;
+            ResetWheelJourney();
+            RecordConversationInput();
+            _draftAttachmentList.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+                { RoutedEvent = Mouse.MouseWheelEvent });
+            return;
+        }
+        if (target == ScrollGestureTarget.DraftEditor)
+        {
+            if (!ComposerOpen) return;
+            if (ScrollBody(MessageInput, delta))
+            {
+                ResetWheelJourney();
+                RecordConversationInput();
+                return;
+            }
+            if (!HistoryOpen) return;
+        }
+        var surface = target switch
+        {
+            ScrollGestureTarget.Mascot => WheelSurface.Mascot,
+            ScrollGestureTarget.Navigation => WheelSurface.Navigation,
+            ScrollGestureTarget.Composer or ScrollGestureTarget.DraftEditor => WheelSurface.Composer,
+            _ => WheelSurface.History
+        };
+        HandleVerticalWheel(surface, delta);
     }
 
     private void ResetWheelJourney()
