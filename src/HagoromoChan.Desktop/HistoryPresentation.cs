@@ -14,15 +14,18 @@ internal sealed class HistoryPresentation
     private readonly HashSet<string> _manual = new(StringComparer.Ordinal);
     private readonly HashSet<string> _open = new(StringComparer.Ordinal);
 
-    internal sealed record LayoutSnapshot(HashSet<string> Protected, HashSet<string> Open, string? Oldest);
+    internal sealed record LayoutSnapshot(HashSet<string> Protected, HashSet<string> Open, HashSet<string> Manual, string? Oldest);
 
-    internal LayoutSnapshot CaptureLayout() => new(_protected, new(_open, StringComparer.Ordinal), OldestProtectedId);
+    internal LayoutSnapshot CaptureLayout() => new(new(_protected, StringComparer.Ordinal), new(_open, StringComparer.Ordinal),
+        new(_manual, StringComparer.Ordinal), OldestProtectedId);
 
     internal void RestoreLayout(LayoutSnapshot snapshot)
     {
         _protected = snapshot.Protected;
         _open.Clear();
         _open.UnionWith(snapshot.Open);
+        _manual.Clear();
+        _manual.UnionWith(snapshot.Manual);
         OldestProtectedId = snapshot.Oldest;
     }
 
@@ -110,6 +113,13 @@ internal sealed class HistoryIdlePresentation
         // Pausing the countdown does not fetch old pages. Navigation does.
         _elapsedStage = HistoryIdleStage.Normal;
         if (Stage == HistoryIdleStage.Dimmed) Restart();
+    }
+
+    public bool ProtectVisibleBookmark()
+    {
+        if (Stage == HistoryIdleStage.Normal) return false;
+        Stage = HistoryIdleStage.Normal; // no change to the elapsed stage or actual input clock
+        return true;
     }
 
     public bool Advance(TimeSpan idle, bool protectHistory = false)

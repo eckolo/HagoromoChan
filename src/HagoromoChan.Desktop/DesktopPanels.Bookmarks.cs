@@ -12,7 +12,8 @@ internal sealed partial class DesktopPanels
     private HashSet<string> _cloudBookmarkUnread = new(StringComparer.Ordinal);
 
     private sealed record BookmarkReturn(string? Anchor, string? Pinned, string? Expanded,
-        IReadOnlyDictionary<string, double> Offsets);
+        IReadOnlyDictionary<string, double> Offsets, HistoryPresentation.LayoutSnapshot Layout,
+        HashSet<string> Displayed, HashSet<string> Sources, HashSet<string> Images);
     private BookmarkReturn? _bookmarkReturn;
     private bool BookmarkViewOpen => _bookmarkReturn is not null;
     private bool HasVisibleBookmark => HistoryOpen && Conversation.IsVisible && !_historyReadMaskedByRetreat &&
@@ -83,7 +84,9 @@ internal sealed partial class DesktopPanels
         if (_composing || !HistoryOpen || BookmarkViewOpen) return;
         _bookmarkReturn = new(_anchorId, _pinnedHistoryAnchor, _expandedHistoryCard,
             _renderedKeys.Where(id => _liveHistory.TryGetValue(id, out var card) && _historyStack.Offers(card.Card))
-                .ToDictionary(id => id, id => _liveHistory[id].Body.VerticalOffset, StringComparer.Ordinal));
+                .ToDictionary(id => id, id => _liveHistory[id].Body.VerticalOffset, StringComparer.Ordinal),
+            _historyPresentation.CaptureLayout(), new(_displayedHistory, StringComparer.Ordinal),
+            new(_historySourceViews, StringComparer.Ordinal), new(_historyImageOverrides, StringComparer.Ordinal));
         // Keep openedThread, chronological mode and selected draft exactly as
         // they were. Only the projected history and its anchor are temporary.
         RecordConversationInput(restart: true);
@@ -107,6 +110,14 @@ internal sealed partial class DesktopPanels
         _anchorId = saved.Anchor;
         _pinnedHistoryAnchor = saved.Pinned;
         _expandedHistoryCard = saved.Expanded;
+        _historyPresentation.RestoreLayout(saved.Layout);
+        var valid = _historyById.Keys.ToHashSet(StringComparer.Ordinal);
+        _historyPresentation.KeepOnly(valid);
+        _displayedHistory = saved.Displayed.Where(valid.Contains).ToHashSet(StringComparer.Ordinal);
+        _historySourceViews.Clear();
+        _historySourceViews.UnionWith(saved.Sources.Where(valid.Contains));
+        _historyImageOverrides.Clear();
+        _historyImageOverrides.UnionWith(saved.Images.Where(valid.Contains));
         ProjectHistory();
         if (_expandedHistoryCard is { } expanded && _history.Any(row => row.Id == expanded))
             _historyPresentation.Expand(expanded);

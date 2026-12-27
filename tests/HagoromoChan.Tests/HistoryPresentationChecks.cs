@@ -379,6 +379,11 @@ internal static class HistoryPresentationChecks
                 Require(!HistoryIdlePresentation.HasVisibleBookmark(prefs.BookmarkIds, [unreadOnly.Id]), "Remote/offscreen marks never hold the visible range.");
                 timer.Advance(TimeSpan.FromMinutes(minutes), protectHistory: false);
                 Require(timer.Stage == HistoryIdleStage.Hidden, "Leaving protection reuses elapsed expiry; no clock reset.");
+                Require(timer.ProtectVisibleBookmark() && timer.Stage == HistoryIdleStage.Normal &&
+                    timer.RowStage(0, 1, true) == HistoryIdleStage.Hidden,
+                    "A mark already on-screen via unread suffix is protected during reprojection without extending clock.");
+                timer.Advance(TimeSpan.FromMinutes(minutes), protectHistory: false);
+                Require(timer.Stage == HistoryIdleStage.Hidden, "Losing that displayed mark immediately reapplies elapsed expiry.");
                 timer.Restart();
                 Require(timer.Stage == HistoryIdleStage.Normal, "Explicit navigation resumes normal presentation.");
             }

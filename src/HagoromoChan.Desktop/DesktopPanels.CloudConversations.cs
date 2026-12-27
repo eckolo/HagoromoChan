@@ -71,7 +71,9 @@ internal sealed partial class DesktopPanels
         if (catalog.Any(t => t.Metadata.Identity.Provider != provider || t.Metadata.Identity.AccountScope != accountScope) ||
             cache.Any(m => !threads.ContainsKey(m.ThreadId)) ||
             bookmarks.Any(m => !threads.ContainsKey(m.ThreadId) || !m.Entry.BodyComplete ||
-                _allMessages.Any(dot => dot.Id == m.MessageId)) ||
+                _allMessages.Any(dot => dot.Id == m.MessageId) ||
+                cache.Any(existing => existing.MessageId == m.MessageId &&
+                    (existing.ThreadId != m.ThreadId || existing.Entry.SourceMessageId != m.Entry.SourceMessageId))) ||
             bookmarks.Select(m => m.MessageId).Distinct(StringComparer.Ordinal).Count() != bookmarks.Count ||
             bookmarkUnread.Any(id => !bookmarks.Any(m => m.MessageId == id && m.Entry.HasCompleteFinalAnswer)) ||
             states.Any(s => !threads.ContainsKey(s.ThreadId)) ||
@@ -310,12 +312,12 @@ internal sealed partial class DesktopPanels
             target.Requested.Add((latest, before));
     }
 
-    private bool OpenedCloudHasGap => CloudThread(_openedThread) is { } cloud &&
+    private bool OpenedCloudHasGap => !BookmarkViewOpen && CloudThread(_openedThread) is { } cloud &&
         _cloudStates.Any(s => s.ThreadId == cloud.ThreadId && s.HistoryMayHaveGaps);
 
     private string? OpenedCloudNotice()
     {
-        if (CloudThread(_openedThread) is not { } thread) return null;
+        if (BookmarkViewOpen || CloudThread(_openedThread) is not { } thread) return null;
         var state = _cloudStates.FirstOrDefault(s => s.ThreadId == thread.ThreadId);
         if (state is { HistoryMayHaveGaps: true })
             return state.Loading ? "履歴欠損の可能性あり・同期中" :

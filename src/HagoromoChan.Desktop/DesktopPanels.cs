@@ -181,7 +181,9 @@ internal sealed partial class DesktopPanels
     {
         // A captured selection or drag can keep the history's current rows,
         // but elapsed time still advances and the composer is evaluated separately.
-        if (_historyIdle.Advance(elapsed, HistoryOpen && (_historyStack.IsMouseCaptureWithin || HasVisibleBookmark)))
+        var bookmarkVisible = HasVisibleBookmark;
+        var restored = bookmarkVisible && _historyIdle.ProtectVisibleBookmark();
+        if (_historyIdle.Advance(elapsed, HistoryOpen && (_historyStack.IsMouseCaptureWithin || bookmarkVisible)) || restored)
             Arrange();
     }
 
@@ -736,6 +738,10 @@ internal sealed partial class DesktopPanels
 
     private void ProjectHistory()
     {
+        // An already displayed marked row may have been visible in the unread
+        // suffix even when the elapsed ordinary stage was Hidden. Preserve it
+        // across a projection change without moving the actual idle clock.
+        if (HasVisibleBookmark) _historyIdle.ProtectVisibleBookmark();
         var previous = _history.FirstOrDefault(row => row.Id == _anchorId);
         if (_openedThread is not null && !ContainsThread(_openedThread))
         {
@@ -833,6 +839,7 @@ internal sealed partial class DesktopPanels
         if (!ConversationOpen || _composing || presentation != CaptureSendPresentation() ||
             message.OriginalThread is { } original && original.Membership != message.Thread)
             return;
+        if (BookmarkViewOpen) RestoreBookmarkReturn();
         if ((_openedThread is not null || !_chronological) && message.Thread is { } membership &&
             _openedThread != membership.ThreadId)
             EnterThread(membership.ThreadId, "thread:" + membership.ThreadId);
