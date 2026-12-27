@@ -1,3 +1,5 @@
+using HagoromoChan.Contracts;
+
 namespace HagoromoChan.Desktop;
 
 // Protection uses one snapshot of the previous range, not the new results of
@@ -156,14 +158,121 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public bool IsSummary => Message is null;
     public bool ShowsThreadTitle => Title is not null;
     public bool IsStandaloneThreadCard { get; init; }
+    public CloudConversationThread? CloudThread { get; init; }
+    public CloudHistoryEntry? CloudEntry { get; init; }
+    public int CloudUnreadOutsideRangeCount { get; init; }
+    public bool CloudSortTimeProvisional { get; init; }
+    public bool CloudBodyUnavailable => CloudEntry is { BodyComplete: false };
+}
+
+// The provider's role does not identify the individual who authored a
+// request: a Dot (or another authorized client) can send a user-role message.
+// Keep role, actual author provenance, and conversation type distinct.
+internal static class CloudConversationLabels
+{
+    public static string Title(CloudConversationThread thread)
+    {
+        if (thread.Metadata.Title is { } title) return title;
+        var id = thread.Metadata.Identity.ConversationId;
+        return "会話名未取得（" + id[Math.Max(0, id.Length - 8)..] + "）";
+    }
+
+    public static string Kind(CloudConversationThread thread) =>
+        thread.Metadata.Kind == "work" ? "Work" : "Chat";
+
+    public static string Project(CloudConversationThread thread)
+    {
+        var metadata = thread.Metadata;
+        return !metadata.ProjectKnown ? "プロジェクト：所属未確認" :
+            metadata.ProjectId is null ? "プロジェクトなし" :
+            "プロジェクト：" + (metadata.ProjectName ?? "名称未取得");
+    }
+
+    public static string Subtitle(CloudConversationThread thread) =>
+        Kind(thread) + "　" + Project(thread) +
+        (thread.Metadata.TitleUnverified ? "　会話名未照合" : "");
+
+    public static string Role(CloudConversationThread thread, string role) => role switch
+    {
+        "user" => "依頼",
+        "assistant" => Kind(thread) + "回答",
+        _ => "お知らせ"
+    };
+
+    public static string RoleExplanation(CloudConversationThread thread, string role) =>
+        role == "user" ? "依頼（発信者の個人名は提供元で未確認）" : Role(thread, role);
+}
+
+// Compact status describes the verified local reader state, not Work thinking
+// or a complete history. Keep this separate from Dot reply/unread state.
+internal sealed record CloudSyncStatus(string Phase, string Summary, string Details, bool NeedsAttention)
+{
+    public static CloudSyncStatus ConnectionRetry { get; } = new("connection_retry",
+        "Chat／Work\n接続を再確認中", "クラウド会話の接続を再確認中", true);
+
+    public static CloudSyncStatus FromView(CloudReadView view)
+    {
+        var historyRunning = view.States.Count(state => state.Loading);
+        var historyFailed = view.States.Count(state => state.ReadFailed && !state.Loading);
+        var historyGaps = view.States.Count(state => state.HistoryMayHaveGaps);
+        var phase = view.CatalogRunning ? (view.CatalogComplete ? "recent" : "initial") :
+            view.CatalogReadFailed || view.RecentScanState == "failed" ? "retry" :
+            !view.CatalogComplete ? "continuation" : "complete";
+        string? label = phase switch
+        {
+            "recent" => "更新確認中",
+            "initial" => "一覧同期中",
+            "retry" => "一覧取得失敗\n再試行待ち",
+            "continuation" => "一覧続行待ち",
+            _ => null
+        };
+        var history = historyRunning > 0 ? $"履歴取得中 {historyRunning} 件" : null;
+        var failed = historyFailed > 0 ? $"履歴取得失敗 {historyFailed} 件" : null;
+        var gaps = historyGaps > 0 ? $"履歴欠損可能性 {historyGaps} 件" : null;
+        var pending = view.PendingRefreshCount > 0 ? $"履歴未照合 {view.PendingRefreshCount} 件" : null;
+        var missingTitles = view.Catalog.Count(c => c.Metadata.Title is null);
+        var unverifiedTitles = view.Catalog.Count(c => c.Metadata.TitleUnverified);
+        var independentlyMatchedTitles = view.Catalog.Count(c => c.Metadata.TitleVersionUnverified && !c.Metadata.TitleUnverified);
+        var titleUnverified = unverifiedTitles > 0 ? $"会話名未照合 {unverifiedTitles} 件" : null;
+        var missingProjects = view.Catalog.Count(c => !c.Metadata.ProjectKnown ||
+            c.Metadata.ProjectId is not null && c.Metadata.ProjectName is null);
+        var missingTimes = view.Catalog.Count(c => c.Metadata.LatestMessageAt is null);
+        // Only show outstanding work, never the cumulative number received.
+        // A complete, quiet reader must not keep the ordinary status window
+        // visible merely because its authenticated session is alive.
+        var titles = view.CatalogComplete && missingTitles > 0 ? $"会話名未取得\n{missingTitles} 件" : null;
+        var active = new[] { label, history, failed, pending, gaps, titles, titleUnverified }.Where(value => value is not null).ToArray();
+        var summary = active.Length == 0 ? "" : string.Join("\n", new[] { "Chat／Work" }.Concat(active));
+        // Detail is explicitly requested; missing latest message time can be
+        // normal for unopened conversations, so it never keeps compact open.
+        var details = string.Join("\n", new[] {
+            summary.Length != 0 ? summary : "Chat／Work",
+            phase == "complete" ? "一覧取得完了" : null,
+            independentlyMatchedTitles > 0 ? $"会話名照合済み・取得元版差\n{independentlyMatchedTitles} 件" : null,
+            view.RecentScanState == "bounded" ? "最近の更新は一部確認" : null,
+            !view.CatalogComplete && missingTitles > 0 ? $"会話名未取得\n{missingTitles} 件" : null,
+            missingTimes > 0 ? $"発言日時未確認\n{missingTimes} 件" : null,
+            missingProjects > 0 ? $"プロジェクト未確認\n{missingProjects} 件" : null,
+            view.CatalogNotice }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        // Opening a new busy/error phase can show the status once, but each
+        // progress count/revision must not override an explicit dismissal.
+        return new(phase + (historyRunning > 0 ? ":history" : "") + (historyFailed > 0 ? ":failed" : "") +
+            (gaps is not null ? ":gaps" : "") + (titles is not null || titleUnverified is not null ? ":metadata" : ""), summary, details, active.Length != 0);
+    }
 }
 
 // A summary has a view-only key and never participates in message receipts.
 internal static class ConversationHistory
 {
     public static HistoryRow[] Project(IReadOnlyList<HagoromoChan.Contracts.ChatMessage> source,
-        IReadOnlySet<string> unread, bool chronological, string? openedThread)
+        IReadOnlySet<string> unread, bool chronological, string? openedThread,
+        IReadOnlyList<CloudConversationThread>? cloudThreads = null,
+        IReadOnlyList<CloudCachedMessage>? cloudMessages = null,
+        IReadOnlyList<CloudUnreadOutsideRange>? cloudUnreadOutsideRange = null)
     {
+        if (cloudThreads is { Count: > 0 })
+            return ProjectWithCloud(source, unread, chronological, openedThread, cloudThreads, cloudMessages ?? [], cloudUnreadOutsideRange ?? []);
+
         var ordered = source.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).ToArray();
         var groups = ordered.Where(m => m.Thread is not null)
             .GroupBy(m => m.Thread!.ThreadId, StringComparer.Ordinal)
@@ -197,6 +306,108 @@ internal static class ConversationHistory
             }
         }
         return rows.ToArray();
+    }
+
+    // Empty cloud conversations have an actual selectable metadata row,
+    // not a fictional message. For the timeline, keep a summary and its
+    // unread cards together when inserting foreign threads by original time.
+    private static HistoryRow[] ProjectWithCloud(IReadOnlyList<ChatMessage> source,
+        IReadOnlySet<string> unread, bool chronological, string? openedThread,
+        IReadOnlyList<CloudConversationThread> catalog, IReadOnlyList<CloudCachedMessage> messages,
+        IReadOnlyList<CloudUnreadOutsideRange> outside)
+    {
+        var threads = catalog.ToDictionary(t => t.ThreadId, StringComparer.Ordinal);
+        var groups = messages.Where(m => threads.ContainsKey(m.ThreadId))
+            .GroupBy(m => m.ThreadId).ToDictionary(g => g.Key, g => g
+                .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
+                .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).ToArray());
+        string Title(CloudConversationThread thread) => CloudConversationLabels.Title(thread);
+        HistoryRow[] Rows(CloudConversationThread thread)
+        {
+            if (!groups.TryGetValue(thread.ThreadId, out var cached)) return [];
+            return cached.Select((item, index) =>
+            {
+                // This is a display projection, not a Dot store or receipt.
+                var displayedBody = item.Entry.BodyComplete ? item.Entry.Text :
+                    string.IsNullOrEmpty(item.Entry.BodyPreview) ? "本文取得不可（提供元が省略）" :
+                        "本文未取得（提供元プレビュー）\n" + item.Entry.BodyPreview;
+                var message = new ChatMessage(index + 1L, item.MessageId, item.Entry.Role, displayedBody,
+                    null, item.Entry.CreatedAt)
+                {
+                    Thread = new ThreadMembership(thread.ThreadId, index + 1L),
+                    ThreadTitle = Title(thread)
+                };
+                return new HistoryRow(message.Id, message, thread.ThreadId, Title(thread), null)
+                {
+                    CloudThread = thread,
+                    CloudEntry = item.Entry
+                };
+            }).ToArray();
+        }
+        if (openedThread is not null)
+            return threads.TryGetValue(openedThread, out var bound)
+                ? Rows(bound) : Project(source, unread, chronological, openedThread);
+
+        var local = Project(source, unread, chronological, null);
+        var byId = source.ToDictionary(m => m.Id, StringComparer.Ordinal);
+        if (chronological)
+        {
+            // Only the pages that are actually loaded can enter chronological
+            // display. Metadata rows are never counted as messages.
+            return local.Concat(catalog.SelectMany(Rows))
+                .OrderBy(r => r.Message!.CreatedAt)
+                .ThenBy(r => r.Message!.Sequence)
+                .ThenBy(r => r.Id, StringComparer.Ordinal).ToArray();
+        }
+
+        var localLatest = source.Where(m => m.Thread is not null)
+            .GroupBy(m => m.Thread!.ThreadId)
+            .ToDictionary(g => g.Key, g => g.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).Last());
+        var blocks = new List<(DateTimeOffset? Time, long Tie, string Id, HistoryRow[] Rows)>();
+        for (var i = 0; i < local.Length;)
+        {
+            var row = local[i++];
+            if (row.IsSummary && row.ThreadId is { } id)
+            {
+                var block = new List<HistoryRow> { row };
+                while (i < local.Length && !local[i].IsSummary && local[i].ThreadId == id)
+                    block.Add(local[i++]);
+                var latest = localLatest[id];
+                blocks.Add((latest.CreatedAt, latest.Sequence, row.Id, block.ToArray()));
+            }
+            else
+            {
+                var message = byId[row.Id];
+                blocks.Add((message.CreatedAt, message.Sequence, row.Id, [row]));
+            }
+        }
+        foreach (var thread in catalog)
+        {
+            var cloudRows = Rows(thread);
+            var newestRow = cloudRows.LastOrDefault();
+            var newest = newestRow?.Message;
+            var time = thread.Metadata.LatestMessageAt;
+            if (newest is not null && (!time.HasValue || newest.CreatedAt > time.Value))
+                time = newest.CreatedAt;
+            // Missing actual message times used to push every unopened remote
+            // conversation before all local rows. Use the provider revision as
+            // a provisional list key only, never as an actual message time,
+            // unread watermark, or a fabricated message.
+            var provisional = !time.HasValue;
+            var summary = new HistoryRow("thread:" + thread.ThreadId, null, thread.ThreadId,
+                Title(thread), newest is not null && newest.CreatedAt == time && newestRow?.CloudBodyUnavailable == false
+                    ? Excerpt(newest.Text) : thread.Metadata.LatestExcerpt ?? "")
+            {
+                CloudThread = thread,
+                CloudSortTimeProvisional = provisional,
+                CloudUnreadOutsideRangeCount = outside.FirstOrDefault(item => item.ThreadId == thread.ThreadId)?.Count ?? 0
+            };
+            var block = new List<HistoryRow> { summary };
+            block.AddRange(cloudRows.Where(r => unread.Contains(r.Id)));
+            blocks.Add((time ?? thread.Metadata.SourceUpdatedAt, long.MaxValue, summary.Id, block.ToArray()));
+        }
+        return blocks.OrderBy(b => b.Time).ThenBy(b => b.Tie).ThenBy(b => b.Id, StringComparer.Ordinal)
+            .SelectMany(b => b.Rows).ToArray();
     }
 
     private static string Excerpt(string text)
@@ -277,4 +488,14 @@ internal sealed class ConversationDrafts
 
     public HagoromoChan.Contracts.ThreadDestination Destination =>
         Target is null ? new(true, null) : new(false, Target);
+}
+
+// Only opaque local IDs and deliberate-operation generation are retained
+// while the external projection is hidden. These are not authorization.
+internal sealed record CloudViewRecovery(Guid Session, string Provider, string Scope, long Intent,
+    string? OpenedThread, string? DraftThread, string? Anchor, string? ReturnAnchor,
+    string? PinnedAnchor, string? ExpandedCard, bool Chronological)
+{
+    public bool Matches(Guid session, string? provider, string? scope, long intent) =>
+        Session == session && Provider == provider && Scope == scope && Intent == intent;
 }

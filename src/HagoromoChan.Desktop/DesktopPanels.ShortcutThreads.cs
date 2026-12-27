@@ -189,7 +189,7 @@ internal sealed partial class DesktopPanels
     }
 
     private string? ExistingShortcutThread(string? candidate) =>
-        candidate is not null && _allMessages.Any(message => message.Thread?.ThreadId == candidate)
+        candidate is not null && ContainsThread(candidate)
             ? candidate : null;
 
     private static bool IsThreadShortcutControl(DependencyObject hit, DependencyObject boundary, ButtonBase title)

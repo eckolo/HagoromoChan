@@ -2,8 +2,58 @@ using HagoromoChan.Contracts;
 using HagoromoChan.Relay;
 using Microsoft.Data.Sqlite;
 
+if (args is ["--preview-m05"])
+{
+    Environment.ExitCode = await M05LocalPreview.RunAsync();
+    return;
+}
+
 var tests = new (string Id, string Name, Action Run)[]
 {
+    ("Core.CloudConversationChecks.CatalogIdentityAndRestart", "Cloud conversation registry is scoped, title-independent and restart-safe", CloudConversationChecks.CatalogIdentityAndRestart),
+    ("Core.CloudTitleEvidenceChecks.ProvisionalTitleAndProject", "Provisional title is visible and separately versioned, reconciles safely", CloudTitleEvidenceChecks.ProvisionalTitleAndProject),
+    ("Core.CloudTitleEvidenceChecks.LegacyPromotedRevision", "A legacy promoted revision retains the unresolved title marker", CloudTitleEvidenceChecks.LegacyPromotedRevision),
+    ("Core.CloudTitleEvidenceChecks.IndependentTitleMatch", "Independent title match preserves actual list and title revisions", CloudTitleEvidenceChecks.IndependentTitleMatch),
+    ("Core.CloudConversationChecks.IndependentProjectNameEvidence", "Project title revisions are independent of conversation updates, scoped and restart-safe", CloudConversationChecks.IndependentProjectNameEvidence),
+    ("Core.CloudConversationChecks.CatalogPagination", "Initial cloud catalog follows empty continuation pages and validates scope", CloudConversationChecks.CatalogPagination),
+    ("Core.CloudConversationChecks.HistoryEvidenceAndUnknownFinality", "Known rows, omitted bodies, uncertain finality, verified promotion and rollback isolation", CloudConversationChecks.HistoryEvidenceAndUnknownFinality),
+    ("Core.CloudConversationChecks.HistoryPagesAndIsolation", "Cloud history keyset pages are exact, atomic and isolated from Dot", CloudConversationChecks.HistoryPagesAndIsolation),
+    ("Core.CloudConversationChecks.CatalogMetadataAndDisplayExcerpt", "Catalog coverage is separate from metadata and multiline previews are lossless in history", CloudConversationChecks.CatalogMetadataAndDisplayExcerpt),
+    ("Core.CloudConversationChecks.ProjectionOrderingAndSelection", "Cloud metadata and cached history share the existing conversation projection", CloudConversationChecks.ProjectionOrderingAndSelection),
+    ("Core.CloudConversationChecks.PersistedRangeAndUnread", "Verified history range and new assistant unread state persist atomically", CloudConversationChecks.PersistedRangeAndUnread),
+    ("Core.CloudConversationChecks.UnreadOutsideRestoredWindow", "Unread outside a restored history window is scoped, counted and not read until loaded", CloudConversationChecks.UnreadOutsideRestoredWindow),
+    ("Core.CloudConversationChecks.UnknownObservationDoesNotReplayHistory", "Initial unknown observation and older backfill never manufacture unread", CloudConversationChecks.UnknownObservationDoesNotReplayHistory),
+    ("Core.CloudConversationChecks.AuthorizedReadSession", "Authorized cloud reader enumerates scoped visible identities and reads exact history pages", CloudConversationChecks.AuthorizedReadSession),
+    ("Core.CloudConversationChecks.CatalogResumeAndAuthorizedRescan", "Catalog resumes exact cursor and a recent rescan request cannot pretend full coverage", CloudConversationChecks.CatalogResumeAndAuthorizedRescan),
+    ("Core.CloudConversationChecks.DisjointCacheDoesNotFakeContinuity", "Disjoint saved history cannot pretend to be a continuous current history page", CloudConversationChecks.DisjointCacheDoesNotFakeContinuity),
+    ("Core.CloudConversationChecks.OlderPageTimestampTies", "Older history cursor validation is independent of opaque IDs at equal time", CloudConversationChecks.OlderPageTimestampTies),
+    ("Core.CloudConversationChecks.LateCloudReadAfterScopeChange", "Late cloud read results cannot change the new authorization session", CloudConversationChecks.LateCloudReadAfterScopeChange),
+    ("Core.CloudConversationChecks.CloudReaderMailboxContract", "Reader mailbox scopes exact operations, deduplicates replies and rejects late data", CloudConversationChecks.CloudReaderMailboxContract),
+    ("Core.CloudConversationChecks.CloudSyncStatusPresentation", "Compact cloud status distinguishes enumeration, failure, continuation and history progress", CloudConversationChecks.CloudSyncStatusPresentation),
+    ("Core.CloudConversationChecks.CloudReaderMailboxDeadline", "Reader mailbox expires unanswered operations without accepting stale data", CloudConversationChecks.CloudReaderMailboxDeadline),
+    ("Core.CloudConversationChecks.CloudReaderChunkedResult", "Bounded exact cloud result fragments validate the digest, scope, expiry, retries and complete Japanese JSON", CloudConversationChecks.CloudReaderChunkedResult),
+    ("Core.CloudConversationChecks.IndependentReaderProtocol", "Dedicated verified reader event and exact MCP results remain isolated from Dot", CloudConversationChecks.IndependentReaderProtocol),
+    ("Core.CloudConversationChecks.SharedReaderProtocol", "Explicit shared plugin mode retains normal and Work subscriptions while routing reader requests independently", CloudConversationChecks.SharedReaderProtocol),
+    ("Core.CloudConversationChecks.ReaderGrantNormalStartup", "Normal profile startup enables local reader binding by default without changing Dot authentication", CloudConversationChecks.ReaderGrantNormalStartup),
+    ("Core.CloudConversationChecks.ReaderGrantConnectionModes", "Shared reader is explicit and mode changes revoke legacy grants", CloudConversationChecks.ReaderGrantConnectionModes),
+    ("Core.CloudConversationChecks.ReaderRegistrationRestart", "Verified reader registration restores only the matching live grant with a new session", CloudConversationChecks.ReaderRegistrationRestart),
+    ("Core.CloudConversationChecks.ReaderGrantRevocation", "Reader grant revocation detaches projection and initial catalog switches to recent checks", CloudConversationChecks.ReaderGrantRevocation),
+    ("Core.CloudConversationChecks.BoundedRecentCatalogAndDurableCandidates", "Recent catalog checks retain unobserved identities and durable change candidates", CloudConversationChecks.BoundedRecentCatalogAndDurableCandidates),
+    ("Core.CloudConversationChecks.CatchupStagesAndResolvesExactRevision", "Catch-up across bounded passes retains intermediate answers and resolves only its exact revision", CloudConversationChecks.CatchupStagesAndResolvesExactRevision),
+    ("Core.CloudConversationChecks.PartialHistoryKeepsVerifiedRangeAndRecovery", "Partial history exposes identified rows without certifying missing spans and reconciles safely", CloudConversationChecks.PartialHistoryKeepsVerifiedRangeAndRecovery),
+    ("Core.CloudConversationChecks.SinglePartialHistoryCanPageAfterRepeatedRefresh", "One-row partial history retains its provider cursor across recent refreshes", CloudConversationChecks.SinglePartialHistoryCanPageAfterRepeatedRefresh),
+    ("Core.CloudConversationChecks.PartialCatchupContinuesAndRejectsForeignData", "Partial empty pages follow actual cursors without relaxing identity", CloudConversationChecks.PartialCatchupContinuesAndRejectsForeignData),
+    ("Core.CloudConversationChecks.CatchupRejectsIncompleteAndRestarts", "Catch-up rejects incomplete pages and restarts from latest after authorization change", CloudConversationChecks.CatchupRejectsIncompleteAndRestarts),
+    ("Core.CloudConversationChecks.ManualLatestCatchupBeforeCatalogChange", "Manual latest refresh cannot skip intervening answers before metadata changes", CloudConversationChecks.ManualLatestCatchupBeforeCatalogChange),
+    ("Core.CloudConversationChecks.CloudRecoveryRequiresSameSessionAndIntent", "Transient cloud recovery requires the identical authenticated session and unchanged user intent", CloudConversationChecks.CloudRecoveryRequiresSameSessionAndIntent),
+    ("Core.CloudConversationChecks.CloudHistoryHttpAcceptsBeforeProviderCompletes", "Local history acknowledgement does not cancel delayed provider work", CloudConversationChecks.CloudHistoryHttpAcceptsBeforeProviderCompletes),
+    ("Core.CloudConversationChecks.CloudReadLoopback", "Local cloud read view and selection accept only an active authorized session", CloudConversationChecks.CloudReadLoopback),
+    ("Core.CloudImportChecks.LocalRoutes", "Cloud import operations retain old-client route aliases", CloudImportChecks.LocalRoutes),
+    ("Core.CloudImportChecks.Run", "imports preserve Dot isolation, exact retries and source identity", CloudImportChecks.Run),
+    ("Core.CloudImportChecks.PreviewSeed", "preview fixtures persist separately without touching Dot", CloudImportChecks.PreviewSeed),
+    ("Core.CloudImportChecks.WorkWake", "scoped Work wake cannot claim another operation or alter the Dot subscription", CloudImportChecks.WorkWake),
+    ("Core.CloudImportChecks.WorkWakeDurable", "Work subscription and signing rotation survive restart independently", CloudImportChecks.WorkWakeDurable),
+    ("Core.CloudImportChecks.DefaultMcp", "default MCP advertises scoped import and preserves the legacy tools", CloudImportChecks.DefaultMcp),
     ("Core.Persistence", "Messages and channel binding persist across a restart", Persistence),
     ("Core.AttachmentStorageChecks.PersistenceAndBinding", "Attachment snapshot stays intact, scoped and idempotent across restart", AttachmentStorageChecks.PersistenceAndBinding),
     ("Core.AttachmentPreviewChecks.HeadersAndBudget", "Preview requires matching bounded PNG or JPEG dimensions", AttachmentPreviewChecks.HeadersAndBudget),
