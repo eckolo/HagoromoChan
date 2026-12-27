@@ -13,6 +13,9 @@ internal static class NativeDesktop
     private const uint NoActivate = 0x0010;
     private const int MouseActivate = 0x0021;
 
+    // Use the same user-configured Windows interval as WPF click counting.
+    internal static TimeSpan DoubleClickInterval => TimeSpan.FromMilliseconds(GetDoubleClickTime());
+
     public static nint Handle(Window window) => new WindowInteropHelper(window).EnsureHandle();
 
     public static void PreventMouseActivation(Window window)
@@ -112,6 +115,9 @@ internal static class NativeDesktop
     }
 
 #pragma warning restore CS0649
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

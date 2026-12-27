@@ -754,6 +754,46 @@ public sealed partial class ChatStore
         }
     }
 
+    // Exact cached IDs only. Check both scope and current catalog membership
+    // before retrieving any body. These rows never update history cursors,
+    // provider state, unread watermarks or cache completeness.
+    internal CloudCachedMessage[] ReadCloudBookmarks(string provider, string scope,
+        IReadOnlySet<string> observedThreads, IEnumerable<string> requested)
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var tx = connection.BeginTransaction();
+            var result = new List<CloudCachedMessage>();
+            foreach (var id in requested)
+            {
+                using var lookup = connection.CreateCommand();
+                lookup.Transaction = tx;
+                lookup.CommandText = """
+                    SELECT h.thread_id FROM cloud_history_display h
+                    JOIN cloud_conversations c ON c.thread_id=h.thread_id
+                    WHERE h.message_id=$id AND c.provider=$provider AND c.account_scope=$scope
+                    AND h.body_complete=1 AND (h.role='user' OR h.final_assistant_answer=1)
+                    """;
+                lookup.Parameters.AddWithValue("$id", id);
+                lookup.Parameters.AddWithValue("$provider", provider);
+                lookup.Parameters.AddWithValue("$scope", scope);
+                if (lookup.ExecuteScalar() is not string thread || !observedThreads.Contains(thread)) continue;
+                using var cmd = connection.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "SELECT " + CloudMessageColumns +
+                    " FROM cloud_history_display WHERE thread_id=$thread AND message_id=$id AND body_complete=1" +
+                    " AND (role='user' OR final_assistant_answer=1)";
+                cmd.Parameters.AddWithValue("$thread", thread);
+                cmd.Parameters.AddWithValue("$id", id);
+                using var row = cmd.ExecuteReader();
+                if (row.Read()) result.Add(ReadCloudMessage(row));
+            }
+            tx.Commit();
+            return result.ToArray();
+        }
+    }
+
     // Use a keyset anchored to a concrete cached ID, not an offset; adding
     // newer or older pages must not shift or duplicate the previously read row.
     public CloudHistoryCachePage ReadCloudHistory(CloudConversationIdentity identity,

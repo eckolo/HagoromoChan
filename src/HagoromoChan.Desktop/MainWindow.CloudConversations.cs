@@ -20,7 +20,9 @@ public partial class MainWindow
         {
             try
             {
-                var view = await _relay.GetCloudViewAsync(_cloudSession, _cloudRevision, cancellationToken);
+                var bookmarkIds = _preferences.BookmarkIds.Where(id => id.StartsWith("cloud_", StringComparison.Ordinal) &&
+                    Guid.TryParseExact(id[6..], "N", out var value) && value != Guid.Empty).ToArray();
+                var view = await _relay.GetCloudViewAsync(_cloudSession, _cloudRevision, cancellationToken, bookmarkIds);
                 if (view is null)
                 {
                     // The same authorized revision is already displayed.
@@ -43,8 +45,11 @@ public partial class MainWindow
                     }
                     // Only the separately persisted, verified new-answer IDs
                     // are unread. Initial/backfill history cannot add badges.
-                    _panels.UpdateCloudHistoryWithUnread(_cloudGeneration, view.Provider, view.AccountScope,
-                        view.Catalog, view.History, view.States, view.UnreadIds ?? [], view.UnreadOutsideRange ?? []);
+                    if ((view.BookmarkHistory ?? []).Any(item => !bookmarkIds.Contains(item.MessageId, StringComparer.Ordinal)))
+                        throw new InvalidDataException("未指定のクラウドブックマークが返されました。");
+                    _panels.UpdateCloudHistoryWithBookmarks(_cloudGeneration, view.Provider, view.AccountScope,
+                        view.Catalog, view.History, view.States, view.UnreadIds ?? [], view.UnreadOutsideRange ?? [],
+                        view.BookmarkHistory ?? [], view.BookmarkUnreadIds ?? []);
                     if (_suspendedCloudSession.HasValue)
                     {
                         // Restore checks the exact session, provider, scope
@@ -113,13 +118,16 @@ public partial class MainWindow
         RefreshStatus();
     }
 
-    private async void MarkCloudRead(IReadOnlyList<string> messages)
+    private void MarkCloudRead(IReadOnlyList<string> messages) => _ = MarkCloudReadCore(messages, false);
+    private void MarkCloudBookmarkRead(IReadOnlyList<string> messages) => _ = MarkCloudReadCore(messages, true);
+
+    private async Task MarkCloudReadCore(IReadOnlyList<string> messages, bool bookmark)
     {
         if (_cloudSession is not { } s || messages.Count == 0) return;
         try
         {
             foreach (var batch in messages.Distinct(StringComparer.Ordinal).Chunk(1000))
-                await _relay.MarkCloudReadAsync(new CloudReadMarkRequest(s, batch), _lifetime.Token);
+                await _relay.MarkCloudReadAsync(new CloudReadMarkRequest(s, batch, bookmark), _lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (IsRecoverable(error)) { }

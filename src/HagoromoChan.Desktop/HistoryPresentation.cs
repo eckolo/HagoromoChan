@@ -14,15 +14,18 @@ internal sealed class HistoryPresentation
     private readonly HashSet<string> _manual = new(StringComparer.Ordinal);
     private readonly HashSet<string> _open = new(StringComparer.Ordinal);
 
-    internal sealed record LayoutSnapshot(HashSet<string> Protected, HashSet<string> Open, string? Oldest);
+    internal sealed record LayoutSnapshot(HashSet<string> Protected, HashSet<string> Open, HashSet<string> Manual, string? Oldest);
 
-    internal LayoutSnapshot CaptureLayout() => new(_protected, new(_open, StringComparer.Ordinal), OldestProtectedId);
+    internal LayoutSnapshot CaptureLayout() => new(new(_protected, StringComparer.Ordinal), new(_open, StringComparer.Ordinal),
+        new(_manual, StringComparer.Ordinal), OldestProtectedId);
 
     internal void RestoreLayout(LayoutSnapshot snapshot)
     {
         _protected = snapshot.Protected;
         _open.Clear();
         _open.UnionWith(snapshot.Open);
+        _manual.Clear();
+        _manual.UnionWith(snapshot.Manual);
         OldestProtectedId = snapshot.Oldest;
     }
 
@@ -112,6 +115,13 @@ internal sealed class HistoryIdlePresentation
         if (Stage == HistoryIdleStage.Dimmed) Restart();
     }
 
+    public bool ProtectVisibleBookmark()
+    {
+        if (Stage == HistoryIdleStage.Normal) return false;
+        Stage = HistoryIdleStage.Normal; // no change to the elapsed stage or actual input clock
+        return true;
+    }
+
     public bool Advance(TimeSpan idle, bool protectHistory = false)
     {
         if (Minutes == 0) return false;
@@ -124,8 +134,11 @@ internal sealed class HistoryIdlePresentation
         return changed;
     }
 
-    public HistoryIdleStage RowStage(int index, int protectedStart) =>
-        index >= protectedStart ? HistoryIdleStage.Normal : Stage;
+    public HistoryIdleStage RowStage(int index, int protectedStart, bool ignoreTemporaryProtection = false) =>
+        index >= protectedStart ? HistoryIdleStage.Normal : ignoreTemporaryProtection ? _elapsedStage : Stage;
+
+    public static bool HasVisibleBookmark(IReadOnlySet<string> bookmarks, IEnumerable<string> offered) =>
+        offered.Any(bookmarks.Contains);
 
     public HistoryIdleStage ComposerStage(bool protectInput, bool hasHistoryScope, IEnumerable<HistoryIdleStage> offered)
     {
@@ -166,6 +179,9 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public int CloudUnreadOutsideRangeCount { get; init; }
     public bool CloudSortTimeProvisional { get; init; }
     public bool CloudBodyUnavailable => CloudEntry is { BodyComplete: false };
+    public bool Bookmarkable => CloudEntry is null || CloudEntry is { Role: "user", BodyComplete: true } ||
+        CloudEntry is { HasCompleteFinalAnswer: true };
+    public bool CloudBookmarkCacheOnly { get; init; }
 }
 
 // The provider's role does not identify the individual who authored a
@@ -194,6 +210,17 @@ internal static class CloudConversationLabels
     public static string Subtitle(CloudConversationThread thread) =>
         Kind(thread) + "　" + Project(thread) +
         (thread.Metadata.TitleUnverified ? "　会話名未照合" : "");
+
+    public static string HistorySubtitle(HistoryRow row)
+    {
+        if (row.CloudThread is not { } cloud) return "";
+        var phase = row.CloudEntry is { Role: "assistant", FinalAssistantAnswer: false } evidence
+            ? evidence.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
+        // Lead with the evidence qualification so a very long project name
+        // cannot push it past the visible width. All ordinary label ordering
+        // remains the same when no additional cached evidence is supplied.
+        return (row.CloudBookmarkCacheOnly ? "保存済み本文（現版未照合）　" : "") + Subtitle(cloud) + phase;
+    }
 
     public static string Role(CloudConversationThread thread, string role) => role switch
     {
@@ -271,10 +298,13 @@ internal static class ConversationHistory
         IReadOnlySet<string> unread, bool chronological, string? openedThread,
         IReadOnlyList<CloudConversationThread>? cloudThreads = null,
         IReadOnlyList<CloudCachedMessage>? cloudMessages = null,
-        IReadOnlyList<CloudUnreadOutsideRange>? cloudUnreadOutsideRange = null)
+        IReadOnlyList<CloudUnreadOutsideRange>? cloudUnreadOutsideRange = null,
+        IReadOnlySet<string>? bookmarks = null,
+        IReadOnlyList<CloudCachedMessage>? cloudBookmarkMessages = null)
     {
         if (cloudThreads is { Count: > 0 })
-            return ProjectWithCloud(source, unread, chronological, openedThread, cloudThreads, cloudMessages ?? [], cloudUnreadOutsideRange ?? []);
+            return ProjectWithCloud(source, unread, chronological, openedThread, cloudThreads, cloudMessages ?? [],
+                cloudUnreadOutsideRange ?? [], bookmarks, cloudBookmarkMessages ?? []);
 
         var ordered = source.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).ToArray();
         var groups = ordered.Where(m => m.Thread is not null)
@@ -306,7 +336,7 @@ internal static class ConversationHistory
             {
                 rows.Add(new HistoryRow("thread:" + thread, null, thread, titles[thread], Excerpt(message.Text))
                 { LatestMessageAt = message.CreatedAt });
-                rows.AddRange(groups[thread].Where(m => unread.Contains(m.Id)).Select(MessageRow));
+                rows.AddRange(groups[thread].Where(m => unread.Contains(m.Id) || bookmarks?.Contains(m.Id) == true).Select(MessageRow));
             }
         }
         return rows.ToArray();
@@ -318,7 +348,8 @@ internal static class ConversationHistory
     private static HistoryRow[] ProjectWithCloud(IReadOnlyList<ChatMessage> source,
         IReadOnlySet<string> unread, bool chronological, string? openedThread,
         IReadOnlyList<CloudConversationThread> catalog, IReadOnlyList<CloudCachedMessage> messages,
-        IReadOnlyList<CloudUnreadOutsideRange> outside)
+        IReadOnlyList<CloudUnreadOutsideRange> outside, IReadOnlySet<string>? bookmarks,
+        IReadOnlyList<CloudCachedMessage> bookmarkMessages)
     {
         var threads = catalog.ToDictionary(t => t.ThreadId, StringComparer.Ordinal);
         var groups = messages.Where(m => threads.ContainsKey(m.ThreadId))
@@ -326,9 +357,14 @@ internal static class ConversationHistory
                 .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
                 .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).ToArray());
         string Title(CloudConversationThread thread) => CloudConversationLabels.Title(thread);
-        HistoryRow[] Rows(CloudConversationThread thread)
+        HistoryRow[] Rows(CloudConversationThread thread, bool includeBookmarks = false)
         {
-            if (!groups.TryGetValue(thread.ThreadId, out var cached)) return [];
+            var cached = groups.GetValueOrDefault(thread.ThreadId) ?? [];
+            if (includeBookmarks)
+                cached = bookmarkMessages.Where(m => m.ThreadId == thread.ThreadId && bookmarks?.Contains(m.MessageId) == true)
+                    .Concat(cached).DistinctBy(m => m.MessageId, StringComparer.Ordinal)
+                    .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
+                    .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).ToArray();
             return cached.Select((item, index) =>
             {
                 // This is a display projection, not a Dot store or receipt.
@@ -344,7 +380,9 @@ internal static class ConversationHistory
                 return new HistoryRow(message.Id, message, thread.ThreadId, Title(thread), null)
                 {
                     CloudThread = thread,
-                    CloudEntry = item.Entry
+                    CloudEntry = item.Entry,
+                    CloudBookmarkCacheOnly = includeBookmarks && !messages.Any(original =>
+                        original.MessageId == item.MessageId && original.Entry == item.Entry)
                 };
             }).ToArray();
         }
@@ -352,13 +390,13 @@ internal static class ConversationHistory
             return threads.TryGetValue(openedThread, out var bound)
                 ? Rows(bound) : Project(source, unread, chronological, openedThread);
 
-        var local = Project(source, unread, chronological, null);
+        var local = Project(source, unread, chronological, null, bookmarks: bookmarks);
         var byId = source.ToDictionary(m => m.Id, StringComparer.Ordinal);
         if (chronological)
         {
             // Only the pages that are actually loaded can enter chronological
             // display. Metadata rows are never counted as messages.
-            return local.Concat(catalog.SelectMany(Rows))
+            return local.Concat(catalog.SelectMany(thread => Rows(thread)))
                 .OrderBy(r => r.Message!.CreatedAt)
                 .ThenBy(r => r.Message!.Sequence)
                 .ThenBy(r => r.Id, StringComparer.Ordinal).ToArray();
@@ -408,11 +446,22 @@ internal static class ConversationHistory
                 CloudUnreadOutsideRangeCount = outside.FirstOrDefault(item => item.ThreadId == thread.ThreadId)?.Count ?? 0
             };
             var block = new List<HistoryRow> { summary };
-            block.AddRange(cloudRows.Where(r => unread.Contains(r.Id)));
+            block.AddRange(Rows(thread, includeBookmarks: true).Where(r => unread.Contains(r.Id) || r.Bookmarkable && bookmarks?.Contains(r.Id) == true));
             blocks.Add((time ?? thread.Metadata.SourceUpdatedAt, long.MaxValue, summary.Id, block.ToArray()));
         }
         return blocks.OrderBy(b => b.Time).ThenBy(b => b.Tie).ThenBy(b => b.Id, StringComparer.Ordinal)
             .SelectMany(b => b.Rows).ToArray();
+    }
+
+    public static HistoryRow[] Bookmarked(IReadOnlyList<ChatMessage> source, IReadOnlySet<string> bookmarks,
+        IReadOnlyList<CloudConversationThread> catalog, IReadOnlyList<CloudCachedMessage> history,
+        IReadOnlyList<CloudCachedMessage> additional)
+    {
+        return Project(source, new HashSet<string>(StringComparer.Ordinal), true, null, catalog,
+            additional.Concat(history).DistinctBy(m => m.MessageId, StringComparer.Ordinal).ToArray())
+            .Where(row => !row.IsSummary && row.Bookmarkable && bookmarks.Contains(row.Id))
+            .Select(row => row.CloudEntry is { } entry && !history.Any(item => item.MessageId == row.Id && item.Entry == entry)
+                ? row with { CloudBookmarkCacheOnly = true } : row).ToArray();
     }
 
     private static string Excerpt(string text)

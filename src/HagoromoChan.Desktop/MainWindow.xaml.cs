@@ -114,11 +114,18 @@ public partial class MainWindow : Window
         _panels = new DesktopPanels(this, DismissSurfaces, OpenUnread, MarkRead, OpenComposer);
         _panels.SetHistoryPreviewLines(_preferences.HistoryPreviewLines);
         _panels.SetHistoryAutoHideMinutes(_preferences.HistoryAutoHideMinutes);
+        _panels.SetBookmarks(_preferences.BookmarkIds);
+        _panels.BookmarksChanged += ids =>
+        {
+            _preferences.BookmarkIds = ids;
+            SavePreferences();
+        };
         _panels.RuntimeToggleButton.Click += (_, _) => ToggleConnectionDetails();
         MessageInput.PreviewKeyDown += MessageInput_PreviewKeyDown;
         _panels.DraftChanged += RefreshComposer;
         _panels.CloudHistoryRequested += RequestCloudHistory;
         _panels.CloudHistoryRead += MarkCloudRead;
+        _panels.CloudBookmarkRead += MarkCloudBookmarkRead;
         _panels.SaveHistoryAttachmentRequested += SaveHistoryAttachment;
         _panels.LoadAttachmentPreviewRequested += LoadHistoryAttachmentPreview;
         WireAttachmentInput();

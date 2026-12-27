@@ -22,6 +22,8 @@ internal sealed class DesktopPreferences
     public long? ObservedSequence { get; set; }
     public string? ObservedId { get; set; }
     public HashSet<string> UnreadIds { get; set; } = new(StringComparer.Ordinal);
+    // Local profile, stable stored IDs only; not a copy of history or read state.
+    public HashSet<string> BookmarkIds { get; set; } = new(StringComparer.Ordinal);
 
     public bool ShouldAnimate(bool systemAnimationsEnabled) =>
         ReactionsEnabled && (!FollowWindowsAnimations || systemAnimationsEnabled);
@@ -78,6 +80,8 @@ internal sealed class DesktopPreferencesStore(string directory)
         value.HistoryPreviewLines = HistoryPresentation.NormalizePreviewLines(value.HistoryPreviewLines);
         value.HistoryAutoHideMinutes = HistoryIdlePresentation.NormalizeMinutes(value.HistoryAutoHideMinutes);
         value.UnreadIds ??= new HashSet<string>(StringComparer.Ordinal);
+        value.BookmarkIds = (value.BookmarkIds ?? []).Where(id => !string.IsNullOrWhiteSpace(id))
+            .ToHashSet(StringComparer.Ordinal);
         if (value.ObservedSequence is < 0)
             throw new InvalidDataException("通知基準が不正です。");
         if (value.ScreenX is < -100000 or > 100000 || value.ScreenY is < -100000 or > 100000)

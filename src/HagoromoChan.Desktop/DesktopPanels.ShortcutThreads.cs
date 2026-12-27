@@ -160,11 +160,11 @@ internal sealed partial class DesktopPanels
         if (!composer && !history) return false;
         if (direction == ThreadShortcutBack)
         {
-            if (_openedThread is null) return false;
+            if (_openedThread is null && !BookmarkViewOpen) return false;
             NavigateThreadTitle(null, showHistory: true);
             return true;
         }
-        if (_openedThread is not null) return false;
+        if (_openedThread is not null || BookmarkViewOpen) return false;
         var selected = composer ? ComposerShortcutThread() : ExistingShortcutThread(hoveredThread);
         if (selected is null) return false;
         OpenThread(selected, showHistory: true);
