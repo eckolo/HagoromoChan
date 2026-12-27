@@ -626,7 +626,6 @@ static void ThreadMovement()
         var request = Request("real message identity") with { Thread = start };
         var op = Guid.NewGuid().ToString("D");
         var op2 = Guid.NewGuid().ToString("D");
-        var operationForPending = Guid.NewGuid().ToString("D");
         var looseOp = Guid.NewGuid().ToString("D");
         ChatMessage original;
         ChatMessage reply;
@@ -638,7 +637,6 @@ static void ThreadMovement()
             original = store.AddUserMessage(request);
             a = original.Thread!.ThreadId;
             b = store.AddUserMessage(Request("second") with { Thread = start }).Thread!.ThreadId;
-            Throws<ValidationException>(() => store.MoveMessageToThread(operationForPending, original.Id, b));
             reply = store.AddReply(request.RequestId, "the answer");
             legacy = store.AddProactiveMessage(Guid.NewGuid().ToString("D"), "unthreaded");
             historyCursor = store.ReadMessages().NextCursor;

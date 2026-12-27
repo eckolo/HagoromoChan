@@ -195,7 +195,8 @@ public sealed class McpHandler
                 {
                     name = "move_message_to_thread",
                     description = "Move exactly one stored message to an existing thread only on the owner's explicit request. " +
-                        "Supply exact IDs; ask if either ID is ambiguous. This does not send, copy, delete, or mark the message read. " +
+                        "User messages can be moved before or after their final reply. Supply exact IDs; ask if either ID is ambiguous. " +
+                        "This changes only thread membership; it does not send, copy, delete, mark read, or complete a request. " +
                         "Reuse the same nonzero operation UUID and arguments after an uncertain result.",
                     inputSchema = new
                     {

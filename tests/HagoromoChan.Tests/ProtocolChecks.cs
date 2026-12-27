@@ -21,6 +21,7 @@ public static class ProtocolChecks
         InvalidProtocolRequestsHaveExpectedErrorsAsync().GetAwaiter().GetResult();
         ThreadRoutingAsync().GetAwaiter().GetResult();
         AssistantMessageParityAsync().GetAwaiter().GetResult();
+        ThreadMovementAcrossDeliveryAsync().GetAwaiter().GetResult();
     }
 
     private static async Task AllAdvertisedToolClassificationsAsync()
@@ -199,6 +200,181 @@ public static class ProtocolChecks
             Equal(6, reopened.ReadMessages().Messages.Count);
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    private static async Task ThreadMovementAcrossDeliveryAsync()
+    {
+        // Independent expected cases: each state at movement × both explicit
+        // destinations and no destination. Race has the same invariants for either serialization.
+        string[] states = ["queued", "delivered", "answered", "racing"];
+        string[] routes = ["prior", "current", "unspecified"];
+        var expected = new HashSet<string>
+        {
+            "queued/prior", "queued/current", "queued/unspecified",
+            "delivered/prior", "delivered/current", "delivered/unspecified",
+            "answered/prior", "answered/current", "answered/unspecified",
+            "racing/prior", "racing/current", "racing/unspecified"
+        };
+        var actual = new HashSet<string>();
+        foreach (var state in states)
+        foreach (var route in routes)
+        {
+            True(actual.Add(state + "/" + route), "Duplicate scenario.");
+            var directory = Directory.CreateTempSubdirectory("hagoromo-movement-").FullName;
+            var database = Path.Combine(directory, "conversations.db");
+            try
+            {
+                using var webhooks = new TestWebhookClient();
+                string a, b, requestId, moveId = Guid.NewGuid().ToString("D");
+                string replyText;
+                ChatMessage original;
+                ThreadMoveReceipt moved;
+                var fileId = Guid.NewGuid();
+                var bytes = new byte[] { 1, 2, 255, 0 };
+                SendMessageRequest request;
+                object moveArgs, replyArgs, standaloneArgs;
+                using (var store = new ChatStore(database, attachmentDeliveryEnabled: true))
+                {
+                    store.SaveSubscription(new Subscription("movement-sub", CallbackUrl, TestSecret,
+                        DateTimeOffset.UtcNow.AddHours(1)) { AttachmentReceiveProtocol = 1 });
+                    var handler = new McpHandler(store, webhooks);
+                    var source = store.AddUserMessage(NewMessage("source") with { Thread = new(true, null) });
+                    a = source.Thread!.ThreadId;
+                    var parent = store.AddReply(source.Id, "quoted");
+                    var target = store.AddUserMessage(NewMessage("target") with { Thread = new(true, null) });
+                    b = target.Thread!.ThreadId;
+                    store.AddReply(target.Id, "target answer");
+                    request = NewMessage("pending text", parent.Id) with { Thread = new(false, a) };
+                    requestId = request.RequestId;
+                    using var input = new MemoryStream(bytes);
+                    var file = PreparedAttachment.Read(fileId, "test.bin", input, bytes.Length);
+                    store.AddUserMessageWithAttachments(request, [file], requireAttachmentPeer: true);
+                    original = store.ReadMessages().Messages.Single(m => m.Id == requestId);
+                    var delivery = store.GetNextDelivery(DateTimeOffset.UtcNow)!;
+                    Equal(requestId, delivery.Message.Id);
+                    Equal("evt_" + requestId, delivery.EventId);
+                    True(delivery.AttachmentIds.SequenceEqual([file.Descriptor.Id]), "Initial file binding.");
+                    if (state is "delivered" or "answered")
+                        store.MarkDelivered(delivery.EventId);
+
+                    replyText = route == "unspecified" ? "final" :
+                        "HAGOROMO-MESSAGE\n" + JsonSerializer.Serialize(new
+                        { version = 1, text = "final", thread_id = route == "prior" ? a : b, thread_title = "answer title" });
+                    replyArgs = new { name = "reply", arguments = new { request_id = requestId, text = replyText } };
+                    var standaloneId = Guid.NewGuid().ToString("D");
+                    standaloneArgs = new { name = "send_message", arguments = new
+                        { channel_id = store.ChannelId, message_id = standaloneId, text = replyText } };
+                    moveArgs = new { name = "move_message_to_thread", arguments = new
+                        { channel_id = store.ChannelId, operation_id = moveId, message_id = requestId, thread_id = b } };
+                    var conflictTarget = new { name = "move_message_to_thread", arguments = new
+                        { channel_id = "other-channel", operation_id = moveId, message_id = requestId, thread_id = b } };
+                    Equal(-32602, (await CallAsync(handler, "tools/call", conflictTarget)).GetProperty("error").GetProperty("code").GetInt32());
+
+                    if (state == "answered")
+                        ToolPayload(await CallAsync(handler, "tools/call", replyArgs));
+                    var status = store.GetStatus();
+                    var historyCursor = store.ReadMessages().NextCursor;
+                    if (state == "racing")
+                    {
+                        await Task.WhenAll(
+                            Task.Run(async () => ToolPayload(await CallAsync(handler, "tools/call", replyArgs))),
+                            Task.Run(async () => ToolPayload(await CallAsync(handler, "tools/call", moveArgs))));
+                    }
+                    var receipt = ToolPayload(await CallAsync(handler, "tools/call", moveArgs));
+                    var changes = store.ReadThreadChanges();
+                    var change = changes.Changes.Single();
+                    moved = new(change.ChangeSequence, requestId, change.Thread);
+                    Equal(receipt.GetProperty("change_sequence").GetInt64(), change.ChangeSequence);
+                    Equal(b, change.Thread.ThreadId);
+                    Equal(new OriginalThreadMembership(original.Thread), change.OriginalThread);
+                    var current = store.ReadMessages().Messages.Single(m => m.Id == requestId);
+                    Equal(original.Sequence, current.Sequence);
+                    Equal(original.CreatedAt, current.CreatedAt);
+                    Equal(original.Text, current.Text);
+                    Equal(original.InReplyTo, current.InReplyTo);
+                    True(current.Attachments!.SequenceEqual(original.Attachments!), "Movement preserves attachment descriptors.");
+                    Equal(moved.Thread, current.Thread);
+                    Equal(new OriginalThreadMembership(original.Thread), current.OriginalThread);
+                    if (state != "racing")
+                    {
+                        Equal(0, store.ReadMessages(historyCursor).Messages.Count);
+                        Equal(status, store.GetStatus());
+                    }
+                    // Original send retries do not undo moves, re-deliver, or add messages.
+                    Equal(moved.Thread, store.AddUserMessageWithAttachments(request, [file], requireAttachmentPeer: true).Thread);
+                    var context = ToolPayload(await CallAsync(handler, "tools/call",
+                        new { name = "get_context", arguments = new { request_id = requestId } }));
+                    var messages = context.GetProperty("messages").EnumerateArray().ToArray();
+                    Equal(requestId, messages[^1].GetProperty("message_id").GetString());
+                    Equal(b, messages[^1].GetProperty("thread").GetProperty("thread_id").GetString());
+                    if (state == "queued")
+                    {
+                        var waiting = store.GetNextDelivery(DateTimeOffset.UtcNow)!;
+                        Equal(delivery.EventId, waiting.EventId);
+                        Equal(delivery.Generation, waiting.Generation);
+                        Equal(delivery.Attempts, waiting.Attempts);
+                        Equal(moved.Thread, waiting.Message.Thread);
+                        True(waiting.AttachmentIds.SequenceEqual(delivery.AttachmentIds), "Move cannot change delivery attachment IDs.");
+                        store.MarkDelivered(waiting.EventId);
+                    }
+                    True(store.GetNextDelivery(DateTimeOffset.UtcNow) is null, "Delivered or completed requests must not be replayed.");
+                    // Persist a proactive utterance before final reply; this cannot complete a waiting request.
+                    var beforeNotice = store.GetStatus();
+                    ToolPayload(await CallAsync(handler, "tools/call", standaloneArgs));
+                    Equal(beforeNotice, store.GetStatus());
+                }
+
+                using var reopened = new ChatStore(database, attachmentDeliveryEnabled: true);
+                var reader = new McpHandler(reopened, webhooks);
+                Equal(moved.Thread, reopened.GetRequest(requestId).Thread);
+                Equal(moved.ChangeSequence, ToolPayload(await CallAsync(reader, "tools/call", moveArgs))
+                    .GetProperty("change_sequence").GetInt64());
+                Equal(1, reopened.ReadThreadChanges().Changes.Count);
+                Equal(0, reopened.ReadThreadChanges(moved.ChangeSequence).Changes.Count);
+                var reply = ToolPayload(await CallAsync(reader, "tools/call", replyArgs));
+                var standalone = ToolPayload(await CallAsync(reader, "tools/call", standaloneArgs));
+                var resultThread = reply.GetProperty("thread").GetProperty("thread_id").GetString();
+                var noticeThread = standalone.GetProperty("thread").GetProperty("thread_id").GetString();
+                if (route == "unspecified")
+                {
+                    True(resultThread != a && resultThread != b && noticeThread != a && noticeThread != b &&
+                        resultThread != noticeThread, "Unspecified routing creates distinct fresh topics for both entrances.");
+                }
+                else
+                {
+                    Equal(route == "prior" ? a : b, resultThread);
+                    Equal(resultThread, noticeThread);
+                }
+                var stored = reopened.ReadMessages().Messages.Single(m => m.Id == "reply_" + requestId);
+                Equal(requestId, stored.InReplyTo);
+                Equal("final", stored.Text);
+                Equal(0, reopened.GetStatus().AwaitingReplyCount);
+                Equal(0, reopened.GetStatus().QueuedCount);
+                True(reopened.GetNextDelivery(DateTimeOffset.UtcNow) is null, "No queued work remains after final answer.");
+
+                // Both assistant entrances retain receipt identity and original intent after movement.
+                foreach (var message in new[] { stored, reopened.ReadMessages().Messages.Single(m =>
+                    m.Id == standalone.GetProperty("stored_message_id").GetString()) })
+                {
+                    var destination = message.Thread!.ThreadId == b ? a : b;
+                    var op = Guid.NewGuid().ToString("D");
+                    var args = new { name = "move_message_to_thread", arguments = new
+                        { channel_id = reopened.ChannelId, operation_id = op, message_id = message.Id, thread_id = destination } };
+                    ToolPayload(await CallAsync(reader, "tools/call", args));
+                    var again = ToolPayload(await CallAsync(reader, "tools/call", message.InReplyTo is null ? standaloneArgs : replyArgs));
+                    Equal(message.Sequence, again.GetProperty("sequence").GetInt64());
+                    Equal(destination, again.GetProperty("thread").GetProperty("thread_id").GetString());
+                    Equal(message.InReplyTo, reopened.ReadMessages().Messages.Single(m => m.Id == message.Id).InReplyTo);
+                }
+                Equal(3, reopened.ReadThreadChanges().Changes.Count);
+                Equal(7, reopened.ReadMessages().Messages.Count);
+            }
+            finally { Directory.Delete(directory, true); }
+        }
+        True(actual.SetEquals(expected), "All independent movement scenarios must run exactly once.");
+        // Negative control: the independently fixed expected matrix cannot accept a missing case.
+        True(!actual.Where(c => c != "queued/prior").ToHashSet().SetEquals(expected),
+            "Missing movement scenario must be detected.");
     }
 
     private static async Task ThreadRoutingAsync()
