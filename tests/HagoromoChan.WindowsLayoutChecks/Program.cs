@@ -566,12 +566,110 @@ internal static class Program
     private static bool PaperSampleMatches(FrameworkElement surface, Point sample, uint rgb,
         byte alpha = 230, FrameworkElement? captureRoot = null)
     {
-        // A live card is offset and clipped by NativeHistoryStack. Capturing
-        // that child as a new top-level brush at a forced 96dpi loses the
-        // actual arranged coordinate space. Use the retained conversation
-        // root and its real DPI, just like the other layout pixel checks.
-        var root = captureRoot ?? surface;
-        var position = ReferenceEquals(root, surface) ? sample : surface.TranslatePoint(sample, root);
+        if (captureRoot is null) return StandalonePaperSampleMatches(surface, sample, rgb, alpha);
+        var root = captureRoot;
+        // Retained native layout is the coordinate authority. The previous
+        // cropped VisualBrush returned wholly transparent pixels despite an
+        // offered, arranged card. Rasterize the complete root directly.
+        root.UpdateLayout();
+        var position = surface.TranslatePoint(sample, root);
+        var dpi = VisualTreeHelper.GetDpi(root);
+        int w = (int)Math.Ceiling(root.RenderSize.Width * dpi.DpiScaleX);
+        int h = (int)Math.Ceiling(root.RenderSize.Height * dpi.DpiScaleY);
+        if (!double.IsFinite(position.X) || !double.IsFinite(position.Y) || w <= 0 || h <= 0 ||
+            position.X < 0 || position.Y < 0 ||
+            position.X >= root.RenderSize.Width || position.Y >= root.RenderSize.Height)
+        {
+            Console.WriteLine($"INFORMATION paper sample outside root: {surface.GetType().Name} local={sample} translated={position} root={root.RenderSize} surface={surface.RenderSize}");
+            return false;
+        }
+        int x = (int)Math.Floor(position.X * dpi.DpiScaleX), y = (int)Math.Floor(position.Y * dpi.DpiScaleY);
+        var hit = VisualTreeHelper.HitTest(root, position)?.VisualHit;
+        bool onSurface = false;
+        for (DependencyObject? visual = hit; visual is not null; visual = VisualTreeHelper.GetParent(visual))
+            if (ReferenceEquals(surface, visual)) { onSurface = true; break; }
+        var raster = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        raster.Render(root); // same direct render technique as RenderMascotPixels
+        var channels = new[] { (int)(rgb & 255), (int)((rgb >> 8) & 255), (int)(rgb >> 16) };
+        var expectedRaw = channels.Select(channel => (int)Math.Round(channel * alpha / 255.0)).Append((int)alpha).ToArray();
+        bool MatchesPixel(byte[] pixels, int offset, int[] expected) =>
+            Math.Abs(pixels[offset + 3] - expected[3]) <= 2 &&
+            Enumerable.Range(0, 3).All(channel => Math.Abs(pixels[offset + channel] - expected[channel]) <= 3);
+        var raw = new byte[w * h * 4];
+        raster.CopyPixels(raw, w * 4, 0);
+        var readings = new List<string>();
+        bool matches = onSurface;
+        foreach (var (label, background) in new (string, Brush?)[] { ("alpha", null), ("black", Brushes.Black), ("white", Brushes.White) })
+        {
+            var source = raster;
+            if (background is not null)
+            {
+                // Compose the complete premultiplied WPF raster with an
+                // actual black/white drawing, preserving the physical pixel
+                // grid. The read is the same pixel in all three cases.
+                var drawing = new DrawingVisual();
+                using (var dc = drawing.RenderOpen())
+                {
+                    var rect = new Rect(0, 0, w / dpi.DpiScaleX, h / dpi.DpiScaleY);
+                    dc.DrawRectangle(background, null, rect);
+                    dc.DrawImage(raster, rect);
+                }
+                source = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+                source.Render(drawing);
+            }
+            var pixel = new byte[4];
+            source.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+            var expected = channels.Select(channel => (int)Math.Round(channel * alpha / 255.0) +
+                (background == Brushes.White ? 255 - alpha : 0)).Append(background is null ? alpha : 255).ToArray();
+            matches &= MatchesPixel(pixel, 0, expected);
+            readings.Add($"{label} actualBGRA={string.Join(",", pixel)} expectedBGRA={string.Join(",", expected)}");
+        }
+        Console.WriteLine($"INFORMATION full-root paper sample {surface.GetType().Name} local={sample} translated={position} pixel={x},{y} root={root.RenderSize} surface={surface.RenderSize} dpi={dpi.DpiScaleX:F2}/{dpi.DpiScaleY:F2} opacity={surface.Opacity:F2} hit={hit?.GetType().Name ?? "none"} onSurface={onSurface} matches={matches}; {string.Join("; ", readings)}");
+        if (!matches)
+        {
+            // Diagnose the coordinate and the actual rendered region. Never
+            // accept a nearby pixel or a merely visible brush as a substitute
+            // for this exact on-surface sample.
+            int left = w, right = -1, top = h, bottom = -1, nonzero = 0, paperCount = 0;
+            int nearest = int.MaxValue, nearestX = -1, nearestY = -1;
+            for (int py = 0; py < h; py++)
+            for (int px = 0; px < w; px++)
+            {
+                int offset = 4 * (py * w + px);
+                if (raw[offset + 3] != 0)
+                {
+                    nonzero++;
+                    left = Math.Min(left, px); right = Math.Max(right, px);
+                    top = Math.Min(top, py); bottom = Math.Max(bottom, py);
+                }
+                if (!MatchesPixel(raw, offset, expectedRaw)) continue;
+                paperCount++;
+                int distance = Math.Abs(px - x) + Math.Abs(py - y);
+                if (distance < nearest) { nearest = distance; nearestX = px; nearestY = py; }
+            }
+            var neighbours = new List<string>();
+            for (int py = Math.Max(0, y - 2); py <= Math.Min(h - 1, y + 2); py++)
+            for (int px = Math.Max(0, x - 2); px <= Math.Min(w - 1, x + 2); px++)
+                neighbours.Add($"{px},{py}:{string.Join(",", raw.Skip((py * w + px) * 4).Take(4))}");
+            Console.WriteLine($"INFORMATION raster bounds={left},{top}..{right},{bottom}; nonzero={nonzero}; expectedPaperCount={paperCount}; nearestExpected={nearestX},{nearestY} distance={nearest}; neighbourhood={string.Join(" ", neighbours)}");
+            for (DependencyObject? ancestor = surface; ancestor is Visual v; ancestor = VisualTreeHelper.GetParent(v))
+            {
+                var offset = VisualTreeHelper.GetOffset(v);
+                var clip = VisualTreeHelper.GetClip(v);
+                var bounds = VisualTreeHelper.GetDescendantBounds(v);
+                Console.WriteLine($"INFORMATION paper ancestor {v.GetType().Name} offset={offset} clip={clip?.Bounds.ToString() ?? "none"} bounds={bounds}");
+                if (ReferenceEquals(v, root)) break;
+            }
+        }
+        return matches;
+    }
+
+    private static bool StandalonePaperSampleMatches(FrameworkElement surface, Point sample, uint rgb, byte alpha)
+    {
+        // Preserve the measured, detached-summary capture already verified
+        // on Windows. Live conversation visuals use full-root rasterization.
+        var root = surface;
+        var position = sample;
         var dpi = VisualTreeHelper.GetDpi(root);
         if (!double.IsFinite(position.X) || !double.IsFinite(position.Y) ||
             position.X < 0 || position.Y < 0 ||
