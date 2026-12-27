@@ -211,6 +211,17 @@ internal static class CloudConversationLabels
         Kind(thread) + "　" + Project(thread) +
         (thread.Metadata.TitleUnverified ? "　会話名未照合" : "");
 
+    public static string HistorySubtitle(HistoryRow row)
+    {
+        if (row.CloudThread is not { } cloud) return "";
+        var phase = row.CloudEntry is { Role: "assistant", FinalAssistantAnswer: false } evidence
+            ? evidence.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
+        // Lead with the evidence qualification so a very long project name
+        // cannot push it past the visible width. All ordinary label ordering
+        // remains the same when no additional cached evidence is supplied.
+        return (row.CloudBookmarkCacheOnly ? "保存済み本文（現版未照合）　" : "") + Subtitle(cloud) + phase;
+    }
+
     public static string Role(CloudConversationThread thread, string role) => role switch
     {
         "user" => "依頼",

@@ -1765,12 +1765,9 @@ internal sealed partial class DesktopPanels
         if (row.ShowsThreadTitle)
             DescribeButton(card.HeaderAction, BookmarkViewOpen ? "元の履歴へ戻る" :
                 card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
-        if (card.CloudSubtitle is { } subtitle && row.CloudThread is { } cloud)
+        if (card.CloudSubtitle is { } subtitle && row.CloudThread is not null)
         {
-            var phase = row.CloudEntry is { Role: "assistant", FinalAssistantAnswer: false } evidence
-                ? evidence.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
-            subtitle.Text = CloudConversationLabels.Subtitle(cloud) + phase +
-                (row.CloudBookmarkCacheOnly ? "　保存済み本文（現版未照合）" : "");
+            subtitle.Text = CloudConversationLabels.HistorySubtitle(row);
             subtitle.ToolTip = subtitle.Text;
         }
     }

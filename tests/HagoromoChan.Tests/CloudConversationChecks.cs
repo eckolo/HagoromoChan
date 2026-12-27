@@ -2042,9 +2042,16 @@ internal static class CloudConversationChecks
         Require(ConversationHistory.Project([], new HashSet<string>(), true, null, selectedView.Catalog,
             selectedView.History, bookmarks: mark, cloudBookmarkMessages: selectedView.BookmarkHistory).Length == 0,
             "Out-of-range cached mark does not pretend continuity of chronological history.");
-        Require(ConversationHistory.Bookmarked([], mark, selectedView.Catalog, [], selectedView.BookmarkHistory!).Single() is
-            { CloudBookmarkCacheOnly: true } cached && cached.Id == complete.MessageId,
+        var cached = ConversationHistory.Bookmarked([], mark, selectedView.Catalog, [], selectedView.BookmarkHistory!).Single();
+        Require(cached.CloudBookmarkCacheOnly && cached.Id == complete.MessageId,
             "Bookmark mode can retrieve a saved exact row, explicitly provisional against the current provider revision.");
+        var longProject = new string('名', 150);
+        cached = cached with { CloudThread = cached.CloudThread! with
+            { Metadata = cached.CloudThread!.Metadata with { ProjectName = longProject } } };
+        var ordinaryLabel = CloudConversationLabels.Subtitle(cached.CloudThread!);
+        Require(CloudConversationLabels.HistorySubtitle(cached) == "保存済み本文（現版未照合）　" + ordinaryLabel &&
+            CloudConversationLabels.HistorySubtitle(cached with { CloudBookmarkCacheOnly = false }) == ordinaryLabel,
+            "The evidence qualification must precede a long project label without changing ordinary label ordering.");
         sync.Detach(session);
         Require(sync.ViewIfChanged(session, baseView.Revision, selected)!.BookmarkHistory is null, "Revocation hides bookmarked content without deleting IDs.");
         var other = new AuthorizedReader("foreign") { Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([foreign.Metadata], null)) };
