@@ -12,6 +12,16 @@ internal enum TestDiagnosticLevel { Warning, Error, Critical }
 /// payloads are not a safe diagnostic contract, even in an automated test.</summary>
 internal static class TestDiagnostic
 {
+    // Use an explicit UTF-8 pipe contract without changing the attached
+    // terminal's encoding or the encoding of normal interactive output.
+    internal static void ConfigureRedirectedConsole()
+    {
+        static TextWriter Utf8(Stream stream) => new StreamWriter(stream, new System.Text.UTF8Encoding(false))
+        { AutoFlush = true };
+        if (Console.IsOutputRedirected) Console.SetOut(Utf8(Console.OpenStandardOutput()));
+        if (Console.IsErrorRedirected) Console.SetError(Utf8(Console.OpenStandardError()));
+    }
+
     internal static void Exception(TestDiagnosticLevel level, string stage,
         Exception exception, TextWriter? output = null, string? syntheticAssertion = null)
     {

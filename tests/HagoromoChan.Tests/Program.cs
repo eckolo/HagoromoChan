@@ -11,6 +11,7 @@ if (args is ["--preview-m05"])
 
 try
 {
+TestDiagnostic.ConfigureRedirectedConsole();
 var tests = new (string Id, string Name, Action Run)[]
 {
     ("Core.TestDiagnostics", "Caught test exceptions use safe shared diagnostic output", CheckTestDiagnostics),
@@ -208,6 +209,7 @@ static void CheckTestDiagnostics()
     Equal(true, lines[2].StartsWith("CRITICAL test fixture: System.InvalidOperationException", StringComparison.Ordinal));
     Equal(false, writer.ToString().Contains(secret, StringComparison.Ordinal));
     Equal(true, lines.All(line => line.Contains("HRESULT=0x", StringComparison.Ordinal)));
+    Console.WriteLine("INFORMATION test diagnostic encoding: 日本語の診断ログ");
 }
 
 static SendMessageRequest Request(string text = "こんにちは", string? inReplyTo = null) =>

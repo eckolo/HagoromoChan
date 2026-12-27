@@ -23,6 +23,7 @@ internal static class Program
     {
         try
         {
+            TestDiagnostic.ConfigureRedirectedConsole();
             Run();
             return 0;
         }
@@ -1891,7 +1892,8 @@ internal static class Program
                     $"foot anchor mismatch: {key}/{cell}");
             }
             Require(keys.ToHashSet(StringComparer.Ordinal).SetEquals(new[]
-                { "startup-bow", "head-tilt-left", "head-tilt-right", "peek-left", "peek-right", "conversation-close" }),
+                { "startup-bow", "head-tilt-left", "head-tilt-right", "peek-left", "peek-right", "conversation-close",
+                    "idle-glance-left", "idle-glance-right", "idle-breeze" }),
                 "all local-action sheets are mapped");
             foreach (var height in new[] { 120d, 180d, 260d })
             foreach (var dpiScale in new[] { 1d, 1.25, 1.5, 2d })

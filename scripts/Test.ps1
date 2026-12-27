@@ -32,6 +32,16 @@ function Invoke-TestNative([string]$Executable, [string[]]$Arguments) {
     $startInfo.UseShellExecute = $false
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
+    # Modern dotnet SDK emits UTF-8 for localized CLI output. Registered
+    # test executables also use UTF-8 on redirected streams, independent of
+    # the Windows PowerShell host code page. Set both ends of the contract
+    # for dotnet only, without changing the shell or git encoding.
+    if ($Executable -eq $dotnet) {
+        $utf8 = [System.Text.UTF8Encoding]::new($false)
+        $startInfo.StandardOutputEncoding = $utf8
+        $startInfo.StandardErrorEncoding = $utf8
+        $startInfo.EnvironmentVariables['DOTNET_CLI_FORCE_UTF8_ENCODING'] = '1'
+    }
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $startInfo
     try {

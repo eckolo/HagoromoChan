@@ -27,3 +27,11 @@
 - PowerShell 7.4.22 Linux実入口：`-TestName Core.TestDiagnostics -LogLevel Information` と `None` は1/1、一覧には全3入口（Windows専用ID含む）、存在しないCore名は子exit2・最終exit1。全体実行はCore122/122、WindowsRuntime/WindowsLayoutは明示SKIP、PARTIAL・exit0。通常の既定並列ビルドが旧main・本候補双方で0エラー／exit1になる環境要因を再現したため、検証環境内のみ実dotnetのbuild引数に `-m:1 -p:UseSharedCompilation=false` を加えるラッパーを用いた。製品の共通スクリプトやSDKの契約を変更せず、この結果はWindowsの既定ビルド成功を意味しない。
 - 共通Test.ps1を合成ネイティブ子プロセスで実行（Windows識別値は模擬、実Windowsと区別）。7つのLogLevelで各RUN/PASS/FAIL/失敗ID・exit1が一致。正常Core＋stderrはWarning、既知WindowsRuntime検査失敗はError、結果なしWindowsLayout異常exit17はCritical。Noneで重大度行0、合成秘密stderr本文0、全レベルで後続検査実行。Core／WindowsRuntimeビルドexit19でもrun SKIP・後続Layoutを実行、Trace/Noneで合否とIDを維持。原因不明のものは工程・終了値・stderr文字数のみ記録した。
 - 確認候補への追加差分は本記録のみ。製品・テスト実装は確認済みコードから変更なし。次の担当は利用者：Windows上の通常のテスト入口 `powershell.exe -NoProfile -File .\\scripts\\Test.ps1 -LogLevel Information`（候補のリポジトリルート）で全登録検査を実際に実行し、末尾のsummary／失敗ID・重大度（失敗した場合）を返す。既存の製品ビルド・通常SSP・認可・購読は変更不要。Windows PowerShell 5.1でのProcessStartInfo経路とWindowsRuntime/Layoutの実行を確認するまで完了統合しない。
+
+### Windows 実行で判明した既存検査の不整合と出力修正候補
+
+- 実機候補 `116f10580b8e10054220431c44178f7c58d5d2f5`: 全3ビルド成功、Core 121/122（LegacyPromotedRevision の一時DB削除で IOException HRESULT=0x80070020）、WindowsRuntime 1/1成功、WindowsLayout は `all local-action sheets are mapped` で失敗。いずれもログ修正が失敗を隠していない。日本語のSDKビルド出力にUTF-8をCP932として読んだ形の文字化けがあった。
+- main `40ccc038279343765bc7a9857176a09b42b5df56` と照合: CloudTitleEvidenceChecks.cs は同一 blob `2382a5172e46b84daffdc86fbeae0319a587bd86`（直接SqliteConnectionのみPooling指定なし、ChatStoreはPooling=false）。テスト専用接続のみPooling=falseに統一し、後片付けもアサーションも変更しない。Windowsでのファイル共有違反解消は再実測待ち。
+- 描画検査の集合判定はmainと同文。mainのLocalMotionCells.Keysは既に6個＋M33のidle-glance-left/right/idle-breezeの9個を登録している（CharacterReactionState.cs `49e0eba23054e703af22a8076ea599c1bf7a9e92`）。前段で9キーの素材/crop/足元等を検査してから古い6件の固定集合に失敗する。期待集合に既存の3件を加えて厳密一致を維持、描画・資産・製品変更なし。後続の描画回帰も再実行する。
+- .NET SDKのUTF-8 CLI出力契約に合わせ、dotnet子プロセスのみに標準出力・標準エラーのUTF-8読み取りおよびDOTNET_CLI_FORCE_UTF8_ENCODING=1を設定。登録テストexeはリダイレクトされた出力先のみUTF-8 StreamWriterを使用し、端末のコードページを変更しない。Core.TestDiagnosticsで合成日本語診断を出力し、実入口のInformationで表示・Noneで抑制を確認する。
+- 追加実機確認（未実施）: 同修正候補で `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\Test.ps1 -LogLevel Information` を再実行。ビルド日本語の可読性、Core合計122、WindowsRuntime 1件、WindowsLayout全件の結果を確認。失敗時も未確認の項目を合格扱いしない。既存の通常SSPを停止する必要なし。
