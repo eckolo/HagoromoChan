@@ -1995,7 +1995,17 @@ internal static class CloudConversationChecks
         var partial = Entry("unknown", 2) with { Text = "", BodyComplete = false, FinalAssistantAnswer = false,
             FinalityKnown = false, BodyPreview = "preview only" };
         var unknownFinality = Entry("not-final", 3) with { FinalAssistantAnswer = false, FinalityKnown = false };
-        store.ApplyCloudHistory(owner.Metadata.Identity, [Entry("complete", 1), partial, unknownFinality]);
+        var formerlyComplete = Entry("revised", 4);
+        store.ApplyCloudHistory(owner.Metadata.Identity, [Entry("complete", 1), partial, unknownFinality, formerlyComplete]);
+        var revisedId = store.ReadCloudHistoryEntries(owner.Metadata.Identity, ["revised"]).Single().MessageId;
+        store.ApplyCloudHistory(owner.Metadata.Identity, [formerlyComplete with
+        {
+            SourceUpdatedAt = formerlyComplete.SourceUpdatedAt.AddMinutes(1), Text = "", BodyComplete = false,
+            FinalAssistantAnswer = false, FinalityKnown = false, BodyPreview = "newer preview"
+        }]);
+        Require(store.ReadCloudHistoryEntries(owner.Metadata.Identity, ["revised"]).Single() is
+            { Entry: { BodyComplete: false, Text: "", BodyPreview: "newer preview" } } revised && revised.MessageId == revisedId,
+            "A newer incomplete evidence row retains the stable ID but not the old complete display body.");
         store.ApplyCloudHistory(hidden.Metadata.Identity, [Entry("hidden", 1)]);
         store.ApplyCloudHistory(foreign.Metadata.Identity, [Entry("foreign", 1)]);
         var complete = store.ReadCloudHistoryEntries(owner.Metadata.Identity, ["complete"]).Single();
@@ -2003,7 +2013,7 @@ internal static class CloudConversationChecks
         var unknownFinalityId = store.ReadCloudHistoryEntries(owner.Metadata.Identity, ["not-final"]).Single().MessageId;
         var hiddenId = store.ReadCloudHistoryEntries(hidden.Metadata.Identity, ["hidden"]).Single().MessageId;
         var foreignId = store.ReadCloudHistoryEntries(foreign.Metadata.Identity, ["foreign"]).Single().MessageId;
-        string[] selected = [complete.MessageId, partialId, unknownFinalityId, hiddenId, foreignId, "cloud_" + Guid.NewGuid().ToString("N")];
+        string[] selected = [complete.MessageId, partialId, unknownFinalityId, revisedId, hiddenId, foreignId, "cloud_" + Guid.NewGuid().ToString("N")];
         var sync = new CloudReadSession(store);
         var reader = new AuthorizedReader("fixture-owner")
         {

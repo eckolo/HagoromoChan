@@ -335,9 +335,10 @@ internal static class HistoryPresentationChecks
         var old = M(1, "old", "user", "A");
         var both = M(2, "both", "assistant", "A");
         var unreadOnly = M(3, "unread", "assistant", "A");
-        var loose = M(4, "legacy", "assistant");
-        var singleton = M(5, "single", "user", "B");
-        ChatMessage[] messages = [old, both, unreadOnly, loose, singleton];
+        var neither = M(4, "neither", "user", "A");
+        var loose = M(5, "legacy", "assistant");
+        var singleton = M(6, "single", "user", "B");
+        ChatMessage[] messages = [old, both, unreadOnly, neither, loose, singleton];
         var directory = Path.Combine(Path.GetTempPath(), "history-marks-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
@@ -345,7 +346,7 @@ internal static class HistoryPresentationChecks
             var store = new DesktopPreferencesStore(directory);
             var prefs = store.Load();
             Require(prefs.BookmarkIds.Count == 0, "Old settings default to no marks.");
-            prefs.Observe(messages, 5);
+            prefs.Observe(messages, 6);
             prefs.UnreadIds.UnionWith([both.Id, unreadOnly.Id]);
             prefs.BookmarkIds.UnionWith([old.Id, both.Id, loose.Id, singleton.Id, "not-loaded"]);
             store.Save(prefs);
@@ -358,9 +359,9 @@ internal static class HistoryPresentationChecks
             Require(marked.Select(r => r.Id).SequenceEqual(["old", "both", "legacy", "single"]),
                 "Exact chronological mark view omits unread-only, summary and missing IDs.");
             prefs.UnreadIds.Remove(both.Id);
-            prefs.Observe(messages, 5);
+            prefs.Observe(messages, 6);
             Require(prefs.BookmarkIds.Contains(both.Id) && prefs.UnreadIds.SetEquals([unreadOnly.Id]), "Read and repeated observation cannot remove a bookmark.");
-            var moved = old with { Thread = new ThreadMembership("B", 6), ThreadTitle = "renamed" };
+            var moved = old with { Thread = new ThreadMembership("B", 7), ThreadTitle = "renamed" };
             messages[0] = moved;
             Require(ConversationHistory.Bookmarked(messages, prefs.BookmarkIds, [], [], []).First().ThreadId == "B",
                 "Move and rename change projection, never mark identity.");
