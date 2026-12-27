@@ -21,4 +21,8 @@
   <ItemGroup>
     <Compile Include="../HagoromoChan.WindowsLayoutChecks/TerminalMask.cs" Link="TerminalMask.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/TestDiagnostic.cs" Link="Shared/TestDiagnostic.cs" />
+    <Compile Include="../Shared/MotionPatternCoverage.cs" Link="Shared/MotionPatternCoverage.cs" />
+  </ItemGroup>
 </Project>

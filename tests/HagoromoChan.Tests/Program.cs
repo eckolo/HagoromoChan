@@ -1,4 +1,5 @@
 using HagoromoChan.Contracts;
+using HagoromoChan.Testing;
 using HagoromoChan.Relay;
 using Microsoft.Data.Sqlite;
 
@@ -8,8 +9,12 @@ if (args is ["--preview-m05"])
     return;
 }
 
+try
+{
+TestDiagnostic.ConfigureRedirectedConsole();
 var tests = new (string Id, string Name, Action Run)[]
 {
+    ("Core.TestDiagnostics", "Caught test exceptions use safe shared diagnostic output", CheckTestDiagnostics),
     ("Core.CloudConversationChecks.CatalogIdentityAndRestart", "Cloud conversation registry is scoped, title-independent and restart-safe", CloudConversationChecks.CatalogIdentityAndRestart),
     ("Core.CloudTitleEvidenceChecks.ProvisionalTitleAndProject", "Provisional title is visible and separately versioned, reconciles safely", CloudTitleEvidenceChecks.ProvisionalTitleAndProject),
     ("Core.CloudTitleEvidenceChecks.LegacyPromotedRevision", "A legacy promoted revision retains the unresolved title marker", CloudTitleEvidenceChecks.LegacyPromotedRevision),
@@ -150,14 +155,14 @@ if (args is ["--test-name", var testId])
     selectedTests = tests.Append(windowsControl).Where(test => string.Equals(test.Id, testId, StringComparison.Ordinal)).ToArray();
     if (selectedTests.Length != 1)
     {
-        Console.Error.WriteLine($"Unknown Core test: {testId}. Use --list.");
+        Console.WriteLine("Unknown Core test. Use --list.");
         Environment.ExitCode = 2;
         return;
     }
 }
 else if (args.Length != 0)
 {
-    Console.Error.WriteLine("Unknown Core test option.");
+    Console.WriteLine("Unknown Core test option.");
     Environment.ExitCode = 2;
     return;
 }
@@ -174,11 +179,38 @@ foreach (var test in selectedTests)
     {
         failures++;
         Console.WriteLine($"TEST-FAIL {test.Id}: {test.Name}");
-        Console.Error.WriteLine(exception);
+        TestDiagnostic.Exception(TestDiagnosticLevel.Error, test.Id, exception);
     }
 }
 Console.WriteLine($"{selectedTests.Length - failures}/{selectedTests.Length} regression tests passed.");
 Environment.ExitCode = failures == 0 ? 0 : 1;
+}
+catch (Exception exception)
+{
+    // Registry or runner state is unusable: no further check can run here.
+    TestDiagnostic.Exception(TestDiagnosticLevel.Critical, "Core registry/run", exception);
+    Environment.ExitCode = 1;
+}
+
+static void CheckTestDiagnostics()
+{
+    const string secret = "synthetic-secret-and-conversation-body";
+    using var writer = new StringWriter();
+    Exception exception;
+    try { throw new InvalidOperationException(secret, new Exception(secret)); }
+    catch (Exception caught) { exception = caught; }
+    exception.Data["secret"] = secret;
+    foreach (var level in new[] { TestDiagnosticLevel.Warning, TestDiagnosticLevel.Error, TestDiagnosticLevel.Critical })
+        TestDiagnostic.Exception(level, "test fixture", exception, writer);
+    var lines = writer.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+    Equal(3, lines.Length);
+    Equal(true, lines[0].StartsWith("WARNING test fixture: System.InvalidOperationException", StringComparison.Ordinal));
+    Equal(true, lines[1].StartsWith("ERROR test fixture: System.InvalidOperationException", StringComparison.Ordinal));
+    Equal(true, lines[2].StartsWith("CRITICAL test fixture: System.InvalidOperationException", StringComparison.Ordinal));
+    Equal(false, writer.ToString().Contains(secret, StringComparison.Ordinal));
+    Equal(true, lines.All(line => line.Contains("HRESULT=0x", StringComparison.Ordinal)));
+    Console.WriteLine("INFORMATION test diagnostic encoding: 日本語の診断ログ");
+}
 
 static SendMessageRequest Request(string text = "こんにちは", string? inReplyTo = null) =>
     new(Guid.NewGuid().ToString("D"), text, inReplyTo);

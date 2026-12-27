@@ -88,7 +88,13 @@ internal static class CloudTitleEvidenceChecks
                 var legacy = observed with { SourceUpdatedAt = t.AddSeconds(5), TitleSourceUpdatedAt = null };
                 id = store.UpsertCloudConversation(legacy).ThreadId;
             }
-            using (var db = new SqliteConnection("Data Source=" + path))
+            // This standalone fixture owns the temporary database. Like ChatStore,
+            // do not hold its Windows file handle in the connection pool after Dispose.
+            using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Pooling = false
+            }.ToString()))
             {
                 db.Open();
                 using var cmd = db.CreateCommand();
