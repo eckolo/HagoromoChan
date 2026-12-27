@@ -10,7 +10,7 @@
 | MGMT-02 | main 統合規則の改定・アプリマイルストーン登録 | 管理基盤 | MGMT-01 | `milestone/MGMT-02-merge-policy-and-roadmap` | [MGMT-02](milestones/MGMT-02.md) |
 | M03 | 羽衣ちゃんの表示・ウィンドウの見た目の調整 | 最高 | 未確定（下記参照） | `milestone/M03-character-and-window-ui` | [M03](milestones/M03.md) |
 | M04 | Dotからの能動的な発言 | 高 | 未確定（下記参照） | `milestone/M04-dot-proactive-messages` | [M04](milestones/M04.md) |
-| M05 | 他会話の回答受信・会話管理基盤 | 高（Workのひな型を先行、Chat調査は独立） | M03・M04（完了）、M08の実行基盤 | `milestone/M05-other-conversations` | [M05](milestones/M05.md) |
+| M05 | 他会話とのスレッド統合・履歴同期 | 高 | M03・M04（完了）、M08の実行基盤 | `milestone/M05-other-conversations` | [M05](milestones/M05.md) |
 | M06 | 通信状態の管理・障害復旧と購読窓の表示 | 中 | M03 の基本 UI（完了）、詳細依存は設計時に確認 | `milestone/M06-connection-status` | [M06](milestones/M06.md) |
 | MGMT-07 | デスクトップ追加機能のマイルストーン登録 | 管理基盤 | MGMT-02 | `milestone/MGMT-07-register-desktop-behaviors` | [MGMT-07](milestones/MGMT-07.md) |
 | M08 | 起動・終了管理とスタートアップによる自動起動 | 高 | M03 の基本 UI を先行（詳細依存は未確定） | `milestone/M08-startup` | [M08](milestones/M08.md) |
@@ -23,8 +23,8 @@
 | MGMT-15 | M04・M06の優先度改定とM09の早期並行着手方針 | 管理基盤 | MGMT-13、M08 | `milestone/MGMT-15-reprioritize-proactive-and-reactions` | [MGMT-15](milestones/MGMT-15.md) |
 | MGMT-16 | M06への購読元接続不一致・ツール更新後の復旧課題の追記 | 管理基盤 | MGMT-15 | `milestone/MGMT-16-record-subscription-connection-mismatch` | [MGMT-16](milestones/MGMT-16.md) |
 | MGMT-17 | 他会話アクセスの3分割・クラウド対象限定 | 管理基盤 | MGMT-16、M04 | `milestone/MGMT-17-split-cloud-conversation-access` | [MGMT-17](milestones/MGMT-17.md) |
-| M18 | 複数会話スレッドの切り替えUI・起動時の入力窓 | 高 | M03、M05 | `milestone/M18-conversation-switching-ui` | [M18](milestones/M18.md) |
-| M19 | 他会話への発言送信 | 高 | M05、M18 | `milestone/M19-cloud-conversation-send` | [M19](milestones/M19.md) |
+| M18 | 複数会話スレッド切替（M05・M19へ分離統合） | 独立開発なし | M05（閲覧・選択）、M19（入力） | 独立枝なし | [M18](milestones/M18.md) |
+| M19 | 他会話への発言送信・入力境界 | 高 | M05 | `milestone/M19-cloud-conversation-send` | [M19](milestones/M19.md) |
 | MGMT-20 | M18へ起動時の入力窓の改善を記録 | 管理 | M18の登録 | `milestone/MGMT-20-record-startup-input` | [MGMT-20](milestones/MGMT-20.md) |
 | M21 | キャラクターアクションの順番・中断制御と終了演出 | 優先度は着手時に確認 | M09、終了経路はM08 | `milestone/M21-action-sequencing` | [M21](milestones/M21.md) |
 | M22 | 会話吹き出しの本文枠の位置合わせ・長文表示 | 優先度は着手時に確認 | M03 | `milestone/M22-bubble-body-alignment` | [M22](milestones/M22.md) |
@@ -40,7 +40,7 @@
 
 | MGMT-30 | 継続指示の記録・再確認と動作確認の依頼ルール | 管理 | MGMT-25 | `milestone/MGMT-30-record-standing-verification-rules` | [MGMT-30](milestones/MGMT-30.md) |
 | MGMT-31 | 購読窓の表示調整と履歴ブックマークの登録 | 管理 | MGMT-30、M06 | `milestone/MGMT-31-register-status-and-bookmarks` | [MGMT-31](milestones/MGMT-31.md) |
-| M32 | 会話履歴のブックマークと呼び出し | 優先度は着手時に確認 | M03・M14、M26／M18との整合を確認 | `milestone/M32-history-bookmarks` | [M32](milestones/M32.md) |
+| M32 | 会話履歴のブックマークと呼び出し（読書中の保護を含む） | 優先度は着手時に確認 | M03・M14・M26・M47・M58・M89。外部会話はM05確定版と整合 | `milestone/M32-history-bookmarks` | [M32](milestones/M32.md) |
 | M33 | 状況に応じたキャラクターアクションの選択 | 優先度は着手時に確認 | M21（再生・中断）、移動の統合にはM10 | `milestone/M33-contextual-action-selection` | [M33](milestones/M33.md) |
 | MGMT-34 | M21の範囲変更と状況に応じた動作選択の登録 | 管理 | M21、MGMT-31 | `milestone/MGMT-34-split-action-selection` | [MGMT-34](milestones/MGMT-34.md) |
 | M35 | 長文の会話窓の高さ調整と全文表示 | 優先度は着手時に確認 | M03・M22（既存UI・左右位置） | `milestone/M35-bubble-text-fit` | [M35](milestones/M35.md) |
@@ -106,6 +106,18 @@
 | MGMT-98 | M97の登録 | 管理 | M97の採番・範囲照合 | `milestone/MGMT-98-register-virtual-desktop-app-pinning` | [MGMT-98](milestones/MGMT-98.md) |
 | MGMT-99 | 調査段階からのマイルストーン登録 | 管理 | 開発運用手順 | `milestone/MGMT-99-register-investigations-before-start` | [MGMT-99](milestones/MGMT-99.md) |
 | MGMT-100 | 要件定義から始める開発手順を明文化 | 管理 | MGMT-99、開発運用手順 | `milestone/MGMT-100-development-phase-order` | [MGMT-100](milestones/MGMT-100.md) |
+| M101 | SSP のデスクトップショートカット操作 | 優先度は着手時に確認 | M47・M58・M62・M75・M83・M89・M93の既存操作と整合 | `milestone/M101-desktop-shortcuts` | [M101](milestones/M101.md) |
+| MGMT-102 | M101・M103 の登録 | 管理 | MGMT-99・MGMT-100、既存マイルストーン照合 | `milestone/MGMT-102-register-desktop-shortcuts` | [MGMT-102](milestones/MGMT-102.md) |
+| M103 | プラグイン承認待ち中の SSP 応答継続 | 優先度は着手時に確認 | M04・M06・M73の既存経路と整合、公式承認インターフェースに従う | `milestone/M103-approval-wait-responsiveness` | [M103](milestones/M103.md) |
+| M104 | スクロールジェスチャの操作先維持 | 先行着手承認済み | M101・M47・M83・M26・M89。M79と設計整合、M05と回帰 | `milestone/M104-scroll-gesture-ownership` | [M104](milestones/M104.md) |
+| M105 | スレッド一覧の最終発言時刻 | 優先度は着手時に確認 | M58・M62。通常SSPはM05と独立、外部時刻はM05契約に整合 | `milestone/M105-thread-last-message-time` | [M105](milestones/M105.md) |
+| MGMT-106 | 履歴利用性の要件登録 | 管理 | M32・M104・M105、既存マイルストーン照合 | `milestone/MGMT-106-register-history-usability` | [MGMT-106](milestones/MGMT-106.md) |
+| MGMT-107 | 履歴利用性の要件補正とM104着手記録 | 管理 | MGMT-106、M32・M104・M105 | `milestone/MGMT-107-refine-history-usability` | [MGMT-107](milestones/MGMT-107.md) |
+| M108 | 作業状態に応じたイラストアクション（調査・作成） | 優先度は着手時に確認 | M09・M21・M53の共通再生、M33の選択設計、M05状態・M103待機境界と整合 | `milestone/M108-work-activity-motions` | [M108](milestones/M108.md) |
+| MGMT-109 | 作業中アクションの要件と初期設計案の登録 | 管理 | M108・M33、既存アクション体系の照合 | `milestone/MGMT-109-register-work-activity-motions` | [MGMT-109](milestones/MGMT-109.md) |
+| M110 | 履歴の折り畳み状態とカード復帰の回帰 | 着手時に確認 | M28・M83・M95・M104（統合済み）、MGMT-91診断契約 | `milestone/M110-history-collapse-restoration` | [M110](milestones/M110.md) |
+| MGMT-111 | 共通例外ログ統合後のWindows実機回帰 | 管理 | MGMT-91の統合、全体合格判定はM33・M110の関連残件解消後 | `milestone/MGMT-111-post-merge-windows-regression` | [MGMT-111](milestones/MGMT-111.md) |
+| MGMT-112 | 共通検査で判明した残件の登録・分離 | 管理 | MGMT-91、M33・M110・MGMT-111の範囲と採番照合 | `milestone/MGMT-112-register-regression-followups` | [MGMT-112](milestones/MGMT-112.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |

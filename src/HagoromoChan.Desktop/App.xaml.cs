@@ -18,6 +18,29 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args.Contains("--preview-motion", StringComparer.Ordinal))
+        {
+            base.OnStartup(e);
+            if (!MotionPreviewSpec.TryParse(e.Args, out var spec) || spec is null)
+            {
+                Console.Error.WriteLine("[Desktop] Invalid motion preview arguments.");
+                Shutdown(2);
+                return;
+            }
+            try
+            {
+                var preview = new MotionPreviewWindow(spec);
+                MainWindow = preview;
+                preview.Show();
+            }
+            catch (Exception error) when (error is IOException or InvalidOperationException or ArgumentException)
+            {
+                Console.Error.WriteLine($"[Desktop] Preview failed: {error.Message}");
+                Shutdown(1);
+            }
+            return;
+        }
+
         var shellIdentityResult = SetCurrentProcessExplicitAppUserModelID(ShellApplicationId);
         if (shellIdentityResult < 0)
             Console.Error.WriteLine($"[Desktop] Could not set shell application identity: HRESULT=0x{shellIdentityResult:X8}");

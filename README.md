@@ -142,7 +142,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1 -TestName
 
 `-List` はIDを表示するために必要なビルドをしますが、テストは実行しません。`-TestName` は一覧にあるIDを完全一致で1件だけ実行し、不明なIDは非ゼロ終了です。Windowsの描画テストは合成データのみを使い、普段のアプリを停止する必要はありません。Windows以外では描画検査を `SKIP` とし、残りが合格しても全体は `PARTIAL` と表示します。実行できない検査を直接指定した場合は非ゼロ終了です。失敗後も独立した検査を続け、最後に結果をまとめます。失敗した検査が特定できる場合は、再実行に使えるIDを `FAILED TEST` として表示します。各検査のビルド出力は実行ごとに新しい一時フォルダーへ分け、作業コピーの既存の `bin` / `obj` は使いません。終了時に今回の一時出力だけを削除します。失敗したビルドの古いバイナリは実行しません。
 
-出力が長い場合は、同じコマンドに `-LogLevel Information` を追加します。テストの診断ログは .NET と同じ順序（`Trace` → `Debug` → `Information` → `Warning` → `Error` → `Critical`）で、指定以上のレベルを表示します。`None` は診断ログのみ非表示。標準出力の先頭に大文字のレベル名と空白がある行が診断ログです。合否、レベル表示のない通常出力、ビルド出力、標準エラー、終了コードは対象外です。既定の `Trace` は従来どおりで、旧 `Normal` は `Information` に置き換わりました。
+出力が長い場合は、同じコマンドに `-LogLevel Information` を追加します。テストの診断ログは .NET と同じ順序（`Trace` → `Debug` → `Information` → `Warning` → `Error` → `Critical`）で、指定以上のレベルを表示します。`None` は診断ログのみ非表示。標準出力の先頭に大文字のレベル名と空白がある行が診断ログです。合否、失敗したテストID、レベル表示のない通常出力、ビルド標準出力、終了コードは対象外です。例外は続行可能な異常を Warning、検査失敗を Error、続行不能を Critical とし、型・HRESULT・工程など安全な情報だけを診断します。ネイティブ標準エラーの本文は機密や会話本文が入り得るため表示せず、発生量と工程・終了値を重大度付きで記録します。原因不明の終了は原因を推測しません。ログレベルによって判定は変わりません。既定の `Trace` は従来どおりで、旧 `Normal` は `Information` に置き換わりました。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1 -TestName WindowsLayout.RenderedHistory -LogLevel Information
@@ -161,3 +161,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1 -TestName
 MCP対応は標準入出力と、ローカルのステートレスHTTPエンドポイントです。プロトコルのバージョン交渉とイベント形式は `McpHandler`、コールバックの署名・到達確認は `WebhookClient` に集めています。
 
 [MCP Eventsの公式仕様](https://developers.openai.com/plugins/build/mcp-events)
+
+開発中の見え方は [モーション単発確認](docs/features/motion-preview.md) を参照してください。

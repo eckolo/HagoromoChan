@@ -9,6 +9,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using HagoromoChan.LayoutChecks;
+using HagoromoChan.Testing;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -22,29 +23,48 @@ internal static class Program
     {
         try
         {
-            Run();
-            return 0;
+            TestDiagnostic.ConfigureRedirectedConsole();
+            return Run();
         }
         catch (Exception ex)
         {
             var cause = ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
-            var reason = cause.Message.Replace('\r', ' ').Replace('\n', ' ');
-            Console.WriteLine($"TEST-FAIL WindowsLayout.RenderedHistory: {reason}");
-            if (cause is LayoutCheckFailure)
-            {
-                var caller = new System.Diagnostics.StackTrace(cause, true).GetFrame(1);
-                Console.WriteLine($"ERROR assertion: {reason} ({caller?.GetMethod()?.Name}:{caller?.GetFileLineNumber() ?? 0})");
-            }
-            else
-            {
-                foreach (var line in ex.ToString().Split('\n'))
-                    Console.WriteLine("CRITICAL " + line.TrimEnd('\r'));
-            }
+            // An exception escaping the independent section boundary means
+            // continuation is unavailable (initialization, damage or cleanup).
+            Console.WriteLine("TEST-FAIL WindowsLayout.RenderedHistory: Layout execution aborted");
+            TestDiagnostic.Exception(TestDiagnosticLevel.Critical, "WindowsLayout.RenderedHistory execution", cause,
+                syntheticAssertion: cause is LayoutCheckFailure ? cause.Message : null);
             return 1;
         }
     }
 
-    private static void Run()
+    private static void CheckThreadShortcutMouseRelease()
+    {
+        var panels = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
+        var route = panels.GetMethod("TryThreadShortcutMouseRelease", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var dispatched = new List<int>();
+        bool TryRelease(MouseButton button, ModifierKeys modifiers, bool navigate) =>
+            (bool)route.Invoke(null, [button, modifiers, (Func<int, bool>)(direction =>
+            {
+                dispatched.Add(direction);
+                return navigate;
+            })])!;
+        Require(TryRelease(MouseButton.XButton1, ModifierKeys.None, true) &&
+            TryRelease(MouseButton.XButton2, ModifierKeys.None, true) && dispatched.SequenceEqual(new[] { 1, 2 }),
+            "The two WPF extended mouse releases must route Back then Forward exactly once.");
+        dispatched.Clear();
+        Require(!TryRelease(MouseButton.XButton1, ModifierKeys.None, false) && dispatched.Count == 1,
+            "A mouse release over an ineligible SSP target must remain unhandled.");
+        dispatched.Clear();
+        Require(!TryRelease(MouseButton.XButton1, ModifierKeys.Control, true) &&
+            !TryRelease(MouseButton.XButton2, ModifierKeys.Alt, true) &&
+            !TryRelease(MouseButton.Left, ModifierKeys.None, true) &&
+            !TryRelease(MouseButton.Right, ModifierKeys.None, true) &&
+            !TryRelease(MouseButton.Middle, ModifierKeys.None, true) && dispatched.Count == 0,
+            "Ordinary mouse buttons and modified gestures must not invoke navigation.");
+    }
+
+    private static int Run()
     {
         // A real Desktop App schedules OnStartup on the dispatcher. The
         // Loaded retry below pumps that dispatcher; production startup here
@@ -55,49 +75,194 @@ internal static class Program
         {
             Source = new Uri("/HagoromoChan.Desktop;component/DesktopResources.xaml", UriKind.Relative)
         });
-        CheckLocalMotionResources();
-        CheckComposerClipboardPaste();
-        var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
+        // Each of these fixtures creates its own synthetic inputs. A failed
+        // assertion must not hide independent later checks. The full history
+        // scenario remains one dependent group and does not resume mid-state.
+        var sections = new (string Name, Action Check)[]
+        {
+            ("LocalMotionResources", CheckLocalMotionResources),
+            ("StandardIdleBlink", CheckStandardIdleBlink),
+            ("MotionPreviewCatalog", CheckMotionPreviewCatalog),
+            ("PreviewStartsUnrevealed", CheckPreviewStartsUnrevealed),
+            ("PreviewPoseAnchors", CheckPreviewPoseAnchors),
+            ("ComposerClipboardPaste", CheckComposerClipboardPaste),
+            ("ThreadShortcutMouseRelease", CheckThreadShortcutMouseRelease),
+            ("ThreadSummaryHeader", CheckThreadSummaryHeader),
+            ("ConversationLayout", CheckConversationLayout)
+        };
+        int failed = 0;
+        foreach (var section in sections)
+        {
+            var openWindows = app.Windows.Count;
+            Console.WriteLine($"RUN section {section.Name}");
+            try
+            {
+                section.Check();
+                if (app.Windows.Count != openWindows || app.Dispatcher.HasShutdownStarted || app.Dispatcher.HasShutdownFinished)
+                    throw new InvalidOperationException("Independent fixture did not restore its WPF window/dispatcher boundary.");
+                Console.WriteLine($"PASS section {section.Name}");
+            }
+            catch (Exception ex) when (CanContinueSection(app, openWindows, ex))
+            {
+                failed++;
+                var cause = UnwrapSectionException(ex);
+                TestDiagnostic.Exception(TestDiagnosticLevel.Error, "WindowsLayout.RenderedHistory " + section.Name,
+                    cause, syntheticAssertion: cause is LayoutCheckFailure ? cause.Message : null);
+                Console.WriteLine($"FAIL section {section.Name}");
+            }
+        }
+        Console.WriteLine($"{sections.Length - failed}/{sections.Length} independent layout sections passed.");
+        if (failed == 0) return 0;
+        Console.WriteLine($"TEST-FAIL WindowsLayout.RenderedHistory: {failed} independent layout section(s) failed");
+        return 1;
+    }
+
+    private static Exception UnwrapSectionException(Exception ex) =>
+        ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
+
+    private static bool CanContinueSection(Application app, int openWindows, Exception ex)
+    {
+        var cause = UnwrapSectionException(ex);
+        return !app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished &&
+            app.Windows.Count == openWindows && cause is not (OutOfMemoryException or AccessViolationException or StackOverflowException);
+    }
+
+    private static void CheckThreadSummaryHeader()
+    {
+        var old = new DateTimeOffset(new DateTime(2025, 12, 31, 23, 45, 6, DateTimeKind.Local));
+        var current = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 1, 0, DateTimeKind.Local));
+        var cloud = new CloudConversationThread("external", new CloudConversationMetadata(
+            new CloudConversationIdentity("chatgpt", "fixture", "external"), "work", "会話名", true, "p", "プロジェクト", current, null, null));
+        const string longTitle = "この題名は狭幅で文字を省略して表示します。完全な題名はツールチップで確認できます。";
+        var fixtures = new (CloudConversationThread? Cloud, DateTimeOffset? At, string? Expected, double Height)[]
+        {
+            (null, current, "1/1 00:01　｜　", 48),
+            (null, old, "2025/12/31 23:45　｜　", 48),
+            (cloud, current, "1/1 00:01　｜　", 64),
+            (cloud, old, "2025/12/31 23:45　｜　", 64),
+            (cloud, null, null, 64)
+        };
+        foreach (var (thread, at, expected, height) in fixtures)
+        foreach (var width in new[] { 320.0, 245.0 })
+        {
+            int opened = 0;
+            var row = new HistoryRow("thread:fixture", null, "fixture", longTitle, "Latest excerpt")
+            {
+                CloudThread = thread, LatestMessageAt = at, CloudSortTimeProvisional = at is null
+            };
+            var frame = (Border)DesktopPanels.BuildThreadSummary(row, () => opened++, 2026);
+            // A live WPF presentation source is required for genuine visibility
+            // and hit-testing, rather than only detached-element measurement.
+            var window = new Window
+            {
+                Width = width, Height = height + 24, WindowStyle = WindowStyle.None,
+                ShowActivated = false, ShowInTaskbar = false, Content = frame
+            };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var button = (ThreadSummaryButton)frame.Child;
+                Require(ReferenceEquals(button.Style, Application.Current.FindResource(typeof(Button))),
+                    "The derived summary control must use the original application Button style.");
+                var summary = (DockPanel)button.Content;
+                var arrow = (TextBlock)summary.Children[0];
+                var content = (StackPanel)summary.Children[1];
+                var index = thread is null ? 0 : 1;
+                Require(button.Height == height && arrow.Text == "›" && arrow.ActualWidth > 0 &&
+                    ((TextBlock)content.Children[index + 1]).Text == "Latest excerpt",
+                    "Original summary height, arrow and excerpt remain available in every case.");
+                TextBlock title;
+                if (expected is null)
+                {
+                    title = (TextBlock)content.Children[index];
+                    Require(content.Children.Count == index + 2 && !button.IsTimestampSource(title),
+                        "Unknown date must not reserve a date label, separator or gap.");
+                }
+                else
+                {
+                    var heading = (DockPanel)content.Children[index];
+                    var timestamp = (TextBlock)heading.Children[0];
+                    title = (TextBlock)heading.Children[1];
+                    var start = timestamp.TranslatePoint(new Point(0, 0), heading);
+                    var titleStart = title.TranslatePoint(new Point(0, 0), heading);
+                    Require(timestamp.Text == expected && timestamp.ToolTip is string full && full.EndsWith(at!.Value == old ? "23:45:06" : "00:01:00") &&
+                        timestamp.ActualWidth > 0 && Math.Abs(start.X) < 1 && titleStart.X >= timestamp.ActualWidth - 1 &&
+                        timestamp.ActualWidth + title.ActualWidth <= heading.ActualWidth + 1 &&
+                        timestamp.TextWrapping == TextWrapping.NoWrap && timestamp.Cursor == Cursors.Arrow && title.ActualWidth > 0,
+                        "Original date, separator and tooltip remain on the left; the long title fits only its remaining width.");
+                    var location = timestamp.TranslatePoint(new Point(timestamp.ActualWidth * .9, timestamp.ActualHeight / 2), button);
+                    Require(button.IsTimestampSource(button.InputHitTest(location) as DependencyObject),
+                        "The timestamp separator/whitespace hit-tests to the passive date, not the title action.");
+                    // Raise the standard WPF mouse events through the real title
+                    // control. Repeated left clicks on the date cannot invoke it.
+                    for (var click = 0; click < 2; click++)
+                    {
+                        var press = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = Mouse.MouseDownEvent };
+                        timestamp.RaiseEvent(press);
+                        var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = Mouse.MouseUpEvent };
+                        timestamp.RaiseEvent(release);
+                        Require(press.Handled && release.Handled && opened == 0 && !button.IsMouseCaptured,
+                            "Timestamp mouse press/release (including repeated clicks) must be consumed without opening.");
+                    }
+                }
+                Require(title.Text == longTitle && title.TextTrimming == TextTrimming.CharacterEllipsis &&
+                    title.ToolTip is string tooltip && tooltip.StartsWith(longTitle) &&
+                    !button.IsTimestampSource(title) && !button.IsTimestampSource(arrow),
+                    "The title, arrow and full-title tooltip retain their established action and text.");
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+                Require(opened == 1, "The original summary action remains callable exactly once.");
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    private static void CheckConversationLayout()
+    {
+        var type = typeof(DesktopPanels);
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
-        object? panelTarget = null;
+        DesktopPanels? panelTarget = null;
         var explicitlyRead = new HashSet<string>(StringComparer.Ordinal);
-        var panels = Activator.CreateInstance(type, owner, (Action)(() => { }),
-            (Action)(() => type.GetMethod("OpenUnread")!.Invoke(panelTarget, null)),
-            (Action<IReadOnlyList<string>>)(ids => explicitlyRead.UnionWith(ids)),
-            (Action)(() => type.GetMethod("FocusInput")!.Invoke(panelTarget, null)))!;
+        var panels = new DesktopPanels(owner, () => { }, () => panelTarget!.OpenUnread(),
+            ids => explicitlyRead.UnionWith(ids), () => panelTarget!.FocusInput());
         panelTarget = panels;
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        object? Invoke(string name, params object[] args) => type.GetMethod(name, Flags)!.Invoke(panels, args);
+        object? Invoke(string name, params object[] args)
+        {
+            // Private WPF inspection remains reflection-based, but changes to
+            // signatures must fail with the affected fixture operation, not a null reference.
+            var method = type.GetMethod(name, Flags);
+            if (method is null || method.GetParameters().Length != args.Length)
+                throw new LayoutCheckFailure($"Fixture method signature changed: {name} ({args.Length} arguments).");
+            return method.Invoke(panels, args);
+        }
         var window = (Window)type.GetProperty("Conversation")!.GetValue(panels)!;
         var root = (FrameworkElement)window.Content;
         var stack = (Panel)type.GetField("_historyStack", Flags)!.GetValue(panels)!;
         var editor = (TextBox)type.GetProperty("MessageInput")!.GetValue(panels)!;
-        var desktop = type.Assembly.GetType("HagoromoChan.Desktop.NativeDesktop", true)!;
-        var sideType = type.Assembly.GetType("HagoromoChan.Desktop.OverlaySide", true)!;
-        var layout = type.Assembly.GetType("HagoromoChan.Desktop.BubbleLayout", true)!;
         // A history card can be measured before its theme template exists.
         // Keep the startup regression in the same Windows conversation test.
         Phase("History metrics before template");
         var measuringBody = (TextBox)type.GetMethod("HistoryBodyBox", Flags | BindingFlags.Static)!.Invoke(null, null)!;
         measuringBody.Template = null;
-        var metricsType = type.Assembly.GetType("HagoromoChan.Desktop.HistoryBodyMeasurement", true)!;
-        var metrics = metricsType.GetMethod("Measure")!.Invoke(null,
-            [measuringBody, "一行目\r\n二行目\r\n三行目\r\n四行目", 220d, new DpiScale(1, 1), 3])!;
-        var previews = (Array)metricsType.GetProperty("Excerpts")!.GetValue(metrics)!;
-        var full = (double)metricsType.GetProperty("FullHeight")!.GetValue(metrics)!;
+        var metrics = HistoryBodyMeasurement.Measure(measuringBody, "一行目\r\n二行目\r\n三行目\r\n四行目",
+            220d, new DpiScale(1, 1), 3);
+        var previews = metrics.Excerpts;
+        var full = metrics.FullHeight;
         Require(measuringBody.Template is null && previews.Length == 3 && double.IsFinite(full) && full > 0,
             "An untemplated history body could not produce three whole-line previews.");
-        var third = previews.GetValue(2)!;
-        var preview = (string)third.GetType().GetProperty("Text")!.GetValue(third)!;
-        var previewHeight = (double)third.GetType().GetProperty("Height")!.GetValue(third)!;
+        var third = previews[2];
+        var preview = third.Text;
+        var previewHeight = third.Height;
         Require(preview == "一行目\r\n二行目\r\n三行目" && previewHeight > 0 && previewHeight < full,
             "Pre-template formatting miscounted explicit line breaks or the expanded/preview heights.");
 
         // The panel's final offers must reflect the native height budget,
         // not just which cards were supplied by the history projection.
-        var nativeStackType = type.Assembly.GetType("HagoromoChan.Desktop.NativeHistoryStack", throwOnError: true)!;
-        var fitStack = (Panel)Activator.CreateInstance(nativeStackType)!;
-        nativeStackType.GetMethod("SetMinimumCardHeight")!.Invoke(fitStack, [20d]);
+        var fitStack = new NativeHistoryStack();
+        fitStack.SetMinimumCardHeight(20d);
         var olderFitCard = new Border { Height = 70 };
         var latestFitCard = new Border { Height = 85 };
         fitStack.Children.Add(olderFitCard);
@@ -107,7 +272,7 @@ internal static class Program
             fitStack.Measure(new Size(300d, height));
             fitStack.Arrange(new Rect(0, 0, 300d, height));
         }
-        bool IsOffered(UIElement element) => (bool)nativeStackType.GetMethod("Offers")!.Invoke(fitStack, [element])!;
+        bool IsOffered(UIElement element) => fitStack.Offers(element);
         FitLayout(180d);
         Require(IsOffered(olderFitCard) && IsOffered(latestFitCard), "Both cards must first receive a valid slot.");
         FitLayout();
@@ -120,11 +285,11 @@ internal static class Program
             olderFitCard.IsHitTestVisible && Math.Abs(olderFitCard.ActualHeight - 70d) < .01,
             "An excluded candidate must remain measurable and return at full height when it fits again.");
         FitLayout();
-        nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [true]);
+        fitStack.SetPinFirst(true);
         FitLayout();
         Require(IsOffered(olderFitCard), "Explicit navigation must retain its leading anchor.");
-        nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [false]);
-        nativeStackType.GetMethod("SetExpandedCardIndex")!.Invoke(fitStack, [0]);
+        fitStack.SetPinFirst(false);
+        fitStack.SetExpandedCardIndex(0);
         olderFitCard.Height = 90d;
         FitLayout();
         Require(IsOffered(olderFitCard) && !IsOffered(latestFitCard) &&
@@ -136,11 +301,9 @@ internal static class Program
         Phase("owner.Show completed");
         try
         {
-            var area = desktop.GetMethod("WorkArea", [typeof(Window)])!.Invoke(null, [owner])!;
-            int Px(object rect, string name) => (int)rect.GetType().GetProperty(name)!.GetValue(rect)!;
-            var edge = Activator.CreateInstance(area.GetType(), [
-                Px(area, "Right") - 136, Px(area, "Bottom") - 144, 132, 140])!;
-            desktop.GetMethod("SetBounds")!.Invoke(null, [owner, edge]);
+            var area = NativeDesktop.WorkArea(owner);
+            var edge = new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140);
+            NativeDesktop.SetBounds(owner, edge);
             Phase("panels.Attach");
             Invoke("Attach");
             Phase("panels.Attach completed");
@@ -240,7 +403,7 @@ internal static class Program
             }
             void InsideClient(FrameworkElement element)
             {
-                var (nativeWidth, nativeHeight) = ((int, int))desktop.GetMethod("ClientSize")!.Invoke(null, [window])!;
+                var (nativeWidth, nativeHeight) = NativeDesktop.ClientSize(window);
                 var scale = VisualTreeHelper.GetDpi(root).DpiScaleX;
                 var point = element.TranslatePoint(new Point(0, 0), root);
                 Require(point.X >= -1 / scale && point.Y >= -1 / scale &&
@@ -254,9 +417,9 @@ internal static class Program
                 Phase("ShowMessage " + id);
                 ShowFixture(id);
                 Layout(id);
-                var bounds = desktop.GetMethod("Bounds")!.Invoke(null, [window])!;
-                Require(Px(bounds, "X") >= Px(area, "X") && Px(bounds, "Y") >= Px(area, "Y") &&
-                    Px(bounds, "Right") <= Px(area, "Right") && Px(bounds, "Bottom") <= Px(area, "Bottom"),
+                var bounds = NativeDesktop.Bounds(window);
+                Require(bounds.X >= area.X && bounds.Y >= area.Y &&
+                    bounds.Right <= area.Right && bounds.Bottom <= area.Bottom,
                     "The native HWND escaped the work area.");
                 var (card, _, body) = Active();
                 InsideClient(card);
@@ -306,11 +469,11 @@ internal static class Program
             Require(Math.Abs(arrowBody.VerticalOffset - topBefore) < .01, "Native up/down was not reversible.");
 
             var scale = VisualTreeHelper.GetDpi(root).DpiScaleX;
-            var width = (double)layout.GetMethod("BodyWidth")!.Invoke(null, [root.ActualWidth, scale])!;
+            var width = BubbleLayout.BodyWidth(root.ActualWidth, scale);
             double? x = null;
             foreach (var side in new[] { "Right", "Left" })
             {
-                Invoke("RenderHistory", width, (double)root.ActualHeight, Enum.Parse(sideType, side), scale,
+                Invoke("RenderHistory", width, (double)root.ActualHeight, Enum.Parse<OverlaySide>(side), scale,
                     VisualTreeHelper.GetDpi(root));
                 Layout("Bubble tail side: " + side);
                 var (_, frame, body) = Active();
@@ -669,8 +832,23 @@ internal static class Program
             Require(Active().Body.Text == "次の発言", "The arrow at the native Markdown tail did not move to the next message.");
             var older = (RepeatButton)type.GetField("_older", Flags)!.GetValue(panels)!;
             ClickArrow(older);
-            Require(Active().Body.Text != markdown && markdown.StartsWith(Active().Body.Text, StringComparison.Ordinal),
-                "Returning to the old Markdown card did not preserve its plain collapsed preview.");
+            var returnedCard = ActiveContent();
+            var returnedBody = returnedCard.Content.Children[1] as TextBox;
+            var returnedText = returnedBody?.Text;
+            var returnedPrefix = returnedText is not null && markdown.StartsWith(returnedText, StringComparison.Ordinal);
+            var historyCards = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+            var returnedId = historyCards.Keys.Cast<string>().FirstOrDefault(key =>
+                ReferenceEquals(historyCards[key]?.GetType().GetProperty("Card")?.GetValue(historyCards[key]), returnedCard.Card));
+            var displayIds = (HashSet<string>)type.GetField("_displayedHistory", Flags)!.GetValue(panels)!;
+            var presentation = (HistoryPresentation)type.GetField("_historyPresentation", Flags)!.GetValue(panels)!;
+            var returnedDiagnostic = $"id={returnedId ?? "<none>"}, anchor={type.GetField("_anchorId", Flags)!.GetValue(panels)}, " +
+                $"pin={type.GetField("_pinnedHistoryAnchor", Flags)!.GetValue(panels)}, displayed={string.Join(",", displayIds)}, " +
+                $"policyCollapsed={presentation.IsCollapsed("rich")}, bodyType={returnedCard.Content.Children[1].GetType().Name}, " +
+                $"bodyLength={returnedText?.Length ?? -1}, sourceLength={markdown.Length}, prefix={returnedPrefix}, " +
+                $"protectedOldest={presentation.OldestProtectedId}, rootHeight={root.ActualHeight:F2}, " +
+                $"historyMaximum={type.GetField("_historyMaximum", Flags)!.GetValue(panels)}";
+            Require(returnedText is not null && returnedText != markdown && returnedPrefix,
+                "Returning to the old Markdown card did not preserve its plain collapsed preview: " + returnedDiagnostic);
             historyBudgetSetter.Invoke(root, [markdownClient.Width, markdownClient.Height]);
             Layout("restore Markdown client");
 
@@ -1165,6 +1343,8 @@ internal static class Program
             LayoutReplyCandidate("newest read summary is the suggested target");
             Require(composerTitleText.Text == "話題20" && composerTitleText.Opacity < 1 && Destination().StartNew,
                 "Unfixed reply must reflect the newest visible read summary. " + ReplyCandidateDetails());
+            Require(Equals(Invoke("ComposerShortcutThread"), "topic-20"),
+                "The composer shortcut must use the visible dimmed thread title.");
             for (var i = 0; i < 19 && composerTitleText.Text == "話題20"; i++)
             {
                 Invoke("MoveHistory", -1);
@@ -1173,9 +1353,13 @@ internal static class Program
             var scrolledTitle = composerTitleText.Text;
             Require(scrolledTitle.Length != 0 && scrolledTitle != "話題20",
                 "The unfixed title must follow list scrolling. " + ReplyCandidateDetails());
+            Require(Equals(Invoke("ComposerShortcutThread"), "topic-" + scrolledTitle["話題".Length..]),
+                "Scrolling to a different dimmed title must change the shortcut, regardless of the last-opened thread.");
             Click(leadingAction);
             Require(Destination().ThreadId == "topic-" + scrolledTitle["話題".Length..] && composerTitleText.Opacity == 1,
                 "Re-fixing must select the summary currently shown, not the old fixed topic. " + ReplyCandidateDetails());
+            Require(Equals(Invoke("ComposerShortcutThread"), Destination().ThreadId),
+                "Fixing the displayed title must not switch the shortcut to another target.");
             Invoke("CloseComposer");
             var old = threadB with { Text = longText };
             var recentA = laterUnread with { Thread = new ThreadMembership(topicB, 2) };
@@ -1501,6 +1685,308 @@ internal static class Program
                 editor.Focusable = wasFocusable;
             }
             Console.WriteLine("PASS extended draft: native edit, undo and close");
+            Phase("Visible history and composer navigation sequence");
+            bool HistoryIsOpen() => (bool)type.GetProperty("HistoryOpen")!.GetValue(panels)!;
+            var tail = new ChatMessage(701, "shortcut-tail", "assistant", "末尾", null, DateTimeOffset.UnixEpoch);
+            Invoke("UpdateHistory", new[] { tail }, Array.Empty<string>());
+            Invoke("SetDraftText", "維持するショートカット用下書き");
+            Invoke("OpenBoth");
+            Layout("shortcut latest");
+            var bottomArrow = (RepeatButton)type.GetField("_newer", Flags)!.GetValue(panels)!;
+            var topArrow = (RepeatButton)type.GetField("_older", Flags)!.GetValue(panels)!;
+            var stableDestination = Destination();
+            ClickArrow(bottomArrow);
+            Require(!HistoryIsOpen() && ComposerIsOpen() && editor.Text == "維持するショートカット用下書き",
+                "At the actual latest tail, Down must leave the composer open.");
+            // A reversal is an independent operation; this also exercises a
+            // navigation control when only the composer is visible.
+            ClickArrow(topArrow);
+            Require(HistoryIsOpen() && ComposerIsOpen() && OfferedHistory().Contains(tail.Id),
+                "Up from the composer must restore latest history with the composer still visible.");
+            var nav = (UIElement)type.GetField("_navFrame", Flags)!.GetValue(panels)!;
+            Invoke("ResetWheelJourney");
+            void WheelOnNavigation(int delta)
+            {
+                nav.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+                    { RoutedEvent = UIElement.PreviewMouseWheelEvent });
+                Layout("History and composer wheel continuation");
+            }
+            WheelOnNavigation(-360);
+            Require(!HistoryIsOpen() && ComposerIsOpen(),
+                "A single multi-notch wheel message must not skip the composer stage.");
+            WheelOnNavigation(120);
+            Require(HistoryIsOpen() && ComposerIsOpen() && Destination() == stableDestination &&
+                editor.Text == "維持するショートカット用下書き",
+                "Reversing the wheel must restore the latest view and preserve the draft/destination.");
+            // The retained logical route is invoked without a current WPF
+            // hit target. The native hook itself requires the separate
+            // cross-process Windows acceptance check.
+            var gestureTarget = type.Assembly.GetType("HagoromoChan.Desktop.ScrollGestureTarget")!;
+            var navigationTarget = Enum.Parse(gestureTarget, "Navigation");
+            Invoke("ResetWheelJourney");
+            Invoke("ContinueOwnedWheel", navigationTarget, -360);
+            Layout("retained route after the pointer left the shrinking history surface");
+            Require(!HistoryIsOpen() && ComposerIsOpen() && Destination() == stableDestination &&
+                editor.Text == "維持するショートカット用下書き",
+                "Routed continuation must preserve the existing one-stage transition, destination and draft.");
+            Invoke("ContinueOwnedWheel", navigationTarget, 120);
+            Layout("retained route reverses without a current hover target");
+            Require(HistoryIsOpen() && ComposerIsOpen() && Destination() == stableDestination &&
+                editor.Text == "維持するショートカット用下書き",
+                "Routed reversal restores the same history and keeps the unchanged draft.");
+            Invoke("SetDraftText", "");
+            Invoke("ResetEmptyReplyOnThreadList");
+            var olderThread = tail with { Sequence = 700, Id = "shortcut-older-thread",
+                Thread = new ThreadMembership("shortcut-topic", 1), ThreadTitle = "一つ上の話題" };
+            Invoke("UpdateHistory", new[] { olderThread, tail }, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("blank composer title falls back to a visible thread above an unthreaded row");
+            Require(OfferedHistory().Contains(olderThread.Id) && OfferedHistory().Contains(tail.Id) &&
+                composerTitleText.Text.Length == 0 && Equals(Invoke("ComposerShortcutThread"), "shortcut-topic"),
+                "A blank title must skip the visible unthreaded last row and use the lowest visible thread.");
+            Invoke("UpdateHistory", new[] { tail }, Array.Empty<string>());
+            Layout("blank composer title without a visible thread");
+            Require(composerTitleText.Text.Length == 0 && Invoke("ComposerShortcutThread") is null,
+                "A blank title with only unthreaded rows must not open a thread.");
+
+            Phase("Cloud metadata-only thread, read-only destination and paged history");
+            var cloudId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+            var cloudIdentity = new CloudConversationIdentity("chatgpt", "owner-fixture", "opaque-fixture");
+            var cloudMetadata = new CloudConversationMetadata(cloudIdentity, "work", "クラウド会話",
+                true, "project-fixture", "試験プロジェクト", DateTimeOffset.UnixEpoch.AddMinutes(4),
+                DateTimeOffset.UnixEpoch.AddMinutes(3), "最新の抜粋");
+            var external = new CloudConversationThread(cloudId, cloudMetadata);
+            var requests = new List<(string ThreadId, string? Before)>();
+            Action<string, string?> requestObserver = (threadId, before) => requests.Add((threadId, before));
+            type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [requestObserver]);
+            var provisionalExternal = external with { Metadata = cloudMetadata with { LatestExcerpt = null } };
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { provisionalExternal },
+                Array.Empty<CloudCachedMessage>(), new[] { new CloudThreadHistoryState(cloudId, false, false,
+                    "一覧の再確認待ち", false, false, true) }, Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("restored catalog metadata appears in the existing list");
+            Require(Invoke("IsOfferedHistoryRow", "thread:" + cloudId) is true,
+                "The metadata-only conversation must have a real summary card.");
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("metadata-only cloud thread opens in the existing detail");
+            Require(Destination().ThreadId == cloudId &&
+                (bool)type.GetProperty("DraftTargetsCloud", Flags)!.GetValue(panels)! &&
+                composerTitleText.Text == "クラウド会話" &&
+                ((TextBlock)type.GetField("_composerCloudMetadata", Flags)!.GetValue(panels)!).Text.Contains("試験プロジェクト") &&
+                requests.Count == 0,
+                "Opening a provisional cached summary preserves the destination but does not request history before confirmation.");
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Require(requests.SequenceEqual(new[] { (cloudId, (string?)null) }) && Destination().ThreadId == cloudId,
+                "Current catalog confirmation automatically requests the opened thread once without user reopening it.");
+            Invoke("SetDraftText", "クラウド下書き");
+            var latestCloud = new CloudCachedMessage("cloud-fixture-latest", cloudId,
+                new("remote-latest", "assistant", "クラウド履歴", DateTimeOffset.UnixEpoch.AddMinutes(3),
+                    DateTimeOffset.UnixEpoch.AddMinutes(3), 2, true, true));
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                new[] { latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true, null) },
+                new[] { latestCloud.MessageId });
+            Layout("cloud history returned from the simulated reader");
+            Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1,
+                "Verified external answer contributes to the same unread count.");
+            Require(OfferedHistory().Contains(latestCloud.MessageId) && Destination().ThreadId == cloudId &&
+                editor.Text == "クラウド下書き", "History arrival must not redirect or overwrite the cloud draft.");
+            var externalCard = live[latestCloud.MessageId]!;
+            var externalCardType = externalCard.GetType();
+            var externalTitle = (TextBlock)externalCardType.GetProperty("Header")!.GetValue(externalCard)!;
+            var externalProject = (TextBlock)externalCardType.GetProperty("CloudSubtitle")!.GetValue(externalCard)!;
+            var externalRole = (TextBlock)externalCardType.GetProperty("Metadata")!.GetValue(externalCard)!;
+            var composerProject = (TextBlock)type.GetField("_composerCloudMetadata", Flags)!.GetValue(panels)!;
+            Require(externalTitle.Text == "クラウド会話" && externalRole.Text.StartsWith("Work回答") &&
+                externalProject.Text == "Work　プロジェクト：試験プロジェクト" &&
+                !externalRole.Text.Contains("プロジェクト") &&
+                composerProject.Text == externalProject.Text &&
+                !ReferenceEquals(VisualTreeHelper.GetParent(composerProject), VisualTreeHelper.GetParent(composerTitleText)),
+                "External message, title, and project must use separate labels, including the composer subtitle.");
+            var externalFrame = (FrameworkElement)externalCardType.GetProperty("Card")!.GetValue(externalCard)!;
+            var roleY = externalRole.TranslatePoint(new Point(), externalFrame).Y;
+            var titleY = externalTitle.TranslatePoint(new Point(), externalFrame).Y;
+            var projectY = externalProject.TranslatePoint(new Point(), externalFrame).Y;
+            var titleButton = (Button)externalCardType.GetProperty("HeaderAction")!.GetValue(externalCard)!;
+            Require(projectY < titleY && Math.Abs(titleY - roleY) < 3 && externalProject.ActualHeight > 0 &&
+                ReferenceEquals(VisualTreeHelper.GetParent(titleButton), VisualTreeHelper.GetParent(externalRole)) &&
+                externalTitle.FontSize == externalRole.FontSize,
+                "A separate small project line sits above the existing same-row title and role style, not a separate large title.");
+            Require(composerProject.TranslatePoint(new Point(), window).Y <
+                composerTitleText.TranslatePoint(new Point(), window).Y,
+                "The small composer metadata line must also appear above its standard title.");
+
+            // Real one-record partial history: the empty-history hint used to
+            // be hidden whenever the single card fitted, and with the composer
+            // closed the wheel was diverted to opening the input surface.
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                new[] { latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true,
+                    "履歴欠損の可能性あり（取得済み発言を表示）", false, false, false, true) },
+                new[] { latestCloud.MessageId });
+            Invoke("CloseComposer");
+            Layout("partial cloud history and notice without the composer");
+            var gapHint = (TextBlock)type.GetField("_historyUnavailable", Flags)!.GetValue(panels)!;
+            Require(OfferedHistory().Contains(latestCloud.MessageId) && gapHint.ActualHeight > 0 &&
+                gapHint.Opacity == 1 && gapHint.Text.Contains("履歴欠損の可能性") && gapHint.Text.Contains("↑"),
+                "Even one displayed partial history card must retain a visible scoped gap/continuation notice.");
+            var beforeOlder = requests.Count;
+            Invoke("ResetWheelJourney");
+            WheelOnNavigation(120);
+            Require(!ComposerIsOpen() && requests.Count == beforeOlder + 1 &&
+                requests.Last() == (cloudId, latestCloud.MessageId),
+                "Ordinary Up at the external boundary must request the genuine older anchor without opening input.");
+            WheelOnNavigation(120);
+            Invoke("ContinueOwnedWheel", Enum.Parse(type.Assembly.GetType("HagoromoChan.Desktop.ScrollGestureTarget")!, "Navigation"), 120);
+            Require(!ComposerIsOpen() && requests.Count == beforeOlder + 1,
+                "While the same older anchor is pending, repeated Up including a retained route cannot duplicate the request or open input.");
+            Invoke("OpenBoth");
+            Layout("external draft retained after boundary request");
+            var oldCloud = new CloudCachedMessage("cloud-fixture-old", cloudId,
+                new("remote-old", "user", "以前の質問", DateTimeOffset.UnixEpoch.AddMinutes(2),
+                    DateTimeOffset.UnixEpoch.AddMinutes(2), 1, true, false));
+            var renamedCloud = external with { Metadata = cloudMetadata with { Title = "改名後の会話" } };
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Layout("older page added and title changed without changing draft");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き" &&
+                composerTitleText.Text == "改名後の会話", "Rename/paging must use the same cloud thread.");
+            Require(gapHint.Opacity == 0 || gapHint.ActualHeight == 0,
+                "Resolved gap must release its persistent notice budget.");
+            Invoke("RevealMessage", oldCloud.MessageId);
+            Layout("external request role has no invented sender");
+            var requestCard = live[oldCloud.MessageId]!;
+            var requestLabel = (TextBlock)requestCard.GetType().GetProperty("Metadata")!.GetValue(requestCard)!;
+            Require(requestLabel.Text.StartsWith("依頼") && !requestLabel.Text.Contains("あなた") &&
+                !requestLabel.Text.Contains("羽衣ちゃん") && requestLabel.ToolTip?.ToString()?.Contains("個人名は提供元で未確認") == true,
+                "A user-role external request may be sent by Dot: do not attribute it to the desktop owner.");
+
+            Phase("Transient cloud transport recovery preserves only verified same-session navigation");
+            var cloudSession = Guid.NewGuid();
+            Invoke("RevealMessage", oldCloud.MessageId);
+            Layout("positioned on an older external card");
+            var savedAnchor = type.GetField("_anchorId", Flags)!.GetValue(panels);
+            Invoke("SuspendCloudHistory", 2L, cloudSession);
+            Layout("external projection hidden during local transport interruption");
+            Require(Destination().ThreadId != cloudId && editor.Text != "クラウド下書き" &&
+                !OfferedHistory().Any(id => id.StartsWith("cloud-fixture", StringComparison.Ordinal)),
+                "Transport uncertainty must hide external bodies and detach the external draft.");
+            Invoke("UpdateCloudHistory", 3L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Require(Invoke("RestoreCloudHistory", cloudSession) is true, "The same authenticated session can resume.");
+            Layout("exact external detail and draft restored");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き" &&
+                Equals(type.GetField("_anchorId", Flags)!.GetValue(panels), savedAnchor),
+                "Same-session recovery restores the former message anchor and cloud-specific draft.");
+            Invoke("SuspendCloudHistory", 4L, cloudSession);
+            Layout("second transient interruption");
+            Invoke("SetDraftText", "新しい通常下書き");
+            // The actual editor input is a deliberate navigation/edit intent.
+            Invoke("RecordConversationInput", false);
+            Invoke("UpdateCloudHistory", 5L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Require(Invoke("RestoreCloudHistory", cloudSession) is false, "An intervening user edit prohibits automatic reselection.");
+            Layout("ordinary draft remains after interrupted cloud recovery");
+            Require(Destination().ThreadId != cloudId && editor.Text == "新しい通常下書き",
+                "Recovery cannot redirect or overwrite a new ordinary draft.");
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("explicitly reopened external thread");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き", "Scoped draft is still retained.");
+            Invoke("SuspendCloudHistory", 6L, cloudSession);
+            Invoke("ClearCloudHistory", 7L);
+            Invoke("UpdateCloudHistory", 8L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Require(Invoke("RestoreCloudHistory", cloudSession) is false, "Definitive loss discards the transient checkpoint.");
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("explicit selection after definitive revocation");
+            Invoke("UpdateCloudHistory", 9L, "chatgpt", "other-owner", Array.Empty<CloudConversationThread>(),
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Invoke("UpdateCloudHistory", 8L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Layout("a stale prior-account callback is ignored");
+            Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 0,
+                "Prior-account unread may not remain visible.");
+            Require(Destination().ThreadId != cloudId && editor.Text != "クラウド下書き" &&
+                !OfferedHistory().Any(id => id.StartsWith("cloud-fixture", StringComparison.Ordinal)),
+                "An obsolete account snapshot must not show its history or draft.");
+            bool foreignRejected = false;
+            try
+            {
+                var foreign = renamedCloud with
+                {
+                    Metadata = renamedCloud.Metadata with
+                    {
+                        Identity = cloudIdentity with { AccountScope = "other-owner" }
+                    }
+                };
+                Invoke("UpdateCloudHistory", 10L, "chatgpt", "other-owner", new[] { foreign },
+                    Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is ArgumentException)
+            {
+                foreignRejected = true;
+            }
+            Require(foreignRejected, "A local thread UUID cannot be rebound to another account.");
+            Invoke("UpdateCloudHistory", 10L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                Array.Empty<string>());
+            Invoke("NavigateThreadTitle", cloudId, true);
+            Layout("returning to the authorized original account");
+            Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き",
+                "The original scoped cloud draft remains available.");
+            Phase("Unread outside the verified history window");
+            var hiddenCloud = new CloudCachedMessage("cloud-fixture-hidden", cloudId,
+                new("remote-hidden", "assistant", "範囲外の既知回答", DateTimeOffset.UnixEpoch.AddMinutes(1),
+                    DateTimeOffset.UnixEpoch.AddMinutes(1), 0, true, true));
+            var hiddenUnread = new CloudUnreadOutsideRange(cloudId, 1, hiddenCloud.MessageId, hiddenCloud.Entry.CreatedAt);
+            Invoke("UpdateCloudHistoryWithUnread", 10L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true, null) },
+                new[] { hiddenCloud.MessageId }, new[] { hiddenUnread });
+            Layout("hidden unread counts but is not a fabricated history card");
+            Require((int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1 &&
+                !OfferedHistory().Contains(hiddenCloud.MessageId), "Hidden persisted unread counts without a fake row.");
+            var cloudReads = new List<string>();
+            Action<IReadOnlyList<string>> observeCloudRead = ids => cloudReads.AddRange(ids);
+            type.GetEvent("CloudHistoryRead", Flags)!.GetAddMethod(true)!.Invoke(panels, [observeCloudRead]);
+            Invoke("OpenUnread");
+            Layout("unread button requests exact current older boundary");
+            Require(requests.Last() == (cloudId, oldCloud.MessageId) && cloudReads.Count == 0,
+                "Locating an outside-range unread must request an actual anchor and not mark any message read.");
+            Invoke("UpdateCloudHistoryWithUnread", 10L, "chatgpt", "owner-fixture", new[] { renamedCloud },
+                new[] { hiddenCloud, oldCloud, latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, false, null) },
+                new[] { hiddenCloud.MessageId }, Array.Empty<CloudUnreadOutsideRange>());
+            Layout("exact target arrives, no automatic read");
+            Require(Equals(anchor.GetValue(panels), hiddenCloud.MessageId) && OfferedHistory().Contains(hiddenCloud.MessageId) &&
+                cloudReads.Count == 0 && (int)type.GetProperty("CombinedUnreadCount", Flags)!.GetValue(panels)! == 1,
+                "The same real unread is now locatable once without consuming it.");
+            Phase("Large cloud catalog with missing latest-message metadata");
+            Invoke("CloseThread");
+            var missingTimes = Enumerable.Range(1, 388).Select(i => new CloudConversationThread($"fixture-provisional-{i}",
+                cloudMetadata with { Identity = cloudIdentity with { ConversationId = $"missing-time-{i}" },
+                    Title = null, LatestMessageAt = null, LatestExcerpt = null,
+                    SourceUpdatedAt = DateTimeOffset.UnixEpoch.AddMinutes(10 + i) })).ToArray();
+            var wholeCatalog = missingTimes.Append(renamedCloud).ToArray();
+            Invoke("UpdateCloudHistory", 10L, "chatgpt", "owner-fixture", wholeCatalog,
+                Array.Empty<CloudCachedMessage>(), Array.Empty<CloudThreadHistoryState>(), Array.Empty<string>());
+            Invoke("SelectLatest");
+            Layout("unopened recent conversation is directly visible without reading its history");
+            var recentUnknown = missingTimes[^1].ThreadId;
+            Require(Invoke("IsOfferedHistoryRow", "thread:" + recentUnknown) is true,
+                "Recent provisional list ordering must keep metadata-only cloud conversations accessible.");
+            var catalogProjection = (Array)type.GetField("_history", Flags)!.GetValue(panels)!;
+            Require(catalogProjection.Cast<object>().Count(row => row.GetType().GetProperty("CloudThread")!.GetValue(row) is not null) == 389,
+                "The full metadata catalog, not only conversations with history, must enter SSP thread-list projection.");
+            Invoke("NavigateThreadTitle", recentUnknown, true);
+            Layout("unopened provisional conversation remains directly selectable");
+            Require(Destination().ThreadId == recentUnknown && requests.Last() == (recentUnknown, (string?)null),
+                "A metadata-only list row opens the exact external conversation and requests only its history.");
+            type.GetEvent("CloudHistoryRead", Flags)!.GetRemoveMethod(true)!.Invoke(panels, [observeCloudRead]);
+            type.GetEvent("CloudHistoryRequested", Flags)!.GetRemoveMethod(true)!.Invoke(panels, [requestObserver]);
+            Console.WriteLine("PASS cloud thread view: metadata, lazy history and scope guard");
+
             Console.WriteLine("PASS conversation layout: history rendering, navigation and editable draft");
         }
         finally
@@ -1514,17 +2000,33 @@ internal static class Program
     private static void CheckLocalMotionResources()
     {
         var assembly = typeof(App).Assembly;
-        var model = assembly.GetType("HagoromoChan.Desktop.LocalMotionCells", true)!;
-        var keys = (IReadOnlyList<string>)model.GetProperty("Keys")!.GetValue(null)!;
-        var type = assembly.GetType("HagoromoChan.Desktop.CharacterReactionArtwork", true)!;
+        Require(MotionPatternCoverage.LocalPatternsMatch(), "all local-action sheets and cell geometry are mapped");
+        Require(MotionPatternCoverage.PreviewPatternsMatch() && MotionPatternCoverage.PosePatternsMatch(),
+            "all motion preview and pose patterns have reviewed expectations");
+        MotionPatternCoverage.AssertMotionDefinitions();
+        var keys = LocalMotionCells.Keys;
+        // The WPF wildcard resource declaration must not allow an additional
+        // unregistered local-action sheet to escape the independent inventory.
+        using (var resources = assembly.GetManifestResourceStream("HagoromoChan.Desktop.g.resources"))
+        {
+            Require(resources is not null, "the compiled WPF resource inventory is available");
+            using var reader = new System.Resources.ResourceReader(resources!);
+            var entries = reader.GetEnumerator();
+            var sheetKeys = new List<string>();
+            const string prefix = "assets/localactions/";
+            while (entries.MoveNext())
+                if (entries.Key is string key && key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                    key.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                    sheetKeys.Add(key[prefix.Length..^4]);
+            Require(MotionPatternCoverage.ResourcePatternsMatch(sheetKeys), "all embedded local-action sheets are mapped");
+        }
         var uri = new Uri("pack://application:,,,/HagoromoChan.Desktop;component/Assets/Mascot.png");
         var original = new BitmapImage(uri);
         var cleanDirectory = Directory.CreateTempSubdirectory("local-action-art-test-");
         try
         {
-            var artwork = Activator.CreateInstance(type, original, cleanDirectory.FullName, true)!;
-            var frame = type.GetMethod("Frame")!;
-            var idle = (DrawingImage)type.GetProperty("RestingImage")!.GetValue(artwork)!;
+            var artwork = new CharacterReactionArtwork(original, cleanDirectory.FullName, bundledArtwork: true);
+            var idle = (DrawingImage)artwork.RestingImage;
             var restingBody = (ImageDrawing)((DrawingGroup)idle.Drawing).Children[1];
             var standing = (BitmapSource)restingBody.ImageSource;
             var standingWaist = ReadWaistPixels(standing);
@@ -1532,7 +2034,7 @@ internal static class Program
             foreach (var key in keys)
             for (var cell = 0; cell < 3; cell++)
             {
-                var image = (DrawingImage)frame.Invoke(artwork, [key, 0d, 0d, 0d, cell])!;
+                var image = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                 Require(!ReferenceEquals(image, idle), $"unexpected fallback for {key}/{cell}");
                 var child = (ImageDrawing)((DrawingGroup)image.Drawing).Children[1];
                 var crop = (CroppedBitmap)child.ImageSource;
@@ -1551,17 +2053,13 @@ internal static class Program
                     Math.Abs(child.Rect.Y + 360 * scale - (original.PixelHeight - 8 * scale)) < .001,
                     $"foot anchor mismatch: {key}/{cell}");
             }
-            Require(keys.ToHashSet(StringComparer.Ordinal).SetEquals(new[]
-                { "startup-bow", "head-tilt-left", "head-tilt-right", "peek-left", "peek-right", "conversation-close" }),
-                "all local-action sheets are mapped");
             foreach (var height in new[] { 120d, 180d, 260d })
             foreach (var dpiScale in new[] { 1d, 1.25, 1.5, 2d })
             {
                 // CheckPlacement uses the integer-pixel window width as well as height.
                 var widthPixels = Math.Floor(height * dpiScale * original.PixelWidth / original.PixelHeight);
-                type.GetMethod("SetDisplayScale")!.Invoke(artwork,
-                    [Math.Min(widthPixels / original.PixelWidth, height * dpiScale / original.PixelHeight)]);
-                var neutral = (DrawingImage)type.GetProperty("RestingImage")!.GetValue(artwork)!;
+                artwork.SetDisplayScale(Math.Min(widthPixels / original.PixelWidth, height * dpiScale / original.PixelHeight));
+                var neutral = (DrawingImage)artwork.RestingImage;
                 if (height == 260 && dpiScale == 1)
                     CheckConversationRestFrames(artwork, neutral, original);
                 var expected = RenderMascotPixels(neutral, original, height, dpiScale, lowerBodyOnly: true);
@@ -1569,7 +2067,7 @@ internal static class Program
                 foreach (var key in keys)
                 for (var cell = 0; cell < 3; cell++)
                 {
-                    var gesture = (DrawingImage)frame.Invoke(artwork, [key, 0d, 0d, 0d, cell])!;
+                    var gesture = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                     var neutralBody = (ImageDrawing)((DrawingGroup)neutral.Drawing).Children[1];
                     var gestureBody = (ImageDrawing)((DrawingGroup)gesture.Drawing).Children[1];
                     var a = neutralBody.Rect;
@@ -1586,35 +2084,21 @@ internal static class Program
         Console.WriteLine("PASS local-action exact WPF resource, crop and anchor for every drawn cell");
     }
 
-    private static void CheckConversationRestFrames(object artwork, DrawingImage resting, BitmapSource original)
+    private static void CheckConversationRestFrames(CharacterReactionArtwork artwork, DrawingImage resting, BitmapSource original)
     {
-        var assembly = typeof(App).Assembly;
-        var stateType = assembly.GetType("HagoromoChan.Desktop.CharacterReactionState", true)!;
-        var sample = stateType.GetMethod("Sample")!;
-        var observeCursor = stateType.GetMethod("ObserveCursor")!;
-        var changed = stateType.GetMethod("ConversationChanged")!;
-        var draw = artwork.GetType().GetMethod("Frame")!;
-        var frameType = sample.ReturnType;
-        var artworkKey = frameType.GetProperty("Artwork")!;
-        var progress = frameType.GetProperty("ArtworkProgress")!;
-        var gazeX = frameType.GetProperty("GazeX")!;
-        var gazeY = frameType.GetProperty("GazeY")!;
-        var cell = frameType.GetProperty("ArtworkCell")!;
-
         var frontPixels = RenderMascotPixels(resting, original, 260, 1);
-        var down = (DrawingImage)draw.Invoke(artwork, ["look", 1d, 0d, 1d, -1])!;
+        var down = (DrawingImage)artwork.Frame("look", 1d, 0d, 1d, -1);
         var downPixels = RenderMascotPixels(down, original, 260, 1);
         Require(!frontPixels.AsSpan().SequenceEqual(downPixels), "the standing and down-gaze references must differ");
         foreach (var opening in new[] { true, false })
         {
-            var state = Activator.CreateInstance(stateType, [false])!;
-            changed.Invoke(state, [!opening, opening, 0L, true, true, 0d]);
+            var state = new CharacterReactionState(customArtwork: false);
+            state.ConversationChanged(!opening, opening, 0L, true, true, 0d);
             byte[] PixelsAt(long ms)
             {
-                observeCursor.Invoke(state, [(0d, 1d)]);
-                var frame = sample.Invoke(state, [ms])!;
-                var image = (ImageSource)draw.Invoke(artwork, [artworkKey.GetValue(frame), progress.GetValue(frame),
-                    gazeX.GetValue(frame), gazeY.GetValue(frame), cell.GetValue(frame)])!;
+                state.ObserveCursor((0d, 1d));
+                var frame = state.Sample(ms);
+                var image = artwork.Frame(frame.Artwork, frame.ArtworkProgress, frame.GazeX, frame.GazeY, frame.ArtworkCell);
                 return RenderMascotPixels(image, original, 260, 1);
             }
 
@@ -1667,6 +2151,281 @@ internal static class Program
         var pixels = new byte[stride * height];
         bitmap.CopyPixels(new Int32Rect(0, beltTop, bitmap.PixelWidth, height), pixels, stride, 0);
         return pixels;
+    }
+
+    // Independent native 288x368 eye mask, not derived from the product's
+    // pixel-writing loop or from the resulting differences.
+    private static readonly Int32Rect[] ExpectedBlinkEyes =
+        [new(98, 127, 41, 38), new(146, 124, 54, 41)];
+
+    private static bool InExpectedBlinkEye(int x, int y) =>
+        ExpectedBlinkEyes.Any(rect => x >= rect.X && x < rect.X + rect.Width &&
+            y >= rect.Y && y < rect.Y + rect.Height);
+
+    private static ImageDrawing BlinkSourceDrawing(ImageSource image)
+    {
+        var group = (image as DrawingImage)?.Drawing as DrawingGroup;
+        var images = group?.Children.OfType<ImageDrawing>().ToArray();
+        Require(images is { Length: 1 } && images[0].ImageSource is BitmapSource,
+            "Blink fixture must use one registered bitmap drawing.");
+        return images![0];
+    }
+
+    private static byte[] BlinkSourcePixels(BitmapSource bitmap)
+    {
+        Require(bitmap.PixelWidth == 288 && bitmap.PixelHeight == 368, "Blink native source dimensions changed.");
+        var pixels = new byte[288 * 368 * 4];
+        new FormatConvertedBitmap(bitmap, PixelFormats.Pbgra32, null, 0).CopyPixels(pixels, 288 * 4, 0);
+        return pixels;
+    }
+
+    private static DrawingImage BlinkReferenceDrawing(DrawingImage baseline, ImageDrawing source,
+        BitmapSource bitmap)
+    {
+        var group = new DrawingGroup();
+        using (var context = group.Open())
+        {
+            context.DrawRectangle(Brushes.Transparent, null, baseline.Drawing.Bounds);
+            context.DrawImage(bitmap, source.Rect);
+        }
+        var drawing = new DrawingImage(group);
+        drawing.Freeze();
+        return drawing;
+    }
+
+    private static string BlinkPixelDifference(byte[] expected, byte[] actual, int width,
+        Func<int, int, bool> allowed, out bool changedOnlyInside)
+    {
+        Require(expected.Length == actual.Length && expected.Length % (width * 4) == 0,
+            "Blink pixel comparison dimensions changed.");
+        int changed = 0, outside = 0, maxOutsideDelta = 0;
+        int left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
+        int outsideLeft = int.MaxValue, outsideTop = int.MaxValue, outsideRight = -1, outsideBottom = -1;
+        for (int i = 0; i < expected.Length; i += 4)
+        {
+            int delta = 0;
+            for (int channel = 0; channel < 4; channel++)
+                delta = Math.Max(delta, Math.Abs(expected[i + channel] - actual[i + channel]));
+            if (delta == 0) continue;
+            var pixel = i / 4;
+            int x = pixel % width, y = pixel / width;
+            changed++;
+            left = Math.Min(left, x); top = Math.Min(top, y);
+            right = Math.Max(right, x); bottom = Math.Max(bottom, y);
+            if (allowed(x, y)) continue;
+            outside++;
+            outsideLeft = Math.Min(outsideLeft, x); outsideTop = Math.Min(outsideTop, y);
+            outsideRight = Math.Max(outsideRight, x); outsideBottom = Math.Max(outsideBottom, y);
+            maxOutsideDelta = Math.Max(maxOutsideDelta, delta);
+        }
+        changedOnlyInside = changed > 0 && outside == 0;
+        string Bounds(int count, int l, int t, int r, int b) =>
+            count == 0 ? "none" : $"[{l},{t}..{r},{b}]";
+        return $"changed={changed} bbox={Bounds(changed, left, top, right, bottom)} " +
+            $"outside={outside} outsideBBox={Bounds(outside, outsideLeft, outsideTop, outsideRight, outsideBottom)} maxOutsideDelta={maxOutsideDelta}";
+    }
+
+    private static int UnexplainedBlinkFormatPixels(byte[] baseline, byte[] normalized, byte[] actual, int width,
+        Func<int, int, bool> allowed)
+    {
+        Require(baseline.Length == normalized.Length && baseline.Length == actual.Length &&
+            baseline.Length % (width * 4) == 0, "Blink format-control dimensions changed.");
+        int unexplained = 0;
+        for (int i = 0; i < baseline.Length; i += 4)
+        {
+            var pixel = i / 4;
+            if (allowed(pixel % width, pixel / width)) continue;
+            for (int channel = 0; channel < 4; channel++)
+                if (actual[i + channel] - baseline[i + channel] != normalized[i + channel] - baseline[i + channel])
+                {
+                    unexplained++;
+                    break;
+                }
+        }
+        return unexplained;
+    }
+
+    private static void CheckStandardIdleBlink()
+    {
+        var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing = new CharacterReactionArtwork(original,
+            Path.Combine(Path.GetTempPath(), "hagoromo-layout-" + Guid.NewGuid()), bundledArtwork: true);
+        var failures = new List<string>();
+        foreach (bool unread in new[] { false, true })
+        foreach (double dpi in new[] { 1d, 1.25d })
+        {
+            const double height = 260;
+            var label = $"unread={unread}, dpi={dpi}";
+            try
+            {
+                drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
+                var state = new CharacterReactionState(nextRandom: (min, _) => min,
+                    idleArtworkAvailable: drawing.HasStandardIdleArtwork);
+                state.ObserveStartup(true, true, 0);
+                if (unread) state.SetUnread(true, 1020);
+                (ImageSource Image, string Frame) Sample(long at)
+                {
+                    var frame = state.Sample(at);
+                    return (drawing.Frame(frame.Artwork, frame.ArtworkProgress, frame.GazeX, frame.GazeY, frame.ArtworkCell),
+                        $"{at}ms:{frame.Pose}/{frame.Artwork}/{frame.ArtworkCell} progress={frame.ArtworkProgress} gaze={frame.GazeX},{frame.GazeY}");
+                }
+                var neutral = Sample(1020);
+                var half = Sample(6020);
+                var closed = Sample(6060);
+                var raster = RenderMascotPixels(neutral.Image, original, height, dpi);
+                var halfRaster = RenderMascotPixels(half.Image, original, height, dpi);
+                var closedRaster = RenderMascotPixels(closed.Image, original, height, dpi);
+                Require(!raster.AsSpan().SequenceEqual(halfRaster) && !halfRaster.AsSpan().SequenceEqual(closedRaster),
+                    "Blink neutral, in-between and closed renderings are identical.");
+                int width = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight);
+                int rows = (int)Math.Ceiling(height * dpi);
+                Require(raster.Length == rows * width * 4, "Unexpected blink raster dimensions.");
+                var baseline = BlinkSourceDrawing(neutral.Image);
+                var baselineBitmap = (BitmapSource)baseline.ImageSource;
+                var baselinePixels = BlinkSourcePixels(baselineBitmap);
+                var baselineImage = (DrawingImage)neutral.Image;
+                // A reference bitmap with exactly the independent native eye mask
+                // is rendered with the same WPF image path, matching the filtering
+                // footprint without accepting pixels elsewhere in a broad band.
+                var maskPixels = new byte[baselinePixels.Length];
+                for (int y = 0; y < 368; y++)
+                for (int x = 0; x < 288; x++)
+                    if (InExpectedBlinkEye(x, y))
+                        for (int channel = 0; channel < 4; channel++)
+                            maskPixels[(y * 288 + x) * 4 + channel] = 255;
+                var maskBitmap = BitmapSource.Create(288, 368, baselineBitmap.DpiX, baselineBitmap.DpiY,
+                    PixelFormats.Pbgra32, null, maskPixels, 288 * 4);
+                var mask = RenderMascotPixels(BlinkReferenceDrawing(baselineImage, baseline, maskBitmap), original, height, dpi);
+                var maskCount = mask.Where((_, i) => i % 4 == 3).Count(alpha => alpha != 0);
+                Require(mask.Length == raster.Length && maskCount > 0 && maskCount < rows * width / 4,
+                    "Rendered independent eye mask is unavailable or exceeds the eye footprint.");
+                bool InRenderedEye(int x, int y) => mask[(y * width + x) * 4 + 3] != 0;
+                // Construct the exact same native baseline pixels in the
+                // format used by the synthesized blink. Native and normalized
+                // comparisons allow zero changes outside the independent eye
+                // mask; the actual-render delta must match this control exactly.
+                var normalizedBitmap = BitmapSource.Create(288, 368, baselineBitmap.DpiX, baselineBitmap.DpiY,
+                    PixelFormats.Pbgra32, null, baselinePixels, 288 * 4);
+                Require(BlinkSourcePixels(normalizedBitmap).AsSpan().SequenceEqual(baselinePixels),
+                    "Normalizing the baseline changed its native premultiplied pixels.");
+                var normalized = RenderMascotPixels(BlinkReferenceDrawing(baselineImage, baseline, normalizedBitmap), original, height, dpi);
+                foreach (var (name, sample, rendered) in new[] { ("half", half, halfRaster), ("closed", closed, closedRaster) })
+                {
+                    var image = BlinkSourceDrawing(sample.Image);
+                    Require(image.Rect == baseline.Rect, "Blink changed the bitmap drawing bounds.");
+                    var bitmap = (BitmapSource)image.ImageSource;
+                    var nativeDiff = BlinkPixelDifference(baselinePixels, BlinkSourcePixels(bitmap), 288,
+                        InExpectedBlinkEye, out bool nativeOk);
+                    var renderDiff = BlinkPixelDifference(raster, rendered, width, InRenderedEye, out _);
+                    var normalizedDiff = BlinkPixelDifference(normalized, rendered, width, InRenderedEye, out bool normalizedOk);
+                    var referenceDiff = BlinkPixelDifference(raster, normalized, width, InRenderedEye, out _);
+                    var unexplained = UnexplainedBlinkFormatPixels(raster, normalized, rendered, width, InRenderedEye);
+                    var diagnostic = $"{label}, {name}, renderedMaskPixels={maskCount}, frames={neutral.Frame}->{sample.Frame}, " +
+                        $"formats={baselineBitmap.Format}->{bitmap.Format}, rect={image.Rect}; native {nativeDiff}; " +
+                        $"live {renderDiff}; normalized-baseline {normalizedDiff}; baseline-format-control {referenceDiff}; unexplainedOutside={unexplained}";
+                    if (!nativeOk || !normalizedOk || unexplained != 0) failures.Add(diagnostic);
+                    else
+                    {
+                        Console.WriteLine($"INFORMATION blink {label}, {name}: native/normalized outside=0, unexplained outside=0");
+                        Console.WriteLine("DEBUG blink " + diagnostic);
+                    }
+                }
+            }
+            catch (LayoutCheckFailure ex)
+            {
+                failures.Add(label + ": " + ex.Message);
+            }
+        }
+        Require(failures.Count == 0, "Blink pixel comparison failed: " + string.Join(" | ", failures));
+        Console.WriteLine("PASS standard and unread idle blinks preserve the respective silhouettes and hands");
+    }
+
+    private static void CheckMotionPreviewCatalog()
+    {
+        var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing = new BundledReactionDrawing(original);
+        foreach (var motion in CharacterReactionState.PreviewMotions.Values)
+        {
+            bool differs = false;
+            for (long at = 0; at < motion.DurationMs; at += 25)
+            {
+                var time = motion.TimelineTime(at);
+                if (motion.Timeline.ShowsResting(time)) continue;
+                var image = drawing.Frame(motion.Artwork, motion.Timeline.Progress(time), motion.GazeX,
+                    motion.GazeY, motion.Timeline.Cell(time));
+                differs |= !ReferenceEquals(image, drawing.RestingImage);
+            }
+            Require(differs || motion.Key == "rest", $"Preview always rendered neutral: {motion.Key}");
+        }
+        foreach (double dpi in new[] { 1d, 1.25d })
+        {
+            const double height = 260;
+            drawing.SetDisplayScale(Math.Min(1, height * dpi / original.PixelHeight));
+            var neutral = RenderMascotPixels(drawing.RestingImage, original, height, dpi);
+            var left = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceLeft, 2), original, height, dpi);
+            var right = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.GlanceRight, 2), original, height, dpi);
+            var hairLead = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.Breeze, 0), original, height, dpi);
+            var reaction = RenderMascotPixels(drawing.LocalFrame(LocalMotionCells.Breeze, 1), original, height, dpi);
+            Require(!neutral.AsSpan().SequenceEqual(left) && !neutral.AsSpan().SequenceEqual(right) &&
+                !left.AsSpan().SequenceEqual(right), "The two drawn glance holds must be visually distinct.");
+            Require(!neutral.AsSpan().SequenceEqual(hairLead) && !hairLead.AsSpan().SequenceEqual(reaction),
+                "The drawn breeze must separate the hair lead from the reaction.");
+            int stride = (int)Math.Floor(original.PixelWidth * height * dpi / original.PixelHeight) * 4;
+            int rows = (int)Math.Ceiling(height * dpi);
+            int body = (int)(rows * .75) * stride;
+            foreach (var frame in new[] { left, right, hairLead, reaction })
+                Require(neutral.AsSpan(body).SequenceEqual(frame.AsSpan(body)),
+                    "A drawn idle pose changed the lower-body registration.");
+        }
+        Console.WriteLine("PASS standard previews, drawn gaze holds and anchored breeze poses");
+    }
+
+    private static void CheckPreviewStartsUnrevealed()
+    {
+        Require(MotionPreviewSpec.TryParse(["--preview-motion", "blink"], out var spec) && spec is not null,
+            "The ordinary blink preview is unavailable.");
+        var window = new MotionPreviewWindow(spec!);
+        try
+        {
+            var image = window.Content as Image;
+            Require(window.Opacity == 0 && image is { Source: null, Height: 260 } &&
+                double.IsFinite(image.Width) && image.Width > 0,
+                "An unprepared or auto-sized preview could produce a visible undersized frame.");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void CheckPreviewPoseAnchors()
+    {
+        var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
+            new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
+        var failures = new List<string>();
+        foreach (var key in new[] { LocalMotionCells.GlanceLeft, LocalMotionCells.GlanceRight, LocalMotionCells.Breeze })
+        {
+            var source = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap($"LocalActions/{key}.png"),
+                PixelFormats.Pbgra32, null, 0);
+            foreach (int cell in new[] { 0, 1, 2 })
+            {
+                var frame = new CroppedBitmap(source, new Int32Rect(cell * 288, 0, 288, 368));
+                var regions = new List<Int32Rect> { new(0, 220, 288, 148) };
+                if (key == LocalMotionCells.Breeze) regions.Add(new(0, 0, 288, 115));
+                foreach (var region in regions)
+                {
+                    var stride = 4 * region.Width;
+                    byte[] baseline = new byte[stride * region.Height], actual = new byte[stride * region.Height];
+                    neutral.CopyPixels(region, baseline, stride, 0);
+                    frame.CopyPixels(region, actual, stride, 0);
+                    if (!baseline.AsSpan().SequenceEqual(actual))
+                    {
+                        var diff = BlinkPixelDifference(baseline, actual, region.Width, (_, _) => false, out _);
+                        failures.Add($"{key} cell {cell}: fixed crown or lower-body registration changed, region={region}; {diff}");
+                    }
+                }
+            }
+        }
+        Require(failures.Count == 0, string.Join(" | ", failures));
+        Console.WriteLine("PASS idle pose fixed body and breeze crown source pixels");
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,

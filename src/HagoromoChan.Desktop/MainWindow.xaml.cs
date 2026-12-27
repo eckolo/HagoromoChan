@@ -100,7 +100,8 @@ public partial class MainWindow : Window
 
         var artwork = MascotArtwork.Load(dataDirectory, out var assetWarning, out var bundledArtwork);
         _reactionArtwork = new CharacterReactionArtwork(artwork, dataDirectory, bundledArtwork);
-        _reactions = new CharacterReactionState(_reactionArtwork.UsesCustomPack);
+        _reactions = new CharacterReactionState(_reactionArtwork.UsesCustomPack,
+            idleArtworkAvailable: _reactionArtwork.HasStandardIdleArtwork);
         _assetWarning = _reactionArtwork.Warning ?? assetWarning;
         _reactionArtwork.SetDisplayScale(Math.Min(1, (double)_preferences.Height / artwork.PixelHeight));
         MascotImage.Source = _reactionArtwork.RestingImage;
@@ -116,6 +117,8 @@ public partial class MainWindow : Window
         _panels.RuntimeToggleButton.Click += (_, _) => ToggleConnectionDetails();
         MessageInput.PreviewKeyDown += MessageInput_PreviewKeyDown;
         _panels.DraftChanged += RefreshComposer;
+        _panels.CloudHistoryRequested += RequestCloudHistory;
+        _panels.CloudHistoryRead += MarkCloudRead;
         _panels.SaveHistoryAttachmentRequested += SaveHistoryAttachment;
         _panels.LoadAttachmentPreviewRequested += LoadHistoryAttachmentPreview;
         WireAttachmentInput();
@@ -152,9 +155,10 @@ public partial class MainWindow : Window
             StartReactions();
             ObserveInitialMascotFrame();
             _placementTimer.Start();
+            StartDesktopRetreat();
             await RestorePendingAsync();
             RefreshStatus();
-            await PollAsync(_lifetime.Token);
+            await Task.WhenAll(PollAsync(_lifetime.Token), PollCloudAsync(_lifetime.Token));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -186,6 +190,7 @@ public partial class MainWindow : Window
             {
                 _exitRequested = true;
                 _placementTimer.Stop();
+                StopDesktopRetreat();
                 RefreshComposer();
                 // Only the supervisor's actual stop signal starts the farewell.
                 // Keep rendering while it owns the ordered stop.
@@ -204,7 +209,11 @@ public partial class MainWindow : Window
         }
     }
 
-    internal void NoteSessionEnding() => _sessionEnding = true;
+    internal void NoteSessionEnding()
+    {
+        _sessionEnding = true;
+        CancelOwnedWheel();
+    }
 
     internal void RequestLocalExit()
     {
@@ -213,6 +222,7 @@ public partial class MainWindow : Window
         _localExitQueued = true;
         _exitRequested = true;
         _placementTimer.Stop();
+        StopDesktopRetreat();
         RefreshComposer();
         if (_contextMenu is { IsOpen: true } menu)
             menu.IsOpen = false;
@@ -276,6 +286,8 @@ public partial class MainWindow : Window
         _exitDeadline = null;
         StopReactions();
         _placementTimer.Stop();
+        StopDesktopRetreat();
+        _ownedWheel?.Dispose();
         _panels.PrepareForShutdown();
         if (_contextMenu is { IsOpen: true } menu)
             menu.IsOpen = false;

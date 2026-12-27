@@ -8,4 +8,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/HagoromoChan.Desktop/HagoromoChan.Desktop.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/TestDiagnostic.cs" Link="Shared/TestDiagnostic.cs" />
+    <Compile Include="../Shared/MotionPatternCoverage.cs" Link="Shared/MotionPatternCoverage.cs" />
+  </ItemGroup>
 </Project>

@@ -46,6 +46,10 @@ public sealed partial class ChatStore : IDisposable
             pragmas.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;";
             pragmas.ExecuteNonQuery();
             InitializeSchema();
+            InitializeCloudImports();
+            InitializeCloudConversations();
+            InitializeWorkWake();
+            InitializeCloudReaderRegistration();
         }
         catch
         {

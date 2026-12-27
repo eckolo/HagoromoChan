@@ -12,7 +12,7 @@ namespace HagoromoChan.Desktop;
 
 // Independently requested panels share a transparent conversation surface.
 // Stable native bounds and retained history cards avoid recreating the visible stack.
-internal sealed class DesktopPanels
+internal sealed partial class DesktopPanels
 {
     private const double NavHeight = 44;
     private const double NavWidth = 154;
@@ -55,7 +55,7 @@ internal sealed class DesktopPanels
     private readonly Button _composerTitle = SymbolButton("", "新規");
     private readonly TextBlock _composerTitleText = Label("", 13);
     private readonly DockPanel _composerTitleBar = new() { Height = 28, Margin = new Thickness(0, 0, 0, 4) };
-    private readonly Dictionary<string, (FrameworkElement Element, HistoryRow Row)> _threadCards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (FrameworkElement Element, HistoryRow Row, int LocalYear)> _threadCards = new(StringComparer.Ordinal);
     private readonly ConversationDrafts _drafts = new();
     private readonly Dictionary<string, string> _knownThreadTitles = new(StringComparer.Ordinal);
     private bool _chronological;
@@ -137,6 +137,8 @@ internal sealed class DesktopPanels
         Button Disclosure, Button Format, Button Back, TextBlock Metadata, TextBlock Header, Button HeaderAction, string Source)
     {
         public bool Collapsed { get; set; }
+        public bool CloudBodyUnavailable { get; init; }
+        public TextBlock? CloudSubtitle { get; init; }
         public Button? AttachmentDisclosure { get; init; }
         public UniformGrid? AttachmentStrip { get; init; }
         public IReadOnlyList<HistoryAttachmentPreview> AttachmentPreviews { get; init; } = [];
@@ -259,6 +261,7 @@ internal sealed class DesktopPanels
     public TextBlock QueueText { get; } = Label("", 12);
     public TextBlock ConnectionErrorText { get; } = Label("", 12);
     public TextBlock StatusDetail { get; } = Label("", 12);
+    public TextBlock CloudStatus { get; } = Label("", 12);
     public TextBlock RuntimeSummary { get; } = Label("", 12);
     public TextBlock RuntimeDetail { get; } = Label("", 12);
     public Button RuntimeToggleButton { get; } = SymbolButton(DisclosureStateGlyph(false), "接続状態の詳細を開く");
@@ -289,7 +292,12 @@ internal sealed class DesktopPanels
         };
         DockPanel.SetDock(_composerLeadingAction, Dock.Left);
         _composerTitleBar.Children.Add(_composerLeadingAction);
-        _composerTitle.Click += (_, _) => NavigateThreadTitle(_drafts.LabelTarget, showHistory: true);
+        _composerCloudMetadata.TextTrimming = TextTrimming.CharacterEllipsis;
+        _composerCloudMetadata.TextWrapping = TextWrapping.NoWrap;
+        _composerCloudMetadata.Height = BubbleLayout.CloudMetadataHeight;
+        _composerCloudMetadata.VerticalAlignment = VerticalAlignment.Center;
+        _composerCloudMetadata.Visibility = Visibility.Collapsed;
+        _composerTitle.Click += (_, _) => NavigateThreadTitle(ComposerThreadLabelTarget, showHistory: true);
         _composerTitleText.TextTrimming = TextTrimming.CharacterEllipsis;
         _composerTitleText.TextWrapping = TextWrapping.NoWrap;
         _composerTitleText.FontWeight = FontWeights.SemiBold;
@@ -300,6 +308,8 @@ internal sealed class DesktopPanels
         _composerTitle.MinWidth = 0;
         _composerTitle.Height = 28;
         _composerTitleBar.Children.Add(_composerTitle);
+        DockPanel.SetDock(_composerCloudMetadata, Dock.Top);
+        _composerBody.Children.Add(_composerCloudMetadata);
         DockPanel.SetDock(_composerTitleBar, Dock.Top);
         _composerBody.Children.Add(_composerTitleBar);
 
@@ -357,8 +367,8 @@ internal sealed class DesktopPanels
 
         DescribeButton(_older, "上へ：前の本文ページまたは発言");
         DescribeButton(_newer, "下へ：次の本文ページまたは発言");
-        _older.Click += (_, _) => MoveHistory(-1);
-        _newer.Click += (_, _) => MoveHistory(1);
+        WireVerticalArrow(_older, -1);
+        WireVerticalArrow(_newer, 1);
         var navigation = new UniformGrid { Rows = 1 };
         UpdateHistoryComposerShortcut();
         ToolTipService.SetShowOnDisabled(HistoryComposerButton, true);
@@ -401,7 +411,10 @@ internal sealed class DesktopPanels
         };
         _composerBody.IsKeyboardFocusWithinChanged += (_, _) => ComposerIdleProtectionChanged();
         Conversation.Deactivated += (_, _) => ComposerIdleProtectionChanged();
-        Conversation.AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler((_, _) => RecordConversationInput()), true);
+        Conversation.AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (ThreadShortcutDirection(e) == 0) RecordConversationInput();
+        }), true);
         Conversation.AddHandler(Mouse.GotMouseCaptureEvent, new MouseEventHandler((_, _) => ComposerIdleProtectionChanged()), true);
         Conversation.AddHandler(Mouse.LostMouseCaptureEvent, new MouseEventHandler((_, _) => ComposerIdleProtectionChanged()), true);
         Conversation.AddHandler(Mouse.PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) =>
@@ -436,32 +449,7 @@ internal sealed class DesktopPanels
             if (!_activatingComposer && HistoryOpen)
                 QueueHistoryRead(HistoryReadGesture.Activation, [], ignoreComposerFocus: false);
         };
-        Conversation.PreviewMouseWheel += (_, e) =>
-        {
-            if (_composing || e.Delta == 0)
-                return;
-            if (_draftAttachmentList.IsVisible && _draftAttachmentList.ScrollableHeight > 0 &&
-                IsWheelOver(_draftAttachmentList, e))
-            {
-                RecordConversationInput();
-                return; // Let the native attachment list scroll, not the history behind it.
-            }
-            // Let a long draft scroll first, but pass the gesture through
-            // to the same history navigation at either edge of the draft.
-            if (IsWheelOver(MessageInput, e) && ScrollBody(MessageInput, e.Delta))
-            {
-                RecordConversationInput();
-                e.Handled = true;
-                return;
-            }
-            if (!HistoryOpen || _history.Length == 0)
-            {
-                RecordConversationInput();
-                return;
-            }
-            ScrollHistoryWheel(e.Delta);
-            e.Handled = true;
-        };
+        Conversation.PreviewMouseWheel += (_, e) => HandleConversationShortcutWheel(e);
 
         var connectionRow = new DockPanel();
         DockPanel.SetDock(ConnectionIndicator, Dock.Left);
@@ -477,6 +465,10 @@ internal sealed class DesktopPanels
         _statusContent.Children.Add(QueueText);
         _statusContent.Children.Add(ConnectionErrorText);
         _statusContent.Children.Add(StatusDetail);
+        CloudStatus.Foreground = White;
+        CloudStatus.Visibility = Visibility.Collapsed;
+        CloudStatus.TextWrapping = TextWrapping.Wrap;
+        _statusContent.Children.Add(CloudStatus);
         var actions = new WrapPanel();
         RelayRetryButton.Visibility = Visibility.Collapsed;
         UnreadButton.Visibility = Visibility.Collapsed;
@@ -510,6 +502,20 @@ internal sealed class DesktopPanels
         _attached = true;
         Arrange();
     }
+
+    private bool _historyReadMaskedByRetreat;
+
+    internal bool HasConversationVisibleForRetreat => Conversation.IsVisible &&
+        ((ComposerOpen && _composerBubble is { IsVisible: true, IsArrangeValid: true, ActualWidth: > 0, ActualHeight: > 0 }) ||
+         (HistoryOpen && _renderedRows.Any(row =>
+         {
+             var card = row.IsSummary
+                 ? _threadCards.GetValueOrDefault(row.Id).Element
+                 : _liveHistory.GetValueOrDefault(row.Id)?.Card;
+             return card is not null && IsLaidOutHistoryCard(card);
+         })));
+
+    internal void SetHistoryReadMaskedByRetreat(bool masked) => _historyReadMaskedByRetreat = masked;
 
     public bool Wants(Window window) => _requested.Contains(window);
 
@@ -554,6 +560,7 @@ internal sealed class DesktopPanels
 
     public void HideSurfaces()
     {
+        OwnedWheelCanceled?.Invoke();
         _conversationIntent++;
         _requested.Clear();
         LeaveHistoryDisplay();
@@ -573,7 +580,10 @@ internal sealed class DesktopPanels
         if (_composing && ComposerOpen && !visibility.Input) return;
         var wasOpen = ConversationOpen;
         if (deliberate)
+        {
+            OwnedWheelCanceled?.Invoke();
             RecordConversationInput(restart: visibility.History && (!HistoryOpen || messageId is not null));
+        }
         if (messageId is not null)
         {
             _expandedHistoryCard = null;
@@ -591,7 +601,7 @@ internal sealed class DesktopPanels
         else _requested.Remove(Conversation);
         Arrange();
         VisibilityChanged?.Invoke();
-        if (activate && ComposerOpen && Conversation.IsVisible)
+        if (activate && !_historyReadMaskedByRetreat && ComposerOpen && Conversation.IsVisible)
         {
             _activatingComposer = true;
             try
@@ -637,14 +647,26 @@ internal sealed class DesktopPanels
 
     public void OpenUnread()
     {
-        if (_closing || _composing || _unread.Count == 0) return;
-        // The button is global, but keep the current view when it has unread
-        // messages, regardless of which rows are currently drawn.
-        var id = _openedThread is not null
-            ? _history.FirstOrDefault(row => _unread.Contains(row.Id))?.Id
+        if (_closing || _composing || CombinedUnreadCount == 0) return;
+        // Preserve the current thread preference, then compare actual
+        // original timestamps including persisted positions outside the
+        // current window. No placeholder gets a message ID or read receipt.
+        var visible = _openedThread is not null
+            ? _history.FirstOrDefault(row => _unread.Contains(row.Id))?.Message
             : null;
-        id ??= _allMessages.FirstOrDefault(m => _unread.Contains(m.Id))?.Id;
-        if (id is not null) OpenUnreadMessage(id);
+        var hidden = _cloudUnreadOutsideRange.Where(item => item.ThreadId == _openedThread)
+            .OrderBy(item => item.OldestCreatedAt).FirstOrDefault();
+        if (visible is null && hidden is null)
+        {
+            visible = (_cloudThreads.Length == 0 ? _allMessages.AsEnumerable() :
+                _historyById.Values.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence))
+                .FirstOrDefault(m => _unread.Contains(m.Id));
+            hidden = _cloudUnreadOutsideRange.OrderBy(item => item.OldestCreatedAt)
+                .ThenBy(item => item.ThreadId, StringComparer.Ordinal).FirstOrDefault();
+        }
+        if (hidden is not null && (visible is null || hidden.OldestCreatedAt < visible.CreatedAt))
+            OpenCloudUnreadOutsideRange(hidden);
+        else if (visible is not null) OpenUnreadMessage(visible.Id);
     }
 
     private void OpenUnreadMessage(string id)
@@ -681,7 +703,7 @@ internal sealed class DesktopPanels
     }
 
     public void CopyStatus() => Copy(string.Join(Environment.NewLine,
-        new[] { ConnectionText.Text, QueueText.Text, ConnectionErrorText.Text, StatusDetail.Text, RuntimeDetail.Text }));
+        new[] { ConnectionText.Text, QueueText.Text, ConnectionErrorText.Text, StatusDetail.Text, CloudStatus.Text, RuntimeDetail.Text }));
 
     public void SetRuntimeDetails(bool expanded, string text, string summary)
     {
@@ -696,27 +718,22 @@ internal sealed class DesktopPanels
     public void UpdateHistory(IReadOnlyList<ChatMessage> messages, IEnumerable<string> unread)
     {
         var unreadSet = unread.ToHashSet(StringComparer.Ordinal);
-        if (_allMessages.SequenceEqual(messages) && _unread.SetEquals(unreadSet))
+        if (_allMessages.SequenceEqual(messages) && _dotUnread.SetEquals(unreadSet))
             return;
         _allMessages = messages.ToArray();
-        _historyById = _allMessages.ToDictionary(message => message.Id, StringComparer.Ordinal);
-        _historyPresentation.KeepOnly(_historyById.Keys.ToHashSet(StringComparer.Ordinal));
-        _unread = unreadSet;
-        ProjectHistory();
-        UnreadButton.Content = $"新着 {_unread.Count}";
-        UnreadButton.Visibility = _unread.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (ConversationOpen) RequestArrange();
+        _dotUnread = unreadSet;
+        ReprojectCombinedHistory();
     }
 
     private void ProjectHistory()
     {
         var previous = _history.FirstOrDefault(row => row.Id == _anchorId);
-        if (_openedThread is not null && !_allMessages.Any(m => m.Thread?.ThreadId == _openedThread))
+        if (_openedThread is not null && !ContainsThread(_openedThread))
         {
             _openedThread = null;
             _anchorId = _returnAnchor;
         }
-        _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread);
+        _history = ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads, _cloudHistory, _cloudUnreadOutsideRange);
         _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);
         // A moved final message can empty the source while a draft still
         // targets it. Its label must not fall back to “new” or change routing.
@@ -749,7 +766,7 @@ internal sealed class DesktopPanels
             CloseThread();
             if (showHistory && !HistoryOpen) SetConversation(_visibility with { History = true }, false);
         }
-        else if (threadId is not null && _allMessages.Any(m => m.Thread?.ThreadId == threadId))
+        else if (threadId is not null && ContainsThread(threadId))
             OpenThread(threadId, showHistory: showHistory);
     }
 
@@ -762,6 +779,7 @@ internal sealed class DesktopPanels
         // Explicitly opening the thread counts even when the same card was
         // already visible as a still-unread preview in the grouped list.
         QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
+        RequestCloudHistory(id, older: false);
         VisibilityChanged?.Invoke();
     }
 
@@ -881,17 +899,38 @@ internal sealed class DesktopPanels
             RefreshDraftSurface();
     }
 
+    private string? ComposerThreadLabelTarget => _drafts.LabelTarget ?? _openedThread;
+
     private void RefreshThreadChrome()
     {
-        var id = _drafts.LabelTarget ?? _openedThread;
-        var title = _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
+        var id = ComposerThreadLabelTarget;
+        var title = CloudThread(id) is { } cloudTitle ? CloudConversationLabels.Title(cloudTitle)
+            : _history.FirstOrDefault(r => r.ThreadId == id && r.Title is not null)?.Title;
         if (title is null && id is not null)
-            title = _knownThreadTitles.GetValueOrDefault(id) ?? "スレッド";
+            title = _knownCloudDestinations.ContainsKey(id) && CloudThread(id) is null
+                ? "外部会話（接続未確認）" : _knownThreadTitles.GetValueOrDefault(id) ?? "スレッド";
         var label = title ?? "";
         if (_composerTitleText.Text != label) _composerTitleText.Text = label;
+        _composerTitleText.ToolTip = CloudThread(id) is { Metadata.Title: null } unknownTitle
+            ? label + "\nID：" + unknownTitle.Metadata.Identity.ConversationId : label;
         var replying = _drafts.Target is not null && _drafts.ReplyEnabled;
         var inDetail = _openedThread is not null;
-        var canOpen = id is not null && _allMessages.Any(m => m.Thread?.ThreadId == id);
+        var cloud = CloudThread(id);
+        if (cloud is not null)
+        {
+            _composerCloudMetadata.Text = CloudConversationLabels.Subtitle(cloud);
+            if (_cloudUnreadOutsideRange.FirstOrDefault(item => item.ThreadId == id) is { } hidden)
+                _composerCloudMetadata.Text += $"　取得範囲外の新着 {hidden.Count} 件";
+            _composerCloudMetadata.ToolTip = _composerCloudMetadata.Text;
+            _composerCloudMetadata.Visibility = Visibility.Visible;
+            _knownThreadTitles[id!] = CloudConversationLabels.Title(cloud);
+        }
+        else
+        {
+            _composerCloudMetadata.Visibility = Visibility.Collapsed;
+            _composerCloudMetadata.Text = "";
+        }
+        var canOpen = ContainsThread(id);
         _composerTitle.IsHitTestVisible = inDetail || canOpen;
         _composerTitle.Cursor = inDetail || canOpen ? Cursors.Hand : Cursors.Arrow;
         DescribeButton(_composerTitle, inDetail ? "スレッド一覧に戻る" : canOpen ? label + "を開く" : "新規");
@@ -1060,7 +1099,12 @@ internal sealed class DesktopPanels
         if (recordInput) RecordConversationInput();
         if (SoleScrollableHistoryCard() is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
-        if (target < 0 || target >= _history.Length) return;
+        if (target < 0)
+        {
+            RequestCloudHistory(_openedThread, older: true);
+            return;
+        }
+        if (target >= _history.Length) return;
         var before = VisibleHistoryPages();
         _historyIdle.Restart();
         var selected = _anchorId = _history[target].Id;
@@ -1097,27 +1141,8 @@ internal sealed class DesktopPanels
 
     private void UpdateHistoryArrows()
     {
-        var index = HistoryNavigationPosition();
-        if (HistoryOpen && _historyMaximum > 0 && index == _history.Length && _history.Length > 0)
-        {
-            // Virtual cursor just after the latest row: the existing up
-            // navigation reveals it even if no history cards remain visible.
-            _older.IsEnabled = true;
-            _newer.IsEnabled = false;
-            return;
-        }
-        if (!HistoryOpen || _historyMaximum <= 0 || index < 0 ||
-            !IsOfferedHistoryRow(_history[index].Id))
-        {
-            _older.IsEnabled = _newer.IsEnabled = false;
-            return;
-        }
-
-        var scrollable = SoleScrollableHistoryCard();
-        var offset = scrollable?.Body.VerticalOffset ?? 0;
-        var maximum = scrollable is null ? 0 : scrollable.Body.ExtentHeight - scrollable.Body.ViewportHeight;
-        _older.IsEnabled = index > 0 || offset > .01;
-        _newer.IsEnabled = index + 1 < _history.Length || maximum - offset > .01;
+        _older.IsEnabled = InspectVertical(-1) != VerticalStep.None;
+        _newer.IsEnabled = InspectVertical(1) != VerticalStep.None;
     }
 
     private bool IsOfferedHistoryRow(string id) =>
@@ -1126,7 +1151,7 @@ internal sealed class DesktopPanels
 
     private void QueueHistoryRead(HistoryReadGesture gesture, HistoryPageIdentity[] before, bool ignoreComposerFocus)
     {
-        if (_closing || !Conversation.IsVisible || !HistoryOpen)
+        if (_closing || _historyReadMaskedByRetreat || !Conversation.IsVisible || !HistoryOpen)
             return;
         // Remember only pages offered by this gesture. A pending receive/layout
         // cannot expand the set before WPF commits the arrange.
@@ -1136,7 +1161,7 @@ internal sealed class DesktopPanels
             return;
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
-            if (_closing || !Conversation.IsVisible || !HistoryOpen || _openedThread != openThreadId)
+            if (_closing || _historyReadMaskedByRetreat || !Conversation.IsVisible || !HistoryOpen || _openedThread != openThreadId)
                 return;
             var composerFocused = !ignoreComposerFocus && _composerBody.IsKeyboardFocusWithin;
             var active = Conversation.IsActive;
@@ -1144,7 +1169,7 @@ internal sealed class DesktopPanels
             var targets = HistoryReadPolicy.Targets(gesture, active, composerFocused, before, offered,
                 laidOut, _unread, openThreadId);
             if (targets.Length > 0)
-                _markRead(targets);
+                MarkCombinedHistoryRead(targets);
         }));
     }
 
@@ -1181,13 +1206,15 @@ internal sealed class DesktopPanels
         if (_openedThread is not null) return _openedThread;
         // Include summaries for already-read threads, not just cards
         // eligible for message read receipts.
-        return _renderedRows.LastOrDefault(row =>
-        {
-            var element = row.IsSummary
-                ? _threadCards.GetValueOrDefault(row.Id).Element
-                : _liveHistory.GetValueOrDefault(row.Id)?.Card;
-            return element is not null && IsLaidOutHistoryCard(element);
-        })?.ThreadId;
+        return _renderedRows.LastOrDefault(IsLaidOutHistoryRow)?.ThreadId;
+    }
+
+    private bool IsLaidOutHistoryRow(HistoryRow row)
+    {
+        var element = row.IsSummary
+            ? _threadCards.GetValueOrDefault(row.Id).Element
+            : _liveHistory.GetValueOrDefault(row.Id)?.Card;
+        return element is not null && IsLaidOutHistoryCard(element);
     }
 
     private void QueueHistoryDisplayCommit()
@@ -1398,17 +1425,18 @@ internal sealed class DesktopPanels
                 }
                 if (!probes.TryGetValue(message.Id, out var probe))
                 {
-                    var card = BuildHistoryCard(message, bodyWidth, side);
-                    var strip = AttachmentStripHeight(message, available, chrome);
+                    var card = BuildHistoryCard(message, bodyWidth, side, row);
+                    var rowChrome = row.CloudThread is null ? chrome : BubbleLayout.CloudHistoryChrome(side, Gap, scale);
+                    var strip = AttachmentStripHeight(message, available, rowChrome);
                     var measure = MeasureHistoryCard(message, bodyWidth, dpi, strip);
                     var excerpt = measure.CanCollapse && _historyPresentation.IsCollapsed(message.Id)
-                        ? measure.Excerpts.LastOrDefault(x => x.Height + chrome <= available)
+                        ? measure.Excerpts.LastOrDefault(x => x.Height + rowChrome <= available)
                         : null;
                     RenderHistoryBody(card, excerpt, bodyWidth, _historySourceViews.Contains(message.Id));
-                    var imageSpace = AvailableImageHeight(strip, available, chrome, excerpt);
+                    var imageSpace = AvailableImageHeight(strip, available, rowChrome, excerpt);
                     var visibleImages = VisibleImageHeight(message.Id, imageSpace, excerpt is not null);
                     RenderHistoryAttachmentStrip(card, bodyWidth, imageSpace, visibleImages);
-                    probe = (card, Math.Max(minimum, HistoryCardMinimum(message, chrome, excerpt, visibleImages)));
+                    probe = (card, Math.Max(rowChrome + 44, HistoryCardMinimum(message, rowChrome, excerpt, visibleImages)));
                     probes.Add(message.Id, probe);
                 }
                 if (room < probe.Minimum) break;
@@ -1442,9 +1470,9 @@ internal sealed class DesktopPanels
         {
             ClearHistory();
             _historyMaximum = 0;
-            _historyUnavailable.Visibility = HistoryOpen && _history.Length != 0
+            _historyUnavailable.Visibility = HistoryOpen && (_history.Length != 0 || OpenedCloudNotice() is not null)
                 ? Visibility.Visible : Visibility.Collapsed;
-            _older.IsEnabled = _newer.IsEnabled = false;
+            UpdateHistoryArrows();
             return;
         }
 
@@ -1471,11 +1499,13 @@ internal sealed class DesktopPanels
             _historyPresentation.Recalculate(_history.Reverse().Select(message => message.Id), (id, usePreview) =>
             {
                 if (!_historyById.TryGetValue(id, out var original)) return minimum;
-                var strip = AttachmentStripHeight(original, layoutAvailable, chrome);
+                var rowChrome = _knownCloudDestinations.ContainsKey(original.Thread?.ThreadId ?? "")
+                    ? BubbleLayout.CloudHistoryChrome(side, Gap, scale) : chrome;
+                var strip = AttachmentStripHeight(original, layoutAvailable, rowChrome);
                 var measure = MeasureHistoryCard(original, bodyWidth, dpi, strip);
                 var excerpt = usePreview && measure.CanCollapse ? measure.Preview : null;
-                var imageSpace = AvailableImageHeight(strip, layoutAvailable, chrome, excerpt);
-                return chrome + (excerpt?.Height ?? measure.FullHeight - strip)
+                var imageSpace = AvailableImageHeight(strip, layoutAvailable, rowChrome, excerpt);
+                return rowChrome + (excerpt?.Height ?? measure.FullHeight - strip)
                     + VisibleImageHeight(id, imageSpace, excerpt is not null);
             }, layoutAvailable, _displayedHistory, minimum);
         }
@@ -1518,9 +1548,11 @@ internal sealed class DesktopPanels
         var byId = wanted.ToDictionary(row => row.Id, StringComparer.Ordinal);
         var retainedCards = _liveHistory.Where(entry => byId.ContainsKey(entry.Key))
             .Select(entry => (UIElement)entry.Value.Card).ToHashSet();
+        var localYear = DateTime.Now.Year;
         foreach (var (id, summary) in _threadCards.ToArray())
         {
-            if (byId.GetValueOrDefault(id) == summary.Row)
+            if (byId.GetValueOrDefault(id) == summary.Row &&
+                (summary.Row.LatestMessageAt is null || summary.LocalYear == localYear))
                 retainedCards.Add(summary.Element);
             else _threadCards.Remove(id);
         }
@@ -1537,7 +1569,7 @@ internal sealed class DesktopPanels
             if (row.Message is not { } message)
             {
                 if (!_threadCards.TryGetValue(id, out var summary))
-                    _threadCards[id] = summary = (BuildThreadCard(row), row);
+                    _threadCards[id] = summary = (BuildThreadCard(row, localYear), row, localYear);
                 SetHistoryCardOpacity(summary.Element, first + i);
                 var summaryIndex = _historyStack.Children.IndexOf(summary.Element);
                 if (summaryIndex != i)
@@ -1548,28 +1580,26 @@ internal sealed class DesktopPanels
                 continue;
             }
             if (!_liveHistory.TryGetValue(id, out var card) || card.Source != message.Text ||
+                card.CloudBodyUnavailable != row.CloudBodyUnavailable ||
                 !card.Attachments.SequenceEqual(message.Attachments ?? []))
             {
                 if (card is not null) _historyStack.Children.Remove(card.Card);
-                card = BuildHistoryCard(message, bodyWidth, side);
+                card = BuildHistoryCard(message, bodyWidth, side, row);
                 _liveHistory[id] = card;
             }
             SetHistoryCardOpacity(card.Card, first + i);
-            card.Metadata.Text = HistoryMetadata(message) + (row.ShowsThreadTitle ? "　｜　" : "");
-            card.Header.Text = row.Title ?? "";
-            card.HeaderAction.Visibility = row.ShowsThreadTitle ? Visibility.Visible : Visibility.Collapsed;
-            if (row.ShowsThreadTitle)
-                DescribeButton(card.HeaderAction,
-                    card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
-            var strip = AttachmentStripHeight(message, layoutAvailable, chrome);
+            ApplyHistoryHeader(card, row, message);
+            var rowChrome = row.CloudThread is null ? chrome : BubbleLayout.CloudHistoryChrome(side, Gap, scale);
+            var strip = AttachmentStripHeight(message, layoutAvailable, rowChrome);
             var measure = MeasureHistoryCard(message, bodyWidth, dpi, strip);
             var preview = measure.CanCollapse && _historyPresentation.IsCollapsed(id)
-                ? measure.Excerpts.LastOrDefault(excerpt => excerpt.Height + chrome <= layoutAvailable)
+                ? measure.Excerpts.LastOrDefault(excerpt => excerpt.Height + rowChrome <= layoutAvailable)
                 : null;
             card.Collapsed = preview is not null;
-            var imageSpace = AvailableImageHeight(strip, layoutAvailable, chrome, preview);
+            var imageSpace = AvailableImageHeight(strip, layoutAvailable, rowChrome, preview);
             var visibleImages = VisibleImageHeight(id, imageSpace, card.Collapsed);
-            var cardMinimum = HistoryCardMinimum(message, chrome, preview, visibleImages);
+            var cardMinimum = HistoryCardMinimum(message, rowChrome, preview, visibleImages);
+            if (row.CloudThread is not null) cardMinimum = Math.Max(cardMinimum, rowChrome + 44);
             if (cardMinimum > 0)
                 previewMinimums.Add(card.Card, cardMinimum);
             RenderHistoryBody(card, preview, bodyWidth, _historySourceViews.Contains(id));
@@ -1594,15 +1624,56 @@ internal sealed class DesktopPanels
         UpdateHistoryArrows();
     }
 
-    private FrameworkElement BuildThreadCard(HistoryRow row)
+    private FrameworkElement BuildThreadCard(HistoryRow row, int? localYear = null) =>
+        BuildThreadSummary(row, () => NavigateThreadTitle(row.ThreadId), localYear ?? DateTime.Now.Year);
+
+    // Shared real summary-card entry, also used by isolated WPF checks before
+    // the dependent conversation fixture and its known unrelated failures.
+    internal static FrameworkElement BuildThreadSummary(HistoryRow row, Action navigate, int localYear)
     {
         var content = new StackPanel();
         var title = Label(row.Title ?? "スレッド", 13);
         title.FontWeight = FontWeights.SemiBold;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
-        var excerpt = Label(row.Excerpt ?? "", 12);
+        title.TextWrapping = TextWrapping.NoWrap;
+        var excerpt = Label(row.CloudUnreadOutsideRangeCount > 0
+            ? $"取得範囲外の新着 {row.CloudUnreadOutsideRangeCount} 件　{row.Excerpt}"
+            : row.Excerpt ?? "", 12);
         excerpt.TextTrimming = TextTrimming.CharacterEllipsis;
-        content.Children.Add(title);
+        excerpt.TextWrapping = TextWrapping.NoWrap;
+        var titleTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved
+            ? title.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : title.Text;
+        title.ToolTip = row.CloudSortTimeProvisional ? titleTip + "\n最新発言日時未確認（更新日時による仮の一覧順）" : titleTip;
+        if (row.CloudThread is { } cloud)
+        {
+            var meta = Label(CloudConversationLabels.Subtitle(cloud), 10);
+            meta.TextWrapping = TextWrapping.NoWrap;
+            meta.TextTrimming = TextTrimming.CharacterEllipsis;
+            meta.ToolTip = meta.Text;
+            content.Children.Add(meta);
+        }
+        // Keep the existing summary button (including arrow, title, excerpt
+        // and project) but explicitly exclude the new timestamp/its separator
+        // from pointer activation. A date is a passive view label, not a
+        // thread title, and an unknown date has no label or reserved width.
+        TextBlock? timeLabel = null;
+        if (row.LatestMessageAt is { } actual)
+        {
+            var heading = new DockPanel { ClipToBounds = true };
+            timeLabel = Label(HistoryTimestampText.Summary(actual, localYear) + "　｜　", 12);
+            timeLabel.TextWrapping = TextWrapping.NoWrap;
+            timeLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+            timeLabel.ClipToBounds = true;
+            timeLabel.Background = Brushes.Transparent;
+            timeLabel.Cursor = Cursors.Arrow;
+            timeLabel.VerticalAlignment = VerticalAlignment.Stretch;
+            timeLabel.ToolTip = HistoryTimestampText.Full(actual);
+            DockPanel.SetDock(timeLabel, Dock.Left);
+            heading.Children.Add(timeLabel);
+            heading.Children.Add(title);
+            content.Children.Add(heading);
+        }
+        else content.Children.Add(title);
         content.Children.Add(excerpt);
         var summary = new DockPanel { ClipToBounds = true };
         var direction = Label("›", 19);
@@ -1611,34 +1682,64 @@ internal sealed class DesktopPanels
         DockPanel.SetDock(direction, Dock.Right);
         summary.Children.Add(direction);
         summary.Children.Add(content);
-        var button = new Button
+        var button = new ThreadSummaryButton(timeLabel)
         {
             Content = summary, Background = AssistantPaper, Foreground = Ink, BorderBrush = Gold,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = 48,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = row.CloudThread is null ? 48 : 64,
             Padding = new Thickness(8, 4, 8, 4)
         };
+        // Implicit styles are looked up by exact control type. Reuse the
+        // existing Button resource explicitly for this derived control.
+        button.SetResourceReference(FrameworkElement.StyleProperty, typeof(Button));
         DescribeButton(button, (row.Title ?? "スレッド") + "を開く");
-        button.Click += (_, _) => NavigateThreadTitle(row.ThreadId);
+        button.Click += (_, _) => navigate();
         var frame = Frame(button, ActionPaper, 3);
         frame.BorderBrush = Gold;
         frame.Margin = new Thickness(7, 0, 7, Gap);
         return frame;
     }
 
-    private static string HistoryMetadata(ChatMessage message)
+    private static string HistoryMetadata(ChatMessage message, CloudConversationThread? cloud = null,
+        CloudHistoryEntry? entry = null, bool explanation = false)
     {
-        var role = message.Role == "user" ? "あなた" : message.Role == "assistant"
-            ? "羽衣ちゃん" : "お知らせ";
-        return $"{role}　{message.CreatedAt.LocalDateTime:M/d HH:mm}";
+        var role = cloud is not null
+            ? explanation ? CloudConversationLabels.RoleExplanation(cloud, message.Role) : CloudConversationLabels.Role(cloud, message.Role)
+            : message.Role == "user" ? "あなた" : message.Role == "assistant" ? "羽衣ちゃん" : "お知らせ";
+        var phase = explanation && entry is { Role: "assistant", FinalAssistantAnswer: false }
+            ? entry.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
+        var body = explanation && entry is { BodyComplete: false } ? "　本文取得不可" : "";
+        return $"{role}{phase}{body}　{HistoryTimestampText.Message(message.CreatedAt)}";
+    }
+
+    private void ApplyHistoryHeader(HistoryCard card, HistoryRow row, ChatMessage message)
+    {
+        card.Metadata.Text = HistoryMetadata(message, row.CloudThread, row.CloudEntry)
+            + (row.ShowsThreadTitle ? "　｜　" : "");
+        card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true);
+        card.Header.Text = row.Title ?? "";
+        card.Header.ToolTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved
+            ? card.Header.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : card.Header.Text;
+        card.HeaderAction.Visibility = row.ShowsThreadTitle ? Visibility.Visible : Visibility.Collapsed;
+        if (row.ShowsThreadTitle)
+            DescribeButton(card.HeaderAction,
+                card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
+        if (card.CloudSubtitle is { } subtitle && row.CloudThread is { } cloud)
+        {
+            var phase = row.CloudEntry is { Role: "assistant", FinalAssistantAnswer: false } evidence
+                ? evidence.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
+            subtitle.Text = CloudConversationLabels.Subtitle(cloud) + phase;
+            subtitle.ToolTip = subtitle.Text;
+        }
     }
 
     internal event Action<string, MessageAttachment>? SaveHistoryAttachmentRequested;
 
     internal event Func<string, MessageAttachment, Action, Task<System.Windows.Media.Imaging.BitmapSource?>>? LoadAttachmentPreviewRequested;
 
-    private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side)
+    private HistoryCard BuildHistoryCard(ChatMessage message, double bodyWidth, OverlaySide side, HistoryRow historyRow)
     {
         var user = message.Role == "user";
+        var cloudBodyUnavailable = historyRow.CloudBodyUnavailable;
         var header = new DockPanel
         {
             Height = BubbleLayout.HistoryHeader,
@@ -1650,7 +1751,8 @@ internal sealed class DesktopPanels
         DockPanel.SetDock(back, Dock.Left);
         header.Children.Add(back);
         var copy = SymbolButton("⧉", "この発言の全文をコピー", () => Copy(message.Text));
-        var read = SymbolButton("✓", "この回答を既読にする", () => _markRead([message.Id]));
+        if (cloudBodyUnavailable) copy.Visibility = Visibility.Collapsed;
+        var read = SymbolButton("✓", "この回答を既読にする", () => MarkCombinedHistoryRead([message.Id]));
         read.Visibility = Visibility.Collapsed;
         var disclosure = SymbolButton(DisclosureStateGlyph(false), "全文を表示", () =>
         {
@@ -1718,14 +1820,30 @@ internal sealed class DesktopPanels
         headerAction.Background = Brushes.Transparent;
         headerAction.HorizontalAlignment = HorizontalAlignment.Left;
         headerAction.HorizontalContentAlignment = HorizontalAlignment.Left;
-        heading.Children.Add(headerAction);
+        heading.Children.Add(headerAction); // the same title row and font as a Dot thread
+        TextBlock? cloudSubtitle = null;
+        if (historyRow.CloudThread is not null)
+        {
+            cloudSubtitle = Label("", 10);
+            cloudSubtitle.TextWrapping = TextWrapping.NoWrap;
+            cloudSubtitle.TextTrimming = TextTrimming.CharacterEllipsis;
+            cloudSubtitle.Height = BubbleLayout.CloudMetadataHeight;
+        }
         header.Children.Add(heading);
         var body = HistoryBodyBox();
         body.Text = message.Text;
         body.Width = body.MaxWidth = bodyWidth;
-        DockPanel.SetDock(header, Dock.Top);
         var content = new DockPanel();
-        content.Children.Add(header);
+        var cardHeader = header;
+        if (cloudSubtitle is not null)
+        {
+            cardHeader = new DockPanel();
+            DockPanel.SetDock(cloudSubtitle, Dock.Top);
+            cardHeader.Children.Add(cloudSubtitle);
+            cardHeader.Children.Add(header);
+        }
+        DockPanel.SetDock(cardHeader, Dock.Top);
+        content.Children.Add(cardHeader);
         UniformGrid? attachmentStrip = null;
         var attachmentPreviews = new List<HistoryAttachmentPreview>();
         if (message.Attachments is { Count: > 0 } attachments)
@@ -1772,12 +1890,16 @@ internal sealed class DesktopPanels
         content.Children.Add(body);
         var bubble = Bubble(content, user ? UserPaper : AssistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
-        TrackHistoryClick(bubble, header, () => ActivateHistoryCard(message.Id));
-        return new(bubble, content, read, body, disclosure, format, back, metadata, label, headerAction, message.Text)
+        TrackHistoryClick(bubble, cardHeader, () => ActivateHistoryCard(message.Id));
+        var card = new HistoryCard(bubble, content, read, body, disclosure, format, back, metadata, label, headerAction, message.Text)
         {
+            CloudSubtitle = cloudSubtitle,
+            CloudBodyUnavailable = cloudBodyUnavailable,
             AttachmentDisclosure = imageDisclosure, AttachmentStrip = attachmentStrip,
             AttachmentPreviews = attachmentPreviews, Attachments = message.Attachments ?? []
         };
+        ApplyHistoryHeader(card, historyRow, message);
+        return card;
     }
 
     private static void RenderHistoryBody(HistoryCard card, HistoryExcerpt? preview, double width, bool showSource)
@@ -1992,7 +2114,9 @@ internal sealed class DesktopPanels
         var maxHeight = BubbleLayout.ClientDip(zone.Bounds.Height, clientHeight, scale);
         var bodyWidth = BubbleLayout.BodyWidth(width, scale);
         var vertical = zone.Side is OverlaySide.Above or OverlaySide.Below;
-        var composerChrome = (vertical ? 84.0 : 72.0) + _composerTitleBar.Height + _composerTitleBar.Margin.Bottom;
+        var composerChrome = (vertical ? 84.0 : 72.0) + _composerTitleBar.Height + _composerTitleBar.Margin.Bottom
+            + (_composerCloudMetadata.Visibility == Visibility.Visible
+                ? BubbleLayout.RoundUp(BubbleLayout.CloudMetadataHeight, scale) : 0);
         var available = BubbleLayout.ConversationBodyBudget(maxHeight, NavHeight, scale);
         _conversationRoot.SetWorkAreaHistoryBudget(
             BubbleLayout.ConversationBodyBudget(fullHeight / scale, NavHeight, scale));
@@ -2021,7 +2145,9 @@ internal sealed class DesktopPanels
                     _draftAttachmentList.Width = bodyWidth;
                     SendFeedbackText.MaxHeight = feedback;
                     var historyReserve = HistoryOpen && _history.Length != 0
-                        ? BubbleLayout.HistoryChrome(zone.Side, Gap, scale) + minimumLine + 1 / scale
+                        ? (_openedThread is not null && CloudThread(_openedThread) is not null
+                            ? BubbleLayout.CloudHistoryChrome(zone.Side, Gap, scale)
+                            : BubbleLayout.HistoryChrome(zone.Side, Gap, scale)) + minimumLine + 1 / scale
                         : 0;
                     var maxText = BubbleLayout.ComposerBodyBudget(available, composerChrome + attachmentsHeight,
                         feedback, minimumLine, historyReserve, scale);
@@ -2055,7 +2181,11 @@ internal sealed class DesktopPanels
         else if (_composerBubble is not null)
             _composerBubble.Visibility = Visibility.Collapsed;
 
-        _historyUnavailable.Text = "右クリックで入力を閉じると履歴を表示できます。";
+        var persistentCloudNotice = HistoryOpen && OpenedCloudHasGap;
+        _conversationRoot.SetShowHintWithHistory(persistentCloudNotice);
+        _historyUnavailable.Text = OpenedCloudNotice() ?? "右クリックで入力を閉じると履歴を表示できます。";
+        _historyUnavailable.Background = persistentCloudNotice ? AssistantPaper : null;
+        _historyUnavailable.ToolTip = persistentCloudNotice ? _cloudStates.FirstOrDefault(s => s.ThreadId == _openedThread)?.Notice : null;
         RenderHistory(bodyWidth, available, zone.Side, scale, dpi);
         UpdateHistoryComposerShortcut();
         _navFrame.Width = Math.Min(width, NavWidth);
