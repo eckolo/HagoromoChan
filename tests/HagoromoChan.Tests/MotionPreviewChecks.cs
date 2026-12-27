@@ -1,4 +1,5 @@
 using HagoromoChan.Desktop;
+using HagoromoChan.Testing;
 
 
 
@@ -43,6 +44,17 @@ internal static class MotionPreviewChecks
 
     public static void FirstClassDefinitions()
     {
+        if (!MotionPatternCoverage.LocalPatternsMatch() || !MotionPatternCoverage.PreviewPatternsMatch() ||
+            !MotionPatternCoverage.PosePatternsMatch())
+            throw new InvalidOperationException("A motion pattern inventory or cell geometry changed; update its independent regression expectations.");
+        // Negative controls: changing the count or adding an unreviewed member
+        // must not pass merely because the remaining known members still match.
+        if (!MotionPatternCoverage.CoversExactly(["a", "b"], ["b", "a"]) ||
+            MotionPatternCoverage.CoversExactly(["a"], ["a", "b"]) ||
+            MotionPatternCoverage.CoversExactly(["a", "b", "c"], ["a", "b"]) ||
+            MotionPatternCoverage.CoversExactly(["a", "a", "b"], ["a", "b"]) ||
+            MotionPatternCoverage.CoversExactly(["a", "c"], ["a", "b"]))
+            throw new InvalidOperationException("Pattern inventory checks must detect additions, removals, duplicates and replacements.");
         var motion = CharacterReactionState.PreviewMotions;
         var left = motion["glance-left"];
         var right = motion["glance-right"];
@@ -90,8 +102,8 @@ internal static class MotionPreviewChecks
             .Where(line => line.StartsWith("| `", StringComparison.Ordinal))
             .Select(line => line.Split('|', StringSplitOptions.TrimEntries)[1..4])
             .Select(columns => (Key: columns[0].Trim('`'), Name: columns[1], Purpose: columns[2]))
-            .ToHashSet();
-        if (rows.Any(row => row.Purpose.EndsWith("を確認", StringComparison.Ordinal)) || rows.Count != definitions.Count() || definitions.Any(d => !rows.Contains((d.Key, d.JapaneseName, d.Purpose))))
+            .ToArray();
+        if (!MotionPatternCoverage.CoversExactly(rows.Select(row => row.Key), definitions.Select(d => d.Key)) || rows.Any(row => row.Purpose.EndsWith("を確認", StringComparison.Ordinal)) || rows.Length != definitions.Count() || definitions.Any(d => !rows.Contains((d.Key, d.JapaneseName, d.Purpose))))
             throw new InvalidOperationException("Preview definitions and the feature catalog disagree.");
     }
 }

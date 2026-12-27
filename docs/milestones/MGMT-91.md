@@ -35,3 +35,11 @@
 - 描画検査の集合判定はmainと同文。mainのLocalMotionCells.Keysは既に6個＋M33のidle-glance-left/right/idle-breezeの9個を登録している（CharacterReactionState.cs `49e0eba23054e703af22a8076ea599c1bf7a9e92`）。前段で9キーの素材/crop/足元等を検査してから古い6件の固定集合に失敗する。期待集合に既存の3件を加えて厳密一致を維持、描画・資産・製品変更なし。後続の描画回帰も再実行する。
 - .NET SDKのUTF-8 CLI出力契約に合わせ、dotnet子プロセスのみに標準出力・標準エラーのUTF-8読み取りおよびDOTNET_CLI_FORCE_UTF8_ENCODING=1を設定。登録テストexeはリダイレクトされた出力先のみUTF-8 StreamWriterを使用し、端末のコードページを変更しない。Core.TestDiagnosticsで合成日本語診断を出力し、実入口のInformationで表示・Noneで抑制を確認する。
 - 追加実機確認（未実施）: 同修正候補で `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\Test.ps1 -LogLevel Information` を再実行。ビルド日本語の可読性、Core合計122、WindowsRuntime 1件、WindowsLayout全件の結果を確認。失敗時も未確認の項目を合格扱いしない。既存の通常SSPを停止する必要なし。
+
+### Windows 2回目結果と検査網の補強（候補）
+
+- 実機候補 `9ea535041f4cd23fc02352175488cc9ddd925495`: Core 122/122、WindowsRuntime 1/1、3プロジェクトのビルド成功、日本語出力正常。WindowsLayout は前回の不整合箇所を越え、CheckConversationRestFrames で MissingMethodException（HRESULT=0x80131513）。未実行の後続判定を成功扱いしない。
+- 原因: mainから存在する旧Activator.CreateInstance(stateType, [false]) はCharacterReactionState(bool, Func<int,int,int>?, Func<string,bool>?) に対し引数が1個。C#の既定引数は反射で補われない。モーション素材・状態・サンプル・フレームは既存InternalsVisibleToを使って型付き入口へ変更し、挙動条件・時間・ピクセル比較を維持。DesktopPanels、HistoryBodyMeasurement、NativeHistoryStack、NativeDesktopも型付き生成・呼出しへ移し、残るprivate WPF反射は旧mainの4 partial と名前・引数個数を照合。反射でメソッド名・引数個数が合わない場合は操作名を示して失敗する。製品コードの公開範囲は変更しない。
+- プール前提の追加照合: ChatStoreのSqliteConnectionStringBuilderはDataSource=databasePath、Mode=ReadWriteCreate、Pooling=false（main blob `4658cf14603314e819cdf9836f41a465272d4f82`）。直接接続を使うProgram.csのlegacySchema、CloudConversationChecks.csの旧読取もPooling=False。前回のLegacyPromotedRevision修正は同じ本稼働接続条件に統一したもので、製品動作を変えていない。この候補で追加変更なし。
+- 利用者の指示に従い、製品定義から期待値を生成しない共有検査 MotionPatternCoverage を導入。独立したローカル描画9種・セル3枚/寸法/足位置、プレビュー28種、状態enum19種の完全一致（重複も拒否）を既存Core.MotionPreview.DefinitionsとWindowsLayoutで検査する。追加・削除・置換・重複の陰性対照も実行予定。WPFの実埋込リソース名を独立期待集合と照合し未登録PNGも検出、描画の全キー・全セル走査を維持する。プレビュー文書の重複行も除去せず検出する。共通runner manifestの3入口、Core登録の重複ID検査・MotionsのPreviewAlias/重複キー検証は現行維持。既存検査が手作業で定義する全製品分岐を機械的に推定する仕組みは今回未導入。以降の変動する製品パターン群でも独立期待集合・全件走査・欠落/追加/重複の陰性対照を採用する方針とし、対象ごとの期待値を明確化する（全製品再設計は本MGMT-91の範囲外）。
+- 次の検証: Coreの定義検査と全件、Windows対象ビルド、WPF埋込リソース一覧採取、同一版を実Windowsで共通入口から実行して、反射修正後の後続判定まで確認。静的照合とWindows実測は別記録。利用者の通常稼働SSP停止は不要。

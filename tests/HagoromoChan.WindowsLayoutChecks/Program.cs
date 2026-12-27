@@ -89,47 +89,48 @@ internal static class Program
         CheckPreviewPoseAnchors();
         CheckComposerClipboardPaste();
         CheckThreadShortcutMouseRelease();
-        var type = typeof(App).Assembly.GetType("HagoromoChan.Desktop.DesktopPanels", true)!;
+        var type = typeof(DesktopPanels);
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132, Height = 140, ShowActivated = false };
-        object? panelTarget = null;
+        DesktopPanels? panelTarget = null;
         var explicitlyRead = new HashSet<string>(StringComparer.Ordinal);
-        var panels = Activator.CreateInstance(type, owner, (Action)(() => { }),
-            (Action)(() => type.GetMethod("OpenUnread")!.Invoke(panelTarget, null)),
-            (Action<IReadOnlyList<string>>)(ids => explicitlyRead.UnionWith(ids)),
-            (Action)(() => type.GetMethod("FocusInput")!.Invoke(panelTarget, null)))!;
+        var panels = new DesktopPanels(owner, () => { }, () => panelTarget!.OpenUnread(),
+            ids => explicitlyRead.UnionWith(ids), () => panelTarget!.FocusInput());
         panelTarget = panels;
         const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        object? Invoke(string name, params object[] args) => type.GetMethod(name, Flags)!.Invoke(panels, args);
+        object? Invoke(string name, params object[] args)
+        {
+            // Private WPF inspection remains reflection-based, but changes to
+            // signatures must fail with the affected fixture operation, not a null reference.
+            var method = type.GetMethod(name, Flags);
+            if (method is null || method.GetParameters().Length != args.Length)
+                throw new LayoutCheckFailure($"Fixture method signature changed: {name} ({args.Length} arguments).");
+            return method.Invoke(panels, args);
+        }
         var window = (Window)type.GetProperty("Conversation")!.GetValue(panels)!;
         var root = (FrameworkElement)window.Content;
         var stack = (Panel)type.GetField("_historyStack", Flags)!.GetValue(panels)!;
         var editor = (TextBox)type.GetProperty("MessageInput")!.GetValue(panels)!;
-        var desktop = type.Assembly.GetType("HagoromoChan.Desktop.NativeDesktop", true)!;
-        var sideType = type.Assembly.GetType("HagoromoChan.Desktop.OverlaySide", true)!;
-        var layout = type.Assembly.GetType("HagoromoChan.Desktop.BubbleLayout", true)!;
         // A history card can be measured before its theme template exists.
         // Keep the startup regression in the same Windows conversation test.
         Phase("History metrics before template");
         var measuringBody = (TextBox)type.GetMethod("HistoryBodyBox", Flags | BindingFlags.Static)!.Invoke(null, null)!;
         measuringBody.Template = null;
-        var metricsType = type.Assembly.GetType("HagoromoChan.Desktop.HistoryBodyMeasurement", true)!;
-        var metrics = metricsType.GetMethod("Measure")!.Invoke(null,
-            [measuringBody, "一行目\r\n二行目\r\n三行目\r\n四行目", 220d, new DpiScale(1, 1), 3])!;
-        var previews = (Array)metricsType.GetProperty("Excerpts")!.GetValue(metrics)!;
-        var full = (double)metricsType.GetProperty("FullHeight")!.GetValue(metrics)!;
+        var metrics = HistoryBodyMeasurement.Measure(measuringBody, "一行目\r\n二行目\r\n三行目\r\n四行目",
+            220d, new DpiScale(1, 1), 3);
+        var previews = metrics.Excerpts;
+        var full = metrics.FullHeight;
         Require(measuringBody.Template is null && previews.Length == 3 && double.IsFinite(full) && full > 0,
             "An untemplated history body could not produce three whole-line previews.");
-        var third = previews.GetValue(2)!;
-        var preview = (string)third.GetType().GetProperty("Text")!.GetValue(third)!;
-        var previewHeight = (double)third.GetType().GetProperty("Height")!.GetValue(third)!;
+        var third = previews[2];
+        var preview = third.Text;
+        var previewHeight = third.Height;
         Require(preview == "一行目\r\n二行目\r\n三行目" && previewHeight > 0 && previewHeight < full,
             "Pre-template formatting miscounted explicit line breaks or the expanded/preview heights.");
 
         // The panel's final offers must reflect the native height budget,
         // not just which cards were supplied by the history projection.
-        var nativeStackType = type.Assembly.GetType("HagoromoChan.Desktop.NativeHistoryStack", throwOnError: true)!;
-        var fitStack = (Panel)Activator.CreateInstance(nativeStackType)!;
-        nativeStackType.GetMethod("SetMinimumCardHeight")!.Invoke(fitStack, [20d]);
+        var fitStack = new NativeHistoryStack();
+        fitStack.SetMinimumCardHeight(20d);
         var olderFitCard = new Border { Height = 70 };
         var latestFitCard = new Border { Height = 85 };
         fitStack.Children.Add(olderFitCard);
@@ -139,7 +140,7 @@ internal static class Program
             fitStack.Measure(new Size(300d, height));
             fitStack.Arrange(new Rect(0, 0, 300d, height));
         }
-        bool IsOffered(UIElement element) => (bool)nativeStackType.GetMethod("Offers")!.Invoke(fitStack, [element])!;
+        bool IsOffered(UIElement element) => fitStack.Offers(element);
         FitLayout(180d);
         Require(IsOffered(olderFitCard) && IsOffered(latestFitCard), "Both cards must first receive a valid slot.");
         FitLayout();
@@ -152,11 +153,11 @@ internal static class Program
             olderFitCard.IsHitTestVisible && Math.Abs(olderFitCard.ActualHeight - 70d) < .01,
             "An excluded candidate must remain measurable and return at full height when it fits again.");
         FitLayout();
-        nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [true]);
+        fitStack.SetPinFirst(true);
         FitLayout();
         Require(IsOffered(olderFitCard), "Explicit navigation must retain its leading anchor.");
-        nativeStackType.GetMethod("SetPinFirst")!.Invoke(fitStack, [false]);
-        nativeStackType.GetMethod("SetExpandedCardIndex")!.Invoke(fitStack, [0]);
+        fitStack.SetPinFirst(false);
+        fitStack.SetExpandedCardIndex(0);
         olderFitCard.Height = 90d;
         FitLayout();
         Require(IsOffered(olderFitCard) && !IsOffered(latestFitCard) &&
@@ -168,11 +169,9 @@ internal static class Program
         Phase("owner.Show completed");
         try
         {
-            var area = desktop.GetMethod("WorkArea", [typeof(Window)])!.Invoke(null, [owner])!;
-            int Px(object rect, string name) => (int)rect.GetType().GetProperty(name)!.GetValue(rect)!;
-            var edge = Activator.CreateInstance(area.GetType(), [
-                Px(area, "Right") - 136, Px(area, "Bottom") - 144, 132, 140])!;
-            desktop.GetMethod("SetBounds")!.Invoke(null, [owner, edge]);
+            var area = NativeDesktop.WorkArea(owner);
+            var edge = new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140);
+            NativeDesktop.SetBounds(owner, edge);
             Phase("panels.Attach");
             Invoke("Attach");
             Phase("panels.Attach completed");
@@ -272,7 +271,7 @@ internal static class Program
             }
             void InsideClient(FrameworkElement element)
             {
-                var (nativeWidth, nativeHeight) = ((int, int))desktop.GetMethod("ClientSize")!.Invoke(null, [window])!;
+                var (nativeWidth, nativeHeight) = NativeDesktop.ClientSize(window);
                 var scale = VisualTreeHelper.GetDpi(root).DpiScaleX;
                 var point = element.TranslatePoint(new Point(0, 0), root);
                 Require(point.X >= -1 / scale && point.Y >= -1 / scale &&
@@ -286,9 +285,9 @@ internal static class Program
                 Phase("ShowMessage " + id);
                 ShowFixture(id);
                 Layout(id);
-                var bounds = desktop.GetMethod("Bounds")!.Invoke(null, [window])!;
-                Require(Px(bounds, "X") >= Px(area, "X") && Px(bounds, "Y") >= Px(area, "Y") &&
-                    Px(bounds, "Right") <= Px(area, "Right") && Px(bounds, "Bottom") <= Px(area, "Bottom"),
+                var bounds = NativeDesktop.Bounds(window);
+                Require(bounds.X >= area.X && bounds.Y >= area.Y &&
+                    bounds.Right <= area.Right && bounds.Bottom <= area.Bottom,
                     "The native HWND escaped the work area.");
                 var (card, _, body) = Active();
                 InsideClient(card);
@@ -338,11 +337,11 @@ internal static class Program
             Require(Math.Abs(arrowBody.VerticalOffset - topBefore) < .01, "Native up/down was not reversible.");
 
             var scale = VisualTreeHelper.GetDpi(root).DpiScaleX;
-            var width = (double)layout.GetMethod("BodyWidth")!.Invoke(null, [root.ActualWidth, scale])!;
+            var width = BubbleLayout.BodyWidth(root.ActualWidth, scale);
             double? x = null;
             foreach (var side in new[] { "Right", "Left" })
             {
-                Invoke("RenderHistory", width, (double)root.ActualHeight, Enum.Parse(sideType, side), scale,
+                Invoke("RenderHistory", width, (double)root.ActualHeight, Enum.Parse<OverlaySide>(side), scale,
                     VisualTreeHelper.GetDpi(root));
                 Layout("Bubble tail side: " + side);
                 var (_, frame, body) = Active();
@@ -1854,17 +1853,32 @@ internal static class Program
     private static void CheckLocalMotionResources()
     {
         var assembly = typeof(App).Assembly;
-        var model = assembly.GetType("HagoromoChan.Desktop.LocalMotionCells", true)!;
-        var keys = (IReadOnlyList<string>)model.GetProperty("Keys")!.GetValue(null)!;
-        var type = assembly.GetType("HagoromoChan.Desktop.CharacterReactionArtwork", true)!;
+        Require(MotionPatternCoverage.LocalPatternsMatch(), "all local-action sheets and cell geometry are mapped");
+        Require(MotionPatternCoverage.PreviewPatternsMatch() && MotionPatternCoverage.PosePatternsMatch(),
+            "all motion preview and pose patterns have reviewed expectations");
+        var keys = LocalMotionCells.Keys;
+        // The WPF wildcard resource declaration must not allow an additional
+        // unregistered local-action sheet to escape the independent inventory.
+        using (var resources = assembly.GetManifestResourceStream("HagoromoChan.Desktop.g.resources"))
+        {
+            Require(resources is not null, "the compiled WPF resource inventory is available");
+            using var reader = new System.Resources.ResourceReader(resources!);
+            var entries = reader.GetEnumerator();
+            var sheetKeys = new List<string>();
+            const string prefix = "assets/localactions/";
+            while (entries.MoveNext())
+                if (entries.Key is string key && key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                    key.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                    sheetKeys.Add(key[prefix.Length..^4]);
+            Require(MotionPatternCoverage.ResourcePatternsMatch(sheetKeys), "all embedded local-action sheets are mapped");
+        }
         var uri = new Uri("pack://application:,,,/HagoromoChan.Desktop;component/Assets/Mascot.png");
         var original = new BitmapImage(uri);
         var cleanDirectory = Directory.CreateTempSubdirectory("local-action-art-test-");
         try
         {
-            var artwork = Activator.CreateInstance(type, original, cleanDirectory.FullName, true)!;
-            var frame = type.GetMethod("Frame")!;
-            var idle = (DrawingImage)type.GetProperty("RestingImage")!.GetValue(artwork)!;
+            var artwork = new CharacterReactionArtwork(original, cleanDirectory.FullName, bundledArtwork: true);
+            var idle = (DrawingImage)artwork.RestingImage;
             var restingBody = (ImageDrawing)((DrawingGroup)idle.Drawing).Children[1];
             var standing = (BitmapSource)restingBody.ImageSource;
             var standingWaist = ReadWaistPixels(standing);
@@ -1872,7 +1886,7 @@ internal static class Program
             foreach (var key in keys)
             for (var cell = 0; cell < 3; cell++)
             {
-                var image = (DrawingImage)frame.Invoke(artwork, [key, 0d, 0d, 0d, cell])!;
+                var image = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                 Require(!ReferenceEquals(image, idle), $"unexpected fallback for {key}/{cell}");
                 var child = (ImageDrawing)((DrawingGroup)image.Drawing).Children[1];
                 var crop = (CroppedBitmap)child.ImageSource;
@@ -1891,18 +1905,13 @@ internal static class Program
                     Math.Abs(child.Rect.Y + 360 * scale - (original.PixelHeight - 8 * scale)) < .001,
                     $"foot anchor mismatch: {key}/{cell}");
             }
-            Require(keys.ToHashSet(StringComparer.Ordinal).SetEquals(new[]
-                { "startup-bow", "head-tilt-left", "head-tilt-right", "peek-left", "peek-right", "conversation-close",
-                    "idle-glance-left", "idle-glance-right", "idle-breeze" }),
-                "all local-action sheets are mapped");
             foreach (var height in new[] { 120d, 180d, 260d })
             foreach (var dpiScale in new[] { 1d, 1.25, 1.5, 2d })
             {
                 // CheckPlacement uses the integer-pixel window width as well as height.
                 var widthPixels = Math.Floor(height * dpiScale * original.PixelWidth / original.PixelHeight);
-                type.GetMethod("SetDisplayScale")!.Invoke(artwork,
-                    [Math.Min(widthPixels / original.PixelWidth, height * dpiScale / original.PixelHeight)]);
-                var neutral = (DrawingImage)type.GetProperty("RestingImage")!.GetValue(artwork)!;
+                artwork.SetDisplayScale(Math.Min(widthPixels / original.PixelWidth, height * dpiScale / original.PixelHeight));
+                var neutral = (DrawingImage)artwork.RestingImage;
                 if (height == 260 && dpiScale == 1)
                     CheckConversationRestFrames(artwork, neutral, original);
                 var expected = RenderMascotPixels(neutral, original, height, dpiScale, lowerBodyOnly: true);
@@ -1910,7 +1919,7 @@ internal static class Program
                 foreach (var key in keys)
                 for (var cell = 0; cell < 3; cell++)
                 {
-                    var gesture = (DrawingImage)frame.Invoke(artwork, [key, 0d, 0d, 0d, cell])!;
+                    var gesture = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                     var neutralBody = (ImageDrawing)((DrawingGroup)neutral.Drawing).Children[1];
                     var gestureBody = (ImageDrawing)((DrawingGroup)gesture.Drawing).Children[1];
                     var a = neutralBody.Rect;
@@ -1927,35 +1936,21 @@ internal static class Program
         Console.WriteLine("PASS local-action exact WPF resource, crop and anchor for every drawn cell");
     }
 
-    private static void CheckConversationRestFrames(object artwork, DrawingImage resting, BitmapSource original)
+    private static void CheckConversationRestFrames(CharacterReactionArtwork artwork, DrawingImage resting, BitmapSource original)
     {
-        var assembly = typeof(App).Assembly;
-        var stateType = assembly.GetType("HagoromoChan.Desktop.CharacterReactionState", true)!;
-        var sample = stateType.GetMethod("Sample")!;
-        var observeCursor = stateType.GetMethod("ObserveCursor")!;
-        var changed = stateType.GetMethod("ConversationChanged")!;
-        var draw = artwork.GetType().GetMethod("Frame")!;
-        var frameType = sample.ReturnType;
-        var artworkKey = frameType.GetProperty("Artwork")!;
-        var progress = frameType.GetProperty("ArtworkProgress")!;
-        var gazeX = frameType.GetProperty("GazeX")!;
-        var gazeY = frameType.GetProperty("GazeY")!;
-        var cell = frameType.GetProperty("ArtworkCell")!;
-
         var frontPixels = RenderMascotPixels(resting, original, 260, 1);
-        var down = (DrawingImage)draw.Invoke(artwork, ["look", 1d, 0d, 1d, -1])!;
+        var down = (DrawingImage)artwork.Frame("look", 1d, 0d, 1d, -1);
         var downPixels = RenderMascotPixels(down, original, 260, 1);
         Require(!frontPixels.AsSpan().SequenceEqual(downPixels), "the standing and down-gaze references must differ");
         foreach (var opening in new[] { true, false })
         {
-            var state = Activator.CreateInstance(stateType, [false])!;
-            changed.Invoke(state, [!opening, opening, 0L, true, true, 0d]);
+            var state = new CharacterReactionState(customArtwork: false);
+            state.ConversationChanged(!opening, opening, 0L, true, true, 0d);
             byte[] PixelsAt(long ms)
             {
-                observeCursor.Invoke(state, [(0d, 1d)]);
-                var frame = sample.Invoke(state, [ms])!;
-                var image = (ImageSource)draw.Invoke(artwork, [artworkKey.GetValue(frame), progress.GetValue(frame),
-                    gazeX.GetValue(frame), gazeY.GetValue(frame), cell.GetValue(frame)])!;
+                state.ObserveCursor((0d, 1d));
+                var frame = state.Sample(ms);
+                var image = artwork.Frame(frame.Artwork, frame.ArtworkProgress, frame.GazeX, frame.GazeY, frame.ArtworkCell);
                 return RenderMascotPixels(image, original, 260, 1);
             }
 
