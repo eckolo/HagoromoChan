@@ -1653,9 +1653,30 @@ internal static class Program
                 composerTitleText.TranslatePoint(new Point(), window).Y,
                 "The small composer metadata line must also appear above its standard title.");
 
-            Invoke("NavigateHistory", -1, true);
-            Layout("older boundary requests the preceding page");
-            Require(requests.Last() == (cloudId, latestCloud.MessageId), "Up at the loaded boundary requests the exact older anchor.");
+            // Real one-record partial history: the empty-history hint used to
+            // be hidden whenever the single card fitted, and with the composer
+            // closed the wheel was diverted to opening the input surface.
+            Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { external },
+                new[] { latestCloud }, new[] { new CloudThreadHistoryState(cloudId, false, true,
+                    "履歴欠損の可能性あり（取得済み発言を表示）", false, false, false, true) },
+                new[] { latestCloud.MessageId });
+            Invoke("CloseComposer");
+            Layout("partial cloud history and notice without the composer");
+            var gapHint = (TextBlock)type.GetField("_historyUnavailable", Flags)!.GetValue(panels)!;
+            Require(OfferedHistory().Contains(latestCloud.MessageId) && gapHint.ActualHeight > 0 &&
+                gapHint.Opacity == 1 && gapHint.Text.Contains("履歴欠損の可能性") && gapHint.Text.Contains("↑"),
+                "Even one displayed partial history card must retain a visible scoped gap/continuation notice.");
+            var beforeOlder = requests.Count;
+            Invoke("ResetWheelJourney");
+            WheelOnNavigation(120);
+            Require(!ComposerIsOpen() && requests.Count == beforeOlder + 1 &&
+                requests.Last() == (cloudId, latestCloud.MessageId),
+                "Ordinary Up at the external boundary must request the genuine older anchor without opening input.");
+            WheelOnNavigation(120);
+            Require(!ComposerIsOpen() && requests.Count == beforeOlder + 1,
+                "While the same older anchor is pending, repeated Up cannot duplicate the request or open input.");
+            Invoke("OpenBoth");
+            Layout("external draft retained after boundary request");
             var oldCloud = new CloudCachedMessage("cloud-fixture-old", cloudId,
                 new("remote-old", "user", "以前の質問", DateTimeOffset.UnixEpoch.AddMinutes(2),
                     DateTimeOffset.UnixEpoch.AddMinutes(2), 1, true, false));
@@ -1666,6 +1687,8 @@ internal static class Program
             Layout("older page added and title changed without changing draft");
             Require(Destination().ThreadId == cloudId && editor.Text == "クラウド下書き" &&
                 composerTitleText.Text == "改名後の会話", "Rename/paging must use the same cloud thread.");
+            Require(gapHint.Opacity == 0 || gapHint.ActualHeight == 0,
+                "Resolved gap must release its persistent notice budget.");
             Invoke("RevealMessage", oldCloud.MessageId);
             Layout("external request role has no invented sender");
             var requestCard = live[oldCloud.MessageId]!;

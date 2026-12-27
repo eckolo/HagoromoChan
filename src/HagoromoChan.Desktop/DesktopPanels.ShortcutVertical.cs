@@ -32,8 +32,9 @@ internal sealed partial class DesktopPanels
                                 : VerticalStep.CloseBoth
                 : direction < 0 ? VerticalStep.OpenComposer : VerticalStep.None;
 
+        var external = CloudThread(_openedThread) is not null;
         if (_history.Length == 0)
-            return direction < 0 && ComposerOpen && CanRequestOlderCloudPage ? VerticalStep.CloudOlder
+            return direction < 0 && external ? CanRequestOlderCloudPage ? VerticalStep.CloudOlder : VerticalStep.None
                 : direction < 0 ? ComposerOpen ? VerticalStep.None : VerticalStep.OpenComposerOnly
                                  : ComposerOpen ? VerticalStep.CloseBoth : VerticalStep.None;
         var index = HistoryNavigationPosition();
@@ -41,7 +42,10 @@ internal sealed partial class DesktopPanels
             return direction < 0 && _historyMaximum > 0 ? VerticalStep.History : VerticalStep.None;
         if (_historyMaximum <= 0 || index < 0 || index >= _history.Length || !IsOfferedHistoryRow(_history[index].Id))
             return VerticalStep.None;
-        if (direction < 0 && !ComposerOpen)
+        // Read-only external detail must be able to reach its provider
+        // cursor without opening the composer first. Ordinary SSP retains
+        // the existing input-stage priority.
+        if (direction < 0 && !ComposerOpen && !external)
             return CanRestoreShortcutHistory() ? VerticalStep.OpenComposer : VerticalStep.None;
         if (SoleScrollableHistoryCard() is { } card)
         {

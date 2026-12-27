@@ -289,10 +289,18 @@ internal sealed partial class DesktopPanels
             target.Requested.Add((latest, before));
     }
 
+    private bool OpenedCloudHasGap => CloudThread(_openedThread) is { } cloud &&
+        _cloudStates.Any(s => s.ThreadId == cloud.ThreadId && s.HistoryMayHaveGaps);
+
     private string? OpenedCloudNotice()
     {
         if (CloudThread(_openedThread) is not { } thread) return null;
         var state = _cloudStates.FirstOrDefault(s => s.ThreadId == thread.ThreadId);
+        if (state is { HistoryMayHaveGaps: true })
+            return state.Loading ? "履歴欠損の可能性あり・同期中" :
+                state.ReadFailed ? state.HasMoreOlder ? "履歴欠損・取得失敗（↑で再取得）" : "履歴欠損・取得失敗（再確認待ち）" :
+                state.HasMoreOlder ? "履歴欠損の可能性あり（↑で前の履歴を取得）" :
+                "履歴欠損の可能性あり（続きの取得先未確認）";
         if (state?.Loading == true) return state.VerifiedRange || string.IsNullOrWhiteSpace(state.Notice)
             ? "クラウド履歴を同期中" : state.Notice + "・同期中";
         if (!string.IsNullOrWhiteSpace(state?.Notice)) return state.Notice;
@@ -314,7 +322,7 @@ internal sealed partial class DesktopPanels
         {
             if (CloudHistoryRequested is null || CloudThread(_openedThread) is not { } opened) return false;
             var state = _cloudStates.FirstOrDefault(s => s.ThreadId == opened.ThreadId);
-            if (state is { Loading: true } or { HasMoreOlder: false }) return false;
+            if (state is { Loading: true } or { HasMoreOlder: false } or { CatalogPending: true }) return false;
             return !_cloudPageRequests.Contains((opened.ThreadId, OldestCloudMessage(opened.ThreadId)));
         }
     }

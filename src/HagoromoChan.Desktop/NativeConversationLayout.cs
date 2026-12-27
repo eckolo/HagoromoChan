@@ -14,6 +14,13 @@ internal sealed class NativeConversationLayout : Panel
     private double _navigationHeight;
     private double _historyHeight;
     private double _hintHeight;
+    private bool _showHintWithHistory;
+    public void SetShowHintWithHistory(bool show)
+    {
+        if (_showHintWithHistory == show) return;
+        _showHintWithHistory = show;
+        InvalidateMeasure();
+    }
     public NativeHistoryStack? History { get; set; }
     public FrameworkElement? Hint { get; set; }
     public FrameworkElement? Navigation { get; set; }
@@ -61,7 +68,11 @@ internal sealed class NativeConversationLayout : Panel
         _navigationHeight = Measure(Navigation, width, budget);
         _composerHeight = Measure(Composer, width, budget - _navigationHeight);
         var historyBudget = budget - _navigationHeight - _composerHeight;
-        History?.SetHeightProbeLimit(Math.Max(budget - _navigationHeight, _workAreaHistoryBudget));
+        // A scoped history-gap notice remains visible alongside cached cards.
+        // Measure it before history, not as the empty-history fallback.
+        _hintHeight = _showHintWithHistory ? Measure(Hint, width, historyBudget) : 0;
+        historyBudget -= _hintHeight;
+        History?.SetHeightProbeLimit(Math.Max(budget - _navigationHeight - _hintHeight, _workAreaHistoryBudget));
         _historyHeight = Measure(History, width, historyBudget);
         // Keep the editor usable, but give its extra room to the last card
         // when the card would otherwise scroll despite fitting alongside it.
@@ -70,10 +81,11 @@ internal sealed class NativeConversationLayout : Panel
         {
             var amount = Math.Min(stack.BottomShortage, _composerHeight - _minimumComposerHeight);
             _composerHeight = Measure(Composer, width, _composerHeight - amount);
-            historyBudget = budget - _navigationHeight - _composerHeight;
+            historyBudget = budget - _navigationHeight - _composerHeight - _hintHeight;
             _historyHeight = Measure(History, width, historyBudget);
         }
-        _hintHeight = _historyHeight == 0 ? Measure(Hint, width, historyBudget) : 0;
+        if (!_showHintWithHistory)
+            _hintHeight = _historyHeight == 0 ? Measure(Hint, width, historyBudget) : 0;
         return new Size(width, _historyHeight + _hintHeight + _composerHeight + _navigationHeight);
     }
 

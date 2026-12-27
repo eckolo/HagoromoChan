@@ -1766,6 +1766,50 @@ internal static class CloudConversationChecks
             "Verified reconciliation clears gap, watermark and candidate only on its proved range, deciding deferred unread once.");
     }
 
+    public static void SinglePartialHistoryCanPageAfterRepeatedRefresh()
+    {
+        using var store = new ChatStore(":memory:");
+        var identity = Key("partial-single");
+        var originalMeta = Meta("partial-single") with { LatestMessageAt = Epoch.AddMinutes(5) };
+        var reader = new AuthorizedReader("fixture-owner")
+        {
+            Catalog = _ => Task.FromResult(new CloudConversationCatalogPage([originalMeta], null)),
+            History = (id, cursor) => Task.FromResult(new CloudReaderHistoryPage(id, cursor,
+                [Entry("latest", 5, order: 5)], null))
+        };
+        var sync = new CloudReadSession(store);
+        var session = sync.AttachAuthorizedReader(reader);
+        sync.EnumerateAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var threadId = sync.View().Catalog.Single().ThreadId;
+        sync.RequestHistoryAsync(session, threadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        reader.Catalog = _ => Task.FromResult(new CloudConversationCatalogPage(
+            [originalMeta with { SourceUpdatedAt = Epoch.AddMinutes(9) }], null));
+        sync.RefreshRecentAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var requests = new List<string?>();
+        reader.History = (id, cursor) =>
+        {
+            requests.Add(cursor);
+            return Task.FromResult(cursor is null ? new CloudReaderHistoryPage(id, null,
+                [Entry("latest", 5, order: 5)], "older-token", MayHaveGaps: true) :
+                new CloudReaderHistoryPage(id, cursor, [Entry("older", 2)], null));
+        };
+        sync.RequestHistoryAsync(session, threadId, null, CancellationToken.None).GetAwaiter().GetResult();
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        var partial = sync.View();
+        Require(partial.History.Length == 1 && partial.States.Single() is
+            { HistoryMayHaveGaps: true, HasMoreOlder: true, VerifiedRange: false },
+            "A one-row partial history must not lose its genuine continuation after a latest refresh.");
+        sync.RequestHistoryAsync(session, threadId, partial.History.Single().MessageId, CancellationToken.None).GetAwaiter().GetResult();
+        Require(requests.SequenceEqual([null, null, "older-token"]) &&
+            sync.View().History.Select(row => row.Entry.SourceMessageId).SequenceEqual(["older", "latest"]) &&
+            sync.View().States.Single() is { HistoryMayHaveGaps: true, HasMoreOlder: false, VerifiedRange: false },
+            "An explicit oldest anchor uses the provider cursor, not another latest fetch; a later terminal is not proof that the original gap is closed.");
+        sync.RefreshPendingHistoryAsync(session, CancellationToken.None).GetAwaiter().GetResult();
+        Require(sync.View().History.Length == 2 && sync.View().States.Single() is
+            { HistoryMayHaveGaps: true, HasMoreOlder: false },
+            "A repeated partial latest page may not undo older progress or fabricate a new cursor.");
+    }
+
     public static void PartialCatchupContinuesAndRejectsForeignData()
     {
         using var store = new ChatStore(":memory:");

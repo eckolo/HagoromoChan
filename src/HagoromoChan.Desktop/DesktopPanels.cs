@@ -2146,7 +2146,11 @@ internal sealed partial class DesktopPanels
         else if (_composerBubble is not null)
             _composerBubble.Visibility = Visibility.Collapsed;
 
+        var persistentCloudNotice = HistoryOpen && OpenedCloudHasGap;
+        _conversationRoot.SetShowHintWithHistory(persistentCloudNotice);
         _historyUnavailable.Text = OpenedCloudNotice() ?? "右クリックで入力を閉じると履歴を表示できます。";
+        _historyUnavailable.Background = persistentCloudNotice ? AssistantPaper : null;
+        _historyUnavailable.ToolTip = persistentCloudNotice ? _cloudStates.FirstOrDefault(s => s.ThreadId == _openedThread)?.Notice : null;
         RenderHistory(bodyWidth, available, zone.Side, scale, dpi);
         UpdateHistoryComposerShortcut();
         _navFrame.Width = Math.Min(width, NavWidth);
