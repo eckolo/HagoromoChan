@@ -40,7 +40,7 @@
 
 | MGMT-30 | 継続指示の記録・再確認と動作確認の依頼ルール | 管理 | MGMT-25 | `milestone/MGMT-30-record-standing-verification-rules` | [MGMT-30](milestones/MGMT-30.md) |
 | MGMT-31 | 購読窓の表示調整と履歴ブックマークの登録 | 管理 | MGMT-30、M06 | `milestone/MGMT-31-register-status-and-bookmarks` | [MGMT-31](milestones/MGMT-31.md) |
-| M32 | 会話履歴のブックマークと呼び出し | 優先度は着手時に確認 | M03・M14、M26／M18との整合を確認 | `milestone/M32-history-bookmarks` | [M32](milestones/M32.md) |
+| M32 | 会話履歴のブックマークと呼び出し（読書中の保護を含む） | 優先度は着手時に確認 | M03・M14・M26・M47・M58・M89。外部会話はM05確定版と整合 | `milestone/M32-history-bookmarks` | [M32](milestones/M32.md) |
 | M33 | 状況に応じたキャラクターアクションの選択 | 優先度は着手時に確認 | M21（再生・中断）、移動の統合にはM10 | `milestone/M33-contextual-action-selection` | [M33](milestones/M33.md) |
 | MGMT-34 | M21の範囲変更と状況に応じた動作選択の登録 | 管理 | M21、MGMT-31 | `milestone/MGMT-34-split-action-selection` | [MGMT-34](milestones/MGMT-34.md) |
 | M35 | 長文の会話窓の高さ調整と全文表示 | 優先度は着手時に確認 | M03・M22（既存UI・左右位置） | `milestone/M35-bubble-text-fit` | [M35](milestones/M35.md) |
@@ -109,6 +109,9 @@
 | M101 | SSP のデスクトップショートカット操作 | 優先度は着手時に確認 | M47・M58・M62・M75・M83・M89・M93の既存操作と整合 | `milestone/M101-desktop-shortcuts` | [M101](milestones/M101.md) |
 | MGMT-102 | M101・M103 の登録 | 管理 | MGMT-99・MGMT-100、既存マイルストーン照合 | `milestone/MGMT-102-register-desktop-shortcuts` | [MGMT-102](milestones/MGMT-102.md) |
 | M103 | プラグイン承認待ち中の SSP 応答継続 | 優先度は着手時に確認 | M04・M06・M73の既存経路と整合、公式承認インターフェースに従う | `milestone/M103-approval-wait-responsiveness` | [M103](milestones/M103.md) |
+| M104 | スクロールジェスチャの操作先維持 | 優先度は着手時に確認（高めを推奨） | M101・M47・M83・M26・M89。M79と設計整合、M05と回帰 | `milestone/M104-scroll-gesture-ownership` | [M104](milestones/M104.md) |
+| M105 | スレッド一覧の最終発言時刻 | 優先度は着手時に確認 | M58・M62。通常SSPはM05と独立、外部時刻はM05契約に整合 | `milestone/M105-thread-last-message-time` | [M105](milestones/M105.md) |
+| MGMT-106 | 履歴利用性の要件登録 | 管理 | M32・M104・M105、既存マイルストーン照合 | `milestone/MGMT-106-register-history-usability` | [MGMT-106](milestones/MGMT-106.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
