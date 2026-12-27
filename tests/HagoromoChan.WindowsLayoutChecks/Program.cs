@@ -739,8 +739,23 @@ internal static class Program
             Require(Active().Body.Text == "次の発言", "The arrow at the native Markdown tail did not move to the next message.");
             var older = (RepeatButton)type.GetField("_older", Flags)!.GetValue(panels)!;
             ClickArrow(older);
-            Require(Active().Body.Text != markdown && markdown.StartsWith(Active().Body.Text, StringComparison.Ordinal),
-                "Returning to the old Markdown card did not preserve its plain collapsed preview.");
+            var returnedCard = ActiveContent();
+            var returnedBody = returnedCard.Content.Children[1] as TextBox;
+            var returnedText = returnedBody?.Text;
+            var returnedPrefix = returnedText is not null && markdown.StartsWith(returnedText, StringComparison.Ordinal);
+            var historyCards = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+            var returnedId = historyCards.Keys.Cast<string>().FirstOrDefault(key =>
+                ReferenceEquals(historyCards[key]?.GetType().GetProperty("Card")?.GetValue(historyCards[key]), returnedCard.Card));
+            var displayIds = (HashSet<string>)type.GetField("_displayedHistory", Flags)!.GetValue(panels)!;
+            var presentation = (HistoryPresentation)type.GetField("_historyPresentation", Flags)!.GetValue(panels)!;
+            var returnedDiagnostic = $"id={returnedId ?? "<none>"}, anchor={type.GetField("_anchorId", Flags)!.GetValue(panels)}, " +
+                $"pin={type.GetField("_pinnedHistoryAnchor", Flags)!.GetValue(panels)}, displayed={string.Join(",", displayIds)}, " +
+                $"policyCollapsed={presentation.IsCollapsed("rich")}, bodyType={returnedCard.Content.Children[1].GetType().Name}, " +
+                $"bodyLength={returnedText?.Length ?? -1}, sourceLength={markdown.Length}, prefix={returnedPrefix}, " +
+                $"protectedOldest={presentation.OldestProtectedId}, rootHeight={root.ActualHeight:F2}, " +
+                $"historyMaximum={type.GetField("_historyMaximum", Flags)!.GetValue(panels)}";
+            Require(returnedText is not null && returnedText != markdown && returnedPrefix,
+                "Returning to the old Markdown card did not preserve its plain collapsed preview: " + returnedDiagnostic);
             historyBudgetSetter.Invoke(root, [markdownClient.Width, markdownClient.Height]);
             Layout("restore Markdown client");
 
@@ -2117,6 +2132,26 @@ internal static class Program
             $"outside={outside} outsideBBox={Bounds(outside, outsideLeft, outsideTop, outsideRight, outsideBottom)} maxOutsideDelta={maxOutsideDelta}";
     }
 
+    private static int UnexplainedBlinkFormatPixels(byte[] baseline, byte[] normalized, byte[] actual, int width,
+        Func<int, int, bool> allowed)
+    {
+        Require(baseline.Length == normalized.Length && baseline.Length == actual.Length &&
+            baseline.Length % (width * 4) == 0, "Blink format-control dimensions changed.");
+        int unexplained = 0;
+        for (int i = 0; i < baseline.Length; i += 4)
+        {
+            var pixel = i / 4;
+            if (allowed(pixel % width, pixel / width)) continue;
+            for (int channel = 0; channel < 4; channel++)
+                if (actual[i + channel] - baseline[i + channel] != normalized[i + channel] - baseline[i + channel])
+                {
+                    unexplained++;
+                    break;
+                }
+        }
+        return unexplained;
+    }
+
     private static void CheckStandardIdleBlink()
     {
         var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
@@ -2172,10 +2207,14 @@ internal static class Program
                 Require(mask.Length == raster.Length && maskCount > 0 && maskCount < rows * width / 4,
                     "Rendered independent eye mask is unavailable or exceeds the eye footprint.");
                 bool InRenderedEye(int x, int y) => mask[(y * width + x) * 4 + 3] != 0;
-                // A normalized baseline is a diagnostic control only; actual
-                // rendered differences outside the mask still fail.
+                // Construct the exact same native baseline pixels in the
+                // format used by the synthesized blink. Native and normalized
+                // comparisons allow zero changes outside the independent eye
+                // mask; the actual-render delta must match this control exactly.
                 var normalizedBitmap = BitmapSource.Create(288, 368, baselineBitmap.DpiX, baselineBitmap.DpiY,
                     PixelFormats.Pbgra32, null, baselinePixels, 288 * 4);
+                Require(BlinkSourcePixels(normalizedBitmap).AsSpan().SequenceEqual(baselinePixels),
+                    "Normalizing the baseline changed its native premultiplied pixels.");
                 var normalized = RenderMascotPixels(BlinkReferenceDrawing(baselineImage, baseline, normalizedBitmap), original, height, dpi);
                 foreach (var (name, sample, rendered) in new[] { ("half", half, halfRaster), ("closed", closed, closedRaster) })
                 {
@@ -2184,14 +2223,19 @@ internal static class Program
                     var bitmap = (BitmapSource)image.ImageSource;
                     var nativeDiff = BlinkPixelDifference(baselinePixels, BlinkSourcePixels(bitmap), 288,
                         InExpectedBlinkEye, out bool nativeOk);
-                    var renderDiff = BlinkPixelDifference(raster, rendered, width, InRenderedEye, out bool renderedOk);
-                    var normalizedDiff = BlinkPixelDifference(normalized, rendered, width, InRenderedEye, out _);
+                    var renderDiff = BlinkPixelDifference(raster, rendered, width, InRenderedEye, out _);
+                    var normalizedDiff = BlinkPixelDifference(normalized, rendered, width, InRenderedEye, out bool normalizedOk);
                     var referenceDiff = BlinkPixelDifference(raster, normalized, width, InRenderedEye, out _);
+                    var unexplained = UnexplainedBlinkFormatPixels(raster, normalized, rendered, width, InRenderedEye);
                     var diagnostic = $"{label}, {name}, renderedMaskPixels={maskCount}, frames={neutral.Frame}->{sample.Frame}, " +
                         $"formats={baselineBitmap.Format}->{bitmap.Format}, rect={image.Rect}; native {nativeDiff}; " +
-                        $"live {renderDiff}; normalized-baseline {normalizedDiff}; baseline-format-control {referenceDiff}";
-                    if (!nativeOk || !renderedOk) failures.Add(diagnostic);
-                    else Console.WriteLine("DEBUG blink " + diagnostic);
+                        $"live {renderDiff}; normalized-baseline {normalizedDiff}; baseline-format-control {referenceDiff}; unexplainedOutside={unexplained}";
+                    if (!nativeOk || !normalizedOk || unexplained != 0) failures.Add(diagnostic);
+                    else
+                    {
+                        Console.WriteLine($"INFORMATION blink {label}, {name}: native/normalized outside=0, unexplained outside=0");
+                        Console.WriteLine("DEBUG blink " + diagnostic);
+                    }
                 }
             }
             catch (LayoutCheckFailure ex)
@@ -2263,6 +2307,7 @@ internal static class Program
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
         var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
             new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
+        var failures = new List<string>();
         foreach (var key in new[] { LocalMotionCells.GlanceLeft, LocalMotionCells.GlanceRight, LocalMotionCells.Breeze })
         {
             var source = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap($"LocalActions/{key}.png"),
@@ -2278,11 +2323,15 @@ internal static class Program
                     byte[] baseline = new byte[stride * region.Height], actual = new byte[stride * region.Height];
                     neutral.CopyPixels(region, baseline, stride, 0);
                     frame.CopyPixels(region, actual, stride, 0);
-                    Require(baseline.AsSpan().SequenceEqual(actual),
-                        $"{key} cell {cell}: fixed crown or lower-body registration changed.");
+                    if (!baseline.AsSpan().SequenceEqual(actual))
+                    {
+                        var diff = BlinkPixelDifference(baseline, actual, region.Width, (_, _) => false, out _);
+                        failures.Add($"{key} cell {cell}: fixed crown or lower-body registration changed, region={region}; {diff}");
+                    }
                 }
             }
         }
+        Require(failures.Count == 0, string.Join(" | ", failures));
         Console.WriteLine("PASS idle pose fixed body and breeze crown source pixels");
     }
 
