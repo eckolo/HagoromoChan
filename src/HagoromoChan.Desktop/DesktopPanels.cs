@@ -1354,7 +1354,7 @@ internal sealed partial class DesktopPanels
         {
             _attachmentPreviewPumpRunning = false;
             if (restart && !_closing && HistoryOpen && Conversation.IsVisible)
-                Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Background,
+                _ = Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Background,
                     new Action(() => _ = LoadVisibleAttachmentPreviews()));
         }
     }
