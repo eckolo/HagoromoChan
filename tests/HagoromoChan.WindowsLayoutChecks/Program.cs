@@ -1325,8 +1325,21 @@ internal static class Program
             Require(formatted.ViewportHeight > 0 && formatted.ExtentHeight - formatted.ViewportHeight > 1 / scale,
                 "The long Markdown did not expose a native scroll range in the constrained client.");
             var markdownNext = (RepeatButton)type.GetField("_newer", Flags)!.GetValue(panels)!;
-            void ClickArrow(RepeatButton arrow)
+            void ClickArrow(RepeatButton arrow, bool newPress = true)
             {
+                Require(arrow.IsEnabled, "The requested production navigation arrow must be enabled.");
+                if (newPress)
+                {
+                    // A physical new press starts a fresh gesture. Raising only
+                    // Click models an auto-repeat of the same press, not the
+                    // next independent operation after a window-stage change.
+                    var gesture = type.GetField("_verticalButtonStageGesture", Flags)!;
+                    var before = (long)gesture.GetValue(panels)!;
+                    arrow.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+                    Require((long)gesture.GetValue(panels)! == before + 1,
+                        "The production arrow did not receive the synthetic fresh press.");
+                }
                 arrow.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, arrow));
                 Layout("history arrow");
             }
@@ -1350,6 +1363,41 @@ internal static class Program
             ClickArrow(markdownNext);
             Require(Active().Body.Text == "次の発言", "The arrow at the native Markdown tail did not move to the next message.");
             var older = (RepeatButton)type.GetField("_older", Flags)!.GetValue(panels)!;
+            var markdownAnchor = type.GetField("_anchorId", Flags)!;
+            var markdownPin = type.GetField("_pinnedHistoryAnchor", Flags)!;
+            var composerOpen = type.GetProperty("ComposerOpen")!;
+            var historyOpen = type.GetProperty("HistoryOpen")!;
+            var draftDestination = type.GetProperty("DraftDestination")!;
+            var originalDraft = editor.Text;
+            var originalDestination = draftDestination.GetValue(panels);
+            var nextCard = ActiveCard();
+            Require(!(bool)composerOpen.GetValue(panels)! &&
+                Equals(markdownAnchor.GetValue(panels), "after-rich") &&
+                Equals(markdownPin.GetValue(panels), "after-rich"),
+                "The Markdown return fixture must begin at the following card, with only history open.");
+            // The current vertical-window contract makes the first Up a
+            // window-stage operation, not message navigation. The old test
+            // asserted the final card immediately after that first operation.
+            ClickArrow(older);
+            void RequireInputStage(string stage)
+            {
+                Require((bool)composerOpen.GetValue(panels)! && (bool)historyOpen.GetValue(panels)! &&
+                    Equals(markdownAnchor.GetValue(panels), "after-rich") &&
+                    Equals(markdownPin.GetValue(panels), "after-rich") &&
+                    ReferenceEquals(ActiveCard(), nextCard) && Active().Body.Text == "次の発言" &&
+                    editor.Text == originalDraft && Equals(draftDestination.GetValue(panels), originalDestination),
+                    "The input-open stage must preserve the actual following card, input draft and destination: " + stage);
+            }
+            RequireInputStage("first Up");
+            Console.WriteLine($"INFORMATION Markdown return first Up: composerOpen={composerOpen.GetValue(panels)}, " +
+                $"anchor={markdownAnchor.GetValue(panels)}, pin={markdownPin.GetValue(panels)}, " +
+                $"body={Active().Body.Text}, rootHeight={root.ActualHeight:F2}, " +
+                $"historyMaximum={type.GetField("_historyMaximum", Flags)!.GetValue(panels)}");
+            ClickArrow(older, newPress: false);
+            RequireInputStage("held Up repeat");
+            // A released and pressed arrow is the next independent operation.
+            // The previous stage checks also fail if Up incorrectly skips input
+            // and the returned-card check fails if this press is omitted.
             ClickArrow(older);
             var returnedCard = ActiveContent();
             var returnedBody = returnedCard.Content.Children[1] as TextBox;
@@ -1366,8 +1414,17 @@ internal static class Program
                 $"bodyLength={returnedText?.Length ?? -1}, sourceLength={markdown.Length}, prefix={returnedPrefix}, " +
                 $"protectedOldest={presentation.OldestProtectedId}, rootHeight={root.ActualHeight:F2}, " +
                 $"historyMaximum={type.GetField("_historyMaximum", Flags)!.GetValue(panels)}";
-            Require(returnedText is not null && returnedText != markdown && returnedPrefix,
+            Require(returnedId == "rich" && Equals(markdownAnchor.GetValue(panels), "rich") &&
+                Equals(markdownPin.GetValue(panels), "rich") && displayIds.Contains("rich") && presentation.IsCollapsed("rich") &&
+                returnedText is { Length: > 0 } && returnedText != markdown && returnedPrefix &&
+                returnedBody!.VerticalOffset <= 1 / scale &&
+                (bool)composerOpen.GetValue(panels)! && (bool)historyOpen.GetValue(panels)! &&
+                editor.Text == originalDraft && Equals(draftDestination.GetValue(panels), originalDestination),
                 "Returning to the old Markdown card did not preserve its plain collapsed preview: " + returnedDiagnostic);
+            RequireDisclosure(HistoryButton("全文を表示"), false, "全文を表示");
+            Console.WriteLine("INFORMATION Markdown return fresh Up: " + returnedDiagnostic);
+            Console.WriteLine("PASS Markdown return: first Up opens input, held Up stays, fresh Up restores the old plain preview");
+            Invoke("CloseComposer");
             historyBudgetSetter.Invoke(root, [markdownClient.Width, markdownClient.Height]);
             Layout("restore Markdown client");
 
