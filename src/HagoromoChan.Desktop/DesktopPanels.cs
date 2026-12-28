@@ -190,6 +190,8 @@ internal sealed partial class DesktopPanels
     internal void RecordConversationInput(bool restart = false)
     {
         if (!_recordingCardPointerInput) _historyCardClicks.Cancel();
+        foreach (var summary in _threadCards.Values)
+            if (summary.Element is Border { Child: ThreadSummaryButton button }) button.CancelPointer();
         _conversationIntent++;
         _historyIdleSince = TimeProvider.System.GetTimestamp();
         var before = _historyIdle.Stage;
@@ -1031,7 +1033,13 @@ internal sealed partial class DesktopPanels
     public void SetComposing(bool composing)
     {
         if (_composing == composing) return;
-        if (composing) _conversationIntent++;
+        if (composing)
+        {
+            _conversationIntent++;
+            _historyCardClicks.Cancel();
+            foreach (var summary in _threadCards.Values)
+                if (summary.Element is Border { Child: ThreadSummaryButton button }) button.CancelPointer();
+        }
         _composing = composing;
         ComposerIdleProtectionChanged();
         if (!composing) RequestArrange();
@@ -1812,7 +1820,7 @@ internal sealed partial class DesktopPanels
     }
 
     private FrameworkElement BuildThreadCard(HistoryRow row, int? localYear = null) =>
-        BuildThreadSummary(row, () => NavigateThreadTitle(row.ThreadId), localYear ?? DateTime.Now.Year, _assistantPaper);
+        BuildThreadSummary(row, () => OpenGroupedThread(row.ThreadId), localYear ?? DateTime.Now.Year, _assistantPaper);
 
     // Shared real summary-card entry, also used by isolated WPF checks before
     // the dependent conversation fixture and its known unrelated failures.
@@ -1839,10 +1847,8 @@ internal sealed partial class DesktopPanels
             meta.ToolTip = meta.Text;
             content.Children.Add(meta);
         }
-        // Keep the existing summary button (including arrow, title, excerpt
-        // and project) but explicitly exclude the new timestamp/its separator
-        // from pointer activation. A date is a passive view label, not a
-        // thread title, and an unknown date has no label or reserved width.
+        // All visible summary surfaces, including the date and its separator,
+        // open the same thread. An unknown date still consumes no width.
         TextBlock? timeLabel = null;
         if (row.LatestMessageAt is { } actual)
         {
@@ -1852,7 +1858,7 @@ internal sealed partial class DesktopPanels
             timeLabel.TextTrimming = TextTrimming.CharacterEllipsis;
             timeLabel.ClipToBounds = true;
             timeLabel.Background = Brushes.Transparent;
-            timeLabel.Cursor = Cursors.Arrow;
+            timeLabel.Cursor = Cursors.Hand;
             timeLabel.VerticalAlignment = VerticalAlignment.Stretch;
             timeLabel.ToolTip = HistoryTimestampText.Full(actual);
             DockPanel.SetDock(timeLabel, Dock.Left);
@@ -1869,7 +1875,7 @@ internal sealed partial class DesktopPanels
         DockPanel.SetDock(direction, Dock.Right);
         summary.Children.Add(direction);
         summary.Children.Add(content);
-        var button = new ThreadSummaryButton(timeLabel)
+        var button = new ThreadSummaryButton()
         {
             Content = summary, Background = Brushes.Transparent, Foreground = Ink, BorderBrush = Gold,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Height = row.CloudThread is null ? 48 : 64,
@@ -1885,6 +1891,7 @@ internal sealed partial class DesktopPanels
         var frame = Frame(button, paper ?? ColorBrush(0xFFF7E5, ConversationPaperAlpha), 3);
         frame.BorderBrush = Gold;
         frame.Margin = new Thickness(7, 0, 7, Gap);
+        button.BindSurface(frame);
         return frame;
     }
 
@@ -2081,7 +2088,7 @@ internal sealed partial class DesktopPanels
         content.Children.Add(body);
         var bubble = Bubble(content, user ? _userPaper : _assistantPaper, user ? Opposite(side) : side);
         bubble.Margin = new Thickness(0, 0, 0, Gap);
-        var gesture = probe ? null : TrackHistoryClick(bubble, cardHeader, bookmark, message.Id);
+        var gesture = probe ? null : TrackHistoryClick(bubble, cardHeader, headerAction, bookmark, message.Id);
         var card = new HistoryCard(bubble, content, read, bookmark, body, disclosure, format, back, metadata, label, headerAction, message.Text)
         {
             Gesture = gesture,
@@ -2137,32 +2144,32 @@ internal sealed partial class DesktopPanels
         DescribeButton(card.Format, showSource ? "書式付きで表示" : "原文を表示");
     }
 
+    // Scope is determined from the current projected row, never the incoming
+    // message title or a saved bookmark body. The normal thread entry retains
+    // the authorized cloud catalog, history request and destination contracts.
+    private bool InGroupedList => !BookmarkViewOpen && !_chronological && _openedThread is null;
+    private string? GroupedCardThread(string messageId) =>
+        InGroupedList && _history.FirstOrDefault(row => row.Id == messageId)?.ThreadId is { } id &&
+        ContainsThread(id) ? id : null;
+
+    private void OpenGroupedThread(string? threadId)
+    {
+        if (!_closing && !_composing && InGroupedList && threadId is not null && ContainsThread(threadId))
+            OpenThread(threadId);
+    }
+
     private void ActivateHistoryTitle(string messageId)
     {
-        NavigateThreadTitle(_historyById.GetValueOrDefault(messageId)?.Thread?.ThreadId);
+        if (InGroupedList) OpenGroupedThread(GroupedCardThread(messageId));
+        else NavigateThreadTitle(_historyById.GetValueOrDefault(messageId)?.Thread?.ThreadId);
     }
 
     private void ActivateHistoryCard(string messageId)
     {
         if (_composing) return;
-        // Read and bookmark previews retain independent actions. A bookmark-only
-        // preview opens the exact marked card in the reversible bookmark view.
-        if (!BookmarkViewOpen && !_chronological && _openedThread is null &&
-            !_unread.Contains(messageId) && _bookmarks.Contains(messageId) &&
-            _history.FirstOrDefault(row => row.Id == messageId && row.ShowsThreadTitle &&
-                !row.IsStandaloneThreadCard) is not null)
-        {
-            OpenBookmarks(messageId);
-            return;
-        }
-        if (!BookmarkViewOpen && !_chronological && _openedThread is null && _unread.Contains(messageId) &&
-            _history.FirstOrDefault(row => row.Id == messageId && row.ShowsThreadTitle &&
-                !row.IsStandaloneThreadCard)?.ThreadId is { } threadId)
-        {
-            NavigateThreadTitle(threadId);
-            return;
-        }
-        SetHistoryCollapsed(messageId, false);
+        if (GroupedCardThread(messageId) is { } threadId)
+            OpenGroupedThread(threadId);
+        else SetHistoryCollapsed(messageId, false);
     }
 
     private static bool IsHistoryCardGestureExcluded(DockPanel bubble, DockPanel header, object? source)
@@ -2177,9 +2184,9 @@ internal sealed partial class DesktopPanels
         return false;
     }
 
-    private HistoryCardClickTracker.Target TrackHistoryClick(DockPanel bubble, DockPanel header, Button bookmark, string id)
+    private HistoryCardClickTracker.Target TrackHistoryClick(DockPanel bubble, DockPanel header, Button title, Button bookmark, string id)
     {
-        var target = new HistoryCardClickTracker.Target(bubble, header,
+        var target = new HistoryCardClickTracker.Target(bubble, header, title, () => GroupedCardThread(id),
             () => !_closing && HistoryOpen && Conversation.IsVisible && !_historyReadMaskedByRetreat &&
                 _liveHistory.TryGetValue(id, out var card) && ReferenceEquals(card.Card, bubble) &&
                 _historyStack.Offers(card.Card),

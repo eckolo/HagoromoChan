@@ -192,10 +192,13 @@ internal static class Program
                     ((TextBlock)content.Children[index + 1]).Text == "Latest excerpt",
                     "Original summary height, arrow and excerpt remain available in every case.");
                 TextBlock title;
+                var points = new List<Point>();
+                Point Center(FrameworkElement element, double fraction = .5) =>
+                    element.TranslatePoint(new Point(element.ActualWidth * fraction, element.ActualHeight / 2), frame);
                 if (expected is null)
                 {
                     title = (TextBlock)content.Children[index];
-                    Require(content.Children.Count == index + 2 && !button.IsTimestampSource(title),
+                    Require(content.Children.Count == index + 2,
                         "Unknown date must not reserve a date label, separator or gap.");
                 }
                 else
@@ -208,31 +211,43 @@ internal static class Program
                     Require(timestamp.Text == expected && timestamp.ToolTip is string full && full.EndsWith(at!.Value == old ? "23:45:06" : "00:01:00") &&
                         timestamp.ActualWidth > 0 && Math.Abs(start.X) < 1 && titleStart.X >= timestamp.ActualWidth - 1 &&
                         timestamp.ActualWidth + title.ActualWidth <= heading.ActualWidth + 1 &&
-                        timestamp.TextWrapping == TextWrapping.NoWrap && timestamp.Cursor == Cursors.Arrow && title.ActualWidth > 0,
+                        timestamp.TextWrapping == TextWrapping.NoWrap && timestamp.Cursor == Cursors.Hand && title.ActualWidth > 0,
                         "Original date, separator and tooltip remain on the left; the long title fits only its remaining width.");
-                    var location = timestamp.TranslatePoint(new Point(timestamp.ActualWidth * .9, timestamp.ActualHeight / 2), button);
-                    Require(button.IsTimestampSource(button.InputHitTest(location) as DependencyObject),
-                        "The timestamp separator/whitespace hit-tests to the passive date, not the title action.");
-                    // Raise the standard WPF mouse events through the real title
-                    // control. Repeated left clicks on the date cannot invoke it.
-                    for (var click = 0; click < 2; click++)
-                    {
-                        var press = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
-                        { RoutedEvent = Mouse.MouseDownEvent };
-                        timestamp.RaiseEvent(press);
-                        var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
-                        { RoutedEvent = Mouse.MouseUpEvent };
-                        timestamp.RaiseEvent(release);
-                        Require(press.Handled && release.Handled && opened == 0 && !button.IsMouseCaptured,
-                            "Timestamp mouse press/release (including repeated clicks) must be consumed without opening.");
-                    }
+                    points.Add(Center(timestamp, .25));
+                    points.Add(Center(timestamp, .9)); // date separator / whitespace
                 }
                 Require(title.Text == longTitle && title.TextTrimming == TextTrimming.CharacterEllipsis &&
-                    title.ToolTip is string tooltip && tooltip.StartsWith(longTitle) &&
-                    !button.IsTimestampSource(title) && !button.IsTimestampSource(arrow),
+                    title.ToolTip is string tooltip && tooltip.StartsWith(longTitle),
                     "The title, arrow and full-title tooltip retain their established action and text.");
+                points.Add(Center(title));
+                points.Add(Center(arrow));
+                points.Add(Center((TextBlock)content.Children[index + 1]));
+                if (thread is not null) points.Add(Center((TextBlock)content.Children[0]));
+                points.Add(new Point(frame.BorderThickness.Left + 1, frame.ActualHeight / 2)); // frame outside button
+                foreach (var point in points)
+                {
+                    Require(frame.InputHitTest(point) is not null, "The summary surface must receive a genuine WPF hit.");
+                    var before = opened;
+                    var down = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                    var up = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent };
+                    button.PreviewPress(down, point, 1, ModifierKeys.None);
+                    button.PreviewRelease(up, point, frame.RenderSize, ModifierKeys.None);
+                    Require(down.Handled && up.Handled && opened == before + 1,
+                        "Every summary surface opens the same preview-route action once without a duplicate inner Button click.");
+                    button.BeginPointer(point, 2, ModifierKeys.None);
+                    button.FinishPointer(point, frame.RenderSize, ModifierKeys.None);
+                    button.BeginPointer(point, 1, ModifierKeys.Control);
+                    button.FinishPointer(point, frame.RenderSize, ModifierKeys.Control);
+                    button.BeginPointer(point, 1, ModifierKeys.None);
+                    button.MovePointer(new Point(point.X + SystemParameters.MinimumHorizontalDragDistance + 1, point.Y), true);
+                    button.FinishPointer(point, frame.RenderSize, ModifierKeys.None);
+                    Require(opened == before + 1, "Summary trailing click, modifier and drag must not open.");
+                }
+                var beforeKeyboard = opened;
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
-                Require(opened == 1, "The original summary action remains callable exactly once.");
+                Require(opened == beforeKeyboard + 1, "The original keyboard/automation summary action remains callable exactly once.");
             }
             finally { window.Close(); }
         }
@@ -306,8 +321,9 @@ internal static class Program
                 var text = (TextBlock)Card(id).GetType().GetProperty("Metadata")!.GetValue(Card(id))!;
                 var position = text.TranslatePoint(new Point(text.ActualWidth / 2, text.ActualHeight / 2), target.Bubble);
                 var source = target.Bubble.InputHitTest(position)!;
-                Require(HistoryCardClickTracker.Classify(target, source) == HistoryCardClickTracker.Region.BookmarkOnly,
-                    "The passive speaker/time hit area must be a bookmark-only gesture.");
+                Require(HistoryCardClickTracker.Classify(target, source) == (target.GroupedThread() is null ?
+                    HistoryCardClickTracker.Region.BookmarkOnly : HistoryCardClickTracker.Region.BookmarkAndOrdinary),
+                    "The speaker/time hit must be a bookmark gesture with list navigation only in grouped scope.");
                 return (source, position);
             }
             bool Press(HistoryCardClickTracker.Target target, (object Source, Point Position) hit, int count,
@@ -507,12 +523,12 @@ internal static class Program
             var grouped = new ChatMessage(3, "mark-group-old", "assistant", "別スレッドの新着", null,
                 DateTimeOffset.UnixEpoch.AddSeconds(2))
             {
-                Thread = new ThreadMembership("mark-group", 1), ThreadTitle = "試験スレッド",
+                Thread = new ThreadMembership("mark-group", 1), ThreadTitle = "同名",
                 Attachments = [new MessageAttachment(Guid.NewGuid(), "fixture.txt", 12, new string('0', 64))]
             };
             var groupLatest = new ChatMessage(4, "mark-group-latest", "user", "次の発言", null,
                 DateTimeOffset.UnixEpoch.AddSeconds(3))
-            { Thread = new ThreadMembership("mark-group", 2), ThreadTitle = "試験スレッド" };
+            { Thread = new ThreadMembership("mark-group", 2), ThreadTitle = "同名" };
             panels.UpdateHistory([original, later, grouped, groupLatest], [grouped.Id]);
             panels.OpenUnread();
             Layout();
@@ -552,6 +568,110 @@ internal static class Program
             Require(opened.GetValue(panels) is null && changedMarks == beforeGroup + 1,
                 "Closing history cancels a pending paper single and never reopens a thread.");
             Require(!panels.HistoryOpen && saved.Contains(original.Id), "Manual history close is not overridden by bookmark protection.");
+            // Independent expectation matrix: the same real click surface
+            // opens the same canonical ID regardless of why a card is shown.
+            var one = new ChatMessage(5, "mark-single", "assistant", "単独スレッド", null, DateTimeOffset.UnixEpoch.AddSeconds(4))
+            { Thread = new ThreadMembership("mark-single-thread", 1), ThreadTitle = "同名" }; // same name, different ID
+            var all = new[] { original, later, grouped, groupLatest, one };
+            var cases = new (ChatMessage Message, string Thread, bool Marked, bool Unread)[]
+            {
+                (grouped, "mark-group", false, true),
+                (grouped, "mark-group", true, false),
+                (grouped, "mark-group", true, true),
+                (one, "mark-single-thread", false, false)
+            };
+            foreach (var fixture in cases)
+            foreach (var surface in new[] { "metadata", "title", "header", "paper", "body" })
+            {
+                panels.SetBookmarks(fixture.Marked ? new[] { fixture.Message.Id } : Array.Empty<string>());
+                panels.UpdateHistory(all, fixture.Unread ? new[] { fixture.Message.Id } : Array.Empty<string>());
+                panels.RevealMessage(fixture.Message.Id);
+                Layout();
+                var target = Target(fixture.Message.Id);
+                Require(target.GroupedThread() == fixture.Thread, "Fixture must be offered in the actual grouped list and resolve the canonical ID.");
+                var heading = target.Header.Children.OfType<DockPanel>().Last();
+                var titleRight = target.Title.TranslatePoint(new Point(target.Title.ActualWidth, 0), heading).X;
+                var headerBlank = heading.TranslatePoint(new Point((titleRight + heading.ActualWidth) / 2, heading.ActualHeight / 2), target.Bubble);
+                if (surface == "header")
+                    Require(heading.ActualWidth - titleRight > 1, "The short fixture title must leave an actual noncontrol header gap.");
+                (object Source, Point Position) point = surface switch
+                {
+                    "metadata" => Metadata(fixture.Message.Id, target),
+                    "title" => (target.Bubble.InputHitTest(target.Title.TranslatePoint(new Point(target.Title.ActualWidth / 2,
+                        target.Title.ActualHeight / 2), target.Bubble))!, target.Title.TranslatePoint(new Point(target.Title.ActualWidth / 2,
+                        target.Title.ActualHeight / 2), target.Bubble)),
+                    "header" => (target.Bubble.InputHitTest(headerBlank)!, headerBlank),
+                    "paper" => Paper(target),
+                    _ => BodyHit((TextBoxBase)Card(fixture.Message.Id).GetType().GetProperty("Body")!.GetValue(Card(fixture.Message.Id))!,
+                        target, CharacterPoint(((TextBox)Card(fixture.Message.Id).GetType().GetProperty("Body")!.GetValue(Card(fixture.Message.Id))!)
+                            .GetRectFromCharacterIndex(1)))
+                };
+                Require(HistoryCardClickTracker.Classify(target, point.Item1, point.Item2) is
+                    HistoryCardClickTracker.Region.BookmarkText or HistoryCardClickTracker.Region.BookmarkAndOrdinary or HistoryCardClickTracker.Region.Ordinary,
+                    "Every noncontrol list surface is an ordinary navigation target: " + surface);
+                var beforeAnchor = Field("_anchorId");
+                GestureClick(target, point, 1, ModifierKeys.Control);
+                tracker.FlushSingle();
+                Require(opened.GetValue(panels) is null, "Modified click must not change grouped destination.");
+                Press(target, point, 1);
+                tracker.Move(target, new Point(point.Item2.X + SystemParameters.MinimumHorizontalDragDistance + 1, point.Item2.Y), true);
+                Release(target, point);
+                tracker.FlushSingle();
+                Require(opened.GetValue(panels) is null, "Dragging from a grouped surface must not open.");
+                var handled = Press(target, point, 1);
+                Release(target, point);
+                if (surface == "title") Require(handled, "Title pointer press must share the tracker, not arm the inner Button.");
+                tracker.FlushSingle();
+                Layout();
+                Require(Equals(opened.GetValue(panels), fixture.Thread) &&
+                    panels.DraftDestination.ThreadId == fixture.Thread &&
+                    !(bool)type.GetProperty("BookmarkViewOpen", Flags)!.GetValue(panels)!,
+                    "Single click must open the canonical thread and matching destination, never the bookmark filter: " + surface);
+                Invoke("CloseThread");
+                Layout();
+                Require(Equals(Field("_anchorId"), beforeAnchor), "Returning must restore the original list position.");
+            }
+            // Holding a first click while membership changes cannot send it to
+            // either the retired source or the newly assigned destination.
+            panels.SetBookmarks([grouped.Id]);
+            panels.UpdateHistory(all, []);
+            panels.RevealMessage(grouped.Id);
+            Layout();
+            var movedTarget = Target(grouped.Id);
+            GestureClick(movedTarget, Metadata(grouped.Id, movedTarget), 1);
+            panels.UpdateHistory([original, later, grouped with { Thread = new ThreadMembership("mark-single-thread", 2) }, groupLatest, one], []);
+            tracker.FlushSingle();
+            Layout();
+            Require(opened.GetValue(panels) is null, "A delayed click cannot navigate after membership changes.");
+
+            // Cached-only cloud mark is an exact display row, not a contiguous
+            // paging window. Opening the row must use the normal authorized
+            // detail request with a null latest cursor.
+            const string cloudId = "mark-cloud-thread";
+            const string remoteMark = "cloud_mark_cached_only";
+            var cloud = new CloudConversationThread(cloudId, new CloudConversationMetadata(
+                new CloudConversationIdentity("chatgpt", "mark-owner", "remote-conversation"), "work", "試験スレッド", true,
+                "fixture-project", "試験プロジェクト", DateTimeOffset.UnixEpoch.AddMinutes(1), null, null));
+            var cached = new CloudCachedMessage(remoteMark, cloudId, new("remote-mark", "assistant", "保存した本文",
+                DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1, true, true));
+            panels.SetBookmarks([remoteMark]);
+            var requests = new List<(string Thread, string? Before)>();
+            panels.CloudHistoryRequested += (thread, before) => requests.Add((thread, before));
+            panels.UpdateCloudHistoryWithBookmarks(1, "chatgpt", "mark-owner", [cloud], [], [], [], [], [cached], []);
+            panels.RevealMessage(remoteMark);
+            Layout();
+            var cachedTarget = Target(remoteMark);
+            Require(cachedTarget.GroupedThread() == cloudId, "Authorized cache-only mark must be an offered grouped card.");
+            var subtitle = (TextBlock)Card(remoteMark).GetType().GetProperty("CloudSubtitle")!.GetValue(Card(remoteMark))!;
+            var subPoint = subtitle.TranslatePoint(new Point(subtitle.ActualWidth / 2, subtitle.ActualHeight / 2), cachedTarget.Bubble);
+            GestureClick(cachedTarget, (cachedTarget.Bubble.InputHitTest(subPoint)!, subPoint), 1);
+            tracker.FlushSingle();
+            Layout();
+            Require(Equals(opened.GetValue(panels), cloudId) && panels.DraftDestination.ThreadId == cloudId &&
+                requests.SequenceEqual(new[] { (cloudId, (string?)null) }) &&
+                !((HistoryRow[])Field("_history")!).Any(row => row.Id == remoteMark),
+                "Cloud cache-only preview opens authorized normal latest paging, not cached-only content as the contiguous history.");
+
         }
         finally
         {
