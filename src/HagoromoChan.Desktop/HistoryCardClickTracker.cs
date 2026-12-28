@@ -12,13 +12,13 @@ namespace HagoromoChan.Desktop;
 // be completed in another card, after navigation, or by a retired visual.
 internal sealed class HistoryCardClickTracker
 {
-    internal sealed record Target(DockPanel Bubble, DockPanel Header, Func<bool> IsOffered, Func<bool> CanBookmark,
+    internal sealed record Target(DockPanel Bubble, DockPanel Header, Button Title, Func<string?> GroupedThread, Func<bool> IsOffered, Func<bool> CanBookmark,
         Func<object?, bool> OrdinaryExcluded, Action Activate, Action Bookmark);
 
     internal enum Region { Excluded, Ordinary, BookmarkOnly, BookmarkAndOrdinary, BookmarkText }
 
-    private sealed record Pressed(Target Target, Region Region, Point Start, long Started, bool Second);
-    private sealed record Pending(Target Target, Region Region, long Started);
+    private sealed record Pressed(Target Target, Region Region, Point Start, long Started, bool Second, string? Thread);
+    private sealed record Pending(Target Target, Region Region, long Started, string? Thread);
     private Pressed? _pressed;
     private Pending? _pending;
     private readonly DispatcherTimer _timer;
@@ -32,26 +32,25 @@ internal sealed class HistoryCardClickTracker
     internal static Region Classify(Target target, object? source, Point? position = null)
     {
         var original = source as DependencyObject;
+        var grouped = target.GroupedThread() is not null;
         var inHeader = false;
         TextBoxBase? textBody = null;
         var scrolling = false;
         for (var child = original; child is not null; child = Parent(child))
         {
-            if (child is ButtonBase or Hyperlink) return Region.Excluded;
+            if (child is Hyperlink || child is ButtonBase && !(grouped && ReferenceEquals(child, target.Title))) return Region.Excluded;
             if (child is ScrollBar or Thumb) scrolling = true;
             if (child is TextBoxBase body) textBody = body;
             if (child == target.Header) inHeader = true;
             if (child != target.Bubble) continue;
+            if (grouped && scrolling) return Region.Excluded;
+            if (textBody is RichTextBox rich && position is { } point &&
+                IsRichLinkAt(rich, target.Bubble.TranslatePoint(point, rich))) return Region.Excluded;
             if (target.CanBookmark() && !scrolling)
             {
-                if (inHeader) return Region.BookmarkOnly;
+                if (inHeader) return grouped ? Region.BookmarkAndOrdinary : Region.BookmarkOnly;
                 if (textBody is not null)
                 {
-                    // RichTextBox may hit its TextBoxView rather than a
-                    // Hyperlink. Resolve the actual document position too.
-                    if (textBody is RichTextBox rich && position is { } point &&
-                        IsRichLinkAt(rich, target.Bubble.TranslatePoint(point, rich)))
-                        return Region.Excluded;
                     return Region.BookmarkText;
                 }
                 // These are actual paper/frame/tail hit surfaces, not the
@@ -59,7 +58,7 @@ internal sealed class HistoryCardClickTracker
                 if (original == target.Bubble || target.Bubble.Children.Cast<UIElement>().Any(element => element == original))
                     return Region.BookmarkAndOrdinary;
             }
-            return target.OrdinaryExcluded(source) ? Region.Excluded : Region.Ordinary;
+            return grouped || !target.OrdinaryExcluded(source) ? Region.Ordinary : Region.Excluded;
         }
         return Region.Excluded;
     }
@@ -87,28 +86,30 @@ internal sealed class HistoryCardClickTracker
     // Our own first release must also be from the same eligible surface.
     internal bool ContinuesPending(object? source, MouseButton button, int clickCount, ModifierKeys modifiers, Func<IInputElement, Point>? getPosition = null) =>
         _pending is { } pending && button == MouseButton.Left && clickCount == 2 && modifiers == ModifierKeys.None &&
-        pending.Target.IsOffered() && Classify(pending.Target, source, getPosition?.Invoke(pending.Target.Bubble)) == pending.Region;
+        pending.Target.IsOffered() && pending.Thread == pending.Target.GroupedThread() && Classify(pending.Target, source, getPosition?.Invoke(pending.Target.Bubble)) == pending.Region;
 
     internal bool Press(Target target, object? source, Point position, int clickCount, ModifierKeys modifiers)
     {
         var region = Classify(target, source, position);
+        var thread = target.GroupedThread();
         var second = _pending is { } pending && ReferenceEquals(pending.Target, target) &&
             ContinuesPending(source, MouseButton.Left, clickCount, modifiers, _ => position);
         Cancel();
         if (!target.IsOffered()) return false;
         if (second)
         {
-            _pressed = new(target, region, position, TimeProvider.System.GetTimestamp(), true);
+            _pressed = new(target, region, position, TimeProvider.System.GetTimestamp(), true, thread);
             return region == Region.BookmarkText;
         }
         // Third and subsequent clicks never trigger another bookmark. A
         // modified first click keeps its pre-existing ordinary behavior.
         if (clickCount != 1) return clickCount > 2 && modifiers == ModifierKeys.None && region == Region.BookmarkText;
+        if (modifiers != ModifierKeys.None && thread is not null) return false;
         if (modifiers != ModifierKeys.None)
             region = region is Region.BookmarkAndOrdinary or Region.BookmarkText ? Region.Ordinary :
                 region == Region.BookmarkOnly ? Region.Excluded : region;
         if (region != Region.Excluded)
-            _pressed = new(target, region, position, TimeProvider.System.GetTimestamp(), false);
+            _pressed = new(target, region, position, TimeProvider.System.GetTimestamp(), false, thread);
         return false;
     }
 
@@ -118,7 +119,13 @@ internal sealed class HistoryCardClickTracker
     internal void PreviewPress(Target target, MouseButtonEventArgs e, object? source,
         Point position, int clickCount, ModifierKeys modifiers)
     {
-        if (Press(target, source, position, clickCount, modifiers)) e.Handled = true;
+        var title = false;
+        if (target.GroupedThread() is not null)
+            for (var child = source as DependencyObject; child is not null && child != target.Bubble; child = Parent(child))
+                if (ReferenceEquals(child, target.Title)) { title = true; break; }
+        // The grouped title's pointer click shares the same delayed lease as
+        // its surrounding header; keep its existing keyboard Button action.
+        if (Press(target, source, position, clickCount, modifiers) || title) e.Handled = true;
     }
 
     internal void Move(Target target, Point position, bool leftPressed)
@@ -137,12 +144,14 @@ internal sealed class HistoryCardClickTracker
         var press = _pressed;
         _pressed = null;
         if (press is null || !ReferenceEquals(press.Target, target) || !target.IsOffered() ||
-            !new Rect(target.Bubble.RenderSize).Contains(position) || !Near(press.Start, position)) return;
+            !new Rect(target.Bubble.RenderSize).Contains(position) || !Near(press.Start, position) ||
+            press.Thread != target.GroupedThread() || press.Thread is not null && modifiers != ModifierKeys.None) return;
         if (press.Region == Region.Ordinary)
         {
             // Original click activation remains immediate; an ordinary text
             // selection or control never owns a bookmark click lease.
-            if (!target.OrdinaryExcluded(source)) target.Activate();
+            if (press.Thread is not null ? Classify(target, source, position) != Region.Excluded : !target.OrdinaryExcluded(source))
+                target.Activate();
             return;
         }
         if (modifiers != ModifierKeys.None || Classify(target, source, position) != press.Region) return;
@@ -151,7 +160,7 @@ internal sealed class HistoryCardClickTracker
             target.Bookmark();
             return;
         }
-        _pending = new(target, press.Region, press.Started);
+        _pending = new(target, press.Region, press.Started, press.Thread);
         var remaining = NativeDesktop.DoubleClickInterval - TimeProvider.System.GetElapsedTime(press.Started);
         if (remaining <= TimeSpan.Zero)
         {
@@ -167,7 +176,7 @@ internal sealed class HistoryCardClickTracker
         _timer.Stop();
         var pending = _pending;
         _pending = null;
-        if (pending is { Region: Region.BookmarkAndOrdinary or Region.BookmarkText } && pending.Target.IsOffered())
+        if (pending is { Region: Region.BookmarkAndOrdinary or Region.BookmarkText } && pending.Target.IsOffered() && pending.Thread == pending.Target.GroupedThread())
             pending.Target.Activate();
     }
 

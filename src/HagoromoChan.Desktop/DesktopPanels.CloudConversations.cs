@@ -243,7 +243,7 @@ internal sealed partial class DesktopPanels
             var anchor = _history.FirstOrDefault(r => r.Id == _anchorId);
             if (opened is not null || draft is not null || CloudThread(anchor?.ThreadId) is not null)
                 _cloudRecovery = new(session, provider, scope, _conversationIntent, opened, draft,
-                    _anchorId, _returnAnchor, _pinnedHistoryAnchor, _expandedHistoryCard, _chronological);
+                    _anchorId, _returnAnchor, _pinnedHistoryAnchor, _expandedHistoryCard, _chronological, _detailEndAnchor);
         }
         UpdateCloudHistory(generation, "disconnected", "disconnected", [], [], [], []);
     }
@@ -275,6 +275,7 @@ internal sealed partial class DesktopPanels
         if (Present(saved.Anchor)) _anchorId = saved.Anchor;
         _pinnedHistoryAnchor = Present(saved.PinnedAnchor) ? saved.PinnedAnchor : null;
         _expandedHistoryCard = Present(saved.ExpandedCard) ? saved.ExpandedCard : null;
+        _detailEndAnchor = saved.OpenedThread == _openedThread && Present(saved.DetailEnd) ? saved.DetailEnd : null;
         if (_expandedHistoryCard is { } expanded) _historyPresentation.Expand(expanded);
         RefreshDraftSurface();
         if (ConversationOpen) RequestArrange();

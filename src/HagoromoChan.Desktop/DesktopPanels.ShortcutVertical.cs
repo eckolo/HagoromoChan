@@ -41,7 +41,8 @@ internal sealed partial class DesktopPanels
             return direction < 0 && external ? CanRequestOlderCloudPage ? VerticalStep.CloudOlder : VerticalStep.None
                 : direction < 0 ? ComposerOpen ? VerticalStep.None : VerticalStep.OpenComposerOnly
                                  : ComposerOpen ? VerticalStep.CloseBoth : VerticalStep.None;
-        var index = HistoryNavigationPosition();
+        var detailEnd = DetailEndIndex();
+        var index = detailEnd >= 0 ? detailEnd : HistoryNavigationPosition();
         if (index == _history.Length && _historyIdle.Stage == HistoryIdleStage.Hidden)
             return direction < 0 && _historyMaximum > 0 ? VerticalStep.History : VerticalStep.None;
         if (_historyMaximum <= 0 || index < 0 || index >= _history.Length || !IsOfferedHistoryRow(_history[index].Id))
