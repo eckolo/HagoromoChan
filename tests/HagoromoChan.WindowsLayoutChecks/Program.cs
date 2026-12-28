@@ -184,7 +184,8 @@ internal static class Program
                 panels.ApplyConnectionStatus(view, expanded: true, retrying: false);
                 Layout();
                 Require(panels.ConnectionText.IsVisible && panels.QueueText.IsVisible &&
-                    panels.QueueText.Text == $"送信待ち {queued} 件　返信待ち {awaiting} 件" &&
+                    panels.QueueText.Text == $"送信待ち：{queued}件{Environment.NewLine}返信待ち：{awaiting}件" &&
+                    panels.ConnectionText.Text == "購読：有効" &&
                     panels.RuntimeDetail.IsVisible && !panels.RuntimeSummary.IsVisible &&
                     panels.CloudStatus.Text == "同期の固定詳細" && panels.StatusCopyText == copy,
                     "Expanded state shows the same observation in detail and its full copy stays identical.");
@@ -223,51 +224,133 @@ internal static class Program
                 !panels.UnreadButton.IsVisible && !panels.QueueText.IsVisible &&
                 panels.StatusCopyText.Contains("送信待ち 0 件　返信待ち 0 件"),
                 "Recovery uses the fresh zero counts and clears no-longer-present warnings.");
-            var external = new CloudSendQueueSummary(true, 4, 5, 1, 1, 1, 1);
-            var mixed = View(active, additional: CloudSendPresentation.ObservedConnectionActivity(external));
-            panels.ApplyConnectionStatus(mixed, expanded: false, retrying: false);
-            Layout();
-            Require(panels.ConnectionWaitIcon.IsVisible && !panels.QueueText.IsVisible &&
-                panels.StatusCopyText.Contains("送信待ち 6 件　返信待ち 8 件") && panels.StatusDetail.IsVisible,
-                "Actual M19 summary uses the same one compact wait icon and keeps attention separate.");
-            var staleLocal = View(active, failed: true, error: "中継未確認",
-                additional: CloudSendPresentation.ObservedConnectionActivity(external));
-            panels.ApplyConnectionStatus(staleLocal, expanded: true, retrying: false);
-            Layout();
-            Require(panels.ConnectionWaitIcon.IsVisible && panels.QueueText.IsVisible &&
-                panels.QueueText.Text.Contains("送信待ち 4 件　返信待ち 5 件") && panels.QueueText.Text.Contains("未確認") &&
-                !panels.QueueText.Text.Contains("送信待ち 6 件"),
-                "An independently active M19 wait does not revive the failed relay's counts.");
-            var unavailableSender = external with { Available = false };
-            var currentUnavailable = View(active, failed: true, error: "中継未確認",
-                warning: CloudSendPresentation.ObservedConnectionAttention(unavailableSender) ?? "",
-                additional: CloudSendPresentation.ObservedConnectionActivity(unavailableSender));
-            panels.ApplyConnectionStatus(currentUnavailable, expanded: false, retrying: false);
-            Layout();
-            Require(panels.ConnectionWaitIcon.IsVisible && panels.StatusDetail.IsVisible && !panels.QueueText.IsVisible &&
-                panels.StatusDetail.Text.Contains("購読は未確認／利用不可") &&
-                panels.StatusCopyText.Contains("送信待ち 4 件　返信待ち 5 件"),
-                "Observed outstanding ledger remains visible even when its sender subscription is unavailable.");
-            var unknownSummary = unavailableSender with { QueuedCount = 0, AwaitingReplyCount = 0, CheckingCount = 0 };
-            var uncertain = View(null, warning: CloudSendPresentation.ObservedConnectionAttention(unknownSummary) ?? "",
-                additional: CloudSendPresentation.ObservedConnectionActivity(unknownSummary));
+            var uncertain = View(null, additional: new(true, 0, 0, 0, 1, 1, 1));
             panels.ApplyConnectionStatus(uncertain, expanded: false, retrying: false);
             Layout();
             Require(!panels.ConnectionWaitIcon.IsVisible && panels.StatusDetail.IsVisible &&
-                panels.StatusDetail.Text.Contains("購読は未確認／利用不可") &&
+                panels.StatusDetail.Text.Contains("送信：成否不明 1件") &&
+                panels.StatusDetail.Text.Contains("関連先：不明 1件") &&
+                panels.StatusDetail.Text.Contains("送信：失敗 1件") &&
+                !panels.StatusDetail.Text.Contains("確認が必要") && !panels.StatusDetail.Text.Contains("自動確認中") &&
                 panels.StatusCopyText.Contains("成否不明 1 件") && panels.StatusCopyText.Contains("送信失敗 1 件"),
-                "An unknown M19 result is accessible, not an active wait icon.");
+                "Unknown results remain short independent state rows, not an active wait or user instruction.");
+            // Joint M19 source uses the actual observed-summary adapter.
+            ConnectionStatusPresentation ExternalView(RelayStatus? status, bool failed, CloudSendQueueSummary? externalSummary) =>
+                ConnectionStatusPresentation.Create(status, failed, false, failed ? "中継未確認" : null, "", 0, false,
+                    "管理状態: 注意", "管理の固定詳細", true, false, "同期要確認", "同期の固定詳細",
+                    CloudSendPresentation.ObservedConnectionActivity(externalSummary),
+                    notices: CloudSendPresentation.ObservedConnectionNotice(externalSummary) is { } notice ? [notice] : []);
+            var external = new CloudSendQueueSummary(true, 4, 5, 1, 1, 1, 1);
+            var mixed = ExternalView(active, false, external);
+            panels.ApplyConnectionStatus(mixed, expanded: false, retrying: false);
+            Layout();
+            Require(panels.ConnectionWaitIcon.IsVisible && !panels.QueueText.IsVisible &&
+                panels.StatusCopyText.Contains("送信待ち 6 件　返信待ち 8 件") &&
+                panels.StatusDetail.Text.Contains("送信：成否不明 1件"),
+                "Actual M19 summary uses the same one compact wait icon and keeps attention separate.");
+            var staleLocal = ExternalView(active, true, external);
+            panels.ApplyConnectionStatus(staleLocal, expanded: true, retrying: false);
+            Layout();
+            Require(panels.ConnectionWaitIcon.IsVisible && panels.QueueText.IsVisible &&
+                panels.QueueText.Text.Contains("送信待ち：4件") && panels.QueueText.Text.Contains("返信待ち：5件") &&
+                panels.QueueText.Text.Contains("中継件数：未確認") && !panels.QueueText.Text.Contains("送信待ち：6件"),
+                "An independently active M19 wait does not revive the failed relay's counts.");
+            var unavailableSender = external with { Available = false };
+            var currentUnavailable = ExternalView(active, true, unavailableSender);
+            panels.ApplyConnectionStatus(currentUnavailable, expanded: false, retrying: false);
+            Layout();
+            Require(panels.ConnectionWaitIcon.IsVisible && panels.StatusDetail.IsVisible && !panels.QueueText.IsVisible &&
+                panels.StatusDetail.Text.Contains("送信購読：利用不可") &&
+                panels.StatusCopyText.Contains("送信待ち 4 件　返信待ち 5 件"),
+                "Observed outstanding ledger remains visible even when its sender subscription is unavailable.");
+            var unknownSummary = unavailableSender with { QueuedCount = 0, AwaitingReplyCount = 0, CheckingCount = 0 };
+            var selectedUnknown = ExternalView(null, false, unknownSummary);
+            panels.ApplyConnectionStatus(selectedUnknown, expanded: false, retrying: false);
+            Layout();
+            Require(!panels.ConnectionWaitIcon.IsVisible && panels.StatusDetail.IsVisible &&
+                panels.StatusDetail.Text.Contains("送信購読：利用不可") &&
+                panels.StatusDetail.Text.Contains("送信：成否不明 1件") &&
+                !panels.StatusDetail.Text.Contains("確認が必要") &&
+                panels.StatusCopyText.Contains("成否不明 1 件") && panels.StatusCopyText.Contains("送信失敗 1 件"),
+                "An unknown M19 result is accessible, not an active wait or user instruction.");
             foreach (var absent in new CloudSendQueueSummary?[] { null, CloudSendQueueSummary.Empty })
             {
-                var noObservation = View(active, failed: true, error: "中継未確認",
-                    warning: CloudSendPresentation.ObservedConnectionAttention(absent) ?? "",
-                    additional: CloudSendPresentation.ObservedConnectionActivity(absent));
+                var noObservation = ExternalView(active, true, absent);
                 panels.ApplyConnectionStatus(noObservation, expanded: true, retrying: false);
                 Layout();
                 Require(!panels.ConnectionWaitIcon.IsVisible && !panels.StatusDetail.IsVisible &&
                     panels.QueueText.Text.Contains("未確認") && !panels.StatusCopyText.Contains("成否不明 1 件"),
                     "Failed external poll or Empty removes the prior ledger counts and warning.");
             }
+            var selected = new CloudSendStatus(Guid.NewGuid(), "fixture-thread", CloudSendOrigin.UserSsp,
+                CloudSendDelivery.Unknown, CloudSendCorrelation.Unknown, null, null, null, null);
+            var notice = CloudSendPresentation.SelectedAttentionNotice(selected)!;
+            var selectedView = ConnectionStatusPresentation.Create(null, false, false, null, "", 0, true,
+                "", "管理詳細", false, false, null, null, notices: [notice]);
+            panels.ApplyConnectionStatus(selectedView, expanded: false, retrying: false);
+            Layout();
+            Require(panels.StatusDetail.Text == "選択送信：成否不明" && panels.OpenInputButton.IsVisible &&
+                !panels.ConnectionWaitIcon.IsVisible && panels.StatusCopyText.Contains("自動再送しません") &&
+                ((string)panels.StatusDetail.ToolTip).Contains(notice.FullText),
+                "Selected M19 attention is one short state row with the complete original explanation.");
+            // Use the actual narrow surface. The full source explanation is
+            // deliberately far wider than the status window and must remain
+            // in copy/tooltip without truncating the multiple visible rows.
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.X + area.Width / 2 - 48, area.Bottom - 144, 96, 140));
+            const string longExplanation = "選択中の会話の送信接続と購読状態を確認できません。下書きを保持し、同じ要求の自動再送は行いません。";
+            var narrow = ConnectionStatusPresentation.Create(active, false, false, "中継からの長い配信エラー詳細", "", 4,
+                true, "管理：注意", "管理の長いパスを含む完全な説明", true, false, "一覧同期中", "一覧取得元の長い詳細",
+                new(true, 0, 0, 0, 2, 3, 1),
+                [new("送信接続", "未確認", longExplanation), new("添付", "未対応", "添付と本文の下書きは保持します。")],
+                "管理：注意", "一覧：同期中", "照合済名の版差：193件");
+            panels.ApplyConnectionStatus(narrow, expanded: false, retrying: false);
+            Layout();
+            Require(panels.Status.IsVisible && panels.Status.ActualWidth <= 100 &&
+                panels.StatusDetail.Text.Split('\n').Length == 5 &&
+                panels.StatusDetail.TextTrimming == TextTrimming.None &&
+                panels.StatusDetail.TextWrapping == TextWrapping.Wrap &&
+                double.IsPositiveInfinity(panels.StatusDetail.MaxHeight) &&
+                panels.StatusDetail.ActualHeight >= panels.StatusDetail.FontSize * 5 - 1 &&
+                panels.StatusDetail.ActualHeight + 2 >= panels.StatusDetail.DesiredSize.Height &&
+                !panels.StatusDetail.Text.Contains(longExplanation) &&
+                ((string)panels.StatusDetail.ToolTip).Contains(longExplanation) &&
+                panels.StatusCopyText.Contains(longExplanation) &&
+                panels.UnreadButton.IsVisible && panels.RelayRetryButton.IsVisible && panels.OpenInputButton.IsVisible,
+                $"Narrow compact rows must wrap without the old 48 DIP clipping, and preserve all independent controls/details. width={panels.Status.ActualWidth}, warning={panels.StatusDetail.ActualHeight}/{panels.StatusDetail.DesiredSize.Height}.");
+            panels.ApplyConnectionStatus(narrow, expanded: true, retrying: false);
+            Layout();
+            Require(panels.QueueText.Text == $"送信待ち：2件{Environment.NewLine}返信待ち：3件" &&
+                panels.StatusDetail.Text.Split('\n').Length == 5 &&
+                panels.CloudStatus.Text == "照合済名の版差：193件" &&
+                ((string)panels.CloudStatus.ToolTip).Contains("一覧取得元の長い詳細") &&
+                panels.RuntimeDetail.Text == "管理：注意" &&
+                ((string)panels.RuntimeDetail.ToolTip).Contains("完全な説明") &&
+                panels.StatusCopyText.Contains("一覧取得元の長い詳細"),
+                "Narrow detailed rows remain structured, and complete source details are still available.");
+            var fullSync = "Chat／Work\n一覧同期中\n履歴未照合 9 件\n履歴欠損可能性 9 件\n会話名未照合 14 件\n会話名照合済み・取得元版差\n193 件\n発言日時未確認\n190 件";
+            var shortSync = "Chat／Work\n一覧：同期中\n履歴未照合：9件\n履歴欠損可能性：9件\n会話名未照合：14件";
+            var shortDetail = shortSync + "\n照合済名の版差：193件\n発言日時未確認：190件";
+            ConnectionStatusPresentation Example(int reply) => ConnectionStatusPresentation.Create(
+                new RelayStatus("hagoromo-mini", true, null, 0, reply, null), false, false, null, "", 0, false,
+                "", "管理詳細", false, false, fullSync, fullSync, new(true, 0, 0, 0, 2, 0, 0),
+                cloudDisplaySummary: shortSync, cloudDisplayDetails: shortDetail);
+            var withReply = Example(1);
+            panels.ApplyConnectionStatus(withReply, expanded: true, retrying: false);
+            Layout();
+            Require(panels.ConnectionWaitIcon.IsVisible && panels.QueueText.Text == $"送信待ち：0件{Environment.NewLine}返信待ち：1件" &&
+                panels.StatusDetail.Text == "送信：成否不明 2件" && panels.CloudStatus.Text == shortDetail &&
+                panels.CloudStatus.TextWrapping == TextWrapping.Wrap && panels.CloudStatus.TextTrimming == TextTrimming.None &&
+                panels.CloudStatus.ActualHeight + 2 >= panels.CloudStatus.DesiredSize.Height &&
+                panels.StatusCopyText.Contains("返信待ち 1 件") && panels.StatusCopyText.Contains("193 件") &&
+                panels.StatusCopyText.Contains("190 件"),
+                "Reported multi-digit status shape remains distinct, readable and fully copied in the narrow window.");
+            panels.ApplyConnectionStatus(Example(0), expanded: false, retrying: false);
+            Layout();
+            Require(!panels.ConnectionWaitIcon.IsVisible && !panels.QueueText.IsVisible &&
+                panels.StatusDetail.IsVisible && panels.StatusDetail.Text == "送信：成否不明 2件" &&
+                !panels.StatusDetail.Text.Contains("確認が必要") && !panels.StatusDetail.Text.Contains("自動確認中") &&
+                panels.StatusCopyText.Contains("自動再送しません") && !panels.StatusCopyText.Contains("確認が必要"),
+                "Actual reply wait disappearing only removes the clock; unknown state does not request user action.");
         }
         finally
         {

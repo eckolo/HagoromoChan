@@ -70,33 +70,42 @@ public partial class MainWindow
         }
     }
 
-    private string? SelectedSendStatusDetail()
+    private IReadOnlyList<ConnectionStatusNotice> SelectedSendStatusNotices()
     {
-        if(!_panels.DraftTargetsCloud)return null;
+        if(!_panels.DraftTargetsCloud)return [];
         if(_pending is not null || _storageBlocked)
-            return "通常会話の送信受付を確認中です。通常会話の入力から確認してください。";
+            return [new("通常送信", "受付未確認", "通常会話の送信受付を確認中です。通常会話の入力から確認してください。")];
         if(_panels.CloudDraftSendTarget is not { } target)
-            return "選択中の会話の接続を確認できません。下書きは保持します。";
+            return [new("送信接続", "未確認", "選択中の会話の接続を確認できません。下書きは保持します。")];
         var pending=PendingCloudInputFor(target);
         if(!_panels.ComposerOpen && pending is null && !_cloudPendingErrors.ContainsKey(target.ThreadId) &&
-            !_cloudSendFeedback.ContainsKey(target.ThreadId))return null;
-        if(_cloudPendingErrors.TryGetValue(target.ThreadId,out var error))return error;
+            !_cloudSendFeedback.ContainsKey(target.ThreadId))return [];
+        if(_cloudPendingErrors.TryGetValue(target.ThreadId,out var error))
+            return [new("送信記録", "読込失敗", error)];
         if(SelectedAttachments.Count>0 || AttachmentReselectionRequired)
-            return "この送信先は添付送信に未対応です。本文と添付の下書きは保持します。";
+            return [new("添付", "未対応", "この送信先は添付送信に未対応です。本文と添付の下書きは保持します。")];
         if(pending is not null)
-            return "送信の受付未確認。入力欄の「再試行」で同じ依頼の受付だけを再確認できます。自動再送しません。"+
-                (_cloudSendFeedback.TryGetValue(target.ThreadId,out var pendingFeedback)?"\n"+pendingFeedback:"");
+            return [new("送信受付", "未確認",
+                "送信の受付未確認。入力欄の「再試行」で同じ依頼の受付だけを再確認できます。自動再送しません。"+
+                (_cloudSendFeedback.TryGetValue(target.ThreadId,out var pendingFeedback)?"\n"+pendingFeedback:""))];
         if(!string.IsNullOrWhiteSpace(_panels.DraftText)&&!CloudSendPresentation.Fits(_panels.DraftText))
-            return "この送信先の本文はUTF-8で64 KiBまでです。量を調整してください。下書きは保持します。";
+            return [new("本文", "上限超過", "この送信先の本文はUTF-8で64 KiBまでです。量を調整してください。下書きは保持します。")];
         var view=CurrentCloudSendView;
         var row=view?.Records.OrderByDescending(x=>x.CreatedAt).FirstOrDefault();
-        // Routine waiting counts belong to the shared subscription window.
-        // Only a selected destination which needs attention has extra detail.
-        var notice=CloudSendPresentation.AttentionDetail(row);
+        // The same selected-state conditions as the old detail paragraph,
+        // with a short row and the complete original explanation separated.
+        var notice=CloudSendPresentation.SelectedAttentionNotice(row);
         if(view?.Available!=true)
-            return "選択中の会話の送信接続・購読を確認中です。下書きは保持します。"+
-                (notice is null?"":"\n"+notice);
-        return _cloudSendFeedback.GetValueOrDefault(target.ThreadId)??notice;
+        {
+            var result = new List<ConnectionStatusNotice> {
+                new("送信接続", "未確認", "選択中の会話の送信接続・購読を確認中です。下書きは保持します。")
+            };
+            if(notice is not null)result.Add(notice);
+            return result;
+        }
+        if(_cloudSendFeedback.GetValueOrDefault(target.ThreadId) is { } feedback && !string.IsNullOrWhiteSpace(feedback))
+            return [new("選択送信", "通知あり", feedback)];
+        return notice is null ? [] : [notice];
     }
 
     private void CompleteLocalCloudSubmission(PendingCloudInput entry,CloudSendStatus result)

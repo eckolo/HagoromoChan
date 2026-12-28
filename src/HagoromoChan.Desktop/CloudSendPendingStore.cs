@@ -132,6 +132,22 @@ internal static class CloudSendPresentation
         external is { Available: false, HasOutstanding: true }
             ? "送信接続・購読は未確認／利用不可です（確認済み要求の状態を表示）" : null;
 
+    internal static ConnectionStatusNotice? ObservedConnectionNotice(CloudSendQueueSummary? external) =>
+        ObservedConnectionAttention(external) is { } full ? new("送信購読", "利用不可", full) : null;
+
+    internal static ConnectionStatusNotice? SelectedAttentionNotice(CloudSendStatus? row)
+    {
+        var detail = AttentionDetail(row);
+        if (row is null || detail is null) return null;
+        return row.Delivery switch
+        {
+            CloudSendDelivery.Unknown => new("選択送信", "成否不明", detail),
+            CloudSendDelivery.Rejected => new("選択送信", "拒否", detail),
+            CloudSendDelivery.NotSent => new("選択送信", "未送信", detail),
+            _ => new("選択送信", "関連先不明", detail)
+        };
+    }
+
     internal static string SharedQueueText(RelayStatus? ordinary,CloudSendQueueSummary? external,bool sending)
     {
         var queued=(long)(ordinary?.QueuedCount??0)+(external?.QueuedCount??0);

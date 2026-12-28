@@ -43,8 +43,9 @@ internal static class CloudSendPresentationChecks
         var dot = new RelayStatus("hagoromo-mini", true, null, 2, 3, null);
         ConnectionStatusPresentation View(RelayStatus? relay, bool failed, CloudSendQueueSummary? external) =>
             ConnectionStatusPresentation.Create(relay, failed, false, failed ? "中継未確認" : null,
-                CloudSendPresentation.ObservedConnectionAttention(external) ?? "", 0, false, "", "管理の詳細",
-                false, false, null, null, CloudSendPresentation.ObservedConnectionActivity(external));
+                "", 0, false, "", "管理の詳細", false, false, null, null,
+                CloudSendPresentation.ObservedConnectionActivity(external),
+                notices: CloudSendPresentation.ObservedConnectionNotice(external) is { } notice ? [notice] : []);
         var mixed = new CloudSendQueueSummary(true, 4, 5, 1, 2, 3, 1);
         var shared = View(dot, false, mixed);
         Require(shared.Waiting && shared.Queue.Contains("送信待ち 6 件　返信待ち 8 件") &&
@@ -59,16 +60,21 @@ internal static class CloudSendPresentationChecks
         var uncertainty = View(dot with { QueuedCount = 0, AwaitingReplyCount = 0 }, false,
             mixed with { QueuedCount = 0, AwaitingReplyCount = 0, CheckingCount = 0 });
         Require(!uncertainty.Waiting && uncertainty.ShouldShowCompact &&
-            uncertainty.Warnings.Contains("確認が必要") && uncertainty.CopyText.Contains("送信失敗 1 件"),
+            uncertainty.WarningDisplay.Contains("送信：成否不明 2件") &&
+            uncertainty.WarningDisplay.Contains("関連先：不明 3件") &&
+            uncertainty.WarningDisplay.Contains("送信：失敗 1件") &&
+            !uncertainty.CopyText.Contains("確認が必要") && uncertainty.CopyText.Contains("送信失敗 1 件"),
             "Unknown, ambiguous and rejected cloud sends are attention, not an active wait.");
         var unavailableSender = View(dot, true, mixed with { Available = false });
         Require(unavailableSender.Waiting && unavailableSender.Queue.Contains("送信待ち 4 件　返信待ち 5 件") &&
+            unavailableSender.WarningDisplay.Contains("送信購読：利用不可") &&
             unavailableSender.Warnings.Contains("購読は未確認／利用不可") &&
             unavailableSender.CopyText.Contains("成否不明 2 件") && !unavailableSender.Queue.Contains("送信待ち 6 件"),
             "Current authorized ledger counts survive sender unavailability; the sender warning is independent of waiting.");
         var unavailableUncertainty = View(dot with { QueuedCount = 0, AwaitingReplyCount = 0 }, false,
             mixed with { Available = false, QueuedCount = 0, AwaitingReplyCount = 0, CheckingCount = 0 });
         Require(!unavailableUncertainty.Waiting && unavailableUncertainty.ShouldShowCompact &&
+            unavailableUncertainty.WarningDisplay.Contains("送信購読：利用不可") &&
             unavailableUncertainty.Warnings.Contains("購読は未確認／利用不可") &&
             unavailableUncertainty.CopyText.Contains("成否不明 2 件"),
             "The same unavailable source with uncertain outcomes only raises attention, not active wait.");
@@ -84,6 +90,18 @@ internal static class CloudSendPresentationChecks
             new CloudSendQueueSummary(true, 0, 0, 0, 0, 0, 0));
         Require(!restored.Waiting && !restored.ShouldShowCompact && restored.Queue.Contains("送信待ち 0 件"),
             "Independent current observations with no wait recover to the compact idle state.");
+        var selected = new CloudSendStatus(Guid.NewGuid(), "thread", CloudSendOrigin.UserSsp,
+            CloudSendDelivery.Unknown, CloudSendCorrelation.Unknown, null, null, null, null);
+        var selectedNotice = CloudSendPresentation.SelectedAttentionNotice(selected);
+        Require(selectedNotice is { Display: "選択送信：成否不明" } &&
+            selectedNotice.FullText.Contains("自動再送しません") && !selectedNotice.FullText.Contains("確認が必要") &&
+            CloudSendPresentation.SelectedAttentionNotice(selected with { Delivery = CloudSendDelivery.Started }) is null,
+            "Selected M19 notice retains safe full explanation and does not convert active or unknown into user action.");
+        var selectedAmbiguous = CloudSendPresentation.SelectedAttentionNotice(selected with {
+            Delivery = CloudSendDelivery.Accepted, Correlation = CloudSendCorrelation.Ambiguous });
+        Require(selectedAmbiguous is { Display: "選択送信：関連先不明" } &&
+            selectedAmbiguous.FullText.Contains("候補が重複"),
+            "A selected ambiguous response keeps its reason without long compact prose.");
     }
 
     public static void PendingAndOriginIsolation()

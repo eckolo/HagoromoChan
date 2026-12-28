@@ -30,7 +30,7 @@ public partial class MainWindow
     private void WireAttachmentInput()
     {
         ComposerClipboardPaste.Bind(MessageInput, PasteDraftAttachment,
-            () => ShowSendFeedback("クリップボードを読み取れません。もう一度貼り付けてください。"));
+            () => ShowSendFeedback("クリップボードを読み取れません。もう一度貼り付けてください。", "読込失敗", "貼付"));
         _panels.AttachButton.Click += (_, _) => PickAttachmentFiles();
         _panels.DraftAttachmentRemovalRequested += index =>
         {
@@ -107,7 +107,7 @@ public partial class MainWindow
             return;
         if (!CanSendAttachments)
         {
-            ShowSendFeedback("現在の接続では添付できません。");
+            ShowSendFeedback("現在の接続では添付できません。", "未対応", "添付");
             return;
         }
         var destination = _panels.DraftDestination;
@@ -121,7 +121,7 @@ public partial class MainWindow
                 // Match the picker: only actual files, never directories or path text.
                 var valid = files.Where(path => Path.IsPathFullyQualified(path) && File.Exists(path)).ToArray();
                 if (valid.Length == 0)
-                    ShowSendFeedback("貼り付けられるファイルがありません。フォルダーは添付できません。");
+                    ShowSendFeedback("貼り付けられるファイルがありません。フォルダーは添付できません。", "対象なし", "添付");
                 else
                     AddAttachmentFiles(destination, valid);
                 return;
@@ -129,7 +129,7 @@ public partial class MainWindow
 
             if (SelectedAttachments.Count >= MaxDraftAttachments)
             {
-                ShowSendFeedback("添付は1発言につき5件までです。選択は変更していません。");
+                ShowSendFeedback("添付は1発言につき5件までです。選択は変更していません。", "件数上限", "添付");
                 return;
             }
             if (data.GetData(DataFormats.Bitmap, autoConvert: true) is not BitmapSource bitmap
@@ -137,7 +137,7 @@ public partial class MainWindow
                 throw new InvalidDataException();
             if ((long)bitmap.PixelWidth * bitmap.PixelHeight > MaxClipboardPixels)
             {
-                ShowSendFeedback("貼り付ける画像は1,600万画素までです。大きい画像はファイルとして添付してください。");
+                ShowSendFeedback("貼り付ける画像は1,600万画素までです。大きい画像はファイルとして添付してください。", "画素数上限", "画像");
                 return;
             }
 
@@ -153,7 +153,7 @@ public partial class MainWindow
                 encoder.Save(output);
                 if (output.Length > RelayClient.MaxAttachmentFileBytes)
                 {
-                    ShowSendFeedback("添付は1件10 MiBまでです。");
+                    ShowSendFeedback("添付は1件10 MiBまでです。", "容量上限", "添付");
                     return;
                 }
             }
@@ -165,7 +165,7 @@ public partial class MainWindow
         catch (Exception error) when (error is ExternalException or IOException or InvalidDataException or UnauthorizedAccessException
             or NotSupportedException or InvalidOperationException or ArgumentException)
         {
-            ShowSendFeedback("クリップボードの添付を追加できませんでした。");
+            ShowSendFeedback("クリップボードの添付を追加できませんでした。", "追加失敗", "添付");
         }
         finally
         {
@@ -207,7 +207,7 @@ public partial class MainWindow
         var existing = _attachmentDrafts.TryGetValue(destination, out var list) ? list : [];
         if (!AttachmentDraftSelection.TryMerge(existing, added, MaxDraftAttachments, out var combined))
         {
-            ShowSendFeedback("添付は1発言につき5件までです。選択は変更していません。");
+            ShowSendFeedback("添付は1発言につき5件までです。選択は変更していません。", "件数上限", "添付");
             return;
         }
         if (combined.Count == 0)

@@ -529,8 +529,11 @@ internal sealed partial class DesktopPanels
         foreach (var label in new[] { ConnectionText, QueueText, ConnectionErrorText, StatusDetail })
         {
             label.Foreground = White;
-            label.MaxHeight = 48;
-            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            // The observation supplies short rows. Wrap them at the
+            // actual window width instead of clipping after two lines.
+            label.MaxHeight = double.PositiveInfinity;
+            label.TextWrapping = TextWrapping.Wrap;
+            label.TextTrimming = TextTrimming.None;
         }
         // Detailed counts may span more than two lines (e.g. when an
         // additional observed sender supplies outcome diagnostics).
@@ -788,7 +791,8 @@ internal sealed partial class DesktopPanels
     internal void ApplyConnectionStatus(ConnectionStatusPresentation view, bool expanded, bool retrying)
     {
         _connectionPresentation = view;
-        ConnectionText.Text = view.Connection;
+        ConnectionText.Text = view.ConnectionDisplay;
+        ConnectionText.ToolTip = view.Connection;
         ConnectionText.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
         var indicator = view.LocallySubscribed ? Color.FromRgb(168, 217, 198) : Color.FromRgb(217, 187, 122);
         if (ConnectionIndicator.Fill is not SolidColorBrush brush || brush.Color != indicator)
@@ -796,16 +800,16 @@ internal sealed partial class DesktopPanels
         ConnectionIndicator.ToolTip = view.Connection;
         System.Windows.Automation.AutomationProperties.SetName(ConnectionIndicator, view.Connection);
         ConnectionWaitIcon.Visibility = view.Waiting ? Visibility.Visible : Visibility.Collapsed;
-        QueueText.Text = view.Queue;
+        QueueText.Text = view.QueueDisplay;
         QueueText.ToolTip = view.Queue;
         QueueText.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionErrorText.Text = view.Error;
+        ConnectionErrorText.Text = view.ErrorDisplay;
         ConnectionErrorText.ToolTip = view.Error;
         ConnectionErrorText.Visibility = string.IsNullOrWhiteSpace(view.Error) ? Visibility.Collapsed : Visibility.Visible;
-        StatusDetail.Text = view.Warnings;
+        StatusDetail.Text = view.WarningDisplay;
         StatusDetail.ToolTip = view.Warnings;
-        StatusDetail.Visibility = string.IsNullOrWhiteSpace(view.Warnings) ? Visibility.Collapsed : Visibility.Visible;
-        CloudStatus.Text = expanded ? view.CloudDetails : view.CloudSummary;
+        StatusDetail.Visibility = string.IsNullOrWhiteSpace(view.WarningDisplay) ? Visibility.Collapsed : Visibility.Visible;
+        CloudStatus.Text = expanded ? view.CloudDisplayDetails : view.CloudDisplaySummary;
         CloudStatus.ToolTip = view.CloudDetails;
         CloudStatus.Visibility = string.IsNullOrWhiteSpace(CloudStatus.Text) ? Visibility.Collapsed : Visibility.Visible;
         UnreadButton.Content = $"新着 {view.Unread}";
@@ -813,7 +817,9 @@ internal sealed partial class DesktopPanels
         OpenInputButton.Visibility = view.OpenInput ? Visibility.Visible : Visibility.Collapsed;
         RelayRetryButton.Visibility = view.RetryAvailable ? Visibility.Visible : Visibility.Collapsed;
         RelayRetryButton.IsEnabled = !retrying;
-        SetRuntimeDetails(expanded, view.RuntimeDetails, view.RuntimeSummary);
+        SetRuntimeDetails(expanded, view.RuntimeDisplayDetails, view.RuntimeSummary);
+        RuntimeDetail.ToolTip = view.RuntimeDetails;
+        RuntimeSummary.ToolTip = view.RuntimeDetails;
     }
 
     public void SetRuntimeDetails(bool expanded, string text, string summary)
