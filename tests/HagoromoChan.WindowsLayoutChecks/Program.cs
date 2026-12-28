@@ -1374,7 +1374,16 @@ internal static class Program
                 }
                 body.ScrollToEnd();
                 Layout(id + " native end");
-                CheckTailInk(window, body, "gypqç", verifyNegativeControl: id == "topic-user");
+                // Compare both user-facing paper settings on the same retained
+                // document before continuing the normal ON layout regressions.
+                panels.SetConversationPaperTransparency(false);
+                Layout(id + " terminal paper OFF");
+                CheckTailInk(window, body, "gypqç", verifyNegativeControl: id == "topic-user",
+                    expectedPaperAlpha: 255);
+                panels.SetConversationPaperTransparency(true);
+                Layout(id + " terminal paper ON");
+                CheckTailInk(window, body, "gypqç", verifyNegativeControl: id == "topic-user",
+                    diagnoseLegacyReference: true);
                 ExerciseNativeTextHit(body);
             }
 
@@ -3653,7 +3662,8 @@ internal static class Program
         Console.Out.Flush();
     }
 
-    private static void CheckTailInk(Window host, TextBox body, string finalLine, bool verifyNegativeControl)
+    private static void CheckTailInk(Window host, TextBox body, string finalLine, bool verifyNegativeControl,
+        byte expectedPaperAlpha = 230, bool diagnoseLegacyReference = false)
     {
         Phase("terminal viewport geometry");
         var root = (FrameworkElement)host.Content;
@@ -3690,7 +3700,16 @@ internal static class Program
         reference.Width = reference.MaxWidth = body.ActualWidth;
         var tint = new SolidColorBrush(Color.FromRgb(255, 0, 255));
         var old = body.Foreground;
-        var referenceRoot = new Grid { ClipToBounds = true, Background = Brushes.Transparent };
+        // A no-ink subtraction in Pbgra32 is still background-dependent:
+        // source-over changes both premultiplied color and alpha, and the
+        // threshold is applied after byte quantization. Use the actual live
+        // frame paper; a transparent reference is not an equivalent surface.
+        if (body.Parent is not DockPanel { Parent: Border { Background: SolidColorBrush livePaper } })
+            throw new LayoutCheckFailure("The live history body must be backed by its actual bubble paper.");
+        Require(livePaper.Color.A == expectedPaperAlpha && livePaper.Opacity == 1,
+            $"Terminal capture paper setting differs: expected alpha={expectedPaperAlpha}, actual={livePaper.Color.A}, opacity={livePaper.Opacity}.");
+        var referenceRoot = new Grid { ClipToBounds = true, Background = livePaper };
+        Phase($"terminal matched reference paper: {livePaper.Color}, opacity={livePaper.Opacity}");
         referenceRoot.Children.Add(reference);
         var p = root.PointToScreen(new Point());
         var window = new Window
@@ -3738,15 +3757,62 @@ internal static class Program
             var referenceX = x0 / dpi.DpiScaleX - liveAnchor.X + referenceAnchor.X;
             var referenceY = y0 / dpi.DpiScaleY - liveAnchor.Y + referenceAnchor.Y;
             Phase($"terminal capture origins in HWND: live=({x0 / dpi.DpiScaleX:F4},{y0 / dpi.DpiScaleY:F4}), reference=({referenceX:F4},{referenceY:F4}), pixels={w}x{h}");
-            var expected = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi);
-            var actual = Capture(client, body, tint, x0 / dpi.DpiScaleX, y0 / dpi.DpiScaleY, w, h, dpi);
+            var expected = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi, out var referencePaper);
+            var actual = Capture(client, body, tint, x0 / dpi.DpiScaleX, y0 / dpi.DpiScaleY, w, h, dpi, out var actualPaper);
+            // Independently verify the captured no-ink paper at all reference
+            // marker pixels strictly inside the live text viewport. Pixels at
+            // or beyond the clip edge remain part of the exact mask comparison,
+            // not part of this setup check.
+            var checkedPaperPixels = 0;
+            for (var i = 0; i < expected.Length; i++)
+            {
+                if (expected[i] == 0) continue;
+                var center = new Point((x0 + i % w + .5) / dpi.DpiScaleX,
+                    (y0 + i / w + .5) / dpi.DpiScaleY);
+                if (center.X <= view.Left + 1 / dpi.DpiScaleX || center.X >= view.Right - 1 / dpi.DpiScaleX ||
+                    center.Y <= view.Top + 1 / dpi.DpiScaleY || center.Y >= view.Bottom - 1 / dpi.DpiScaleY)
+                    continue;
+                var offset = i * 4;
+                Require(referencePaper[offset + 3] == expectedPaperAlpha &&
+                    referencePaper.AsSpan(offset, 4).SequenceEqual(actualPaper.AsSpan(offset, 4)),
+                    $"Terminal no-ink paper differs at [{i % w},{i / w}] ({center}): " +
+                    $"ref={string.Join(",", referencePaper.AsSpan(offset, 4).ToArray())}, " +
+                    $"live={string.Join(",", actualPaper.AsSpan(offset, 4).ToArray())}.");
+                checkedPaperPixels++;
+            }
+            Require(checkedPaperPixels > 0, "No interior terminal marker pixels verified equivalent paper.");
+            Phase($"terminal no-ink paper matched: alpha={expectedPaperAlpha}, interior pixels={checkedPaperPixels}");
             // The original fixture has other lines above the marker. Only
             // ignore rows *above* its independently determined first ink;
             // never ignore a missing or extra bottom row.
             var first = Array.FindIndex(expected, pixel => pixel != 0);
             Require(first >= 0, "The aligned reference contains no marker pixels.");
+            var legacyActual = diagnoseLegacyReference ? actual.ToArray() : null;
             Array.Clear(actual, 0, first / w * w);
             var verdict = TerminalMask.Compare(expected, actual, w, out var expectedLast, out var actualLast);
+            if (legacyActual is not null)
+            {
+                // Reproduce the former reference on the very same coordinate
+                // grid, without using it to decide pass/fail. This diagnoses
+                // the previous mismatch rather than assuming it is universal
+                // across DPI/font rasterizers.
+                byte[] legacy;
+                try
+                {
+                    referenceRoot.Background = Brushes.Transparent;
+                    legacy = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi, out _);
+                }
+                finally { referenceRoot.Background = livePaper; }
+                var legacyFirst = Array.FindIndex(legacy, pixel => pixel != 0);
+                if (legacyFirst >= 0)
+                {
+                    Array.Clear(legacyActual, 0, legacyFirst / w * w);
+                    var legacyVerdict = TerminalMask.Compare(legacy, legacyActual, w, out var legacyLast, out var legacyLiveLast);
+                    var legacyDifference = legacy.Zip(legacyActual).Count(pair => pair.First != pair.Second);
+                    Phase($"terminal legacy transparent reference={legacyVerdict}: ref={legacyLast}, live={legacyLiveLast}, differing pixels={legacyDifference}; matched-paper verdict={verdict}");
+                }
+                else Phase($"terminal legacy transparent reference had no ink; matched-paper verdict={verdict}");
+            }
             Require(expectedLast >= topGuard && expectedLast < h - 1,
                 "The reference marker has no complete painted tail inside the comparison grid.");
             if (verifyNegativeControl)
@@ -3768,7 +3834,7 @@ internal static class Program
                 try
                 {
                     referenceRoot.Clip = new RectangleGeometry(new Rect(0, 0, referenceRoot.ActualWidth, cutoff));
-                    clipped = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi);
+                    clipped = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi, out _);
                 }
                 finally { referenceRoot.Clip = originalClip; }
                 var clipVerdict = TerminalMask.Compare(expected, clipped, w, out _, out var clippedLast);
@@ -3831,12 +3897,12 @@ internal static class Program
     }
 
     private static byte[] Capture(FrameworkElement root, TextBox body, Brush tint,
-        double x, double y, int w, int h, DpiScale dpi)
+        double x, double y, int w, int h, DpiScale dpi, out byte[] paper)
     {
         // Subtract a no-ink control drawn on this exact surface, preserving
         // clips, paper and the same subpixel grid in both capture pairs.
         body.Foreground = Brushes.Transparent;
-        var paper = CapturePixels(root, x, y, w, h, dpi);
+        paper = CapturePixels(root, x, y, w, h, dpi);
         body.Foreground = tint;
         var ink = CapturePixels(root, x, y, w, h, dpi);
         var mask = new byte[w * h];
