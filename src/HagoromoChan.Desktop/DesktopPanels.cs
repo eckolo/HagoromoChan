@@ -131,15 +131,6 @@ internal sealed partial class DesktopPanels
     private (double Width, double X, double Y, int Lines) _protectionMeasurementKey;
     private bool _historyProtectionDirty = true;
     private int _historyPreviewLines = HistoryPresentation.DefaultPreviewLines;
-    // Declarative left-to-right groups for actions in a history card header.
-    private enum HistoryHeaderVisibility
-    {
-        TemporaryOnMatchingCards,
-        TemporaryOnAllCards,
-        PersistentOnMatchingCards,
-        PersistentOnAllCards
-    }
-
     private sealed record HistoryAttachmentPreview(MessageAttachment File, Image Image, TextBlock Feedback)
     {
         public bool Attempted { get; set; }
@@ -2031,25 +2022,23 @@ internal sealed partial class DesktopPanels
             imageDisclosure.Visibility = Visibility.Collapsed;
             imageDisclosure.Click += (_, e) => { e.Handled = true; ToggleHistoryImages(message.Id); };
         }
-        // Keep the established visual order within each group. A right-docked
-        // child occupies space from the outer edge inward, so add in reverse.
-        (Button Button, HistoryHeaderVisibility Group)[] headerActions =
-        [
-            (read, HistoryHeaderVisibility.TemporaryOnMatchingCards),
-            (bookmark, HistoryHeaderVisibility.TemporaryOnAllCards),
-            (format, HistoryHeaderVisibility.PersistentOnMatchingCards),
-            (disclosure, HistoryHeaderVisibility.PersistentOnMatchingCards),
-            (copy, HistoryHeaderVisibility.PersistentOnAllCards)
-        ];
-        foreach (var (button, _) in headerActions.OrderBy(action => action.Group).Reverse())
+        // All right-side actions share the same typed placement definition.
+        // Dock.Right consumes the outer edge first, so insert in reverse.
+        var headerActions = new Dictionary<HistoryHeaderAction, Button?>
         {
+            [HistoryHeaderAction.Read] = read,
+            [HistoryHeaderAction.Format] = format,
+            [HistoryHeaderAction.Images] = imageDisclosure,
+            [HistoryHeaderAction.Disclosure] = disclosure,
+            [HistoryHeaderAction.Bookmark] = bookmark,
+            [HistoryHeaderAction.Copy] = copy
+        };
+        foreach (var action in HistoryHeaderOrder.LeftToRight(
+            headerActions.Where(pair => pair.Value is not null).Select(pair => pair.Key)).Reverse())
+        {
+            var button = headerActions[action]!;
             DockPanel.SetDock(button, Dock.Right);
             header.Children.Add(button);
-            if (button == disclosure && imageDisclosure is not null)
-            {
-                DockPanel.SetDock(imageDisclosure, Dock.Right);
-                header.Children.Add(imageDisclosure);
-            }
         }
         static TextBlock HeaderLabel(string text) => new()
         {

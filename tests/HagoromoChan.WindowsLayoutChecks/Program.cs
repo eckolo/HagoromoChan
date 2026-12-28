@@ -89,6 +89,7 @@ internal static class Program
             ("ThreadShortcutMouseRelease", CheckThreadShortcutMouseRelease),
             ("ThreadSummaryHeader", CheckThreadSummaryHeader),
             ("ConversationPaper", CheckConversationPaper),
+            ("HistoryHeaderActions", CheckHistoryHeaderActions),
             ("HistoryBookmarks", CheckHistoryBookmarks),
             ("ConversationPlanPublication", CheckConversationPlanPublication),
             ("AttachmentPreviewPublication", CheckAttachmentPreviewPublication),
@@ -250,6 +251,183 @@ internal static class Program
                 Require(opened == beforeKeyboard + 1, "The original keyboard/automation summary action remains callable exactly once.");
             }
             finally { window.Close(); }
+        }
+    }
+
+    private static HistoryHeaderAction HeaderActionOf(Button button)
+    {
+        var name = System.Windows.Automation.AutomationProperties.GetName(button);
+        return name switch
+        {
+            "この回答を既読にする" => HistoryHeaderAction.Read,
+            "原文を表示" or "書式付きで表示" => HistoryHeaderAction.Format,
+            "画像だけ展開する" or "画像だけ閉じる" => HistoryHeaderAction.Images,
+            "全文を表示" or "折りたたむ" or "本文と画像を表示" or "本文と画像を折りたたむ" => HistoryHeaderAction.Disclosure,
+            "ブックマークに追加" or "ブックマークを解除" or "本文・回答確定未確認のためブックマークできません" or
+                "外部ブックマークの上限（10,000件）" => HistoryHeaderAction.Bookmark,
+            "この発言の全文をコピー" => HistoryHeaderAction.Copy,
+            _ => throw new LayoutCheckFailure("Unknown right header control: " + name)
+        };
+    }
+
+    private static Button[] RightHeaderButtons(DockPanel header) => header.Children.OfType<Button>()
+        .Where(button => DockPanel.GetDock(button) == Dock.Right).ToArray();
+
+    private static Button[] VisibleRightHeaderButtons(DockPanel header) => RightHeaderButtons(header)
+        .Where(button => button.Visibility == Visibility.Visible)
+        .OrderBy(button => button.TranslatePoint(new Point(), header).X).ToArray();
+
+    private static void RequireHeaderOrder(DockPanel header, HistoryHeaderAction[] all, HistoryHeaderAction[] visible,
+        bool live, string context)
+    {
+        var declarations = RightHeaderButtons(header).Reverse().Select(HeaderActionOf).ToArray();
+        var drawn = VisibleRightHeaderButtons(header);
+        var actions = drawn.Select(HeaderActionOf).ToArray();
+        var details = $"{context}: declared={string.Join(",", declarations)}, drawn={string.Join(",", actions)}, " +
+            $"width={header.ActualWidth:F1}, " + string.Join(";", drawn.Select(button =>
+                $"{HeaderActionOf(button)}:{button.TranslatePoint(new Point(), header).X:F1}/{button.ActualWidth:F1}"));
+        Require(declarations.SequenceEqual(all) && actions.SequenceEqual(visible),
+            "Every real header control and visible subset must retain the independent order. " + details);
+        double right = 0;
+        foreach (var button in drawn)
+        {
+            var x = button.TranslatePoint(new Point(), header).X;
+            Require(button.ActualWidth > 0 && x >= right - 1 && x + button.ActualWidth <= header.ActualWidth + 1 &&
+                (!live || button.IsVisible), "Header controls must remain visible, disjoint and inside the header. " + details);
+            right = x + button.ActualWidth;
+        }
+    }
+
+    private static void CheckHistoryHeaderActions()
+    {
+        // A production card and its actual plan application are used with
+        // controlled width/visibility inputs, before and after a real WPF
+        // presentation source is attached. The existing conversation tests
+        // exercise the corresponding live history and pointer operations.
+        var owner = new Window
+        {
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Height = 480,
+            ShowActivated = false, ShowInTaskbar = false
+        };
+        var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var type = typeof(DesktopPanels);
+        var build = type.GetMethod("BuildHistoryCard", Flags)!;
+        var configure = type.GetMethod("ConfigureHistoryCard", Flags)!;
+        var planConstructor = type.GetNestedType("HistoryCardPlan", BindingFlags.NonPublic)!
+            .GetConstructors(Flags).Single(ctor => ctor.GetParameters().Length == 12);
+        HistoryHeaderAction[] complete =
+        [
+            HistoryHeaderAction.Read, HistoryHeaderAction.Format, HistoryHeaderAction.Images,
+            HistoryHeaderAction.Disclosure, HistoryHeaderAction.Bookmark, HistoryHeaderAction.Copy
+        ];
+        var read = HistoryHeaderAction.Read;
+        var format = HistoryHeaderAction.Format;
+        var images = HistoryHeaderAction.Images;
+        var fold = HistoryHeaderAction.Disclosure;
+        var mark = HistoryHeaderAction.Bookmark;
+        var copy = HistoryHeaderAction.Copy;
+        var cases = new (string Name, bool Markdown, bool Image, bool ImageSpace, bool Collapsible, bool Collapsed,
+            bool Raw, bool Unread, bool Marked, bool Back, bool External, bool Unavailable, HistoryHeaderAction[] Visible)[]
+        {
+            ("all", true, true, true, true, false, false, true, false, false, false, false, [read,format,images,fold,mark,copy]),
+            ("read marked raw detail", true, true, true, true, false, true, false, true, true, false, false, [format,images,fold,mark,copy]),
+            ("collapsed with image", true, true, true, true, true, false, true, true, false, false, false, [read,images,fold,mark,copy]),
+            ("image cannot fit", true, true, false, true, true, false, false, false, false, false, false, [fold,mark,copy]),
+            ("plain short", false, false, false, false, false, false, false, false, false, false, false, [mark,copy]),
+            ("plain unread marked", false, false, false, false, false, false, true, true, false, false, false, [read,mark,copy]),
+            ("format only", true, false, false, false, false, false, false, false, false, false, false, [format,mark,copy]),
+            ("long plain preview", false, false, false, true, true, false, false, false, false, false, false, [fold,mark,copy]),
+            ("external cached body", false, false, false, false, false, false, true, true, true, true, false, [read,mark,copy]),
+            ("external unavailable body", false, false, false, false, false, false, false, false, false, true, true, [mark])
+        };
+        var timestamp = DateTimeOffset.UnixEpoch;
+        var cloud = new CloudConversationThread("header-cloud", new CloudConversationMetadata(
+            new CloudConversationIdentity("chatgpt", "header-fixture", "header-source"), "work", "試験",
+            true, "p", "プロジェクト", timestamp, null, null));
+        bool negativeChecked = false;
+        owner.Show();
+        try
+        {
+            panels.Attach();
+            foreach (var fixture in cases)
+            foreach (var bodyWidth in new[] { 245d, 340d })
+            {
+                var threadId = fixture.External ? cloud.ThreadId : "header-thread";
+                var source = fixture.Markdown ? "**書式付きの本文**" : "通常の本文";
+                if (fixture.Collapsible) source += "\n" + string.Join("\n", Enumerable.Repeat("追加行", 12));
+                var message = new ChatMessage(1, "header-" + fixture.Name, "assistant", source, null, timestamp)
+                {
+                    Thread = new ThreadMembership(threadId, 1), ThreadTitle = "試験",
+                    Attachments = fixture.Image ? [new MessageAttachment(Guid.NewGuid(), "header.png", 32, new string('0', 64))] : []
+                };
+                var row = new HistoryRow(message.Id, message, threadId, "試験", null)
+                {
+                    CloudThread = fixture.External ? cloud : null,
+                    CloudEntry = fixture.External ? new CloudHistoryEntry("header-source-message", "assistant",
+                        source, timestamp, timestamp, 1, !fixture.Unavailable, !fixture.Unavailable) : null
+                };
+                panels.SetBookmarks(fixture.Marked ? [message.Id] : []);
+                var card = build.Invoke(panels, [message, bodyWidth, OverlaySide.Right, row, true])!;
+                var preview = fixture.Collapsed ? new HistoryExcerpt("折りたたんだ本文", 44) : null;
+                var imageSpace = fixture.ImageSpace ? 80d : 0d;
+                var plan = planConstructor.Invoke([row, preview, imageSpace, fixture.Collapsed ? 0d : imageSpace,
+                    0d, fixture.Collapsible, fixture.Image, fixture.Raw, fixture.Unread, fixture.Marked, fixture.Back, false]);
+                configure.Invoke(panels, [card, plan, bodyWidth, OverlaySide.Right]);
+                var bubble = (DockPanel)card.GetType().GetProperty("Card")!.GetValue(card)!;
+                var metadata = (TextBlock)card.GetType().GetProperty("Metadata")!.GetValue(card)!;
+                var heading = (DockPanel)metadata.Parent;
+                var header = (DockPanel)heading.Parent;
+                var bookmark = (Button)card.GetType().GetProperty("Bookmark")!.GetValue(card)!;
+                var back = (Button)card.GetType().GetProperty("Back")!.GetValue(card)!;
+                var title = (Button)card.GetType().GetProperty("HeaderAction")!.GetValue(card)!;
+                var all = complete.Where(action => action != images || fixture.Image).ToArray();
+                var outerWidth = bodyWidth + 2 * (BubbleLayout.TailDepth + BubbleLayout.FramePadding + BubbleLayout.FrameBorder);
+                foreach (var dpi in new[] { 1d, 1.5d })
+                {
+                    bubble.UseLayoutRounding = true;
+                    VisualTreeHelper.SetRootDpi(bubble, new DpiScale(dpi, dpi));
+                    bubble.Measure(new Size(outerWidth, 440));
+                    bubble.Arrange(new Rect(0, 0, outerWidth, 440));
+                    bubble.UpdateLayout();
+                    RequireHeaderOrder(header, all, fixture.Visible, false, $"{fixture.Name}, width={bodyWidth}, probeDpi={dpi}");
+                }
+                owner.Width = outerWidth;
+                owner.Content = bubble;
+                owner.UpdateLayout();
+                RequireHeaderOrder(header, all, fixture.Visible, true, $"{fixture.Name}, width={bodyWidth}, liveDpi={VisualTreeHelper.GetDpi(bubble).DpiScaleX}");
+                Require(bookmark.Visibility == Visibility.Visible && bookmark.IsEnabled == !fixture.Unavailable &&
+                    Equals(bookmark.Content, fixture.Marked ? "★" : "☆") &&
+                    (fixture.Unavailable ? bookmark.Opacity < 1 : bookmark.Opacity == 1),
+                    "The permanent bookmark control remains present, independently marked and correctly disabled.");
+                Require(back.Visibility == (fixture.Back ? Visibility.Visible : Visibility.Collapsed) &&
+                    DockPanel.GetDock(back) == Dock.Left && title.IsVisible && title.ActualWidth > 0,
+                    "The independent left back action and visible thread title must be retained.");
+                if (!negativeChecked)
+                {
+                    // Recreate the old erroneous physical order in a fixture
+                    // only, and make sure the same order oracle rejects it.
+                    var formatButton = RightHeaderButtons(header).Single(button => HeaderActionOf(button) == format);
+                    var bookmarkIndex = header.Children.IndexOf(bookmark);
+                    header.Children.Remove(bookmark);
+                    header.Children.Insert(header.Children.IndexOf(formatButton) + 1, bookmark);
+                    owner.UpdateLayout();
+                    Require(!VisibleRightHeaderButtons(header).Select(HeaderActionOf).SequenceEqual(fixture.Visible),
+                        "The previous bookmark-before-format arrangement must fail the WPF coordinate oracle.");
+                    header.Children.Remove(bookmark);
+                    header.Children.Insert(bookmarkIndex, bookmark);
+                    owner.UpdateLayout();
+                    RequireHeaderOrder(header, all, fixture.Visible, true, "restored correct order after negative control");
+                    negativeChecked = true;
+                }
+                owner.Content = null;
+            }
+            Require(negativeChecked, "The real old-order negative control must have been executed.");
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
+            if (owner.IsLoaded) owner.Close();
         }
     }
 
@@ -1975,7 +2153,7 @@ internal static class Program
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
                 Layout(name);
             }
-            var headerNames = new[] { "この回答を既読にする", "ブックマークに追加", "原文を表示", "折りたたむ", "この発言の全文をコピー" };
+            var headerNames = new[] { "この回答を既読にする", "原文を表示", "折りたたむ", "ブックマークに追加", "この発言の全文をコピー" };
             void CheckHistoryHeader(string[] expected)
             {
                 var header = (DockPanel)ActiveContent().Content.Children[0];
@@ -2981,6 +3159,7 @@ internal static class Program
                 Equals(attachmentRow.Children.OfType<Button>().Single().Content, "\uE896"),
                 "Attachment rows must offer download only; opening images is a card action.");
             RequireDisclosure(disclosure, true, "本文と画像を折りたたむ");
+            CheckHistoryHeader(["画像だけ閉じる", "本文と画像を折りたたむ", "ブックマークに追加", "この発言の全文をコピー"]);
             var openHeight = ActiveContent().Card.ActualHeight;
             Click(disclosure);
             Layout("collapsed card hides its preview");
@@ -2991,6 +3170,7 @@ internal static class Program
             var collapsedHeight = ActiveContent().Card.ActualHeight;
             Require(onlyImages.IsVisible && Equals(onlyImages.ToolTip, "画像だけ展開する"),
                 "A collapsed image card offers its own image-only action.");
+            CheckHistoryHeader(["画像だけ展開する", "本文と画像を表示", "ブックマークに追加", "この発言の全文をコピー"]);
             Click(onlyImages);
             Layout("open only the image strip without expanding the body");
             RequireDisclosure(disclosure, false, "本文と画像を表示");
