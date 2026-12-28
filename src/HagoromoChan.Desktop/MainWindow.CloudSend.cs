@@ -14,6 +14,7 @@ public partial class MainWindow
     private readonly Dictionary<string,CloudSendThreadView> _cloudSendViews=new(StringComparer.Ordinal);
     private readonly Dictionary<string,string> _cloudSendFeedback=new(StringComparer.Ordinal);
     private long _cloudSendViewGeneration=-1;
+    private CloudSendQueueSummary? _cloudSendSummary;
 
     private void EnsureCloudSendGeneration()
     {
@@ -21,6 +22,7 @@ public partial class MainWindow
         _cloudSendViewGeneration=_cloudGeneration;
         _cloudSendViews.Clear();
         _cloudSendFeedback.Clear();
+        _cloudSendSummary=null;
     }
 
     private PendingCloudInput? PendingCloudInputFor(CloudSendTarget target)
@@ -36,7 +38,7 @@ public partial class MainWindow
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
-            _cloudPendingErrors[target.ThreadId]="クラウド送信の保存内容を確認できません。別の宛先へ送信しません。";
+            _cloudPendingErrors[target.ThreadId]="送信記録を読み込めません。別の宛先へ送信しません。";
             return null;
         }
     }
@@ -67,24 +69,31 @@ public partial class MainWindow
         }
     }
 
-    private string? CloudDraftFeedback()
+    private string? SelectedSendStatusDetail()
     {
+        if(!_panels.DraftTargetsCloud)return null;
+        if(_pending is not null || _storageBlocked)
+            return "通常会話の送信受付を確認中です。通常会話の入力から確認してください。";
         if(_panels.CloudDraftSendTarget is not { } target)
-            return "クラウド会話の接続を確認できません。下書きは保持します。";
+            return "選択中の会話の接続を確認できません。下書きは保持します。";
         var pending=PendingCloudInputFor(target);
+        if(!_panels.ComposerOpen && pending is null && !_cloudPendingErrors.ContainsKey(target.ThreadId) &&
+            !_cloudSendFeedback.ContainsKey(target.ThreadId))return null;
         if(_cloudPendingErrors.TryGetValue(target.ThreadId,out var error))return error;
         if(SelectedAttachments.Count>0 || AttachmentReselectionRequired)
-            return "クラウド会話の添付送信は未対応です。本文と添付の下書きは保持します。";
+            return "この送信先は添付送信に未対応です。本文と添付の下書きは保持します。";
         if(pending is not null)
-            return "クラウド送信の受付未確認。同じ依頼の受付だけを再確認できます。自動再送しません。"+
+            return "送信の受付未確認。入力欄の「再試行」で同じ依頼の受付だけを再確認できます。自動再送しません。"+
                 (_cloudSendFeedback.TryGetValue(target.ThreadId,out var pendingFeedback)?"\n"+pendingFeedback:"");
         if(!string.IsNullOrWhiteSpace(_panels.DraftText)&&!CloudSendPresentation.Fits(_panels.DraftText))
-            return "クラウド会話の送信本文はUTF-8で64 KiBまでです。下書きは保持します。";
+            return "この送信先の本文はUTF-8で64 KiBまでです。量を調整してください。下書きは保持します。";
         var view=CurrentCloudSendView;
         var row=view?.Records.OrderByDescending(x=>x.CreatedAt).FirstOrDefault();
-        var notice=row is null?null:CloudSendPresentation.Describe(row);
+        // Routine waiting counts belong to the shared subscription window.
+        // Only a selected destination which needs attention has extra detail.
+        var notice=CloudSendPresentation.AttentionDetail(row);
         if(view?.Available!=true)
-            return "クラウド会話の送信認可・購読を確認中です。下書きは保持します。"+
+            return "選択中の会話の送信接続・購読を確認中です。下書きは保持します。"+
                 (notice is null?"":"\n"+notice);
         return _cloudSendFeedback.GetValueOrDefault(target.ThreadId)??notice;
     }
@@ -110,6 +119,29 @@ public partial class MainWindow
             if(_cloudSession is { } session)
             {
                 var generation=_cloudGeneration;
+                try
+                {
+                    var summary=await _relay.GetCloudSendSummaryAsync(session,token);
+                    if(generation==_cloudGeneration && _cloudSession==session)
+                    {
+                        if(summary.QueuedCount<0||summary.AwaitingReplyCount<0||summary.CheckingCount<0||
+                            summary.UnknownCount<0||summary.AmbiguousCount<0||summary.RejectedCount<0)
+                            throw new InvalidDataException("送信集計が不正です。");
+                        if(_cloudSendSummary!=summary)
+                        {
+                            if(summary.HasOutstanding)_compactSuppressed=false;
+                            _cloudSendSummary=summary;
+                            changed=true;
+                        }
+                    }
+                }
+                catch(OperationCanceledException) when(token.IsCancellationRequested){return;}
+                catch(Exception e) when(IsRecoverable(e)||e is ArgumentException)
+                {
+                    if(generation==_cloudGeneration&&_cloudSession==session&&_cloudSendSummary is not null)
+                    {_cloudSendSummary=null;changed=true;}
+                }
+                if(generation!=_cloudGeneration || _cloudSession!=session)continue;
                 foreach(var target in _panels.CloudSendPollTargets())
                 {
                     try
@@ -184,6 +216,7 @@ public partial class MainWindow
         {
             if(_cloudSession==session && _cloudGeneration==generation)
             {
+                _compactSuppressed=false;
                 _cloudSendFeedback[target.ThreadId]="受付状態を確認できません。下書きを残し、同じ依頼ID以外で送信しません。";
                 if(previous is null && e is HttpRequestException {StatusCode:HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.Conflict})
                 {

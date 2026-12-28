@@ -158,6 +158,18 @@ public sealed class CloudReadSession(ChatStore store)
         }
     }
 
+    internal T UseObservedCloudSendTargets<T>(Guid session,string scope,Func<IReadOnlySet<CloudSendTarget>,T> action)
+    {
+        lock(gate)
+        {
+            if(active is not { } s || s.Id!=session || s.Scope!=scope || s.Provider!="chatgpt")
+                throw new UnauthorizedAccessException("Cloud send scope is not current.");
+            var observed=s.Observed.Values.Select(t=>new CloudSendTarget(t.ThreadId,t.Metadata.Identity,t.Metadata.Kind))
+                .ToHashSet();
+            return action(observed);
+        }
+    }
+
     internal T UseObservedCloudSendTarget<T>(Guid session, string threadId, Func<CloudSendTarget,T> action)
     {
         lock (gate)

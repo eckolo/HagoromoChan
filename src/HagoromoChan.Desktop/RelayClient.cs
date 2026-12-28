@@ -56,6 +56,10 @@ internal sealed class RelayClient : IDisposable
             CloudSendHttp.Prefix+"/?readerSessionId="+session.ToString("D")+"&threadId="+Uri.EscapeDataString(threadId),
             null,token);
 
+    public Task<CloudSendQueueSummary> GetCloudSendSummaryAsync(Guid session,CancellationToken token)=>
+        SendAsync<CloudSendQueueSummary>(HttpMethod.Get,
+            CloudSendHttp.Prefix+"/summary?readerSessionId="+session.ToString("D"),null,token);
+
     public Task<CloudSendStatus> SubmitCloudSendAsync(CloudSendSubmitRequest request,CancellationToken token)=>
         SendAsync<CloudSendStatus>(HttpMethod.Post,CloudSendHttp.Prefix+"/",request,token);
 

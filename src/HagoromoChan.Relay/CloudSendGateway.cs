@@ -129,6 +129,31 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
         }
     }
 
+    public CloudSendQueueSummary Summary(Guid readerSession)
+    {
+        lock(gate)
+        {
+            if(!grantStillCurrent())throw new UnauthorizedAccessException("Cloud sender grant is not current.");
+            return reader.UseObservedCloudSendTargets(readerSession,grant.AccountScope,targets=>
+            {
+                var rows=store.ListCloudSendRecords(grant.RegistrationBinding,grant.AccountScope)
+                    .Where(row=>targets.Contains(row.Intent.Target)).ToArray();
+                // Rejected entries are historical; only the latest result of
+                // each conversation can contribute an unresolved failure.
+                var latest=rows.GroupBy(row=>row.Intent.Target).Select(group=>group
+                    .OrderByDescending(row=>row.CreatedAt).ThenByDescending(row=>row.Intent.RequestId).First());
+                return new CloudSendQueueSummary(Current() is not null,
+                    rows.Count(r=>r.Delivery is CloudSendDelivery.Preparing or CloudSendDelivery.Queued),
+                    rows.Count(r=>r.Delivery==CloudSendDelivery.Accepted &&
+                        r.Correlation is CloudSendCorrelation.Unknown or CloudSendCorrelation.Candidate),
+                    rows.Count(r=>r.Delivery==CloudSendDelivery.Started),
+                    rows.Count(r=>r.Delivery==CloudSendDelivery.Unknown),
+                    rows.Count(r=>r.Delivery==CloudSendDelivery.Accepted && r.Correlation==CloudSendCorrelation.Ambiguous),
+                    latest.Count(r=>r.Delivery==CloudSendDelivery.Rejected));
+            });
+        }
+    }
+
     private Active? Current()
     {
         if(!grantStillCurrent())

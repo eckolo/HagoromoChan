@@ -402,7 +402,7 @@ public partial class MainWindow : Window
         }
 
         if (_panels.DraftTargetsCloud && CurrentCloudPending is not null)
-            SendButton.Content = "受付再確認";
+            SendButton.Content = "再試行";
         if (_storageBlocked)
         {
             SendButton.Content = "読込を再試行";
@@ -417,7 +417,7 @@ public partial class MainWindow : Window
             : _storageBlocked ? "未確認メッセージの読込を再試行"
             : _pendingAccepted ? "受付済みデータの整理を再試行"
             : _pending is not null ? "同じメッセージの送信受付を再確認"
-            : _panels.DraftTargetsCloud && CurrentCloudPending is not null ? "同じクラウド送信依頼の受付を再確認（外部再送なし）"
+            : _panels.DraftTargetsCloud && CurrentCloudPending is not null ? "同じメッセージの送信受付を再確認"
             : "送信（Ctrl+Enter）、Enterで改行";
         SendButton.ToolTip = sendDescription;
         System.Windows.Automation.AutomationProperties.SetName(SendButton, sendDescription);
@@ -447,10 +447,6 @@ public partial class MainWindow : Window
         ConnectionIndicator.Fill = new SolidColorBrush(status.Subscribed
             ? Color.FromRgb(168, 217, 198)
             : Color.FromRgb(217, 187, 122));
-        var pendingCount = status.QueuedCount + status.AwaitingReplyCount;
-        QueueText.Text = pendingCount > 0
-            ? $"送信待ち {status.QueuedCount} 件　返信待ち {status.AwaitingReplyCount} 件"
-            : status.Subscribed ? "" : "中継は起動しています";
         ShowConnectionError(status.LastError);
         RelayRetryButton.Visibility = status.QueuedCount > 0 && !string.IsNullOrWhiteSpace(status.LastError)
             ? Visibility.Visible : Visibility.Collapsed;
@@ -474,6 +470,16 @@ public partial class MainWindow : Window
 
     private void RefreshSendFeedback()
     {
+        // The selected external conversation uses the same input surface.
+        // Its waiting/receipt/availability information belongs in the status
+        // window, not an extra category-specific composer label.
+        if(!CloudSendPresentation.UsesComposerFeedback(_panels.DraftTargetsCloud))
+        {
+            SendFeedbackText.Text="";
+            SendFeedbackText.ToolTip=null;
+            SendFeedbackText.Visibility=Visibility.Collapsed;
+            return;
+        }
         var draft = _panels.DraftText;
         var oversize = _pending is null && !DraftFitsConnection()
             ? OversizeDraftFeedback(draft) : null;
@@ -481,10 +487,7 @@ public partial class MainWindow : Window
             ? "未送信：現在の購読は添付に対応していません。本文と添付の下書きは残っています。" : null;
         var needsReselect = AttachmentReselectionRequired
             ? "未送信：添付メニューでファイルを選び直すか、添付なしにしてください。" : null;
-        var message = _panels.DraftTargetsCloud
-            ? _pending is not null || _storageBlocked ? "通常会話の送信受付を確認中です。通常会話の入力から確認してください。"
-                : CloudDraftFeedback()
-            : oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
+        var message = oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
         SendFeedbackText.Text = message;
         SendFeedbackText.ToolTip = message;
         SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
@@ -644,6 +647,8 @@ public partial class MainWindow : Window
     {
         if (!_initialized || _closing)
             return;
+        EnsureCloudSendGeneration();
+        QueueText.Text=CloudSendPresentation.SharedQueueText(_status,_cloudSendSummary,_sending);
         _panels.CloudStatus.Text = _cloudSyncStatus is { } cloudStatus
             ? (_expandedStatus ? cloudStatus.Details : cloudStatus.Summary) : "";
         _panels.CloudStatus.ToolTip = _cloudSyncStatus?.Details;
@@ -655,17 +660,19 @@ public partial class MainWindow : Window
             return;
         }
 
+        var selectedSendDetail=SelectedSendStatusDetail();
         var warnings = new[] { _assetWarning, _preferencesWarning,
-            SendFeedbackText.Text };
+            SendFeedbackText.Text,selectedSendDetail };
         var details = string.Join(Environment.NewLine, warnings.Where(s => !string.IsNullOrWhiteSpace(s)));
         _panels.StatusDetail.Text = details;
         _panels.StatusDetail.Visibility = details.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        _panels.OpenInputButton.Visibility = !string.IsNullOrWhiteSpace(SendFeedbackText.Text)
-            && !_panels.ComposerOpen ? Visibility.Visible : Visibility.Collapsed;
+        _panels.OpenInputButton.Visibility = (!string.IsNullOrWhiteSpace(SendFeedbackText.Text) ||
+            !string.IsNullOrWhiteSpace(selectedSendDetail)) && !_panels.ComposerOpen ? Visibility.Visible : Visibility.Collapsed;
         var unread = _panels.CombinedUnreadCount;
         _panels.UnreadButton.Content = $"新着 {unread}";
         _panels.UnreadButton.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var waiting = _status is { } status && (status.QueuedCount > 0 || status.AwaitingReplyCount > 0);
+        var waiting = (_status is { } status && (status.QueuedCount > 0 || status.AwaitingReplyCount > 0)) ||
+            _cloudSendSummary?.HasOutstanding==true;
         var summary = string.IsNullOrEmpty(_managedSession) ? ""
             : _runtime is null ? "管理状態: 未確認"
             : !_runtime.RelayReady ? "中継: 未準備"
@@ -677,10 +684,6 @@ public partial class MainWindow : Window
         var shouldShow = _expandedStatus || runtimeProblem || _connectionProblem || _status is { Subscribed: false } || waiting || _sending
             || _preferencesSaveBlocked || details.Length != 0 || !string.IsNullOrEmpty(ConnectionErrorText.Text)
             || unread > 0 || _panels.CloudStatus.Visibility == Visibility.Visible;
-        if (_sending && string.IsNullOrEmpty(QueueText.Text))
-            QueueText.Text = "送信受付を確認中…";
-        else if (!_sending && QueueText.Text == "送信受付を確認中…")
-            QueueText.Text = "";
         _panels.SetVisible(_panels.Status, shouldShow);
         if (shouldShow)
             _panels.RequestArrange();

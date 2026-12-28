@@ -32,6 +32,16 @@ public sealed record CloudSendStatus(Guid RequestId,string ThreadId,CloudSendOri
     CloudSendDelivery Delivery,CloudSendCorrelation Correlation,string? CandidateUserId,
     string? CandidateAnswerId,DateTimeOffset? CreatedAt,DateTimeOffset? StartedAt);
 public sealed record CloudSendThreadView(bool Available,CloudSendStatus[] Records);
+// Scope-local counts for the existing shared status window. No provider
+// identity, message body or receipt detail is returned to its composer.
+public sealed record CloudSendQueueSummary(bool Available,int QueuedCount,int AwaitingReplyCount,
+    int CheckingCount,int UnknownCount,int AmbiguousCount,int RejectedCount)
+{
+    public static CloudSendQueueSummary Empty {get;}=new(false,0,0,0,0,0,0);
+    public bool HasOutstanding => QueuedCount>0 || AwaitingReplyCount>0 || CheckingCount>0 ||
+        UnknownCount>0 || AmbiguousCount>0 || RejectedCount>0;
+}
+
 public static class CloudSendHttp
 {
     public const string Prefix="/api/cloud-sends";

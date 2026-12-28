@@ -136,6 +136,13 @@ internal static class CloudSendChecks
             "Intent is durable before preflight.");
         var prepare=gateway.NextWake()!.Value.Wake;
         var prep=gateway.Pending(prepare.SessionId,prepare.OperationId,prepare.RequestId);
+        // Hidden catalog rows share the saved scope but are not currently
+        // observed; the status window must neither count nor wake them.
+        store.PrepareCloudSend(Intent(hidden),prep.GrantBinding);
+        var preparingSummary=gateway.Summary(session);
+        Require(preparingSummary.Available && preparingSummary.QueuedCount==1 &&
+            preparingSummary.AwaitingReplyCount==0,"Only current observed queued request contributes.");
+        Throws<UnauthorizedAccessException>(()=>gateway.Summary(Guid.NewGuid()));
         Require(prep.Phase=="prepare" && prep.Intent.Text==request.Text,"Worker receives exact pending local request.");
         Throws<ValidationException>(()=>gateway.Claim(prepare.SessionId,prepare.OperationId,prepare.RequestId,
             prep.Intent.Target,prep.GrantBinding));
@@ -163,6 +170,9 @@ internal static class CloudSendChecks
             obs.Intent.Target,obs.GrantBinding,Evidence(obs.Intent.Target,Turn("new",request.Text)));
         Require(result.Delivery==CloudSendDelivery.Unknown && result.Correlation==CloudSendCorrelation.AnswerCandidate,
             "Response candidate does not revise uncertain delivery.");
+        var uncertainSummary=restarted.Summary(session);
+        Require(uncertainSummary.UnknownCount==1&&uncertainSummary.AwaitingReplyCount==0&&uncertainSummary.QueuedCount==0,
+            "Uncertain delivery remains visible in shared status despite an answer candidate; hidden rows excluded.");
         valid=false;
         Require(restarted.NextWake() is null && !restarted.Available(session,target.ThreadId),
             "Revoked send grant ceases operation.");
@@ -314,11 +324,18 @@ internal static class CloudSendChecks
         {
             using var http=new HttpClient {BaseAddress=new Uri(app.Urls.Single())};
             var request=new CloudSendSubmitRequest(session,thread.ThreadId,Guid.NewGuid(),"unchanged");
+            var initialSummary=await http.GetFromJsonAsync<CloudSendQueueSummary>(
+                CloudSendHttp.Prefix+"/summary?readerSessionId="+session);
+            Require(initialSummary is {Available:true,QueuedCount:0,AwaitingReplyCount:0},
+                "Shared status summary is a scope-local ordinary HTTP read.");
             var initial=await http.GetFromJsonAsync<CloudSendThreadView>(
                 CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
             Require(initial is {Available:true} && initial.Records.Length==0,"Local exact route available.");
             using var submitted=await http.PostAsJsonAsync(CloudSendHttp.Prefix+"/",request);
             Require(submitted.IsSuccessStatusCode,"Local input persisted.");
+            var pendingSummary=await http.GetFromJsonAsync<CloudSendQueueSummary>(
+                CloudSendHttp.Prefix+"/summary?readerSessionId="+session);
+            Require(pendingSummary is {QueuedCount:1,AwaitingReplyCount:0},"Preparing contributes to shared send waiting.");
             var status=await submitted.Content.ReadFromJsonAsync<CloudSendStatus>();
             Require(status is {Delivery:CloudSendDelivery.Preparing} && status.RequestId==request.RequestId,
                 "No provider send from ordinary local submit.");
@@ -368,6 +385,12 @@ internal static class CloudSendChecks
             Require(after is not null && after.Records.Single().Delivery==CloudSendDelivery.Accepted &&
                 after.Records.Single().Correlation==CloudSendCorrelation.Unknown,
                 "Receipt acceptance is not a final answer.");
+            var awaitSummary=await http.GetFromJsonAsync<CloudSendQueueSummary>(
+                CloudSendHttp.Prefix+"/summary?readerSessionId="+session);
+            var staleSummary=await http.GetFromJsonAsync<CloudSendQueueSummary>(
+                CloudSendHttp.Prefix+"/summary?readerSessionId="+Guid.NewGuid());
+            Require(awaitSummary is {QueuedCount:0,AwaitingReplyCount:1} && staleSummary==CloudSendQueueSummary.Empty,
+                "Shared waiting count changes only on accepted receipt and stale scope exposes no counts.");
             Require(store.GetSubscription() is null && store.ReadMessages().Messages.Count==0,
                 "Independent sender neither registers normal subscription nor writes Dot history.");
         }

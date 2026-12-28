@@ -87,21 +87,48 @@ internal static class CloudSendPresentation
             _=>null
         };
     }
+    // The ordinary composer keeps its established feedback behavior. The
+    // external route reports its specific delivery state in the same
+    // subscription/status surface instead of adding an input-only category.
+    internal static bool UsesComposerFeedback(bool externalTarget)=>!externalTarget;
+    internal static string? AttentionDetail(CloudSendStatus? row)
+    {
+        if(row is null)return null;
+        return row.Delivery is CloudSendDelivery.Unknown or CloudSendDelivery.Rejected ||
+            row.Delivery==CloudSendDelivery.Accepted&&row.Correlation==CloudSendCorrelation.Ambiguous
+            ? Describe(row):null;
+    }
+
+    internal static string SharedQueueText(RelayStatus? ordinary,CloudSendQueueSummary? external,bool sending)
+    {
+        var queued=(long)(ordinary?.QueuedCount??0)+(external?.QueuedCount??0);
+        var waiting=(long)(ordinary?.AwaitingReplyCount??0)+(external?.AwaitingReplyCount??0);
+        var parts=new List<string>();
+        if(queued>0||waiting>0)parts.Add($"送信待ち {queued} 件　返信待ち {waiting} 件");
+        if(external is {CheckingCount:>0})parts.Add($"受付確認中 {external.CheckingCount} 件");
+        if(external is {UnknownCount:>0})parts.Add($"成否不明 {external.UnknownCount} 件");
+        if(external is {AmbiguousCount:>0})parts.Add($"関連先不明 {external.AmbiguousCount} 件");
+        if(external is {RejectedCount:>0})parts.Add($"送信失敗 {external.RejectedCount} 件");
+        if(parts.Count>0)return string.Join("　",parts);
+        if(sending)return "送信受付を確認中…";
+        return ordinary is {Subscribed:false}?"中継は起動しています":"";
+    }
+
     internal static string Describe(CloudSendStatus row)=>row.Delivery switch
     {
-        CloudSendDelivery.Preparing=>"クラウド送信待ち：正規会話を確認しています。",
-        CloudSendDelivery.Queued=>"クラウド送信待ち：受付処理中です。",
-        CloudSendDelivery.Started=>"クラウド送信結果を確認中です。自動再送しません。",
-        CloudSendDelivery.Unknown=>"クラウド送信の成否不明。自動再送しません。"+
+        CloudSendDelivery.Preparing=>"送信待ち：正規会話を確認しています。",
+        CloudSendDelivery.Queued=>"送信待ち：受付処理中です。",
+        CloudSendDelivery.Started=>"送信結果を確認中です。自動再送しません。",
+        CloudSendDelivery.Unknown=>"送信の成否不明。自動再送しません。"+
             (row.Correlation==CloudSendCorrelation.AnswerCandidate?" 関連した回答の候補を確認しました。":""),
-        CloudSendDelivery.Rejected=>"クラウド送信は拒否されました。",
+        CloudSendDelivery.Rejected=>"送信は拒否されました。",
         CloudSendDelivery.Accepted=>row.Correlation switch
         {
             CloudSendCorrelation.AnswerCandidate=>"関連した回答の候補を確認しました（推定）。",
-            CloudSendCorrelation.Candidate=>"クラウド送信操作成功・関連回答を確認中。",
-            CloudSendCorrelation.Ambiguous=>"クラウド送信操作成功・関連先不明（候補が重複）。",
-            _=>"クラウド送信操作成功・対応先を確認中。"
+            CloudSendCorrelation.Candidate=>"送信操作成功・関連回答を確認中。",
+            CloudSendCorrelation.Ambiguous=>"送信操作成功・関連先不明（候補が重複）。",
+            _=>"送信操作成功・対応先を確認中。"
         },
-        _=>"クラウド送信状態未確認。"
+        _=>"送信状態未確認。"
     };
 }

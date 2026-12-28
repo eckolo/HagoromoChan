@@ -16,6 +16,7 @@ var tests = new (string Id, string Name, Action Run)[]
 {
     ("Core.CloudSendChecks.DotOriginMetadataOnly", "Authorized Dot direct origin is metadata-only and can never claim provider send", CloudSendChecks.DotOriginMetadataOnly),
     ("Core.CloudSendChecks.RevisionTriggersCandidateRecheck", "Cloud send candidate rechecks only a later observed revision and revokes ambiguity", CloudSendChecks.RevisionTriggersCandidateRecheck),
+    ("Core.CloudSendPresentationChecks.SharedQueuePresentation", "Ordinary and external waits share the subscription status without a special composer label", CloudSendPresentationChecks.SharedQueuePresentation),
     ("Core.CloudSendPresentationChecks.PendingAndOriginIsolation", "Cloud send local journal and inferred origin remain exact and scoped", CloudSendPresentationChecks.PendingAndOriginIsolation),
     ("Core.CloudSendChecks.SharedMcpAndLocalRoutes", "Cloud sender MCP/HTTP uses independent registration and durable exact claim", CloudSendChecks.SharedMcpAndLocalRoutes),
     ("Core.CloudSendChecks.AuthorizedGatewayPhases", "External send requires a distinct verified sender and current observed destination", CloudSendChecks.AuthorizedGatewayPhases),

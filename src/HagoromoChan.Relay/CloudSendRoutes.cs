@@ -26,6 +26,13 @@ public static class CloudSendRoutes
             }
             catch(UnauthorizedAccessException){return Results.Json(new CloudSendThreadView(false,[]));}
         });
+        routes.MapGet("/summary",(Guid readerSessionId,HttpContext context)=>
+        {
+            var sender=context.RequestServices.GetService<CloudSendGateway>();
+            if(sender is null)return Results.Json(CloudSendQueueSummary.Empty);
+            try{return Results.Json(sender.Summary(readerSessionId));}
+            catch(UnauthorizedAccessException){return Results.Json(CloudSendQueueSummary.Empty);}
+        });
         routes.MapPost("/",(CloudSendSubmitRequest request,HttpContext context)=>
         {
             var sender=context.RequestServices.GetService<CloudSendGateway>();
