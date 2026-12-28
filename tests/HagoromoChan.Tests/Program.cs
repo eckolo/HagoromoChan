@@ -93,6 +93,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ManualRetries", "Manual retry resets transient failures while preserving terminal failures", ManualRetries),
     ("Core.LateFailureAfterManualRetry", "A late failure cannot undo manual retry, including after restart", LateFailureAfterManualRetry),
     ("Core.LateFailureAfterRenewal", "A late failure using an old key cannot undo verified renewal", LateFailureAfterRenewal),
+    ("Core.HistoryPresentationChecks.HeaderActionOrder", "History header placement classes and all visibility subsets", HistoryPresentationChecks.HeaderActionOrder),
     ("Core.HistoryPresentationChecks.ThreadSummaryTimes", "Thread summaries show only actual original utterance times", HistoryPresentationChecks.ThreadSummaryTimes),
     ("Core.HistoryPresentationChecks.ThreadedHistoryAndDrafts", "Grouped history, detail, chronology and thread-specific drafts", HistoryPresentationChecks.ThreadedHistoryAndDrafts),
     ("Core.ThreadMembership", "Thread membership survives restart without changing reply pairing", ThreadMembershipPersistence),

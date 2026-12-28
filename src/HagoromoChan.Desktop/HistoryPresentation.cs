@@ -2,6 +2,41 @@ using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Desktop;
 
+// The header order is a single display contract. A button's present/visible
+// state is independent of its placement class; a disabled permanent control
+// still occupies its normal place.
+internal enum HistoryHeaderAction { Read, Format, Images, Disclosure, Bookmark, Copy }
+
+internal enum HistoryHeaderVisibility
+{
+    TemporaryOnMatchingCards,
+    TemporaryOnAllCards,
+    PersistentOnMatchingCards,
+    PersistentOnAllCards
+}
+
+internal static class HistoryHeaderOrder
+{
+    internal static IReadOnlyList<(HistoryHeaderAction Action, HistoryHeaderVisibility Group)> Definitions { get; } =
+        Array.AsReadOnly(new (HistoryHeaderAction, HistoryHeaderVisibility)[]
+        {
+            (HistoryHeaderAction.Read, HistoryHeaderVisibility.TemporaryOnMatchingCards),
+            (HistoryHeaderAction.Format, HistoryHeaderVisibility.PersistentOnMatchingCards),
+            (HistoryHeaderAction.Images, HistoryHeaderVisibility.PersistentOnMatchingCards),
+            (HistoryHeaderAction.Disclosure, HistoryHeaderVisibility.PersistentOnMatchingCards),
+            (HistoryHeaderAction.Bookmark, HistoryHeaderVisibility.PersistentOnAllCards),
+            (HistoryHeaderAction.Copy, HistoryHeaderVisibility.PersistentOnAllCards)
+        });
+
+    // Stable ordering preserves declared relative order within each class.
+    internal static HistoryHeaderAction[] LeftToRight(IEnumerable<HistoryHeaderAction> included)
+    {
+        var present = included.ToHashSet();
+        return Definitions.OrderBy(item => item.Group).Select(item => item.Action)
+            .Where(present.Contains).ToArray();
+    }
+}
+
 // Protection uses one snapshot of the previous range, not the new results of
 // auto-collapse. UI visibility and read receipts are deliberately separate.
 internal sealed class HistoryPresentation
