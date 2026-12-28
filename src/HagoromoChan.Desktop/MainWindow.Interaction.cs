@@ -373,6 +373,12 @@ public partial class MainWindow : Window
             }));
         }
         menu.Items.Add(historyTimeout);
+        menu.Items.Add(ToggleMenuCommand("会話窓の背景透過", _preferences.ConversationPaperTransparency, () =>
+        {
+            _preferences.ConversationPaperTransparency = !_preferences.ConversationPaperTransparency;
+            _panels.SetConversationPaperTransparency(_preferences.ConversationPaperTransparency);
+            SavePreferences();
+        }));
         menu.Items.Add(MenuCommand("表示位置を初期化", () =>
         {
             RestorePosition(reset: true);

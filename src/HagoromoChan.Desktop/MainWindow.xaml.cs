@@ -114,6 +114,7 @@ public partial class MainWindow : Window
         _panels = new DesktopPanels(this, DismissSurfaces, OpenUnread, MarkRead, OpenComposer);
         _panels.SetHistoryPreviewLines(_preferences.HistoryPreviewLines);
         _panels.SetHistoryAutoHideMinutes(_preferences.HistoryAutoHideMinutes);
+        _panels.SetConversationPaperTransparency(_preferences.ConversationPaperTransparency);
         _panels.SetBookmarks(_preferences.BookmarkIds);
         _panels.BookmarksChanged += ids =>
         {
