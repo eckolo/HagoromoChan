@@ -320,11 +320,18 @@ internal static class Program
             {
                 var text = (TextBlock)Card(id).GetType().GetProperty("Metadata")!.GetValue(Card(id))!;
                 var position = text.TranslatePoint(new Point(text.ActualWidth / 2, text.ActualHeight / 2), target.Bubble);
-                var source = target.Bubble.InputHitTest(position)!;
-                Require(HistoryCardClickTracker.Classify(target, source) == (target.GroupedThread() is null ?
-                    HistoryCardClickTracker.Region.BookmarkOnly : HistoryCardClickTracker.Region.BookmarkAndOrdinary),
-                    "The speaker/time hit must be a bookmark gesture with list navigation only in grouped scope.");
-                return (source, position);
+                var source = target.Bubble.InputHitTest(position);
+                var region = HistoryCardClickTracker.Classify(target, source, position);
+                var expected = target.GroupedThread() is null ?
+                    HistoryCardClickTracker.Region.BookmarkOnly : HistoryCardClickTracker.Region.BookmarkAndOrdinary;
+                var diagnostics = $"id={id}, grouped={target.GroupedThread() ?? "-"}, offered={target.IsOffered()}, " +
+                    $"bookmarkable={target.CanBookmark()}, visible={target.Bubble.IsVisible}/{text.IsVisible}, " +
+                    $"bubble={target.Bubble.ActualWidth:F1}x{target.Bubble.ActualHeight:F1}, " +
+                    $"metadata={text.ActualWidth:F1}x{text.ActualHeight:F1}, point={position}, " +
+                    $"hit={source?.GetType().Name ?? "<none>"}, actual={region}, expected={expected}";
+                Require(target.IsOffered() && source is not null && region == expected,
+                    "The actual offered speaker/time hit must be a bookmark gesture with list navigation only in grouped scope. " + diagnostics);
+                return (source!, position);
             }
             bool Press(HistoryCardClickTracker.Target target, (object Source, Point Position) hit, int count,
                 ModifierKeys modifiers = ModifierKeys.None)
@@ -523,12 +530,12 @@ internal static class Program
             var grouped = new ChatMessage(3, "mark-group-old", "assistant", "別スレッドの新着", null,
                 DateTimeOffset.UnixEpoch.AddSeconds(2))
             {
-                Thread = new ThreadMembership("mark-group", 1), ThreadTitle = "同名",
+                Thread = new ThreadMembership("mark-group", 2), ThreadTitle = "同名",
                 Attachments = [new MessageAttachment(Guid.NewGuid(), "fixture.txt", 12, new string('0', 64))]
             };
             var groupLatest = new ChatMessage(4, "mark-group-latest", "user", "次の発言", null,
                 DateTimeOffset.UnixEpoch.AddSeconds(3))
-            { Thread = new ThreadMembership("mark-group", 2), ThreadTitle = "同名" };
+            { Thread = new ThreadMembership("mark-group", 3), ThreadTitle = "同名" };
             panels.UpdateHistory([original, later, grouped, groupLatest], [grouped.Id]);
             panels.OpenUnread();
             Layout();
@@ -572,7 +579,12 @@ internal static class Program
             // opens the same canonical ID regardless of why a card is shown.
             var one = new ChatMessage(5, "mark-single", "assistant", "単独スレッド", null, DateTimeOffset.UnixEpoch.AddSeconds(4))
             { Thread = new ThreadMembership("mark-single-thread", 1), ThreadTitle = "同名" }; // same name, different ID
-            var all = new[] { original, later, grouped, groupLatest, one };
+            var groupEarlier = new ChatMessage(6, "mark-group-earlier", "user", "前の発言", null,
+                DateTimeOffset.UnixEpoch.AddMilliseconds(1500))
+            { Thread = new ThreadMembership("mark-group", 1), ThreadTitle = "同名" };
+            var all = new[] { original, later, groupEarlier, grouped, groupLatest, one };
+            string[] Offered() => ((List<string>)Field("_renderedKeys")!).Where(id => Invoke("IsOfferedHistoryRow", id) is true).ToArray();
+            object? EndAnchor() => type.GetField("_detailEndAnchor", Flags)!.GetValue(panels);
             var cases = new (ChatMessage Message, string Thread, bool Marked, bool Unread)[]
             {
                 (grouped, "mark-group", false, true),
@@ -625,12 +637,130 @@ internal static class Program
                 Layout();
                 Require(Equals(opened.GetValue(panels), fixture.Thread) &&
                     panels.DraftDestination.ThreadId == fixture.Thread &&
-                    !(bool)type.GetProperty("BookmarkViewOpen", Flags)!.GetValue(panels)!,
-                    "Single click must open the canonical thread and matching destination, never the bookmark filter: " + surface);
+                    !(bool)type.GetProperty("BookmarkViewOpen", Flags)!.GetValue(panels)! &&
+                    Equals(EndAnchor(), fixture.Message.Id) && Offered().LastOrDefault() == fixture.Message.Id &&
+                    ((HistoryRow[])Field("_history")!).Last().Id == (fixture.Message == one ? one.Id : groupLatest.Id),
+                    "Single click must open the canonical thread and clicked bottom row without altering full history order: " + surface);
                 Invoke("CloseThread");
                 Layout();
                 Require(Equals(Field("_anchorId"), beforeAnchor), "Returning must restore the original list position.");
             }
+
+            // The selected end is a display cursor, not a truncated history.
+            // The usual next/previous entry points walk one row at a time.
+            panels.SetBookmarks([grouped.Id]);
+            panels.UpdateHistory(all, []);
+            panels.RevealMessage(grouped.Id);
+            Layout();
+            var at = Target(grouped.Id);
+            GestureClick(at, Metadata(grouped.Id, at), 1);
+            tracker.FlushSingle();
+            Layout();
+            panels.OpenBoth();
+            Layout();
+            Require(Offered().LastOrDefault() == grouped.Id &&
+                ((HistoryRow[])Field("_history")!).Select(row => row.Id).SequenceEqual([groupEarlier.Id, grouped.Id, groupLatest.Id]),
+                "The old clicked end retains both canonical neighbors.");
+            panels.SetDraftText("詳細位置を移動しても保持する下書き");
+            var savedDestination = panels.DraftDestination;
+            var nextButton = (RepeatButton)Field("_newer")!;
+            var previousButton = (RepeatButton)Field("_older")!;
+            Require(nextButton.IsEnabled, "A later real message must be reachable on the very first down step.");
+            nextButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, nextButton));
+            Layout();
+            Require(Offered().LastOrDefault() == groupLatest.Id && Equals(EndAnchor(), groupLatest.Id),
+                "First down moves the end to the immediate successor.");
+            previousButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, previousButton));
+            Layout();
+            Require(Offered().LastOrDefault() == grouped.Id, "First up returns to the clicked message.");
+            previousButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, previousButton));
+            Layout();
+            Require(Offered().LastOrDefault() == groupEarlier.Id &&
+                panels.DraftDestination == savedDestination && panels.DraftText == "詳細位置を移動しても保持する下書き",
+                "Second up reaches the preceding row without changing draft identity or content.");
+            var bookmarkNav = (Button)Field("_bookmarkMode")!;
+            Click(bookmarkNav);
+            Layout();
+            Click(bookmarkNav);
+            Layout();
+            Require(Equals(EndAnchor(), groupEarlier.Id) && Offered().LastOrDefault() == groupEarlier.Id,
+                "Independent bookmark filter return restores the detail end cursor.");
+            panels.SelectLatest();
+            Layout();
+            Require(EndAnchor() is null && Offered().LastOrDefault() == groupLatest.Id,
+                "Explicit latest uses the existing latest behavior, not the clicked end.");
+            Invoke("CloseThread");
+            Layout();
+
+            // An old long message is offered, with its text scroll preserved.
+            var longGroup = grouped with { Text = string.Join("\n", Enumerable.Repeat("長い履歴の本文が続きます。", 100)) };
+            panels.SetBookmarks([longGroup.Id]);
+            // Observe the original failing setup without manufacturing an
+            // input to a possibly hidden candidate. Geometry varies by the
+            // monitor, so this is a diagnostic, not a relaxed assertion.
+            panels.UpdateHistory([original, later, groupEarlier, longGroup, groupLatest, one], []);
+            panels.RevealMessage(longGroup.Id);
+            Layout();
+            var priorCandidate = ((System.Collections.IDictionary)Field("_liveHistory")!)[longGroup.Id];
+            if (priorCandidate is not null)
+            {
+                var priorTarget = (HistoryCardClickTracker.Target)priorCandidate.GetType().GetProperty("Gesture")!.GetValue(priorCandidate)!;
+                var priorMetadata = (TextBlock)priorCandidate.GetType().GetProperty("Metadata")!.GetValue(priorCandidate)!;
+                var priorPoint = priorMetadata.TranslatePoint(new Point(priorMetadata.ActualWidth / 2,
+                    priorMetadata.ActualHeight / 2), priorTarget.Bubble);
+                var priorHit = priorTarget.Bubble.InputHitTest(priorPoint);
+                Console.WriteLine($"INFORMATION long preview with unrelated newer list row: " +
+                    $"offered={priorTarget.IsOffered()}, visible={priorTarget.Bubble.IsVisible}/{priorMetadata.IsVisible}, " +
+                    $"bubble={priorTarget.Bubble.ActualWidth:F1}x{priorTarget.Bubble.ActualHeight:F1}, " +
+                    $"metadata={priorMetadata.ActualWidth:F1}x{priorMetadata.ActualHeight:F1}, " +
+                    $"hit={priorHit?.GetType().Name ?? "<none>"}, " +
+                    $"region={HistoryCardClickTracker.Classify(priorTarget, priorHit, priorPoint)}, actualRows={string.Join(",", Offered())}");
+            }
+            else Console.WriteLine("INFORMATION long preview with unrelated newer list row: target not in retained candidate set.");
+            // Make the long-card scenario a separate offered list endpoint.
+            // The later *thread message* remains in the canonical detail,
+            // while an unrelated newer list row from the preceding matrix
+            // must not win the bottom-priority allocator over this long card.
+            panels.UpdateHistory([original, later, groupEarlier, longGroup, groupLatest], []);
+            panels.SelectLatest();
+            Layout();
+            Require(((HistoryRow[])Field("_history")!).Last().Id == longGroup.Id &&
+                Offered().LastOrDefault() == longGroup.Id,
+                "The long preview fixture must start at the genuinely offered latest list row, not a hidden layout candidate.");
+            var longTarget = Target(longGroup.Id);
+            var longMeta = Metadata(longGroup.Id, longTarget);
+            // A retained visual that is no longer offered cannot acquire a
+            // lease or open/toggle, even if its old hit geometry is replayed.
+            panels.ToggleHistory();
+            Layout();
+            Require(!longTarget.IsOffered(), "Closing history must retire the old preview's gesture lease.");
+            var marksBeforeRetired = changedMarks;
+            GestureClick(longTarget, longMeta, 1);
+            GestureClick(longTarget, longMeta, 2);
+            tracker.FlushSingle();
+            Require(opened.GetValue(panels) is null && changedMarks == marksBeforeRetired,
+                "An unoffered history candidate cannot dispatch navigation or bookmark toggling.");
+            panels.ToggleHistory();
+            panels.SelectLatest();
+            Layout();
+            longTarget = Target(longGroup.Id);
+            GestureClick(longTarget, Metadata(longGroup.Id, longTarget), 1);
+            tracker.FlushSingle();
+            Layout();
+            var longBody = (TextBoxBase)Card(longGroup.Id).GetType().GetProperty("Body")!.GetValue(Card(longGroup.Id))!;
+            Require(Offered().LastOrDefault() == longGroup.Id && longBody.ExtentHeight > longBody.ViewportHeight &&
+                longBody.VerticalOffset <= .01, "Old long clicked body is offered and scrollable from its beginning.");
+            Invoke("MoveHistory", 1);
+            Layout();
+            Require(Equals(EndAnchor(), longGroup.Id) && longBody.VerticalOffset > .01,
+                "Body scrolling stays ahead of ordinary next-message movement.");
+            longBody.ScrollToEnd();
+            Layout();
+            Invoke("MoveHistory", 1);
+            Layout();
+            Require(Offered().LastOrDefault() == groupLatest.Id, "After the body reaches its end, next reaches the later message.");
+            Invoke("CloseThread");
+            Layout();
             // Holding a first click while membership changes cannot send it to
             // either the retired source or the newly assigned destination.
             panels.SetBookmarks([grouped.Id]);
@@ -639,7 +769,7 @@ internal static class Program
             Layout();
             var movedTarget = Target(grouped.Id);
             GestureClick(movedTarget, Metadata(grouped.Id, movedTarget), 1);
-            panels.UpdateHistory([original, later, grouped with { Thread = new ThreadMembership("mark-single-thread", 2) }, groupLatest, one], []);
+            panels.UpdateHistory([original, later, groupEarlier, grouped with { Thread = new ThreadMembership("mark-single-thread", 2) }, groupLatest, one], []);
             tracker.FlushSingle();
             Layout();
             Require(opened.GetValue(panels) is null, "A delayed click cannot navigate after membership changes.");
@@ -669,8 +799,32 @@ internal static class Program
             Layout();
             Require(Equals(opened.GetValue(panels), cloudId) && panels.DraftDestination.ThreadId == cloudId &&
                 requests.SequenceEqual(new[] { (cloudId, (string?)null) }) &&
-                !((HistoryRow[])Field("_history")!).Any(row => row.Id == remoteMark),
-                "Cloud cache-only preview opens authorized normal latest paging, not cached-only content as the contiguous history.");
+                !((HistoryRow[])Field("_history")!).Any(row => row.Id == remoteMark) && EndAnchor() is null,
+                "Cache-only target uses the same authorized normal latest path, without waiting or taking a synthetic cursor.");
+            var remoteLatest = new CloudCachedMessage("cloud_mark_latest", cloudId, new("remote-latest", "user",
+                "後続の普通の履歴", DateTimeOffset.UnixEpoch.AddMinutes(1), DateTimeOffset.UnixEpoch.AddMinutes(1), 2, true, false));
+            panels.UpdateCloudHistoryWithBookmarks(1, "chatgpt", "mark-owner", [cloud], [cached, remoteLatest],
+                [new CloudThreadHistoryState(cloudId, false, false, null)], [], [], [cached], []);
+            Layout();
+            Require(EndAnchor() is null && Offered().LastOrDefault() == remoteLatest.MessageId &&
+                requests.SequenceEqual(new[] { (cloudId, (string?)null) }),
+                "Later arrival of the original cached target cannot jump to it or initiate special paging.");
+            Invoke("CloseThread");
+            Layout();
+            panels.RevealMessage(remoteMark);
+            Layout();
+            cachedTarget = Target(remoteMark);
+            subtitle = (TextBlock)Card(remoteMark).GetType().GetProperty("CloudSubtitle")!.GetValue(Card(remoteMark))!;
+            subPoint = subtitle.TranslatePoint(new Point(subtitle.ActualWidth / 2, subtitle.ActualHeight / 2), cachedTarget.Bubble);
+            GestureClick(cachedTarget, (cachedTarget.Bubble.InputHitTest(subPoint)!, subPoint), 1);
+            tracker.FlushSingle();
+            Layout();
+            Require(Equals(EndAnchor(), remoteMark) && Offered().LastOrDefault() == remoteMark &&
+                panels.DraftDestination.ThreadId == cloudId, "The same click anchors a now-obtained canonical cloud message.");
+            panels.UpdateCloudHistoryWithBookmarks(2, "chatgpt", "other-owner", [], [], [], [], [], [], []);
+            Layout();
+            Require(EndAnchor() is null && !Offered().Contains(remoteMark) && !Offered().Contains(remoteLatest.MessageId),
+                "Scope loss removes the old view cursor and cached body without returning to an unauthorized thread.");
 
         }
         finally
@@ -2167,30 +2321,91 @@ internal static class Program
                 Thread = new ThreadMembership(topicA, 2) };
             var companionB = threadB with { Id = "thread-b-second", Sequence = 111,
                 Thread = new ThreadMembership(topicB, 2) };
+            // Exercise the same WPF hit/preview boundary as a physical list
+            // click. Do not call ActivateHistoryCard directly or dispatch the
+            // inner Button action as if it were the pointer interaction.
+            HistoryCardClickTracker.Target CurrentGesture(string id)
+            {
+                var cards = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+                var card = cards[id] ?? throw new LayoutCheckFailure("Thread entry fixture card missing: " + id);
+                return (HistoryCardClickTracker.Target)card.GetType().GetProperty("Gesture")!.GetValue(card)!;
+            }
+            void ClickListSurface(string id, string? expectedThread, bool title)
+            {
+                var target = CurrentGesture(id);
+                Require(target.IsOffered() && target.GroupedThread() == expectedThread,
+                    "The actual list target must be offered and identify only its canonical thread: " + id);
+                Point position;
+                if (title)
+                {
+                    Require(target.Title.IsVisible && target.Title.ActualWidth > 0, "The real title must be hittable.");
+                    position = target.Title.TranslatePoint(new Point(target.Title.ActualWidth / 2, target.Title.ActualHeight / 2), target.Bubble);
+                }
+                else
+                {
+                    var cards = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+                    var card = cards[id]!;
+                    var body = (TextBox)card.GetType().GetProperty("Body")!.GetValue(card)!;
+                    var rect = body.GetRectFromCharacterIndex(1);
+                    position = body.TranslatePoint(new Point(rect.Left + Math.Max(.5, rect.Width / 2), rect.Top + rect.Height / 2),
+                        target.Bubble);
+                }
+                var source = target.Bubble.InputHitTest(position);
+                var expected = title ? HistoryCardClickTracker.Region.BookmarkAndOrdinary : HistoryCardClickTracker.Region.BookmarkText;
+                Require(source is not null && HistoryCardClickTracker.Classify(target, source, position) == expected,
+                    "The actual list glyph must be a non-icon pointer surface: " + id);
+                var tracker = (HistoryCardClickTracker)type.GetField("_historyCardClicks", Flags)!.GetValue(panels)!;
+                Invoke("RecordCardPointerInput", false, tracker.ContinuesPending(source, MouseButton.Left, 1, ModifierKeys.None, _ => position));
+                var press = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                    { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                tracker.PreviewPress(target, press, source, position, 1, ModifierKeys.None);
+                Require(press.Handled == title, "A title uses the shared gesture; first body press preserves native selection.");
+                tracker.Release(target, source, position, ModifierKeys.None);
+                Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
+                    "Competing first click must still await the OS double-click decision.");
+                tracker.FlushSingle();
+            }
+
+            // Negative control: a legacy/unassigned card is not a thread.
+            var loose = new ChatMessage(99, "loose-before-singleton", "assistant", "無所属の発言", null, DateTimeOffset.UnixEpoch);
+            Invoke("UpdateHistory", new[] { loose }, Array.Empty<string>());
+            Invoke("ShowMessage", loose.Id);
+            Layout("unassigned list body is offered");
+            var looseDestination = type.GetProperty("DraftDestination")!.GetValue(panels);
+            ClickListSurface(loose.Id, null, title: false);
+            Layout("unassigned body preserves ordinary card behavior");
+            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null &&
+                type.GetField("_detailEndAnchor", Flags)!.GetValue(panels) is null &&
+                Equals(type.GetProperty("DraftDestination")!.GetValue(panels), looseDestination),
+                "Unassigned body must not fabricate a thread, cursor, or destination.");
+
             Invoke("UpdateHistory", new[] { threadA }, new[] { threadA.Id });
             Invoke("OpenUnreadMessage", threadA.Id);
-            Layout("a singleton is a normal card in the grouped list");
+            Layout("a singleton is one real threaded card in the grouped list");
             var singletonCard = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
             var singleton = singletonCard[threadA.Id]!;
             var singletonTitle = (Button)singleton.GetType().GetProperty("HeaderAction")!.GetValue(singleton)!;
             Require(singletonTitle.IsVisible && singletonTitle.Content is TextBlock { Text: "話題A" } &&
                 !explicitlyRead.Contains(threadA.Id),
                 "A singleton must show its thread title without being marked read on passive display.");
-            Invoke("ActivateHistoryCard", threadA.Id);
-            Layout("a singleton body retains ordinary card behavior");
-            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null,
-                "A singleton body must not drill into a thread in the grouped list.");
-            singletonTitle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, singletonTitle));
-            Layout("the singleton title opens the existing thread");
-            Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) &&
-                type.GetProperty("DraftDestination")!.GetValue(panels) is ThreadDestination
-                    { StartNew: false } destination && destination.ThreadId == topicA,
-                "The singleton title must use the existing thread and its reply destination.");
-            var returnFromSingleton = HistoryButton("スレッド一覧に戻る");
-            returnFromSingleton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, returnFromSingleton));
-            Layout("return to the original singleton card");
-            Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null &&
-                Equals(anchor.GetValue(panels), threadA.Id), "Returning restores the singleton list position.");
+            foreach (var title in new[] { false, true })
+            {
+                ClickListSurface(threadA.Id, topicA, title);
+                Layout(title ? "singleton title opens its real detail" : "singleton body opens its real detail");
+                Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicA) &&
+                    Equals(type.GetField("_detailEndAnchor", Flags)!.GetValue(panels), threadA.Id) &&
+                    OfferedHistory().SequenceEqual([threadA.Id]) &&
+                    type.GetProperty("DraftDestination")!.GetValue(panels) is ThreadDestination
+                        { StartNew: false } destination && destination.ThreadId == topicA &&
+                    !(bool)type.GetProperty("BookmarkViewOpen", Flags)!.GetValue(panels)!,
+                    "Both singleton surfaces must open the existing detail, its clicked message and matching destination, not a filter.");
+                var returnFromSingleton = HistoryButton("スレッド一覧に戻る");
+                returnFromSingleton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, returnFromSingleton));
+                Layout("return to the original singleton card");
+                Require(type.GetField("_openedThread", Flags)!.GetValue(panels) is null &&
+                    type.GetField("_detailEndAnchor", Flags)!.GetValue(panels) is null &&
+                    Equals(anchor.GetValue(panels), threadA.Id), "Returning restores the singleton list position and releases its detail cursor.");
+            }
             explicitlyRead.Clear();
             Invoke("UpdateHistory", new[] { threadA, threadB, companionA, companionB }, new[] { threadA.Id });
             Invoke("OpenUnreadMessage", threadA.Id);
@@ -2314,24 +2529,34 @@ internal static class Program
                 Require(title.Text == expectedTitle && title.ClipToBounds && title.TextTrimming == TextTrimming.CharacterEllipsis,
                     "Only the thread name should be in the clipped title action.");
                 var bubble = ActiveContent().Card;
-                var gestureExcluded = type.GetMethod("IsHistoryCardGestureExcluded", BindingFlags.NonPublic | BindingFlags.Static)!;
-                (Button? Button, bool Excluded) HitTarget(FrameworkElement element, double x)
+                var cards = (System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!;
+                var entry = cards.Values.Cast<object>().Single(card =>
+                    ReferenceEquals(card.GetType().GetProperty("Card")!.GetValue(card), bubble));
+                var target = (HistoryCardClickTracker.Target)entry.GetType().GetProperty("Gesture")!.GetValue(entry)!;
+                var grouped = target.GroupedThread() is not null;
+                Require(target.IsOffered(), "Header ownership must be tested on the actual offered card.");
+                (Button? Button, HistoryCardClickTracker.Region Region, bool LegacyExcluded) HitTarget(FrameworkElement element, double x)
                 {
-                    var point = element.TranslatePoint(new Point(x, element.ActualHeight / 2), header);
-                    var source = header.InputHitTest(point);
-                    var excluded = (bool)gestureExcluded.Invoke(null, [bubble, header, source])!;
+                    var point = element.TranslatePoint(new Point(x, element.ActualHeight / 2), bubble);
+                    var source = bubble.InputHitTest(point);
+                    var region = HistoryCardClickTracker.Classify(target, source, point);
+                    var excluded = target.OrdinaryExcluded(source);
                     for (var hit = source as DependencyObject; hit is Visual; hit = VisualTreeHelper.GetParent(hit))
-                        if (hit is Button button) return (button, excluded);
-                    return (null, excluded);
+                        if (hit is Button button) return (button, region, excluded);
+                    return (null, region, excluded);
                 }
-                Require(HitTarget(metadata, metadata.ActualWidth * .2) == (null, true) &&
-                    HitTarget(metadata, metadata.ActualWidth * .8) == (null, true),
-                    "The speaker or timestamp must trigger neither the title action nor the body gesture.");
-                Require(HitTarget(title, title.ActualWidth / 2) == (titleButton, true),
-                    "The title text must own its button and not invoke the body gesture as well.");
+                var metadataRegion = grouped ? HistoryCardClickTracker.Region.BookmarkAndOrdinary :
+                    HistoryCardClickTracker.Region.BookmarkOnly;
+                var titleRegion = grouped ? HistoryCardClickTracker.Region.BookmarkAndOrdinary :
+                    HistoryCardClickTracker.Region.Excluded;
+                Require(HitTarget(metadata, metadata.ActualWidth * .2) == (null, metadataRegion, true) &&
+                    HitTarget(metadata, metadata.ActualWidth * .8) == (null, metadataRegion, true),
+                    "Speaker/time shares list navigation only in grouped scope; detail/chronology retain passive single click and independent marking.");
+                Require(HitTarget(title, title.ActualWidth / 2) == (titleButton, titleRegion, true),
+                    "The title's visual button must join the shared list pointer gesture only in grouped scope.");
                 if (heading.ActualWidth - titleButton.TranslatePoint(new Point(titleButton.ActualWidth, 0), heading).X > 4)
-                    Require(HitTarget(heading, heading.ActualWidth - 2) == (null, true),
-                        "Blank space after the title must trigger neither the title action nor the body gesture.");
+                    Require(HitTarget(heading, heading.ActualWidth - 2) == (null, metadataRegion, true),
+                        "Blank header is a grouped navigation surface and outside grouped scope has no single-click action.");
                 return (metadata, titleButton);
             }
             var (_, activeHeader) = RequireHistoryHeaderTargets((DockPanel)ActiveContent().Content.Children[0],
@@ -2403,7 +2628,7 @@ internal static class Program
                 for (var hit = unreadHeader.InputHitTest(point) as DependencyObject; hit is Visual; hit = VisualTreeHelper.GetParent(hit))
                     if (hit is Button button)
                     {
-                        Require(ReferenceEquals(button, expected), "A history title or check resolved to the wrong button.");
+                        Require(ReferenceEquals(button, expected), "A history title or independent check resolved to the wrong visual control.");
                         return;
                     }
                 Require(false, "A visible history title or check did not own its own hit area.");
@@ -2416,26 +2641,32 @@ internal static class Program
                 "The check must only acknowledge the relevant preview, not navigate.");
             // This fixture records receipts without changing the source unread set.
             explicitlyRead.Clear();
-            Click(unreadTitle);
+            ClickListSurface(laterUnread.Id, topicB, title: true);
             Layout("activate the grouped unread preview by its title");
             string[] OfferedHistory() => ((List<string>)type.GetField("_renderedKeys", Flags)!.GetValue(panels)!)
                 .Where(id => (bool)Invoke("IsOfferedHistoryRow", id)!).ToArray();
             var viaUnread = OfferedHistory();
             Require(Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB) &&
-                viaUnread.Length >= 2 && viaUnread.Contains(laterUnread.Id) && explicitlyRead.Contains(laterUnread.Id),
-                "The unread title must show the protected range and acknowledge only displayed unread messages.");
+                viaUnread.LastOrDefault() == laterUnread.Id && explicitlyRead.Contains(laterUnread.Id) &&
+                Equals(type.GetField("_detailEndAnchor", Flags)!.GetValue(panels), laterUnread.Id) &&
+                Destination().ThreadId == topicB,
+                "The unread title must put its own message at the bottom and acknowledge only displayed unread messages.");
             Click(modeToggle);
             Layout("return to compare thread entry points");
             OpenBySummary(topicB);
-            Require(OfferedHistory().SequenceEqual(viaUnread),
-                "The summary and unread title must open exactly the same visible history range.");
+            Require(type.GetField("_detailEndAnchor", Flags)!.GetValue(panels) is null &&
+                OfferedHistory().LastOrDefault() == ((HistoryRow[])type.GetField("_history", Flags)!.GetValue(panels)!).Last().Id,
+                "The summary retains the usual latest protected range, not an individual cursor.");
             Click(modeToggle);
             Layout("return before opening by clicking the unread body");
             Invoke("OpenUnreadMessage", laterUnread.Id);
-            Invoke("ActivateHistoryCard", laterUnread.Id);
+            ClickListSurface(laterUnread.Id, topicB, title: false);
             Layout("open the same topic from its unread body");
-            Require(OfferedHistory().SequenceEqual(viaUnread),
-                "The unread body must use the same open range as the title and summary.");
+            Require(OfferedHistory().SequenceEqual(viaUnread) &&
+                Equals(type.GetField("_openedThread", Flags)!.GetValue(panels), topicB) &&
+                Equals(type.GetField("_detailEndAnchor", Flags)!.GetValue(panels), laterUnread.Id) &&
+                Destination().ThreadId == topicB,
+                "The unread body must use the same clicked-end range as its title.");
             Invoke("OpenBoth");
             Layout("reopen composer after comparing the entry points");
             var detailAnchor = anchor.GetValue(panels);
