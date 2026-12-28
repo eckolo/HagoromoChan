@@ -97,7 +97,7 @@ internal static class HistoryPresentationChecks
                 { ShowsThreadTitle: true, IsStandaloneThreadCard: false } &&
             ConversationHistory.Project([single], singleUnread, false, "C")[0] is
                 { ShowsThreadTitle: true, IsStandaloneThreadCard: false },
-            "Only the grouped-list singleton uses the ordinary card gestures and read policy.");
+            "Only the grouped-list singleton carries the standalone projection flag; detail and chronology keep their own read projection.");
 
         var drafts = new ConversationDrafts();
         drafts.Write("new note");
