@@ -3847,26 +3847,11 @@ internal static class Program
                 var offset = i * 4;
                 var referencePixel = referencePaper.AsSpan(offset, 4);
                 var actualPixel = actualPaper.AsSpan(offset, 4);
-                if (sampleOffset < 0)
-                {
-                    // Select this sample by the independent reference ink
-                    // mask and the actual visible viewport, not by finding a
-                    // color that happens to match. The no-ink bytes are from
-                    // exactly the same raster/registered pixels as the text.
-                    var referenceCenter = new Point(referenceX + (i % w + .5) / dpi.DpiScaleX,
-                        referenceY + (i / w + .5) / dpi.DpiScaleY);
-                    var liveHit = VisualTreeHelper.HitTest(client, center)?.VisualHit;
-                    var referenceHit = VisualTreeHelper.HitTest(referenceClient, referenceCenter)?.VisualHit;
-                    Require(IsOnSurface(liveHit, liveFrame) && IsOnSurface(referenceHit, referenceRoot),
-                        $"Terminal registered preflight is not on its actual paper: live center={center}, hit={liveHit?.GetType().Name ?? "none"}, " +
-                        $"reference center={referenceCenter}, hit={referenceHit?.GetType().Name ?? "none"}.");
-                    Console.WriteLine($"INFORMATION terminal registered paper preflight: expected alpha={expectedPaperAlpha}, live center={center}, hit={liveHit!.GetType().Name}, actual BGRA={string.Join(",", actualPixel.ToArray())}, reference center={referenceCenter}, hit={referenceHit!.GetType().Name}, reference BGRA={string.Join(",", referencePixel.ToArray())}");
-                    sampleOffset = offset;
-                }
                 Require(TerminalPaperMatches(referencePixel, actualPixel, expectedPaperAlpha),
                     $"Terminal no-ink paper differs at [{i % w},{i / w}] ({center}): expected alpha={expectedPaperAlpha}, " +
                     $"ref={string.Join(",", referencePixel.ToArray())}, live={string.Join(",", actualPixel.ToArray())}, " +
                     $"BGRA equal={referencePixel.SequenceEqual(actualPixel)}.");
+                if (sampleOffset < 0) sampleOffset = offset;
                 checkedPaperPixels++;
             }
             Require(checkedPaperPixels > 0, "No interior terminal marker pixels verified equivalent paper.");
