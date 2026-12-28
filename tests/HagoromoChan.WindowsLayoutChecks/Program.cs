@@ -1424,8 +1424,7 @@ internal static class Program
                     expectedPaperAlpha: 255);
                 panels.SetConversationPaperTransparency(true);
                 Layout(id + " terminal paper ON");
-                CheckTailInk(window, body, "gypqç", verifyNegativeControl: id == "topic-user",
-                    diagnoseLegacyReference: true);
+                CheckTailInk(window, body, "gypqç", verifyNegativeControl: id == "topic-user");
                 ExerciseNativeTextHit(body);
             }
 
@@ -3705,7 +3704,7 @@ internal static class Program
     }
 
     private static void CheckTailInk(Window host, TextBox body, string finalLine, bool verifyNegativeControl,
-        byte expectedPaperAlpha = 230, bool diagnoseLegacyReference = false)
+        byte expectedPaperAlpha = 230)
     {
         Phase("terminal viewport geometry");
         var root = (FrameworkElement)host.Content;
@@ -3863,38 +3862,6 @@ internal static class Program
             Require(first >= 0, "The aligned reference contains no marker pixels.");
             Array.Clear(actual, 0, first / w * w);
             var verdict = TerminalMask.Compare(expected, actual, w, out var expectedLast, out var actualLast);
-            if (diagnoseLegacyReference)
-            {
-                // Reproduce the former reference on the very same coordinate
-                // grid, without using it to decide pass/fail. This diagnoses
-                // the previous mismatch rather than assuming it is universal
-                // across DPI/font rasterizers.
-                // Also sample the old VisualBrush pipeline while the same
-                // matched ON paper is present. It previously returned opaque
-                // BGRA on both sides despite the brush's alpha being 230.
-                _ = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi,
-                    out var legacyReferencePaper, legacyVisualBrush: true);
-                var legacyActual = Capture(client, body, tint, x0 / dpi.DpiScaleX, y0 / dpi.DpiScaleY, w, h, dpi,
-                    out var legacyActualPaper, legacyVisualBrush: true);
-                Console.WriteLine($"INFORMATION terminal old VisualBrush no-ink paper: expected alpha={expectedPaperAlpha}, ref BGRA={string.Join(",", legacyReferencePaper.AsSpan(sampleOffset, 4).ToArray())}, live BGRA={string.Join(",", legacyActualPaper.AsSpan(sampleOffset, 4).ToArray())}");
-                byte[] legacy;
-                try
-                {
-                    referenceRoot.Background = Brushes.Transparent;
-                    legacy = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi,
-                        out _, legacyVisualBrush: true);
-                }
-                finally { referenceRoot.Background = referenceBrush; }
-                var legacyFirst = Array.FindIndex(legacy, pixel => pixel != 0);
-                if (legacyFirst >= 0)
-                {
-                    Array.Clear(legacyActual, 0, legacyFirst / w * w);
-                    var legacyVerdict = TerminalMask.Compare(legacy, legacyActual, w, out var legacyLast, out var legacyLiveLast);
-                    var legacyDifference = legacy.Zip(legacyActual).Count(pair => pair.First != pair.Second);
-                    Console.WriteLine($"INFORMATION terminal legacy transparent reference={legacyVerdict}: ref={legacyLast}, live={legacyLiveLast}, differing pixels={legacyDifference}; matched-paper verdict={verdict}");
-                }
-                else Console.WriteLine($"INFORMATION terminal legacy transparent reference had no ink; matched-paper verdict={verdict}");
-            }
             Require(expectedLast >= topGuard && expectedLast < h - 1,
                 "The reference marker has no complete painted tail inside the comparison grid.");
             if (verifyNegativeControl)
@@ -3948,9 +3915,8 @@ internal static class Program
 
     private static FrameworkElement CaptureClientRoot(FrameworkElement content)
     {
-        // VisualBrush absolute viewboxes are in the painted visual's outer
-        // space. Sampling the panel's inner coordinates omitted its bottom-
-        // aligned offset when the test shrank the panel within its HWND.
+        // The panel can be bottom-aligned inside its HWND. Use the native
+        // presentation root, never the panel's local render coordinates.
         var client = PresentationSource.FromVisual(content)?.RootVisual as FrameworkElement
             ?? throw new InvalidOperationException("The capture content is not in a WPF HWND.");
         Require(VisualTreeHelper.GetParent(client) is null &&
@@ -3983,16 +3949,14 @@ internal static class Program
         reference.SequenceEqual(actual);
 
     private static byte[] Capture(FrameworkElement root, TextBox body, Brush tint,
-        double x, double y, int w, int h, DpiScale dpi, out byte[] paper, bool legacyVisualBrush = false)
+        double x, double y, int w, int h, DpiScale dpi, out byte[] paper)
     {
         // Subtract a no-ink control drawn on this exact surface, preserving
         // clips, paper and the same subpixel grid in both capture pairs.
         body.Foreground = Brushes.Transparent;
-        byte[] Read() => legacyVisualBrush ? CapturePixels(root, x, y, w, h, dpi) :
-            CaptureTerminalPixels(root, x, y, w, h, dpi);
-        paper = Read();
+        paper = CaptureTerminalPixels(root, x, y, w, h, dpi);
         body.Foreground = tint;
-        var ink = Read();
+        var ink = CaptureTerminalPixels(root, x, y, w, h, dpi);
         var mask = new byte[w * h];
         for (var i = 0; i < mask.Length; i++)
         {
@@ -4102,41 +4066,6 @@ internal static class Program
         // A guard outside the actual native client remains transparent; it is
         // never filled from the reference or removed from the mask comparison.
         return result;
-    }
-
-    private static byte[] CapturePixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi,
-        bool updateLayout = true, bool controlMarker = false)
-    {
-        if (updateLayout) AwaitRenderPass(root);
-        var drawing = new DrawingVisual();
-        using (var dc = drawing.RenderOpen())
-        {
-            var sample = new Rect(x, y, w / dpi.DpiScaleX, h / dpi.DpiScaleY);
-            var brush = new VisualBrush(root)
-            {
-                ViewboxUnits = BrushMappingMode.Absolute, Viewbox = sample,
-                Stretch = Stretch.Fill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top,
-                AutoLayoutContent = updateLayout
-            };
-            dc.DrawRectangle(brush, null, new Rect(new Point(), sample.Size));
-            if (controlMarker)
-            {
-                // Paint in the capture visual, not in the suspect layout tree.
-                // Adjacent black and white blocks make a detectable change even
-                // when one of those colors already matches the captured content.
-                var left = (w / 2 - 8) / dpi.DpiScaleX;
-                var top = (h / 2 - 4) / dpi.DpiScaleY;
-                var dx = 8 / dpi.DpiScaleX;
-                var dy = 8 / dpi.DpiScaleY;
-                dc.DrawRectangle(Brushes.Black, null, new Rect(left, top, dx, dy));
-                dc.DrawRectangle(Brushes.White, null, new Rect(left + dx, top, dx, dy));
-            }
-        }
-        var bitmap = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-        bitmap.Render(drawing);
-        var pixels = new byte[w * h * 4];
-        bitmap.CopyPixels(pixels, w * 4, 0);
-        return pixels;
     }
 
     private sealed class LayoutCheckFailure(string message) : Exception(message) { }
