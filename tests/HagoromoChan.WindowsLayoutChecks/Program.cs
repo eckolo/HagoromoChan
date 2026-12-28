@@ -567,36 +567,56 @@ internal static class Program
         byte alpha = 230, FrameworkElement? captureRoot = null)
     {
         if (captureRoot is null) return StandalonePaperSampleMatches(surface, sample, rgb, alpha);
-        var root = captureRoot;
-        // Retained native layout is the coordinate authority. The previous
-        // cropped VisualBrush returned wholly transparent pixels despite an
-        // offered, arranged card. Rasterize the complete root directly.
+        // A placed child visual retains its own transform/offset even when
+        // RenderTargetBitmap renders it directly; its RenderSize is local,
+        // not a native target's full client size. Use the actual WPF
+        // presentation root instead of cropping the bottom-aligned content.
+        captureRoot.UpdateLayout();
+        var presentation = PresentationSource.FromVisual(surface);
+        if (presentation?.RootVisual is not Window root ||
+            !ReferenceEquals(presentation, PresentationSource.FromVisual(captureRoot)) ||
+            !(ReferenceEquals(surface, captureRoot) || captureRoot.IsAncestorOf(surface)))
+        {
+            Console.WriteLine($"INFORMATION paper sample has no matching native presentation root: {surface.GetType().Name} content={captureRoot.GetType().Name}");
+            return false;
+        }
         root.UpdateLayout();
+        var rootOffset = VisualTreeHelper.GetOffset(root);
+        var rootTransform = VisualTreeHelper.GetTransform(root);
+        if (!root.IsVisible || VisualTreeHelper.GetParent(root) is not null ||
+            rootOffset != new Vector() || rootTransform?.Value.IsIdentity == false)
+        {
+            Console.WriteLine($"INFORMATION paper presentation root has an unexpected parent/transform: {root.GetType().Name} offset={rootOffset} transform={rootTransform?.Value}");
+            return false;
+        }
         var position = surface.TranslatePoint(sample, root);
         var dpi = VisualTreeHelper.GetDpi(root);
-        int w = (int)Math.Ceiling(root.RenderSize.Width * dpi.DpiScaleX);
-        int h = (int)Math.Ceiling(root.RenderSize.Height * dpi.DpiScaleY);
+        // The borderless transparent HWND's actual client pixel grid is the
+        // capture extent, not the desired/arranged size of its content.
+        var (w, h) = NativeDesktop.ClientSize(root);
         if (!double.IsFinite(position.X) || !double.IsFinite(position.Y) || w <= 0 || h <= 0 ||
             position.X < 0 || position.Y < 0 ||
-            position.X >= root.RenderSize.Width || position.Y >= root.RenderSize.Height)
+            position.X >= root.RenderSize.Width || position.Y >= root.RenderSize.Height ||
+            position.X * dpi.DpiScaleX >= w || position.Y * dpi.DpiScaleY >= h)
         {
-            Console.WriteLine($"INFORMATION paper sample outside root: {surface.GetType().Name} local={sample} translated={position} root={root.RenderSize} surface={surface.RenderSize}");
+            Console.WriteLine($"INFORMATION paper sample outside presentation root: {surface.GetType().Name} local={sample} translated={position} root={root.RenderSize} client={w}x{h} surface={surface.RenderSize}");
             return false;
         }
         int x = (int)Math.Floor(position.X * dpi.DpiScaleX), y = (int)Math.Floor(position.Y * dpi.DpiScaleY);
-        var hit = VisualTreeHelper.HitTest(root, position)?.VisualHit;
+        // Check the sampled physical pixel's center in the same root space,
+        // not just the pre-quantized local point.
+        var pixelCenter = new Point((x + .5) / dpi.DpiScaleX, (y + .5) / dpi.DpiScaleY);
+        var hit = VisualTreeHelper.HitTest(root, pixelCenter)?.VisualHit;
         bool onSurface = false;
         for (DependencyObject? visual = hit; visual is not null; visual = VisualTreeHelper.GetParent(visual))
             if (ReferenceEquals(surface, visual)) { onSurface = true; break; }
         var raster = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-        raster.Render(root); // same direct render technique as RenderMascotPixels
+        raster.Render(root); // actual source root: all ancestor transforms and clipping are included
         var channels = new[] { (int)(rgb & 255), (int)((rgb >> 8) & 255), (int)(rgb >> 16) };
         var expectedRaw = channels.Select(channel => (int)Math.Round(channel * alpha / 255.0)).Append((int)alpha).ToArray();
         bool MatchesPixel(byte[] pixels, int offset, int[] expected) =>
             Math.Abs(pixels[offset + 3] - expected[3]) <= 2 &&
             Enumerable.Range(0, 3).All(channel => Math.Abs(pixels[offset + channel] - expected[channel]) <= 3);
-        var raw = new byte[w * h * 4];
-        raster.CopyPixels(raw, w * 4, 0);
         var readings = new List<string>();
         bool matches = onSurface;
         foreach (var (label, background) in new (string, Brush?)[] { ("alpha", null), ("black", Brushes.Black), ("white", Brushes.White) })
@@ -624,12 +644,14 @@ internal static class Program
             matches &= MatchesPixel(pixel, 0, expected);
             readings.Add($"{label} actualBGRA={string.Join(",", pixel)} expectedBGRA={string.Join(",", expected)}");
         }
-        Console.WriteLine($"INFORMATION full-root paper sample {surface.GetType().Name} local={sample} translated={position} pixel={x},{y} root={root.RenderSize} surface={surface.RenderSize} dpi={dpi.DpiScaleX:F2}/{dpi.DpiScaleY:F2} opacity={surface.Opacity:F2} hit={hit?.GetType().Name ?? "none"} onSurface={onSurface} matches={matches}; {string.Join("; ", readings)}");
+        Console.WriteLine($"INFORMATION presentation-root paper sample {surface.GetType().Name} local={sample} translated={position} pixel={x},{y} root={root.RenderSize} client={w}x{h} content={captureRoot.RenderSize} contentOffset={VisualTreeHelper.GetOffset(captureRoot)} surface={surface.RenderSize} dpi={dpi.DpiScaleX:F2}/{dpi.DpiScaleY:F2} opacity={surface.Opacity:F2} hit={hit?.GetType().Name ?? "none"} onSurface={onSurface} matches={matches}; {string.Join("; ", readings)}");
         if (!matches)
         {
             // Diagnose the coordinate and the actual rendered region. Never
             // accept a nearby pixel or a merely visible brush as a substitute
             // for this exact on-surface sample.
+            var raw = new byte[w * h * 4];
+            raster.CopyPixels(raw, w * 4, 0);
             int left = w, right = -1, top = h, bottom = -1, nonzero = 0, paperCount = 0;
             int nearest = int.MaxValue, nearestX = -1, nearestY = -1;
             for (int py = 0; py < h; py++)
@@ -727,8 +749,62 @@ internal static class Program
     private static bool OpaqueInk(Brush brush) =>
         brush is SolidColorBrush solid && solid.Color == Color.FromRgb(0x34, 0x2D, 0x2A) && solid.Opacity == 1;
 
+    private static void CheckOffsetPaperCapture()
+    {
+        // An independent known-color visual, in a real borderless window.
+        // Its placement is deliberately below/right of its own local bounds,
+        // mirroring the bottom-aligned conversation root without using it.
+        const uint rgb = 0x36A5D7;
+        var known = new Border
+        {
+            Width = 56, Height = 32, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Background = new SolidColorBrush(Color.FromArgb(230, 0x36, 0xA5, 0xD7))
+        };
+        var grid = new Grid { Background = Brushes.Transparent };
+        grid.Children.Add(known);
+        var window = new Window
+        {
+            Content = grid, Width = 200, Height = 148, WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = Brushes.Transparent,
+            ShowActivated = false, ShowInTaskbar = false, UseLayoutRounding = true
+        };
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            var sample = new Point(known.ActualWidth / 2, known.ActualHeight / 2);
+            var offset = VisualTreeHelper.GetOffset(known);
+            var dpi = VisualTreeHelper.GetDpi(known);
+            int w = (int)Math.Ceiling(known.RenderSize.Width * dpi.DpiScaleX);
+            int h = (int)Math.Ceiling(known.RenderSize.Height * dpi.DpiScaleY);
+            Require(known.IsVisible && offset.X > known.RenderSize.Width &&
+                offset.Y > known.RenderSize.Height && w > 0 && h > 0,
+                "Known-color capture fixture must have a real offset beyond its local raster.");
+            var legacy = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            legacy.Render(known);
+            var oldPixel = new byte[4];
+            legacy.CopyPixels(new Int32Rect((int)(sample.X * dpi.DpiScaleX),
+                (int)(sample.Y * dpi.DpiScaleY), 1, 1), oldPixel, 4, 0);
+            Console.WriteLine($"INFORMATION offset capture control: offset={offset} localRaster={w}x{h} oldBGRA={string.Join(",", oldPixel)}");
+            Require(oldPixel.All(channel => channel == 0),
+                "The former local-size capture of a placed visual must demonstrate the coordinate mismatch.");
+            Require(PaperSampleMatches(known, sample, rgb, 230, known),
+                "The actual presentation-root capture must recover the independently known translucent color.");
+            Require(!PaperSampleMatches(known, sample, rgb, 255, known),
+                "The corrected capture must reject an opaque expectation over the known translucent visual.");
+            known.Background = new SolidColorBrush(Color.FromRgb(0x36, 0xA5, 0xD7));
+            window.UpdateLayout();
+            Require(PaperSampleMatches(known, sample, rgb, 255, known),
+                "The same presentation-root position must recover the independently known opaque color.");
+            Console.WriteLine("PASS offset paper capture: old local crop, actual source root, alpha and light/dark controls");
+        }
+        finally { if (window.IsLoaded) window.Close(); }
+    }
+
     private static void CheckConversationPaper()
     {
+        CheckOffsetPaperCapture();
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
             Height = 140, ShowActivated = false, ShowInTaskbar = false };
         var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
