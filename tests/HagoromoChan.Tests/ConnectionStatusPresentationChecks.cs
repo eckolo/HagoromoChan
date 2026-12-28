@@ -85,11 +85,11 @@ internal static class ConnectionStatusPresentationChecks
         var matched = Enumerable.Range(0, 193).Select(i => new CloudConversationThread($"matched-{i}",
             new CloudConversationMetadata(new("chatgpt", "fixture-owner", $"m-{i}"), "chat", "名称",
                 true, null, null, DateTimeOffset.UnixEpoch, i < 190 ? null : DateTimeOffset.UnixEpoch, null)
-            { TitleVersionUnverified = true })).ToArray();
+            { TitleSourceUpdatedAt = DateTimeOffset.UnixEpoch.AddSeconds(1), TitleVerifiedForListUpdatedAt = DateTimeOffset.UnixEpoch })).ToArray();
         var unverified = Enumerable.Range(0, 14).Select(i => new CloudConversationThread($"unknown-{i}",
             new CloudConversationMetadata(new("chatgpt", "fixture-owner", $"u-{i}"), "chat", "名称",
                 true, null, null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, null)
-            { TitleUnverified = true })).ToArray();
+            { TitleSourceUpdatedAt = DateTimeOffset.UnixEpoch.AddSeconds(1) })).ToArray();
         var cloudView = new CloudReadView(Guid.NewGuid(), "chatgpt", "fixture-owner", true, false, null,
             matched.Concat(unverified).ToArray(), [],
             matched.Take(9).Select(row => new CloudThreadHistoryState(row.ThreadId, false, true, null, HistoryMayHaveGaps: true)).ToArray())
