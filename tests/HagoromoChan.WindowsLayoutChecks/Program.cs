@@ -141,7 +141,9 @@ internal static class Program
     private static void CheckConnectionStatusPresentation()
     {
         var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
-            Height = 140, ShowActivated = false, ShowInTaskbar = false };
+            Height = 140, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            AllowsTransparency = true, Background = Brushes.Transparent, UseLayoutRounding = true,
+            ShowActivated = false, ShowInTaskbar = false };
         var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
         void Layout()
         {
@@ -237,7 +239,33 @@ internal static class Program
             // Use the actual narrow surface. The full source explanation is
             // deliberately far wider than the status window and must remain
             // in copy/tooltip without truncating the multiple visible rows.
-            NativeDesktop.SetBounds(owner, new ScreenRect(area.X + area.Width / 2 - 48, area.Bottom - 144, 96, 140));
+            // The product mascot is borderless/no-resize. A standard resizable
+            // Win32 frame enforces a minimum tracking width (observed 136 DIP);
+            // a request for 96 px alone cannot establish a narrow fixture.
+            var ownerScale = NativeDesktop.Scale(owner);
+            int Px(double dip) => (int)Math.Round(dip * ownerScale);
+            void ResizeMascot(double width)
+            {
+                var rect = new ScreenRect(area.X + area.Width / 2 - Px(width) / 2,
+                    area.Bottom - Px(144), Px(width), Px(140));
+                owner.Width = rect.Width / ownerScale;
+                owner.Height = rect.Height / ownerScale;
+                NativeDesktop.SetBounds(owner, rect);
+                owner.UpdateLayout();
+                owner.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                Require(NativeDesktop.Bounds(owner) == rect,
+                    $"The synthetic mascot must realize the requested physical rectangle: {NativeDesktop.Bounds(owner)} != {rect}.");
+            }
+            bool FitsStatus(FrameworkElement element)
+            {
+                if (!element.IsVisible || !element.IsArrangeValid || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+                    return false;
+                var origin = element.TransformToAncestor(panels.Status).Transform(new Point());
+                return origin.X >= -1 && origin.Y >= -1 &&
+                    origin.X + element.ActualWidth <= panels.Status.ActualWidth + 1 &&
+                    origin.Y + element.ActualHeight <= panels.Status.ActualHeight + 1;
+            }
+            ResizeMascot(224);
             const string longExplanation = "選択中の会話の送信接続と購読状態を確認できません。下書きを保持し、同じ要求の自動再送は行いません。";
             var narrow = ConnectionStatusPresentation.Create(active, false, false, "中継からの長い配信エラー詳細", "", 4,
                 true, "管理：注意", "管理の長いパスを含む完全な説明", true, false, "一覧同期中", "一覧取得元の長い詳細",
@@ -246,18 +274,31 @@ internal static class Program
                 "管理：注意", "一覧：同期中", "照合済名の版差：193件");
             panels.ApplyConnectionStatus(narrow, expanded: false, retrying: false);
             Layout();
-            Require(panels.Status.IsVisible && panels.Status.ActualWidth <= 100 &&
+            var wideWarningHeight = panels.StatusDetail.ActualHeight;
+            Require(FitsStatus(panels.StatusDetail), "The wide baseline must show the same five warning rows.");
+            ResizeMascot(96);
+            Layout();
+            var nativeStatus = NativeDesktop.Bounds(panels.Status);
+            var nativeMascot = NativeDesktop.Bounds(owner);
+            var statusScale = NativeDesktop.Scale(panels.Status);
+            Require(panels.Status.IsVisible && nativeStatus.Width == nativeMascot.Width &&
+                Math.Abs(panels.Status.ActualWidth - nativeStatus.Width / statusScale) <= 1 &&
+                Math.Abs(panels.Status.ActualWidth - 96) <= 1,
+                $"Narrow auxiliary must follow actual mascot geometry: native status/mascot={nativeStatus.Width}/{nativeMascot.Width}, DIP={panels.Status.ActualWidth}, scale={statusScale}.");
+            Require(
                 panels.StatusDetail.Text.Split('\n').Length == 5 &&
                 panels.StatusDetail.TextTrimming == TextTrimming.None &&
                 panels.StatusDetail.TextWrapping == TextWrapping.Wrap &&
                 double.IsPositiveInfinity(panels.StatusDetail.MaxHeight) &&
                 panels.StatusDetail.ActualHeight >= panels.StatusDetail.FontSize * 5 - 1 &&
+                panels.StatusDetail.ActualHeight > wideWarningHeight && FitsStatus(panels.StatusDetail) &&
                 panels.StatusDetail.ActualHeight + 2 >= panels.StatusDetail.DesiredSize.Height &&
                 !panels.StatusDetail.Text.Contains(longExplanation) &&
                 ((string)panels.StatusDetail.ToolTip).Contains(longExplanation) &&
                 panels.StatusCopyText.Contains(longExplanation) &&
-                panels.UnreadButton.IsVisible && panels.RelayRetryButton.IsVisible && panels.OpenInputButton.IsVisible,
-                $"Narrow compact rows must wrap without the old 48 DIP clipping, and preserve all independent controls/details. width={panels.Status.ActualWidth}, warning={panels.StatusDetail.ActualHeight}/{panels.StatusDetail.DesiredSize.Height}.");
+                FitsStatus(panels.UnreadButton) && FitsStatus(panels.RelayRetryButton) && FitsStatus(panels.OpenInputButton) &&
+                FitsStatus(panels.RuntimeToggleButton),
+                $"Narrow compact rows must wrap without the old 48 DIP clipping, and preserve all independent controls/details. width={panels.Status.ActualWidth}, warning={panels.StatusDetail.ActualHeight}/{panels.StatusDetail.DesiredSize.Height}, wide={wideWarningHeight}, content={panels.StatusDetail.ActualWidth}, status height={panels.Status.ActualHeight}, unread/retry/input/toggle={FitsStatus(panels.UnreadButton)}/{FitsStatus(panels.RelayRetryButton)}/{FitsStatus(panels.OpenInputButton)}/{FitsStatus(panels.RuntimeToggleButton)}.");
             panels.ApplyConnectionStatus(narrow, expanded: true, retrying: false);
             Layout();
             Require(panels.QueueText.Text == $"送信待ち：2件{Environment.NewLine}返信待ち：3件" &&
@@ -281,7 +322,7 @@ internal static class Program
             Require(panels.ConnectionWaitIcon.IsVisible && panels.QueueText.Text == $"送信待ち：0件{Environment.NewLine}返信待ち：1件" &&
                 panels.StatusDetail.Text == "送信：成否不明 2件" && panels.CloudStatus.Text == shortDetail &&
                 panels.CloudStatus.TextWrapping == TextWrapping.Wrap && panels.CloudStatus.TextTrimming == TextTrimming.None &&
-                panels.CloudStatus.ActualHeight + 2 >= panels.CloudStatus.DesiredSize.Height &&
+                panels.CloudStatus.ActualHeight + 2 >= panels.CloudStatus.DesiredSize.Height && FitsStatus(panels.CloudStatus) &&
                 panels.StatusCopyText.Contains("返信待ち 1 件") && panels.StatusCopyText.Contains("193 件") &&
                 panels.StatusCopyText.Contains("190 件"),
                 "Reported multi-digit status shape remains distinct, readable and fully copied in the narrow window.");
