@@ -17,6 +17,9 @@ namespace HagoromoChan.Desktop;
 public partial class MainWindow : Window
 {
     private string? _sendFeedback;
+    private string? _sendFeedbackState;
+    private string _sendFeedbackLabel = "送信";
+    private ConnectionStatusNotice? _sendStatusNotice;
     private string? _connectionError;
     private DesktopPanels.SendPresentation? _sendPresentation;
     private string OversizeDraftFeedback(string text) =>
@@ -46,7 +49,7 @@ public partial class MainWindow : Window
             if (_pending is not null)
             {
                 _panels.RestoreDraft(_pending.Thread ?? new ThreadDestination(true, null), _pending.Text);
-                ShowSendFeedback("前回の送信結果を確認しています。未受理の場合は再試行できます。");
+                ShowSendFeedback("前回の送信結果を確認しています。未受理の場合は再試行できます。", "受付未確認");
             }
             else
             {
@@ -57,7 +60,7 @@ public partial class MainWindow : Window
         {
             _storageBlocked = true;
             ShowSendFeedback("未確認のメッセージを読み込めません。「読込を再試行」で再確認してください。" +
-                Environment.NewLine + error.Message);
+                Environment.NewLine + error.Message, "記録読込失敗");
         }
 
         RefreshComposer();
@@ -338,7 +341,7 @@ public partial class MainWindow : Window
                     ShowSendFeedback((expiredAttachment
                         ? "未送信：添付の準備期限が切れました。添付メニューから選び直すか、添付なしにしてください。"
                         : "未送信：中継に拒否されました。下書きは全文残っています。") +
-                        Environment.NewLine + DescribeError(error));
+                        Environment.NewLine + DescribeError(error), expiredAttachment ? "添付期限切れ" : "未送信・拒否");
                     return;
                 }
                 catch (Exception clearError) when (clearError is IOException or UnauthorizedAccessException)
@@ -352,7 +355,8 @@ public partial class MainWindow : Window
             var guidance = _pending is null
                 ? "送信内容を保存できませんでした。入力を残したまま、もう一度送信できます。"
                 : "送信結果を確認できません。「再試行」で同じメッセージの受付を確認します。";
-            ShowSendFeedback(guidance + Environment.NewLine + DescribeError(error));
+            ShowSendFeedback(guidance + Environment.NewLine + DescribeError(error),
+                _pending is null ? "保存失敗" : "受付未確認");
         }
         finally
         {
@@ -380,7 +384,7 @@ public partial class MainWindow : Window
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             ShowSendFeedback("送信は受理されました。確認済みデータの整理を再試行してください。" +
-                Environment.NewLine + error.Message);
+                Environment.NewLine + error.Message, "受理済・整理未了");
             return;
         }
 
@@ -446,9 +450,11 @@ public partial class MainWindow : Window
         RefreshStatus();
     }
 
-    private void ShowSendFeedback(string? message)
+    private void ShowSendFeedback(string? message, string? state = null, string label = "送信")
     {
         _sendFeedback = message;
+        _sendFeedbackState = state;
+        _sendFeedbackLabel = label;
         RefreshSendFeedback();
         RefreshStatus();
     }
@@ -465,6 +471,11 @@ public partial class MainWindow : Window
         var cloudUnavailable = _pending is null && _panels.DraftTargetsCloud
             ? "クラウド会話は閲覧のみ対応しています。下書きは保持します。" : null;
         var message = cloudUnavailable ?? oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
+        _sendStatusNotice = string.IsNullOrWhiteSpace(message) ? null : cloudUnavailable is not null ? new("送信接続", "閲覧のみ", message)
+            : oversize is not null ? new("本文", "上限超過", message)
+            : needsReselect is not null ? new("添付", "再選択", message)
+            : unavailableAttachment is not null ? new("添付", "未対応", message)
+            : new(_sendFeedbackLabel, _sendFeedbackState ?? "通知あり", message);
         SendFeedbackText.Text = message;
         SendFeedbackText.ToolTip = message;
         SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
@@ -624,8 +635,10 @@ public partial class MainWindow : Window
     {
         if (!_initialized || _closing)
             return;
-        var warnings = new[] { _assetWarning, _preferencesWarning, SendFeedbackText.Text };
-        var details = string.Join(Environment.NewLine, warnings.Where(s => !string.IsNullOrWhiteSpace(s)));
+        var notices = new List<ConnectionStatusNotice>();
+        if (!string.IsNullOrWhiteSpace(_assetWarning)) notices.Add(new("表示素材", "警告あり", _assetWarning));
+        if (!string.IsNullOrWhiteSpace(_preferencesWarning)) notices.Add(new("表示設定", "警告あり", _preferencesWarning));
+        if (_sendStatusNotice is { } sendNotice) notices.Add(sendNotice);
         var summary = string.IsNullOrEmpty(_managedSession) ? ""
             : _runtime is null ? "管理状態: 未確認"
             : !_runtime.RelayReady ? "中継: 未準備"
@@ -633,11 +646,14 @@ public partial class MainWindow : Window
             : "";
         var runtimeProblem = _managedSession is not null &&
             (_runtime is null || !_runtime.RelayReady || !_runtime.TunnelReady);
+        var runtimeDetails = DescribeRuntime(out var runtimeDisplay);
         var view = ConnectionStatusPresentation.Create(_status, _connectionProblem, _sending, _connectionError,
-            details, _panels.CombinedUnreadCount,
+            "", _panels.CombinedUnreadCount,
             !string.IsNullOrWhiteSpace(SendFeedbackText.Text) && !_panels.ComposerOpen,
-            summary, DescribeRuntime(), runtimeProblem, _preferencesSaveBlocked,
-            _cloudSyncStatus?.Summary, _cloudSyncStatus?.Details);
+            summary, runtimeDetails, runtimeProblem, _preferencesSaveBlocked,
+            _cloudSyncStatus?.Summary, _cloudSyncStatus?.Details, notices: notices,
+            runtimeDisplayDetails: runtimeDisplay, cloudDisplaySummary: _cloudSyncStatus?.DisplaySummary,
+            cloudDisplayDetails: _cloudSyncStatus?.DisplayDetails);
         // A suppressed compact window still owns a current copy/detail
         // projection; suppression is a display choice, not stale state.
         _panels.ApplyConnectionStatus(view, _expandedStatus, _relayRetrying);
@@ -669,12 +685,18 @@ public partial class MainWindow : Window
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
     }
 
-    private string DescribeRuntime()
+    private string DescribeRuntime(out string display)
     {
         if (string.IsNullOrEmpty(_managedSession))
+        {
+            display = "管理：対象外\n中継・Tunnel：未確認";
             return "個別開発起動（管理対象外）\nRelay・トンネルのプロセス状態は未確認";
+        }
         if (_runtime is not { } state)
+        {
+            display = "管理：未確認";
             return "管理プロセスの状態を確認中";
+        }
         var tunnel = state.TunnelState switch
         {
             "ready" => "準備完了",
@@ -691,6 +713,16 @@ public partial class MainWindow : Window
         };
         var subscription = _status is null || _connectionProblem ? "未確認"
             : _status.Subscribed ? "ローカル上有効" : "未購読／期限切れ";
+        display = string.Join("\n", new[] {
+            $"管理：{phase}", $"Desktop PID：{state.DesktopPid?.ToString() ?? "不明"}",
+            $"Relay：{(state.RelayReady ? "応答あり" : "未準備")}", $"Relay PID：{state.RelayPid?.ToString() ?? "なし"}",
+            $"Tunnel：{tunnel}", $"Tunnel PID：{state.TunnelPid?.ToString() ?? "なし"}",
+            $"プロファイル：{state.Profile ?? "既定"}",
+            state.SettingsBaseFile is null ? null : "共通設定：あり",
+            state.SettingsProfileFile is null ? null : "差分設定：あり",
+            "DB：パスあり", $"購読：{subscription}", "内部状態：未観測",
+            string.IsNullOrWhiteSpace(state.Problem) ? null : "管理：障害あり"
+        }.Where(line => !string.IsNullOrWhiteSpace(line)));
         return $"管理: {phase}\nDesktop: PID {state.DesktopPid?.ToString() ?? "不明"}\n"
             + $"Relay: {(state.RelayReady ? "応答あり" : "未準備")} (PID {state.RelayPid?.ToString() ?? "なし"})\n"
             + $"Tunnel: {tunnel} (PID {state.TunnelPid?.ToString() ?? "なし"})\n"

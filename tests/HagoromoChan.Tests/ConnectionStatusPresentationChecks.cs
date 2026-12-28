@@ -27,6 +27,7 @@ internal static class ConnectionStatusPresentationChecks
             var view = View(relay);
             Require(view.Waiting == wait && view.ShouldShowCompact == wait && view.LocallySubscribed &&
                 view.Queue == $"送信待ち {queued} 件　返信待ち {awaiting} 件" &&
+                view.QueueDisplay == $"送信待ち：{queued}件{Environment.NewLine}返信待ち：{awaiting}件" &&
                 view.CopyText.Contains(view.Queue) && view.CopyText.Contains("管理の詳細") && view.CopyText.Contains("同期の詳細"),
                 "One observation drives both wait and full detail, including zero counts.");
         }
@@ -54,12 +55,45 @@ internal static class ConnectionStatusPresentationChecks
             "Subscription absence is not a request waiting for a reply.");
         var attentionOnly = View(null, extra: new(true, 0, 0, 0, 2, 3, 1));
         Require(!attentionOnly.Waiting && attentionOnly.ShouldShowCompact &&
-            attentionOnly.Queue.Contains("成否不明 2 件") && attentionOnly.Warnings.Contains("確認が必要") &&
+            attentionOnly.Queue.Contains("成否不明 2 件") &&
+            attentionOnly.WarningDisplay.Contains("送信：成否不明 2件") &&
+            attentionOnly.WarningDisplay.Contains("関連先：不明 3件") && attentionOnly.WarningDisplay.Contains("送信：失敗 1件") &&
+            !attentionOnly.CopyText.Contains("確認が必要") && !attentionOnly.WarningDisplay.Contains("自動確認中") &&
+            attentionOnly.Warnings.Contains("自動再送しません") &&
             attentionOnly.Queue.Contains("中継の送信・返信状態は未確認"),
             "Uncertain outcomes and rejection attract attention but are not active waiting.");
         var independentExtra = View(active, failed: true, extra: new(true, 4, 5, 1, 0, 0, 0));
         Require(independentExtra.Waiting && independentExtra.Queue.Contains("送信待ち 4 件　返信待ち 5 件") &&
             independentExtra.Queue.Contains("受付確認中 1 件") && independentExtra.Queue.Contains("未確認") &&
             !independentExtra.Queue.Contains("送信待ち 6 件"), "Other observed activity must not aggregate stale relay counts.");
+
+        var notices = new[] {
+            new ConnectionStatusNotice("表示設定", "警告あり", "設定の長い原因説明。保存先は従来どおり保持します。"),
+            new ConnectionStatusNotice("送信接続", "未確認", "選択中の接続は確認できません。下書きを保持します。")
+        };
+        var structured = ConnectionStatusPresentation.Create(active, false, false, "配信の長い詳細", "", 4,
+            true, "管理：注意", "長い管理詳細", true, false, "同期中", "同期の長い説明",
+            notices: notices, runtimeDisplayDetails: "管理：注意", cloudDisplaySummary: "一覧：同期中",
+            cloudDisplayDetails: "履歴未照合：9件");
+        Require(structured.ConnectionDisplay == "購読：有効" && structured.ErrorDisplay == "配信：エラー" &&
+            structured.WarningDisplay == $"表示設定：警告あり{Environment.NewLine}送信接続：未確認" &&
+            structured.CloudDisplayDetails == "履歴未照合：9件" &&
+            structured.RuntimeDisplayDetails == "管理：注意" &&
+            notices.All(notice => structured.CopyText.Contains(notice.FullText)) &&
+            structured.CopyText.Contains("配信の長い詳細") && structured.CopyText.Contains("同期の長い説明"),
+            "Narrow display rows are separately structured; full copy retains every explanation.");
+        var cloudView = new CloudReadView(Guid.NewGuid(), "chatgpt", "fixture-owner", true, false, null,
+            [new("t", new CloudConversationMetadata(new("chatgpt", "fixture-owner", "one"), "chat", "名称",
+                true, null, null, DateTimeOffset.UnixEpoch, null, null) with { TitleVersionUnverified = true })],
+            [], []) with { PendingRefreshCount = 9, CatalogNotice = "提供元が返した長い一覧説明です。" };
+        var cloudStatus = CloudSyncStatus.FromView(cloudView);
+        Require(cloudStatus.DisplaySummary.Contains("一覧：同期中") &&
+            cloudStatus.DisplaySummary.Contains("履歴未照合：9件") &&
+            cloudStatus.DisplayDetails.Contains("照合済名の版差：1件") &&
+            cloudStatus.DisplayDetails.Contains("発言日時未確認：1件") &&
+            cloudStatus.DisplayDetails.Contains("一覧：補足あり") &&
+            !cloudStatus.DisplayDetails.Contains("提供元が返した") &&
+            cloudStatus.Details.Contains("会話名照合済み・取得元版差") && cloudStatus.Details.Contains("提供元が返した"),
+            "The same cloud observations drive short rows and complete details without implying missing-title work.");
     }
 }

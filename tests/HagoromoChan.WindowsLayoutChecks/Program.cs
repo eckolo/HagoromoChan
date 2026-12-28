@@ -184,7 +184,8 @@ internal static class Program
                 panels.ApplyConnectionStatus(view, expanded: true, retrying: false);
                 Layout();
                 Require(panels.ConnectionText.IsVisible && panels.QueueText.IsVisible &&
-                    panels.QueueText.Text == $"送信待ち {queued} 件　返信待ち {awaiting} 件" &&
+                    panels.QueueText.Text == $"送信待ち：{queued}件{Environment.NewLine}返信待ち：{awaiting}件" &&
+                    panels.ConnectionText.Text == "購読：有効" &&
                     panels.RuntimeDetail.IsVisible && !panels.RuntimeSummary.IsVisible &&
                     panels.CloudStatus.Text == "同期の固定詳細" && panels.StatusCopyText == copy,
                     "Expanded state shows the same observation in detail and its full copy stays identical.");
@@ -227,8 +228,46 @@ internal static class Program
             panels.ApplyConnectionStatus(uncertain, expanded: false, retrying: false);
             Layout();
             Require(!panels.ConnectionWaitIcon.IsVisible && panels.StatusDetail.IsVisible &&
+                panels.StatusDetail.Text.Contains("送信：成否不明 1件") &&
+                panels.StatusDetail.Text.Contains("関連先：不明 1件") &&
+                panels.StatusDetail.Text.Contains("送信：失敗 1件") &&
+                !panels.StatusDetail.Text.Contains("確認が必要") && !panels.StatusDetail.Text.Contains("自動確認中") &&
                 panels.StatusCopyText.Contains("成否不明 1 件") && panels.StatusCopyText.Contains("送信失敗 1 件"),
-                "An unknown result is accessible, not an active wait icon.");
+                "Unknown results remain short independent state rows, not an active wait or user instruction.");
+            // Use the actual narrow surface. The full source explanation is
+            // deliberately far wider than the status window and must remain
+            // in copy/tooltip without truncating the multiple visible rows.
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.X + area.Width / 2 - 48, area.Bottom - 144, 96, 140));
+            const string longExplanation = "選択中の会話の送信接続と購読状態を確認できません。下書きを保持し、同じ要求の自動再送は行いません。";
+            var narrow = ConnectionStatusPresentation.Create(active, false, false, "中継からの長い配信エラー詳細", "", 4,
+                true, "管理：注意", "管理の長いパスを含む完全な説明", true, false, "一覧同期中", "一覧取得元の長い詳細",
+                new(true, 0, 0, 0, 2, 3, 1),
+                [new("送信接続", "未確認", longExplanation), new("添付", "未対応", "添付と本文の下書きは保持します。")],
+                "管理：注意", "一覧：同期中", "照合済名の版差：193件");
+            panels.ApplyConnectionStatus(narrow, expanded: false, retrying: false);
+            Layout();
+            Require(panels.Status.IsVisible && panels.Status.ActualWidth <= 100 &&
+                panels.StatusDetail.Text.Split('\n').Length == 5 &&
+                panels.StatusDetail.TextTrimming == TextTrimming.None &&
+                panels.StatusDetail.TextWrapping == TextWrapping.Wrap &&
+                double.IsPositiveInfinity(panels.StatusDetail.MaxHeight) &&
+                panels.StatusDetail.ActualHeight >= panels.StatusDetail.FontSize * 5 - 1 &&
+                panels.StatusDetail.ActualHeight + 2 >= panels.StatusDetail.DesiredSize.Height &&
+                !panels.StatusDetail.Text.Contains(longExplanation) &&
+                ((string)panels.StatusDetail.ToolTip).Contains(longExplanation) &&
+                panels.StatusCopyText.Contains(longExplanation) &&
+                panels.UnreadButton.IsVisible && panels.RelayRetryButton.IsVisible && panels.OpenInputButton.IsVisible,
+                $"Narrow compact rows must wrap without the old 48 DIP clipping, and preserve all independent controls/details. width={panels.Status.ActualWidth}, warning={panels.StatusDetail.ActualHeight}/{panels.StatusDetail.DesiredSize.Height}.");
+            panels.ApplyConnectionStatus(narrow, expanded: true, retrying: false);
+            Layout();
+            Require(panels.QueueText.Text == $"送信待ち：2件{Environment.NewLine}返信待ち：3件" &&
+                panels.StatusDetail.Text.Split('\n').Length == 5 &&
+                panels.CloudStatus.Text == "照合済名の版差：193件" &&
+                ((string)panels.CloudStatus.ToolTip).Contains("一覧取得元の長い詳細") &&
+                panels.RuntimeDetail.Text == "管理：注意" &&
+                ((string)panels.RuntimeDetail.ToolTip).Contains("完全な説明") &&
+                panels.StatusCopyText.Contains("一覧取得元の長い詳細"),
+                "Narrow detailed rows remain structured, and complete source details are still available.");
         }
         finally
         {
