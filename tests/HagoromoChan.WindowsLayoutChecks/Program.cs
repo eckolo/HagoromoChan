@@ -2998,6 +2998,42 @@ internal static class Program
             Layout("ambiguous origin removes attribution");
             CheckOrigin("依頼","A competing candidate revokes the display-only attribution");
 
+            Phase("Local cloud submission is displayed immediately and replaced by synchronized history");
+            var receiptTime=DateTimeOffset.UnixEpoch.AddMinutes(5);
+            var receipt=originStatus with {RequestId=Guid.NewGuid(),Delivery=CloudSendDelivery.Preparing,
+                Correlation=CloudSendCorrelation.Unknown,CandidateUserId=null,CandidateAnswerId=null,
+                CreatedAt=receiptTime,StartedAt=null,LocalInputText="受付直後の原文"};
+            var receiptId="cloud_local_"+receipt.RequestId.ToString("N");
+            var sendPresentation=Invoke("CaptureSendPresentation");
+            Invoke("SetCloudSendStatuses",1L,originTarget,new[]{receipt});
+            Invoke("ShowAcceptedMessage",receiptId,sendPresentation!);
+            Layout("scoped durable receipt appears at newest history without provider response");
+            Require(OfferedHistory().Contains(receiptId) && live.Contains(receiptId) &&
+                editor.Text=="クラウド下書き" && Destination().ThreadId==cloudId,
+                "The local receipt uses the ordinary current conversation history and leaves other draft text intact.");
+            var receivedCard=live[receiptId]!;
+            var receivedLabel=(TextBlock)receivedCard.GetType().GetProperty("Metadata")!.GetValue(receivedCard)!;
+            Require(receivedLabel.Text.StartsWith("あなた") &&
+                receivedLabel.ToolTip?.ToString()?.Contains("提供元履歴未照合")==true,
+                "A local accepted input is visibly an owner message without claiming provider history.");
+            Invoke("SetCloudSendStatuses",1L,originTarget,new[]{receipt with {
+                Delivery=CloudSendDelivery.Unknown,StartedAt=receiptTime}});
+            var synchronizedUser=new CloudCachedMessage("cloud-fixture-synchronized",cloudId,
+                new("remote-synchronized","user",receipt.LocalInputText!,receiptTime.AddSeconds(1),
+                    receiptTime.AddSeconds(1),3,true,false));
+            Invoke("UpdateCloudHistory",1L,"chatgpt","owner-fixture",new[]{renamedCloud},
+                new[]{oldCloud,latestCloud,synchronizedUser},new[]{new CloudThreadHistoryState(cloudId,false,false,null)},
+                Array.Empty<string>());
+            Invoke("RevealMessage",synchronizedUser.MessageId);
+            Layout("real user history replaces only the provisional display");
+            Require(!OfferedHistory().Contains(receiptId) && OfferedHistory().Contains(synchronizedUser.MessageId) &&
+                editor.Text=="クラウド下書き" && Destination().ThreadId==cloudId,
+                "The real message is displayed once; an uncertain send does not steal another draft.");
+            Invoke("SetCloudSendStatuses",1L,originTarget,Array.Empty<CloudSendStatus>());
+            Invoke("UpdateCloudHistory",1L,"chatgpt","owner-fixture",new[]{renamedCloud},
+                new[]{oldCloud,latestCloud},new[]{new CloudThreadHistoryState(cloudId,false,false,null)},
+                Array.Empty<string>());
+
             Phase("Transient cloud transport recovery preserves only verified same-session navigation");
             var cloudSession = Guid.NewGuid();
             Invoke("RevealMessage", oldCloud.MessageId);

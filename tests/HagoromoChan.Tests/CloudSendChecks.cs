@@ -337,8 +337,15 @@ internal static class CloudSendChecks
                 CloudSendHttp.Prefix+"/summary?readerSessionId="+session);
             Require(pendingSummary is {QueuedCount:1,AwaitingReplyCount:0},"Preparing contributes to shared send waiting.");
             var status=await submitted.Content.ReadFromJsonAsync<CloudSendStatus>();
-            Require(status is {Delivery:CloudSendDelivery.Preparing} && status.RequestId==request.RequestId,
-                "No provider send from ordinary local submit.");
+            Require(status is {Delivery:CloudSendDelivery.Preparing} && status.RequestId==request.RequestId &&
+                status.LocalInputText==request.Text && status.CreatedAt is not null,
+                "Durable local receipt contains exact original text without provider send.");
+            var restoredReceipt=await http.GetFromJsonAsync<CloudSendThreadView>(
+                CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
+            var staleReceipt=await http.GetFromJsonAsync<CloudSendThreadView>(
+                CloudSendHttp.Prefix+"/?readerSessionId="+Guid.NewGuid()+"&threadId="+thread.ThreadId);
+            Require(restoredReceipt?.Records.Single()==status && staleReceipt is {Records.Length:0},
+                "A fresh scoped read reconstructs the same receipt, stale sessions cannot read it.");
             using var wrong=await http.PostAsJsonAsync(CloudSendHttp.Prefix+"/",request with {ReaderSessionId=Guid.NewGuid()});
             Require(wrong.StatusCode==HttpStatusCode.Forbidden,"A stale account session cannot submit.");
             var wake=gateway.NextWake()!.Value.Wake;
@@ -391,6 +398,22 @@ internal static class CloudSendChecks
                 CloudSendHttp.Prefix+"/summary?readerSessionId="+Guid.NewGuid());
             Require(awaitSummary is {QueuedCount:0,AwaitingReplyCount:1} && staleSummary==CloudSendQueueSummary.Empty,
                 "Shared waiting count changes only on accepted receipt and stale scope exposes no counts.");
+            var created=status!.CreatedAt!.Value;
+            var later=created.AddSeconds(1);
+            var earlier=created.AddSeconds(-1);
+            store.ApplyCloudHistory(thread.Metadata.Identity,
+                [new("prior-user","user",request.Text,earlier,earlier,1,true,false)]);
+            var stillLocal=await http.GetFromJsonAsync<CloudSendThreadView>(
+                CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
+            Require(stillLocal?.Records.Single().LocalInputText==request.Text,
+                "An earlier equal user body cannot suppress the local receipt.");
+            store.ApplyCloudHistory(thread.Metadata.Identity,
+                [new("new-user","user",request.Text,later,later,2,true,false)]);
+            var synchronized=await http.GetFromJsonAsync<CloudSendThreadView>(
+                CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
+            Require(synchronized?.Records.Single() is {LocalInputText:null,
+                Delivery:CloudSendDelivery.Accepted,Correlation:CloudSendCorrelation.Unknown},
+                "Durable actual history suppresses only the provisional body, never resolves delivery/correlation.");
             Require(store.GetSubscription() is null && store.ReadMessages().Messages.Count==0,
                 "Independent sender neither registers normal subscription nor writes Dot history.");
         }

@@ -10,9 +10,7 @@ namespace HagoromoChan.Relay;
 // identifiers supplied by the caller are accepted as authority.
 public static class CloudSendRoutes
 {
-    private static CloudSendStatus Status(CloudSendRecord row)=>new(row.Intent.RequestId,row.Intent.Target.ThreadId,
-        row.Intent.Origin,row.Delivery,row.Correlation,row.CandidateUserId,row.CandidateAnswerId,row.CreatedAt,row.StartedAt);
-    public static void MapCloudSendRoutes(this IEndpointRouteBuilder endpoints)
+     public static void MapCloudSendRoutes(this IEndpointRouteBuilder endpoints)
     {
         var routes=endpoints.MapGroup(CloudSendHttp.Prefix);
         routes.MapGet("/",(Guid readerSessionId,string threadId,HttpContext context)=>
@@ -22,7 +20,7 @@ public static class CloudSendRoutes
             try
             {
                 return Results.Json(new CloudSendThreadView(sender.Available(readerSessionId,threadId),
-                    sender.Status(readerSessionId,threadId).Select(Status).ToArray()));
+                    sender.Status(readerSessionId,threadId).Select(sender.PresentationStatus).ToArray()));
             }
             catch(UnauthorizedAccessException){return Results.Json(new CloudSendThreadView(false,[]));}
         });
@@ -37,7 +35,7 @@ public static class CloudSendRoutes
         {
             var sender=context.RequestServices.GetService<CloudSendGateway>();
             if(sender is null)return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-            try{return Results.Json(Status(sender.Submit(request)));}
+            try{return Results.Json(sender.PresentationStatus(sender.Submit(request)));}
             catch(UnauthorizedAccessException){return Results.StatusCode(StatusCodes.Status403Forbidden);}
         });
     }

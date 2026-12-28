@@ -79,6 +79,48 @@ internal static class CloudSendPresentationChecks
                 "A recorded Dot-origin candidate can be distinguished without modifying text.");
             Require(CloudSendPresentation.BlocksNew(status with {Delivery=CloudSendDelivery.Unknown}) &&
                 !CloudSendPresentation.BlocksNew(status),"Unknown cannot be treated like an accepted related-answer candidate.");
+            var created=DateTimeOffset.UnixEpoch.AddMinutes(1);
+            var local=status with {CreatedAt=created,StartedAt=null,
+                Delivery=CloudSendDelivery.Preparing,Correlation=CloudSendCorrelation.Unknown,
+                CandidateUserId=null,CandidateAnswerId=null,LocalInputText=a.Text};
+            var thread=new CloudConversationThread(targetA.ThreadId,
+                new(targetA.Identity,"chat","Fixture",true,null,null,created,null,null));
+            var foreign=new CloudConversationThread(targetB.ThreadId,
+                new(targetB.Identity,"chat","Fixture",true,null,null,created,null,null));
+            CloudCachedMessage Original(string threadId,string sourceId,DateTimeOffset time,string body)=>
+                new("stored_"+sourceId,threadId,new(sourceId,"user",body,time,time,null,true,false));
+            HistoryRow[] Project(string threadId,CloudSendStatus[] sends,params CloudCachedMessage[] real)=>
+                ConversationHistory.Project([],new HashSet<string>(),false,threadId,[thread,foreign],
+                    real,cloudSends:sends);
+            var optimistic=Project(targetA.ThreadId,[local]).Single();
+            Require(optimistic.LocalCloudSubmission && optimistic.CloudEntry is null &&
+                optimistic.Id==CloudSendPresentation.LocalInputId(a.RequestId) &&
+                optimistic.Message?.Text==a.Text && optimistic.Message.CreatedAt==created &&
+                !optimistic.Bookmarkable,"One local durable receipt is an ordinary user bubble, not provider evidence.");
+            Require(Project(targetB.ThreadId,[local]).Length==0 &&
+                Project(targetA.ThreadId,[local with {Origin=CloudSendOrigin.DotSent}]).Length==0 &&
+                Project(targetA.ThreadId,[local with {LocalInputText=null}]).Length==0,
+                "Other scopes, metadata-only receipts and unaccepted/no-text rows cannot project local inputs.");
+            var older=Original(targetA.ThreadId,"old",created.AddSeconds(-1),a.Text);
+            var newer=Original(targetA.ThreadId,"new",created.AddSeconds(1),a.Text);
+            var other=Original(targetB.ThreadId,"other",created.AddSeconds(1),a.Text);
+            var unknown=local with {Delivery=CloudSendDelivery.Unknown,StartedAt=created};
+            Require(Project(targetA.ThreadId,[unknown],older,other).Length==2 &&
+                Project(targetA.ThreadId,[unknown],older,other).Any(r=>r.LocalCloudSubmission),
+                "Unknown send retains local input across other threads and earlier identical text.");
+            var displayed=Project(targetA.ThreadId,[unknown],older,newer);
+            Require(displayed.Length==2 && displayed.All(r=>!r.LocalCloudSubmission) &&
+                CloudSendPresentation.BlocksNew(unknown),
+                "Actual same-text history wins without turning unknown into acceptance or deleting real rows.");
+            var candidate=unknown with {Correlation=CloudSendCorrelation.Candidate,CandidateUserId="new"};
+            var edited=newer with {Entry=newer.Entry with {Text="provider edit"}};
+            Require(Project(targetA.ThreadId,[candidate],edited).Single().Message?.Text=="provider edit",
+                "Exact candidate ID takes precedence when a real complete user row arrives.");
+            Require(Project(targetA.ThreadId,[unknown],newer with {Entry=newer.Entry with {BodyComplete=false}})
+                .Any(r=>r.LocalCloudSubmission),"Incomplete provider text is not a complete replacement.");
+            Require(Project(targetA.ThreadId,[unknown with {LocalInputText=null}]).Length==0,
+                "An already synchronized durable receipt cannot reappear during older paging.");
+
         }
         finally
         {

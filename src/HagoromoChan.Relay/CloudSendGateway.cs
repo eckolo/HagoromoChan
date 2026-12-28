@@ -129,6 +129,17 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
         }
     }
 
+    // A local receipt is durable even if provider invocation is uncertain. Once
+    // its candidate is present in the durable history, omit the local body on
+    // future status reads (also when that real message is outside the current page).
+    internal CloudSendStatus PresentationStatus(CloudSendRecord row)
+    {
+        string? text=row.Intent.Origin==CloudSendOrigin.UserSsp &&
+            !store.HasCloudLocalInputReplacement(row)?row.Intent.Text:null;
+        return new(row.Intent.RequestId,row.Intent.Target.ThreadId,row.Intent.Origin,row.Delivery,
+            row.Correlation,row.CandidateUserId,row.CandidateAnswerId,row.CreatedAt,row.StartedAt,text);
+    }
+
     public CloudSendQueueSummary Summary(Guid readerSession)
     {
         lock(gate)

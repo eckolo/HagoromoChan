@@ -75,6 +75,20 @@ internal static class CloudSendPresentation
     internal static bool Matches(PendingCloudInput pending,CloudSendStatus record)=>
         record.RequestId==pending.RequestId && record.ThreadId==pending.Target.ThreadId &&
         record.Origin==CloudSendOrigin.UserSsp;
+    internal static string LocalInputId(Guid requestId)=>"cloud_local_"+requestId.ToString("N");
+    // Presentation only: a known real row wins. Before an exact candidate
+    // arrives, hide only the provisional card if the same original full text
+    // appears after invocation began. This avoids duplicates without claiming
+    // provenance, clearing an unknown outcome, or hiding provider history.
+    internal static bool ShowLocalInput(CloudSendStatus row,string threadId,IEnumerable<CloudCachedMessage> history)
+    {
+        if(row.ThreadId!=threadId || row.Origin!=CloudSendOrigin.UserSsp ||
+            row.RequestId==Guid.Empty || row.CreatedAt is null || !Fits(row.LocalInputText))return false;
+        return !history.Any(item=>item.ThreadId==threadId && item.Entry is {Role:"user",BodyComplete:true} entry &&
+            ((row.CandidateUserId==entry.SourceMessageId &&
+                row.Correlation is CloudSendCorrelation.Candidate or CloudSendCorrelation.AnswerCandidate) ||
+            (row.StartedAt is not null && entry.CreatedAt>=row.CreatedAt && entry.Text==row.LocalInputText)));
+    }
     internal static string? OriginLabel(string threadId,string sourceMessageId,IEnumerable<CloudSendStatus> records)
     {
         var matches=records.Where(r=>r.ThreadId==threadId && r.CandidateUserId==sourceMessageId &&

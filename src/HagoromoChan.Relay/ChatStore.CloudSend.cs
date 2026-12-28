@@ -242,6 +242,39 @@ public sealed partial class ChatStore
         }
     }
 
+    // Display-only duplicate suppression across the complete durable cache,
+    // including pages currently outside Desktop's visible range. This never
+    // changes delivery/correlation or returns provider text as a receipt.
+    internal bool HasCloudLocalInputReplacement(CloudSendRecord record)
+    {
+        var target=record.Intent.Target;
+        var candidate=record.Correlation is CloudSendCorrelation.Candidate or CloudSendCorrelation.AnswerCandidate
+            ? record.CandidateUserId : null;
+        if(record.Intent.Origin!=CloudSendOrigin.UserSsp ||
+            candidate is null && (record.StartedAt is null || record.CreatedAt is null))return false;
+        lock(gate)
+        {
+            ThrowIfDisposed();
+            using var tx=connection.BeginTransaction();
+            var thread=FindCloudThread(target.Identity,tx);
+            if(thread is null || thread.ThreadId!=target.ThreadId)return false;
+            using var cmd=connection.CreateCommand();
+            cmd.Transaction=tx;
+            cmd.CommandText="""
+                SELECT 1 FROM cloud_history_display
+                WHERE thread_id=$thread AND role='user' AND body_complete=1
+                AND (source_message_id=$candidate OR ($started=1 AND created_ticks >= $created AND body=$body COLLATE BINARY))
+                LIMIT 1
+                """;
+            cmd.Parameters.AddWithValue("$thread",target.ThreadId);
+            cmd.Parameters.AddWithValue("$candidate",(object?)candidate??DBNull.Value);
+            cmd.Parameters.AddWithValue("$started",record.StartedAt is not null && record.CreatedAt is not null?1:0);
+            cmd.Parameters.AddWithValue("$created",record.CreatedAt?.UtcTicks??0L);
+            cmd.Parameters.AddWithValue("$body",record.Intent.Text);
+            return cmd.ExecuteScalar() is not null;
+        }
+    }
+
     public CloudSendRecord[] ListCloudSendRecords(string binding, string accountScope, string? threadId = null)
     {
         ValidateCloudSendKey(binding);

@@ -30,7 +30,9 @@ public sealed record CloudSendRecord(CloudSendIntent Intent, string GrantBinding
 public sealed record CloudSendSubmitRequest(Guid ReaderSessionId, string ThreadId, Guid RequestId, string Text);
 public sealed record CloudSendStatus(Guid RequestId,string ThreadId,CloudSendOrigin Origin,
     CloudSendDelivery Delivery,CloudSendCorrelation Correlation,string? CandidateUserId,
-    string? CandidateAnswerId,DateTimeOffset? CreatedAt,DateTimeOffset? StartedAt);
+    string? CandidateAnswerId,DateTimeOffset? CreatedAt,DateTimeOffset? StartedAt,
+    // Only the exact local Desktop submission, never provider history or a worker's body.
+    string? LocalInputText = null);
 public sealed record CloudSendThreadView(bool Available,CloudSendStatus[] Records);
 // Scope-local counts for the existing shared status window. No provider
 // identity, message body or receipt detail is returned to its composer.

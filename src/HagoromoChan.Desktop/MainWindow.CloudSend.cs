@@ -14,6 +14,7 @@ public partial class MainWindow
     private readonly Dictionary<string,CloudSendThreadView> _cloudSendViews=new(StringComparer.Ordinal);
     private readonly Dictionary<string,string> _cloudSendFeedback=new(StringComparer.Ordinal);
     private long _cloudSendViewGeneration=-1;
+    private long _cloudLocalSubmissionVersion;
     private CloudSendQueueSummary? _cloudSendSummary;
 
     private void EnsureCloudSendGeneration()
@@ -105,8 +106,8 @@ public partial class MainWindow
         _cloudPendingStore.Clear(entry);
         _cloudPending[entry.Target.ThreadId]=null;
         _cloudSendFeedback.Remove(entry.Target.ThreadId);
-        // Only the exact destination's unchanged text is cleared. Never
-        // replace the visible other draft or alter history to show local ack.
+        // Only the exact destination's unchanged text is cleared. The scoped
+        // durable receipt is independently projected as a display-only row.
         _panels.ClearAcceptedDraft(new ThreadDestination(false,entry.Target.ThreadId),entry.Text);
     }
 
@@ -144,10 +145,12 @@ public partial class MainWindow
                 if(generation!=_cloudGeneration || _cloudSession!=session)continue;
                 foreach(var target in _panels.CloudSendPollTargets())
                 {
+                    var localVersion=_cloudLocalSubmissionVersion;
                     try
                     {
                         var view=await _relay.GetCloudSendViewAsync(session,target.ThreadId,token);
                         if(generation!=_cloudGeneration || _cloudSession!=session)break;
+                        if(localVersion!=_cloudLocalSubmissionVersion)continue; // pre-receipt snapshot
                         if(view.Records is null || view.Records.Any(r=>r.ThreadId!=target.ThreadId ||
                             r.RequestId==Guid.Empty || !Enum.IsDefined(r.Delivery) || !Enum.IsDefined(r.Correlation)) ||
                             view.Records.Select(r=>r.RequestId).Distinct().Count()!=view.Records.Length)
@@ -169,7 +172,8 @@ public partial class MainWindow
                     catch(OperationCanceledException) when(token.IsCancellationRequested){return;}
                     catch(Exception e) when(IsRecoverable(e)||e is ArgumentException)
                     {
-                        if(generation==_cloudGeneration&&_cloudSession==session)
+                        if(generation==_cloudGeneration&&_cloudSession==session &&
+                            localVersion==_cloudLocalSubmissionVersion)
                         {
                             changed|=_cloudSendViews.Remove(target.ThreadId);
                             _panels.SetCloudSendStatuses(generation,target,[]);
@@ -187,6 +191,7 @@ public partial class MainWindow
         if(!CanSendCloudDraft || _cloudSession is not { } session ||
             _panels.CloudDraftSendTarget is not { } target)return;
         var generation=_cloudGeneration;
+        var presentation=_panels.CaptureSendPresentation();
         var previous=PendingCloudInputFor(target);
         var entry=previous??new PendingCloudInput(Guid.NewGuid(),target,_panels.DraftText);
         _sending=true;
@@ -202,10 +207,12 @@ public partial class MainWindow
             if(_cloudSession==session && _cloudGeneration==generation)
             {
                 CompleteLocalCloudSubmission(entry,receipt);
+                _cloudLocalSubmissionVersion++;
                 var existing=_cloudSendViews.GetValueOrDefault(target.ThreadId);
                 var records=(existing?.Records??[]).Where(r=>r.RequestId!=receipt.RequestId).Append(receipt).ToArray();
                 _cloudSendViews[target.ThreadId]=new(existing?.Available==true,records);
                 _panels.SetCloudSendStatuses(generation,target,records);
+                _panels.ShowAcceptedMessage(CloudSendPresentation.LocalInputId(entry.RequestId),presentation);
                 _compactSuppressed=false;
             }
             // Otherwise the durable journal is reconciled when this same
