@@ -41,6 +41,12 @@ internal sealed partial class DesktopPanels
     private readonly HashSet<Window> _hooked = [];
     private readonly NativeConversationLayout _conversationRoot = new() { ClipToBounds = true };
     private readonly NativeHistoryStack _historyStack = new();
+    private readonly ScrollBar _historyScrollBar = new() { Orientation = Orientation.Vertical, Focusable = false,
+        Visibility = Visibility.Hidden, Width = NativeConversationLayout.HistoryOverlayWidth, MinWidth = 0, MinHeight = 0,
+        OverridesDefaultStyle = true, Minimum = 0, SmallChange = 48, LargeChange = 48 };
+    private bool _updatingHistoryScrollBar;
+    private HistoryCard? _historyScrollBarCard;
+    private TextBoxBase? _historyScrollBarBody;
     private readonly DockPanel _composerBody = new();
     private readonly StackPanel _draftAttachmentRows = new();
     private readonly ScrollViewer _draftAttachmentList = new()
@@ -201,7 +207,7 @@ internal sealed partial class DesktopPanels
         // but elapsed time still advances and the composer is evaluated separately.
         var bookmarkVisible = HasVisibleBookmark;
         var restored = bookmarkVisible && _historyIdle.ProtectVisibleBookmark();
-        if (_historyIdle.Advance(elapsed, HistoryOpen && (_historyStack.IsMouseCaptureWithin || bookmarkVisible)) || restored)
+        if (_historyIdle.Advance(elapsed, HistoryOpen && (_historyStack.IsMouseCaptureWithin || _historyScrollBar.IsMouseCaptureWithin || bookmarkVisible)) || restored)
         {
             var end = DetailEndIndex();
             if (_historyIdle.Stage == HistoryIdleStage.Hidden && end >= 0 && end < _historyProtectedStart)
@@ -432,11 +438,17 @@ internal sealed partial class DesktopPanels
         _conversationRoot.Hint = _historyUnavailable;
         _conversationRoot.Navigation = _navFrame;
         _historyStack.AddHandler(ScrollViewer.ScrollChangedEvent,
-            new ScrollChangedEventHandler((_, _) => UpdateHistoryArrows()));
+            new ScrollChangedEventHandler((_, _) => { UpdateHistoryArrows(); UpdateHistoryScrollBar(); }));
         _conversationRoot.Children.Add(_historyStack);
         _historyUnavailable.Visibility = Visibility.Collapsed;
         _conversationRoot.Children.Add(_historyUnavailable);
         _conversationRoot.Children.Add(_navFrame);
+        _historyScrollBar.SetResourceReference(FrameworkElement.StyleProperty, "HistoryOverlayScrollBar");
+        _conversationRoot.HistoryOverlay = _historyScrollBar;
+        _conversationRoot.Children.Add(_historyScrollBar);
+        Panel.SetZIndex(_historyScrollBar, 10);
+        _historyScrollBar.ValueChanged += (_, e) => { if (!_updatingHistoryScrollBar) SeekHistoryScrollBar(e.NewValue); };
+        _historyScrollBar.LostMouseCapture += (_, _) => UpdateHistoryScrollBar();
         _conversationRoot.VerticalAlignment = VerticalAlignment.Bottom;
         Conversation = Surface("会話", _conversationRoot, dismissAll);
         _historyIdleTimer.Tick += (_, _) =>
@@ -463,6 +475,7 @@ internal sealed partial class DesktopPanels
         _composerBody.PreviewDrop += (_, _) => SetComposerDragActive(false);
         Conversation.PreviewMouseDown += (_, e) =>
         {
+            ResetWheelJourney();
             // Continue from the first still-visible row when the user resumes
             // operating the view. Earlier rows still require normal scrolling.
             var preserve = _historyCardClicks.ContinuesPending(e.OriginalSource, e.ChangedButton, e.ClickCount, Keyboard.Modifiers, e.GetPosition);
@@ -478,6 +491,7 @@ internal sealed partial class DesktopPanels
         {
             QueueHistoryDisplayCommit();
             UpdateHistoryArrows();
+            UpdateHistoryScrollBar();
         };
         Conversation.Activated += (_, _) =>
         {
@@ -1216,9 +1230,72 @@ internal sealed partial class DesktopPanels
                 !_liveHistory.TryGetValue(selected, out var card) || !_historyStack.Offers(card.Card)) return;
             if (direction < 0 && !card.Collapsed) card.Body.ScrollToEnd();
             else card.Body.ScrollToHome();
+            UpdateHistoryScrollBar();
         }));
         QueueHistoryRead(HistoryReadGesture.Navigation, before, ignoreComposerFocus: true);
         VisibilityChanged?.Invoke();
+    }
+
+    private void UpdateHistoryScrollBar()
+    {
+        if (_closing || _updatingHistoryScrollBar || _historyScrollBar.IsMouseCaptureWithin) return;
+        // One accepted native viewport, not the history archive or the
+        // unoffered candidate rows. NativeHistoryStack only fits whole cards
+        // after its first slot; card-to-card navigation changes the view.
+        if (_arranging || _arrangeQueued || !_historyStack.IsArrangeValid || !_historyStack.IsMeasureValid) return;
+        var card = HistoryOpen && Conversation.IsVisible ? SoleScrollableHistoryCard() : null;
+        var body = card?.Body;
+        var position = body is not null
+            ? HistoryScrollPosition.From(body.IsVisible && body.IsMeasureValid && body.IsArrangeValid && body.ActualHeight > 0,
+                body.ExtentHeight, body.ViewportHeight, body.VerticalOffset) : default;
+        _updatingHistoryScrollBar = true;
+        try
+        {
+            _historyScrollBarCard = position.Visible ? card : null;
+            _historyScrollBarBody = position.Visible ? body : null;
+            _historyScrollBar.Visibility = position.Visible ? Visibility.Visible : Visibility.Hidden;
+            if (!position.Visible) return;
+            _historyScrollBar.Maximum = position.Maximum;
+            _historyScrollBar.ViewportSize = position.Viewport;
+            _historyScrollBar.LargeChange = position.Viewport;
+            _historyScrollBar.Value = position.Value;
+            var external = CloudThread(_openedThread) is not null && !BookmarkViewOpen;
+            var state = _cloudStates.FirstOrDefault(s => s.ThreadId == _openedThread);
+            var pending = external && (_cloudPageRequests.Any(r => r.ThreadId == _openedThread) || state is { Loading: true } or { CatalogPending: true });
+            var unknownRange = external && (state is not { HasMoreOlder: false, VerifiedRange: true, HistoryMayHaveGaps: false } || pending);
+            var canContinue = external && CanRequestOlderCloudPage;
+            var description = unknownRange
+                ? pending ? "現在の履歴本文の位置（過去履歴の取得待ち・全長未確定）"
+                    : canContinue ? "現在の履歴本文の位置（過去履歴の取得可能・全長未確定）"
+                    : "現在の履歴本文の位置（続行先未確認・全長未確定）"
+                : "現在の履歴本文の位置（別カードへは履歴移動）";
+            _historyScrollBar.Tag = unknownRange
+                ? pending ? "PendingOlder" : canContinue ? "MoreOlder" : "UnknownOlder" : null;
+            _historyScrollBar.ToolTip = description;
+            System.Windows.Automation.AutomationProperties.SetName(_historyScrollBar, description);
+        }
+        finally { _updatingHistoryScrollBar = false; }
+    }
+
+    private void SeekHistoryScrollBar(double position)
+    {
+        if (_closing || !HistoryOpen || !_historyScrollBar.IsVisible || _composing ||
+            _composerDragActive || _historyStack.IsMouseCaptureWithin || _composerBody.IsMouseCaptureWithin ||
+            DesktopShortcutBlocked?.Invoke() == true) return;
+        // The range was published for this exact offered card. A receipt,
+        // disclosure or other view change while the thumb is captured must
+        // not route its old value into a different card/body.
+        var card = _historyScrollBarCard;
+        if (card is null || !ReferenceEquals(card, SoleScrollableHistoryCard())) return;
+        var body = card.Body;
+        if (!ReferenceEquals(body, _historyScrollBarBody)) return;
+        var current = HistoryScrollPosition.From(body.IsVisible,
+            body.ExtentHeight, body.ViewportHeight, body.VerticalOffset);
+        if (!current.Visible) return;
+        _historyCardClicks.Cancel();
+        ResetWheelJourney();
+        RecordConversationInput();
+        body.ScrollToVerticalOffset(Math.Clamp(position, 0, current.Maximum));
     }
 
     private HistoryPageIdentity HistoryPage(string key) =>
@@ -1333,6 +1410,7 @@ internal sealed partial class DesktopPanels
                 !_conversationRoot.IsMeasureValid || !_conversationRoot.IsArrangeValid ||
                 (HistoryOpen && (!_historyStack.IsMeasureValid || !_historyStack.IsArrangeValid)))
                 return;
+            UpdateHistoryScrollBar();
             if (!HistoryOpen)
             {
                 UpdateComposerIdleDisplay();
@@ -2516,7 +2594,7 @@ internal sealed partial class DesktopPanels
             if (_composerBubble is null)
             {
                 _composerBubble = Bubble(_composerBody, _userPaper, Opposite(plan.Zone.Side));
-                _conversationRoot.Children.Insert(_conversationRoot.Children.Count - 1, _composerBubble);
+                _conversationRoot.Children.Insert(_conversationRoot.Children.IndexOf(_navFrame), _composerBubble);
                 _conversationRoot.Composer = _composerBubble;
             }
             else SetTail(_composerBubble, Opposite(plan.Zone.Side));

@@ -20,7 +20,7 @@ internal sealed class NativeScrollGesture : IDisposable
     private const uint RootAncestor = 2;
     private readonly Dispatcher _dispatcher;
     private readonly Func<bool> _allowed;
-    private readonly Action<ScrollGestureTarget, int> _deliver;
+    private readonly Action<ScrollGestureTarget, int, ScrollGestureInput> _deliver;
     private readonly ScrollGestureLease _lease = new();
     private readonly DispatcherTimer _expiry;
     private readonly HookProc _callback;
@@ -30,7 +30,7 @@ internal sealed class NativeScrollGesture : IDisposable
     private bool _disposed;
 
     internal NativeScrollGesture(Dispatcher dispatcher, Func<bool> allowed,
-        Action<ScrollGestureTarget, int> deliver)
+        Action<ScrollGestureTarget, int, ScrollGestureInput> deliver)
     {
         _dispatcher = dispatcher;
         _allowed = allowed;
@@ -47,30 +47,32 @@ internal sealed class NativeScrollGesture : IDisposable
         };
     }
 
-    internal void Begin(ScrollGestureTarget target, Window window)
+    internal ScrollGestureInput? Begin(ScrollGestureTarget target, Window window)
     {
         if (_disposed || _disabled || _dispatcher.HasShutdownStarted || !_allowed() || ModifiersDown() || !window.IsVisible || !window.IsEnabled)
-            return;
+            return null;
         // A wheel may be routed to the focused window despite the pointer
         // being elsewhere. Do not begin ownership unless the window under
         // the physical cursor belongs to this exact surface.
         var handle = new WindowInteropHelper(window).Handle;
         if (handle == 0 || !GetCursorPos(out var point) || GetAncestor(WindowFromPoint(point), RootAncestor) != handle)
-            return;
+            return null;
         Cancel();
-        if (_disabled) return;
+        if (_disabled) return null;
         _foreground = GetForegroundWindow();
-        if (_foreground == 0) return;
+        if (_foreground == 0) return null;
         _hook = SetWindowsHookEx(WhMouseLl, _callback, GetModuleHandle(null), 0);
         if (_hook == 0)
         {
             // A permission/platform failure must never change normal input.
             Trace.TraceWarning("SSP scroll gesture hook unavailable.");
             _disabled = true;
-            return;
+            return null;
         }
-        _lease.Begin(target, Environment.TickCount64);
+        var timestamp = Environment.TickCount64;
+        var generation = _lease.Begin(target, timestamp);
         _expiry.Start();
+        return new(timestamp, generation);
     }
 
     private bool CanContinue() => !_disposed && !_disabled && !_dispatcher.HasShutdownStarted && _allowed() && !ModifiersDown() &&
@@ -91,15 +93,16 @@ internal sealed class NativeScrollGesture : IDisposable
                 {
                     var data = Marshal.PtrToStructure<LowLevelMouseData>(lParam);
                     var delta = unchecked((short)(data.MouseData >> 16));
+                    var timestamp = Environment.TickCount64;
                     if (delta != 0 && (data.Flags & Injected) == 0 &&
-                        _lease.TryContinue(Environment.TickCount64, CanContinue(), out var target, out var generation))
+                        _lease.TryContinue(timestamp, CanContinue(), out var target, out var generation))
                     {
                         // Never perform layout or another window's operation in the hook.
                         // An explicit cancellation while dispatch is pending discards the delta.
                         _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
                         {
                             if (_lease.IsCurrent(generation) && CanContinue())
-                                _deliver(target, delta);
+                                _deliver(target, delta, new(timestamp, generation));
                         }));
                         return 1;
                     }

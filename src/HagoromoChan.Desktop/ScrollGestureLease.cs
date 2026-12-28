@@ -50,3 +50,49 @@ internal sealed class ScrollGestureLease
         ++_generation;
     }
 }
+
+// Physical input timestamps travel through dispatcher delivery. The lease
+// generation is authoritative when present; local fallback uses its quiet
+// interval, never the time at which an owned callback happens to run.
+internal readonly record struct ScrollGestureInput(long Time, long? Generation);
+
+internal sealed class HistoryWheelJourney
+{
+    private ScrollGestureInput? _previous;
+    internal bool HistoryConsumed { get; private set; }
+    internal bool BodyConsumed { get; private set; }
+    internal bool StageChanged { get; private set; }
+    internal bool Observe(ScrollGestureInput input)
+    {
+        var same = _previous is { } last && (input.Generation is { } generation && last.Generation is { } previous
+            ? generation == previous
+            : input.Time >= last.Time && input.Time - last.Time < ScrollGestureLease.QuietMs);
+        if (!same) Reset();
+        _previous = input;
+        return same;
+    }
+    internal void ConsumeHistory() => HistoryConsumed = true;
+    internal void ConsumeBody() => BodyConsumed = HistoryConsumed = true;
+    internal bool AllowsCardTransition(bool historySurface) => !historySurface || !BodyConsumed;
+    internal void ChangeStage() => StageChanged = true;
+    internal bool AllowsStage(bool historySurface) => !historySurface || (!HistoryConsumed && !StageChanged);
+    internal void Reset()
+    {
+        _previous = null;
+        HistoryConsumed = BodyConsumed = StageChanged = false;
+    }
+}
+
+// Display the one real continuous scroll surface. Other retained or candidate
+// history rows are discrete navigation targets, not part of this viewport.
+internal readonly record struct HistoryScrollPosition(double Value, double Maximum, double Viewport, bool Visible)
+{
+    internal static HistoryScrollPosition From(bool actuallyPresented, double extent, double viewport, double offset)
+    {
+        if (!actuallyPresented || !double.IsFinite(extent) || !double.IsFinite(viewport) ||
+            !double.IsFinite(offset) || viewport <= 0 || extent - viewport <= .01)
+            return default;
+        var maximum = extent - viewport;
+        return new(Math.Clamp(offset, 0, maximum), maximum, viewport, true);
+    }
+}
