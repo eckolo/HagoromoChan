@@ -120,7 +120,11 @@ internal static class ProactiveChecks
 
         var tools = (await Call("tools/list", new { })).GetProperty("result").GetProperty("tools")
             .EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!);
-        Equal(12, tools.Count);
+        Equal(18, tools.Count);
+        True(tools.ContainsKey("record_cloud_dot_origin"), "Already attempted direct origin metadata is separate from provider invocation.");
+        True(tools.Keys.Where(name => name.Contains("cloud_send", StringComparison.Ordinal)).ToHashSet().SetEquals(new[]
+        {"get_pending_cloud_send", "complete_cloud_send_boundary", "claim_cloud_send", "finish_cloud_send", "complete_cloud_send_observation"}),
+            "Cloud send uses five independent tools, not standalone Dot send/reply.");
         True(tools.ContainsKey("move_message_to_thread"), "Single-message movement has a separate tool.");
         True(tools.ContainsKey("reply") && tools.ContainsKey("get_context"), "Keep existing tools.");
         var tool = tools["send_message"];

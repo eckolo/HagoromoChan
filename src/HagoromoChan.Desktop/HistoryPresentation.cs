@@ -179,8 +179,9 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public int CloudUnreadOutsideRangeCount { get; init; }
     public bool CloudSortTimeProvisional { get; init; }
     public bool CloudBodyUnavailable => CloudEntry is { BodyComplete: false };
-    public bool Bookmarkable => CloudEntry is null || CloudEntry is { Role: "user", BodyComplete: true } ||
-        CloudEntry is { HasCompleteFinalAnswer: true };
+    public bool LocalCloudSubmission { get; init; }
+    public bool Bookmarkable => !LocalCloudSubmission && (CloudEntry is null || CloudEntry is { Role: "user", BodyComplete: true } ||
+        CloudEntry is { HasCompleteFinalAnswer: true });
     public bool CloudBookmarkCacheOnly { get; init; }
 }
 
@@ -300,11 +301,12 @@ internal static class ConversationHistory
         IReadOnlyList<CloudCachedMessage>? cloudMessages = null,
         IReadOnlyList<CloudUnreadOutsideRange>? cloudUnreadOutsideRange = null,
         IReadOnlySet<string>? bookmarks = null,
-        IReadOnlyList<CloudCachedMessage>? cloudBookmarkMessages = null)
+        IReadOnlyList<CloudCachedMessage>? cloudBookmarkMessages = null,
+        IReadOnlyList<CloudSendStatus>? cloudSends = null)
     {
         if (cloudThreads is { Count: > 0 })
             return ProjectWithCloud(source, unread, chronological, openedThread, cloudThreads, cloudMessages ?? [],
-                cloudUnreadOutsideRange ?? [], bookmarks, cloudBookmarkMessages ?? []);
+                cloudUnreadOutsideRange ?? [], bookmarks, cloudBookmarkMessages ?? [], cloudSends ?? []);
 
         var ordered = source.OrderBy(m => m.CreatedAt).ThenBy(m => m.Sequence).ToArray();
         var groups = ordered.Where(m => m.Thread is not null)
@@ -349,7 +351,7 @@ internal static class ConversationHistory
         IReadOnlySet<string> unread, bool chronological, string? openedThread,
         IReadOnlyList<CloudConversationThread> catalog, IReadOnlyList<CloudCachedMessage> messages,
         IReadOnlyList<CloudUnreadOutsideRange> outside, IReadOnlySet<string>? bookmarks,
-        IReadOnlyList<CloudCachedMessage> bookmarkMessages)
+        IReadOnlyList<CloudCachedMessage> bookmarkMessages, IReadOnlyList<CloudSendStatus> cloudSends)
     {
         var threads = catalog.ToDictionary(t => t.ThreadId, StringComparer.Ordinal);
         var groups = messages.Where(m => threads.ContainsKey(m.ThreadId))
@@ -365,7 +367,7 @@ internal static class ConversationHistory
                     .Concat(cached).DistinctBy(m => m.MessageId, StringComparer.Ordinal)
                     .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
                     .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).ToArray();
-            return cached.Select((item, index) =>
+            var rows = cached.Select((item, index) =>
             {
                 // This is a display projection, not a Dot store or receipt.
                 var displayedBody = item.Entry.BodyComplete ? item.Entry.Text :
@@ -384,7 +386,26 @@ internal static class ConversationHistory
                     CloudBookmarkCacheOnly = includeBookmarks && !messages.Any(original =>
                         original.MessageId == item.MessageId && original.Entry == item.Entry)
                 };
-            }).ToArray();
+            });
+            // A receipt is presentation data, never CloudCachedMessage.
+            // It can be copied but cannot be bookmarked, read or used as a provider cursor.
+            var localInputs = cloudSends.Where(row=>CloudSendPresentation.ShowLocalInput(row,thread.ThreadId,
+                cached.Concat(bookmarkMessages))).Select(row=>
+            {
+                var id=CloudSendPresentation.LocalInputId(row.RequestId);
+                var message=new ChatMessage(long.MaxValue,id,"user",row.LocalInputText!,
+                    null,row.CreatedAt!.Value)
+                {
+                    Thread=new ThreadMembership(thread.ThreadId,long.MaxValue),
+                    ThreadTitle=Title(thread)
+                };
+                return new HistoryRow(id,message,thread.ThreadId,Title(thread),null)
+                {
+                    CloudThread=thread,LocalCloudSubmission=true
+                };
+            });
+            return rows.Concat(localInputs).OrderBy(row=>row.Message!.CreatedAt)
+                .ThenBy(row=>row.Message!.Sequence).ThenBy(row=>row.Id,StringComparer.Ordinal).ToArray();
         }
         if (openedThread is not null)
             return threads.TryGetValue(openedThread, out var bound)

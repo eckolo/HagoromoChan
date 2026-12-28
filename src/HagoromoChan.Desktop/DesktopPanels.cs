@@ -787,7 +787,7 @@ internal sealed partial class DesktopPanels
         _history = BookmarkViewOpen
             ? ConversationHistory.Bookmarked(_allMessages, _bookmarks, _cloudThreads, _cloudHistory, _cloudBookmarkHistory)
             : ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads,
-                _cloudHistory, _cloudUnreadOutsideRange, _bookmarks, _cloudBookmarkHistory);
+                _cloudHistory, _cloudUnreadOutsideRange, _bookmarks, _cloudBookmarkHistory, CloudSendHistoryRows());
         _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);
         // A moved final message can empty the source while a draft still
         // targets it. Its label must not fall back to “new” or change routing.
@@ -806,7 +806,9 @@ internal sealed partial class DesktopPanels
             var threadId = previous?.ThreadId ?? (_anchorId is { } anchor &&
                 anchor.StartsWith("thread:", StringComparison.Ordinal) ? anchor["thread:".Length..] :
                 _anchorId is { } messageId ? _historyById.GetValueOrDefault(messageId)?.Thread?.ThreadId : null);
-            var replacement = threadId is null ? null : _history.FirstOrDefault(row => row.ThreadId == threadId);
+            var replacement = threadId is null ? null : previous?.LocalCloudSubmission == true
+                ? _history.LastOrDefault(row => row.ThreadId == threadId)
+                : _history.FirstOrDefault(row => row.ThreadId == threadId);
             _anchorId = replacement?.Id ?? _history.LastOrDefault()?.Id;
         }
         _historyProtectionDirty = true;
@@ -1896,11 +1898,11 @@ internal sealed partial class DesktopPanels
     }
 
     private static string HistoryMetadata(ChatMessage message, CloudConversationThread? cloud = null,
-        CloudHistoryEntry? entry = null, bool explanation = false)
+        CloudHistoryEntry? entry = null, bool explanation = false, string? origin = null)
     {
-        var role = cloud is not null
+        var role = origin ?? (cloud is not null
             ? explanation ? CloudConversationLabels.RoleExplanation(cloud, message.Role) : CloudConversationLabels.Role(cloud, message.Role)
-            : message.Role == "user" ? "あなた" : message.Role == "assistant" ? "羽衣ちゃん" : "お知らせ";
+            : message.Role == "user" ? "あなた" : message.Role == "assistant" ? "羽衣ちゃん" : "お知らせ");
         var phase = explanation && entry is { Role: "assistant", FinalAssistantAnswer: false }
             ? entry.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
         var body = explanation && entry is { BodyComplete: false } ? "　本文取得不可" : "";
@@ -1909,9 +1911,12 @@ internal sealed partial class DesktopPanels
 
     private void ApplyHistoryHeader(HistoryCard card, HistoryRow row, ChatMessage message)
     {
-        card.Metadata.Text = HistoryMetadata(message, row.CloudThread, row.CloudEntry)
+        var origin=CloudSendOriginLabel(row);
+        card.Metadata.Text = HistoryMetadata(message, row.CloudThread, row.CloudEntry, origin:origin)
             + (row.ShowsThreadTitle ? "　｜　" : "");
-        card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true) +
+        card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true, origin:origin) +
+            (row.LocalCloudSubmission ? "　SSP受付済・提供元履歴未照合" :
+                row.CloudEntry is {Role:"user"} && origin is null ? "　発言経路未確認" : "") +
             (row.Bookmarkable || _bookmarks.Contains(row.Id) ? "\nダブルクリックでブックマーク切替" : "");
         card.Header.Text = row.Title ?? "";
         card.Header.ToolTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved

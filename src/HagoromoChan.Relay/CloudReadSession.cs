@@ -123,6 +123,63 @@ public sealed class CloudReadSession(ChatStore store)
             if (active?.Id == session) active = null;
     }
 
+    // A sender may use only a freshly observed binding of the current reader.
+    // This is identity evidence; it grants no permission to send.
+    internal Guid? CurrentObservedSessionId()
+    {
+        lock (gate) return active?.Id;
+    }
+
+    internal CloudSendTarget? TryResolveCloudSendTarget(Guid session, string threadId)
+    {
+        lock (gate)
+            return active is { } s && s.Id == session && s.Observed.TryGetValue(threadId, out var t)
+                ? new CloudSendTarget(t.ThreadId, t.Metadata.Identity, t.Metadata.Kind) : null;
+    }
+
+    internal DateTimeOffset? ObservedCloudSendRevision(Guid session,string threadId)
+    {
+        lock(gate)
+            return active is { } s && s.Id==session && s.Observed.TryGetValue(threadId,out var thread)
+                ? thread.Metadata.SourceUpdatedAt:null;
+    }
+
+    internal T UseObservedCloudDotOriginTarget<T>(string scope,string conversationId,string kind,Func<CloudSendTarget,T> action)
+    {
+        lock(gate)
+        {
+            if(active is not { } s || s.Scope!=scope || s.Provider!="chatgpt")
+                throw new UnauthorizedAccessException("Cloud origin account is not current.");
+            var candidates=s.Observed.Values.Where(t=>t.Metadata.Identity.ConversationId==conversationId &&
+                t.Metadata.Kind==kind).ToArray();
+            if(candidates.Length!=1)throw new UnauthorizedAccessException("Cloud origin target is not observed.");
+            var match=candidates[0];
+            return action(new(match.ThreadId,match.Metadata.Identity,match.Metadata.Kind));
+        }
+    }
+
+    internal T UseObservedCloudSendTargets<T>(Guid session,string scope,Func<IReadOnlySet<CloudSendTarget>,T> action)
+    {
+        lock(gate)
+        {
+            if(active is not { } s || s.Id!=session || s.Scope!=scope || s.Provider!="chatgpt")
+                throw new UnauthorizedAccessException("Cloud send scope is not current.");
+            var observed=s.Observed.Values.Select(t=>new CloudSendTarget(t.ThreadId,t.Metadata.Identity,t.Metadata.Kind))
+                .ToHashSet();
+            return action(observed);
+        }
+    }
+
+    internal T UseObservedCloudSendTarget<T>(Guid session, string threadId, Func<CloudSendTarget,T> action)
+    {
+        lock (gate)
+        {
+            var target = TryResolveCloudSendTarget(session, threadId) ??
+                throw new UnauthorizedAccessException("Cloud send destination not current.");
+            return action(target);
+        }
+    }
+
     public CloudReadView View() => ViewIfChanged(null, null)!;
 
     public CloudReadView? ViewIfChanged(Guid? knownSession, long? knownRevision,

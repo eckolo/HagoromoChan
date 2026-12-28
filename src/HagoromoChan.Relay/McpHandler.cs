@@ -15,6 +15,8 @@ public sealed class McpHandler
     private readonly AttachmentPreparation? attachmentPreparation;
     private readonly CloudReaderMcpHandler? cloudReader;
     private readonly Func<bool>? cloudReaderEnabled;
+    private readonly CloudSendMcpHandler? cloudSender;
+    private readonly Func<bool>? cloudSenderEnabled;
     private bool SharedCloudReaderEnabled => cloudReader is not null && cloudReaderEnabled?.Invoke() == true;
 
     public McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger = null)
@@ -22,7 +24,8 @@ public sealed class McpHandler
 
     internal McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger,
         AttachmentPreparation? attachmentPreparation, CloudReaderMcpHandler? cloudReader = null,
-        Func<bool>? cloudReaderEnabled = null)
+        Func<bool>? cloudReaderEnabled = null, CloudSendMcpHandler? cloudSender = null,
+        Func<bool>? cloudSenderEnabled = null)
     {
         this.store = store;
         WorkPull = new(store);
@@ -31,6 +34,8 @@ public sealed class McpHandler
         this.attachmentPreparation = attachmentPreparation;
         this.cloudReader = cloudReader;
         this.cloudReaderEnabled = cloudReaderEnabled;
+        this.cloudSender = cloudSender;
+        this.cloudSenderEnabled = cloudSenderEnabled;
     }
 
     public const string EventName = "message.created";
@@ -71,6 +76,12 @@ public sealed class McpHandler
 
             // Dispatch only the exact names in the explicit shared opt-in.
             // Normal/Work events and their storage are never delegated.
+            if (CloudSendMcpHandler.Handles(method.GetString()!, parameters))
+            {
+                if (cloudSender is null || cloudSenderEnabled?.Invoke() != true)
+                    return Error(id.Clone(), -32001, "Cloud send is not enabled for this connection.");
+                return await cloudSender.HandleAsync(request, cancellationToken);
+            }
             if (CloudReaderMcpHandler.Handles(method.GetString()!, parameters))
             {
                 if (!SharedCloudReaderEnabled)
@@ -150,7 +161,8 @@ public sealed class McpHandler
                 "Never use it instead of reply for a request, and retry with the same message_id and exact text. " +
                 "For an explicitly selected answer from a registered cloud Chat or Work, use import_cloud_answer. " +
                 "Do not import automatically or treat an imported answer as a Dot reply." +
-                " Cloud reader operations require local authorization and a verified reader subscription; only process the exact cloud.read.requested event using the dedicated reader tools. Never use reply/send_message for reader results."
+                " Cloud reader operations require local authorization and a verified reader subscription; only process the exact cloud.read.requested event using the dedicated reader tools. Never use reply/send_message for reader results." +
+                " Cloud send operations require a separate verified sender registration and an exact pending owner input. A wake is not permission. Invoke the official selected provider send only once after the exact durable claim succeeds; report uncertainty and never re-send."
         };
     }
 
@@ -320,6 +332,7 @@ public sealed class McpHandler
             annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
         });
         tools.AddRange(CloudReaderMcpHandler.ToolDefinitions());
+        tools.AddRange(CloudSendMcpHandler.ToolDefinitions());
         return new { tools };
     }
 
@@ -837,6 +850,7 @@ public sealed class McpHandler
                 }
             };
         events.AddRange(CloudReaderMcpHandler.EventDefinitions());
+        events.AddRange(CloudSendMcpHandler.EventDefinitions());
         return new { events = events.ToArray() };
     }
 

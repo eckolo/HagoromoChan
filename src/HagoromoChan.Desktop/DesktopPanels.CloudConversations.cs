@@ -6,6 +6,7 @@ namespace HagoromoChan.Desktop;
 internal sealed partial class DesktopPanels
 {
     private CloudConversationThread[] _cloudThreads = [];
+    private readonly Dictionary<string,CloudSendStatus[]> _cloudSendStatuses=new(StringComparer.Ordinal);
     private CloudCachedMessage[] _cloudHistory = [];
     private CloudThreadHistoryState[] _cloudStates = [];
     private long _cloudViewGeneration;
@@ -33,6 +34,57 @@ internal sealed partial class DesktopPanels
     internal IReadOnlyCollection<string> CloudUnreadIds => _cloudUnread;
     internal bool DraftTargetsCloud => _drafts.Destination.ThreadId is { } id &&
         _knownCloudDestinations.ContainsKey(id);
+
+    internal CloudSendTarget? CloudDraftSendTarget => CloudThread(_drafts.Destination.ThreadId) is { } row
+        ? new(row.ThreadId,row.Metadata.Identity,row.Metadata.Kind) : null;
+
+    internal CloudSendTarget[] CloudSendPollTargets()
+    {
+        var ids=new[]{_drafts.Destination.ThreadId,_openedThread}.Concat(
+            _renderedRows.Select(row=>row.ThreadId)).OfType<string>()
+            .Distinct(StringComparer.Ordinal).Take(8);
+        return ids.Select(CloudThread).OfType<CloudConversationThread>()
+            .Select(row=>new CloudSendTarget(row.ThreadId,row.Metadata.Identity,row.Metadata.Kind)).ToArray();
+    }
+
+    internal void SetCloudSendStatuses(long generation,CloudSendTarget target,CloudSendStatus[] statuses)
+    {
+        if(generation!=_cloudViewGeneration || CloudThread(target.ThreadId) is not { } current ||
+            current.Metadata.Identity!=target.Identity || current.Metadata.Kind!=target.Kind) return;
+        if(statuses is null || statuses.Any(row=>row.ThreadId!=target.ThreadId || row.RequestId==Guid.Empty ||
+            row.LocalInputText is not null && (row.Origin!=CloudSendOrigin.UserSsp ||
+                row.CreatedAt is null || !CloudSendPresentation.Fits(row.LocalInputText))) ||
+            statuses.Select(row=>row.RequestId).Distinct().Count()!=statuses.Length)
+            throw new ArgumentException("Cloud send status scope mismatch.");
+        if(_cloudSendStatuses.TryGetValue(target.ThreadId,out var prior)&&prior.SequenceEqual(statuses))return;
+        var before=prior??[];
+        var affected=before.Concat(statuses).Select(row=>row.CandidateUserId).OfType<string>()
+            .Distinct(StringComparer.Ordinal);
+        var headerChanged=affected.Any(sourceId=>
+            CloudSendPresentation.OriginLabel(target.ThreadId,sourceId,before)!=
+            CloudSendPresentation.OriginLabel(target.ThreadId,sourceId,statuses));
+        _cloudSendStatuses[target.ThreadId]=statuses.ToArray();
+        if(before.Any(row=>row.LocalInputText is not null) || statuses.Any(row=>row.LocalInputText is not null))
+        {
+            _lastConversationPlan=null;
+            ReprojectCombinedHistory();
+        }
+        else if(headerChanged)
+        {
+            // Origin is view metadata outside the immutable M05 HistoryRow.
+            // EquivalentHistory otherwise sees an identical plan and skips
+            // ConfigureHistoryCard/ApplyHistoryHeader on retained cards.
+            _lastConversationPlan=null;
+            RequestArrange();
+        }
+    }
+
+    private CloudSendStatus[] CloudSendHistoryRows() => _cloudSendStatuses.Values.SelectMany(rows=>rows).ToArray();
+
+    private string? CloudSendOriginLabel(HistoryRow row) =>
+        row.LocalCloudSubmission ? "あなた" : row.ThreadId is { } id && row.CloudEntry is {Role:"user"} entry &&
+        _cloudSendStatuses.TryGetValue(id,out var statuses)
+            ? CloudSendPresentation.OriginLabel(id,entry.SourceMessageId,statuses):null;
 
     private CloudConversationThread? CloudThread(string? id) =>
         id is null ? null : _cloudThreads.FirstOrDefault(t => t.ThreadId == id);
@@ -117,6 +169,8 @@ internal sealed partial class DesktopPanels
             _cloudViewProvider = provider;
             _cloudViewScope = accountScope;
             _cloudPageRequests.Clear();
+            if(_cloudSendStatuses.Count!=0)_lastConversationPlan=null;
+            _cloudSendStatuses.Clear();
             _cloudUnreadNavigation = null;
             // Old draft survives in its own buffer, but it cannot become
             // the new account's visible or sendable draft.
@@ -235,7 +289,8 @@ internal sealed partial class DesktopPanels
         // The exact bookmark cache is only used to resolve displayed IDs.
         // It never participates in the provider cursor or unread totals.
         var cloudRows = ConversationHistory.Project([], _cloudUnread, true, null, _cloudThreads,
-            _cloudBookmarkHistory.Concat(_cloudHistory).DistinctBy(m => m.MessageId, StringComparer.Ordinal).ToArray());
+            _cloudBookmarkHistory.Concat(_cloudHistory).DistinctBy(m => m.MessageId, StringComparer.Ordinal).ToArray(),
+            cloudSends:CloudSendHistoryRows());
         _historyById = _allMessages.Concat(cloudRows.Select(r => r.Message!))
             .ToDictionary(message => message.Id, StringComparer.Ordinal);
         _historyPresentation.KeepOnly(_historyById.Keys.ToHashSet(StringComparer.Ordinal));

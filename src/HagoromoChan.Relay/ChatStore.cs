@@ -50,6 +50,7 @@ public sealed partial class ChatStore : IDisposable
             InitializeCloudConversations();
             InitializeWorkWake();
             InitializeCloudReaderRegistration();
+            InitializeCloudSendLedger();
         }
         catch
         {
