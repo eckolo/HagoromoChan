@@ -88,6 +88,7 @@ internal static class Program
             ("ComposerClipboardPaste", CheckComposerClipboardPaste),
             ("ThreadShortcutMouseRelease", CheckThreadShortcutMouseRelease),
             ("ThreadSummaryHeader", CheckThreadSummaryHeader),
+            ("ConnectionStatusPresentation", CheckConnectionStatusPresentation),
             ("ConversationPaper", CheckConversationPaper),
             ("HistoryHeaderActions", CheckHistoryHeaderActions),
             ("HistoryBookmarks", CheckHistoryBookmarks),
@@ -135,6 +136,105 @@ internal static class Program
         var cause = UnwrapSectionException(ex);
         return !app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished &&
             app.Windows.Count == openWindows && cause is not (OutOfMemoryException or AccessViolationException or StackOverflowException);
+    }
+
+    private static void CheckConnectionStatusPresentation()
+    {
+        var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
+            Height = 140, ShowActivated = false, ShowInTaskbar = false };
+        var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
+        void Layout()
+        {
+            panels.RequestArrange();
+            panels.Status.UpdateLayout();
+            panels.Status.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+        ConnectionStatusPresentation View(RelayStatus? relay, bool failed = false, bool sending = false,
+            string? error = null, int unread = 0, string warning = "", bool openInput = false,
+            AdditionalConnectionActivity additional = default) =>
+            ConnectionStatusPresentation.Create(relay, failed, sending, error, warning, unread, openInput,
+                "管理状態: 注意", "管理の固定詳細", true, false, "同期要確認", "同期の固定詳細", additional);
+        owner.Show();
+        try
+        {
+            var area = NativeDesktop.WorkArea(owner);
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.X + area.Width / 2 - 66, area.Y + area.Height / 2 - 70, 132, 140));
+            panels.Attach();
+            panels.SetVisible(panels.Status, true);
+            Layout();
+            Require(panels.Status.IsVisible, "Status fixture must have the ordinary visible status surface.");
+            foreach (var (queued, awaiting, waiting) in new[] { (0, 0, false), (2, 0, true), (0, 3, true), (2, 3, true) })
+            {
+                var relay = new RelayStatus("hagoromo-mini", true, null, queued, awaiting, null);
+                var view = View(relay);
+                panels.ApplyConnectionStatus(view, expanded: false, retrying: false);
+                Layout();
+                Require(!panels.ConnectionText.IsVisible && !panels.QueueText.IsVisible &&
+                    panels.ConnectionWaitIcon.IsVisible == waiting && panels.ConnectionIndicator.IsVisible,
+                    "Compact status suppresses connection/count text and shows exactly one common wait icon when active.");
+                Require(panels.RuntimeSummary.IsVisible && !panels.RuntimeDetail.IsVisible &&
+                    panels.CloudStatus.Text == "同期要確認", "Existing runtime and cloud warnings remain accessible.");
+                var copy = panels.StatusCopyText;
+                Require(copy.Contains($"送信待ち {queued} 件　返信待ち {awaiting} 件") &&
+                    copy.Contains("購読有効") && copy.Contains("管理の固定詳細") && copy.Contains("同期の固定詳細"),
+                    "Compact copy includes the complete observation, not just visible labels.");
+                // Negative control for the old visible-label-based copy.
+                panels.QueueText.Text = "故意の別ラベル";
+                Require(panels.StatusCopyText == copy, "Mutating a presentation label cannot change the observation's copy.");
+                panels.ApplyConnectionStatus(view, expanded: true, retrying: false);
+                Layout();
+                Require(panels.ConnectionText.IsVisible && panels.QueueText.IsVisible &&
+                    panels.QueueText.Text == $"送信待ち {queued} 件　返信待ち {awaiting} 件" &&
+                    panels.RuntimeDetail.IsVisible && !panels.RuntimeSummary.IsVisible &&
+                    panels.CloudStatus.Text == "同期の固定詳細" && panels.StatusCopyText == copy,
+                    "Expanded state shows the same observation in detail and its full copy stays identical.");
+            }
+            var active = new RelayStatus("hagoromo-mini", true, null, 2, 3, "配信障害");
+            var warning = View(active, error: "配信障害", unread: 4, warning: "添付の確認", openInput: true);
+            panels.ApplyConnectionStatus(warning, expanded: false, retrying: false);
+            Layout();
+            Require(panels.ConnectionWaitIcon.IsVisible && panels.UnreadButton.IsVisible &&
+                (string)panels.UnreadButton.Content == "新着 4" && panels.ConnectionErrorText.IsVisible &&
+                panels.StatusDetail.IsVisible && panels.RelayRetryButton.IsVisible && panels.RelayRetryButton.IsEnabled &&
+                panels.OpenInputButton.IsVisible && panels.RuntimeToggleButton.IsVisible,
+                "Active waiting coexists with genuine error, notification, retry and input actions.");
+            panels.ApplyConnectionStatus(warning, expanded: false, retrying: true);
+            Layout();
+            Require(panels.RelayRetryButton.IsVisible && !panels.RelayRetryButton.IsEnabled,
+                "The existing in-flight retry disabling remains independent of wait.");
+            var failed = View(active, failed: true, error: "疎通失敗", unread: 4);
+            panels.ApplyConnectionStatus(failed, expanded: false, retrying: false);
+            Layout();
+            Require(!panels.ConnectionWaitIcon.IsVisible && !panels.RelayRetryButton.IsVisible &&
+                panels.ConnectionErrorText.IsVisible && panels.UnreadButton.IsVisible &&
+                panels.ConnectionStatusDescription.Contains("接続できません") &&
+                panels.StatusCopyText.Contains("未確認") && !panels.StatusCopyText.Contains("送信待ち 2 件") &&
+                !panels.StatusCopyText.Contains("返信待ち 3 件"),
+                "A failure while old positive RelayStatus remains in memory withdraws its wait and stale values.");
+            panels.ApplyConnectionStatus(failed, expanded: true, retrying: false);
+            Layout();
+            Require(panels.QueueText.IsVisible && panels.QueueText.Text.Contains("未確認") &&
+                !panels.QueueText.Text.Contains("2 件") && !panels.QueueText.Text.Contains("3 件"),
+                "Expansion cannot resurrect the stale queue.");
+            var recovered = View(active with { QueuedCount = 0, AwaitingReplyCount = 0, LastError = null });
+            panels.ApplyConnectionStatus(recovered, expanded: false, retrying: false);
+            Layout();
+            Require(!panels.ConnectionWaitIcon.IsVisible && !panels.ConnectionErrorText.IsVisible &&
+                !panels.UnreadButton.IsVisible && !panels.QueueText.IsVisible &&
+                panels.StatusCopyText.Contains("送信待ち 0 件　返信待ち 0 件"),
+                "Recovery uses the fresh zero counts and clears no-longer-present warnings.");
+            var uncertain = View(null, additional: new(true, 0, 0, 0, 1, 1, 1));
+            panels.ApplyConnectionStatus(uncertain, expanded: false, retrying: false);
+            Layout();
+            Require(!panels.ConnectionWaitIcon.IsVisible && panels.StatusDetail.IsVisible &&
+                panels.StatusCopyText.Contains("成否不明 1 件") && panels.StatusCopyText.Contains("送信失敗 1 件"),
+                "An unknown result is accessible, not an active wait icon.");
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
+            if (owner.IsVisible) owner.Close();
+        }
     }
 
     private static void CheckThreadSummaryHeader()

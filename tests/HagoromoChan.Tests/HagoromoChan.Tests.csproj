@@ -17,6 +17,7 @@
     <Compile Include="../../src/HagoromoChan.Desktop/HistoryReadPolicy.cs" Link="Desktop/HistoryReadPolicy.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/TextPaging.cs" Link="Desktop/TextPaging.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/ScrollGestureLease.cs" Link="Desktop/ScrollGestureLease.cs" />
+    <Compile Include="../../src/HagoromoChan.Desktop/ConnectionStatusPresentation.cs" Link="Desktop/ConnectionStatusPresentation.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../HagoromoChan.WindowsLayoutChecks/TerminalMask.cs" Link="TerminalMask.cs" />
