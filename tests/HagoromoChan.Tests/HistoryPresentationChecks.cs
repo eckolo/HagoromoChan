@@ -3,6 +3,51 @@ using HagoromoChan.Desktop;
 
 internal static class HistoryPresentationChecks
 {
+    public static void HeaderActionOrder()
+    {
+        // Independent normative inventory. Do not obtain expected actions,
+        // classification or relative order from the product definitions.
+        var expected = new (HistoryHeaderAction Action, HistoryHeaderVisibility Group)[]
+        {
+            (HistoryHeaderAction.Read, HistoryHeaderVisibility.TemporaryOnMatchingCards),
+            (HistoryHeaderAction.Format, HistoryHeaderVisibility.PersistentOnMatchingCards),
+            (HistoryHeaderAction.Images, HistoryHeaderVisibility.PersistentOnMatchingCards),
+            (HistoryHeaderAction.Disclosure, HistoryHeaderVisibility.PersistentOnMatchingCards),
+            (HistoryHeaderAction.Bookmark, HistoryHeaderVisibility.PersistentOnAllCards),
+            (HistoryHeaderAction.Copy, HistoryHeaderVisibility.PersistentOnAllCards)
+        };
+        static void Require(bool condition, string detail)
+        {
+            if (!condition) throw new InvalidOperationException(detail);
+        }
+        Require(Enum.GetValues<HistoryHeaderVisibility>().SequenceEqual(new[]
+        {
+            HistoryHeaderVisibility.TemporaryOnMatchingCards,
+            HistoryHeaderVisibility.TemporaryOnAllCards,
+            HistoryHeaderVisibility.PersistentOnMatchingCards,
+            HistoryHeaderVisibility.PersistentOnAllCards
+        }), "All four placement classes must remain ordered.");
+        var all = expected.Select(item => item.Action).ToArray();
+        Require(Enum.GetValues<HistoryHeaderAction>().Order().SequenceEqual(all.Order()) &&
+            all.Distinct().Count() == all.Length &&
+            HistoryHeaderOrder.Definitions.SequenceEqual(expected),
+            "Every right header icon must appear exactly once in its independent placement class and declared order.");
+        // Exercise all subsets of the normative inventory, in reverse input
+        // order. Hiding a control never changes remaining relative order.
+        for (var mask = 0; mask < (1 << all.Length); mask++)
+        {
+            var included = all.Where((_, index) => (mask & (1 << index)) != 0).ToArray();
+            Require(HistoryHeaderOrder.LeftToRight(included.Reverse()).SequenceEqual(included),
+                "Incorrect common order for header subset " + mask);
+        }
+        var oldClassification = expected.Select(item => item.Action == HistoryHeaderAction.Bookmark
+            ? (item.Action, HistoryHeaderVisibility.TemporaryOnAllCards) : item).ToArray();
+        var swapped = all.ToArray();
+        (swapped[1], swapped[4]) = (swapped[4], swapped[1]);
+        Require(!oldClassification.SequenceEqual(expected) && !swapped.SequenceEqual(all),
+            "The old bookmark classification and swapped control order are negative controls.");
+    }
+
     public static void RecentRange()
     {
         var policy = new HistoryPresentation();
