@@ -95,6 +95,7 @@ internal static class Program
             ("AttachmentPreviewPublication", CheckAttachmentPreviewPublication),
             ("HistoryWheelBoundaryAndOverlay", CheckHistoryWheelBoundaryAndOverlay),
             ("HistoryBodyBoundaryWithNeighbors", CheckHistoryBodyBoundaryWithNeighbors),
+            ("HistoryNormalBodyNavigation", CheckHistoryNormalBodyNavigation),
             ("HistoryOverlayGeometry", CheckHistoryOverlayGeometry),
             ("HistoryExternalScrollOverlay", CheckHistoryExternalScrollOverlay),
             ("ConversationLayout", CheckConversationLayout)
@@ -1881,28 +1882,67 @@ internal static class Program
             var area = NativeDesktop.WorkArea(owner);
             NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
             panels.Attach();
+            const string threadId = "neighbor-thread";
             var past = Enumerable.Range(0, 80).Select(i => new ChatMessage(100 + i, $"neighbor-{i}", "assistant",
-                $"以前の短文 {i}", null, DateTimeOffset.UnixEpoch.AddSeconds(i))).ToArray();
+                $"以前の短文 {i}", null, DateTimeOffset.UnixEpoch.AddSeconds(i))
+                { Thread = new ThreadMembership(threadId, i + 1), ThreadTitle = "境界検査" }).ToArray();
             var giant = new ChatMessage(200, "neighbor-giant", "assistant",
-                string.Join("\n", Enumerable.Range(1, 300).Select(i => $"長大な履歴 {i}。")), null, DateTimeOffset.UnixEpoch.AddSeconds(100));
-            var after = new ChatMessage(201, "neighbor-after", "assistant", "後ろの短文", null, DateTimeOffset.UnixEpoch.AddSeconds(101));
+                string.Join("\n", Enumerable.Range(1, 300).Select(i => $"長大な履歴 {i}。")), null, DateTimeOffset.UnixEpoch.AddSeconds(100))
+                { Thread = new ThreadMembership(threadId, 81), ThreadTitle = "境界検査" };
+            var after = new ChatMessage(201, "neighbor-after", "assistant", "後ろの短文", null, DateTimeOffset.UnixEpoch.AddSeconds(101))
+                { Thread = new ThreadMembership(threadId, 82), ThreadTitle = "境界検査" };
             panels.UpdateHistory(past.Append(giant).Append(after).ToArray(), []);
             var bar = (ScrollBar)Field("_historyScrollBar");
+            string? DetailEnd() => type.GetField("_detailEndAnchor", Flags)!.GetValue(panels) as string;
+            string Diagnostics()
+            {
+                var projected = (HistoryRow[])Field("_history");
+                var rendered = (HistoryRow[])Field("_renderedRows");
+                var stack = (FrameworkElement)Field("_historyStack");
+                var live = (System.Collections.IDictionary)Field("_liveHistory");
+                var candidate = live[giant.Id];
+                var element = candidate?.GetType().GetProperty("Card")?.GetValue(candidate) as FrameworkElement;
+                var candidateBody = candidate?.GetType().GetProperty("Body")?.GetValue(candidate) as TextBoxBase;
+                return $"detail={DetailEnd()}, projected={projected.Length}, " +
+                    $"offered=[{string.Join(",", rendered.Where(row => Offered(row.Id)).Select(row => row.Id))}], " +
+                    $"candidate={element?.Visibility}/{element?.IsVisible}, body={candidateBody?.Visibility}/{candidateBody?.IsVisible}, " +
+                    $"bodyValid={candidateBody?.IsMeasureValid}/{candidateBody?.IsArrangeValid}, bodyHeight={candidateBody?.ActualHeight}, " +
+                    $"extent={candidateBody?.ExtentHeight}, view={candidateBody?.ViewportHeight}, offset={candidateBody?.VerticalOffset}, " +
+                    $"stackValid={stack.IsMeasureValid}/{stack.IsArrangeValid}, arranging={Field("_arranging")}, " +
+                    $"arrangeQueued={Field("_arrangeQueued")}, commitQueued={Field("_historyDisplayCommitQueued")}, " +
+                    $"bar={bar.Visibility}/{bar.IsVisible}, range={bar.Maximum}/{bar.ViewportSize}/{bar.Value}, " +
+                    $"barOwnsBody={candidateBody is not null && ReferenceEquals(type.GetField("_historyScrollBarBody", Flags)!.GetValue(panels), candidateBody)}";
+            }
             void ShowGiant()
             {
-                panels.RevealMessage(giant.Id);
+                // Use the product's explicit message-target detail navigation.
+                // RevealMessage alone supplies only a starting candidate and
+                // default bottom priority can offer the following short row
+                // while the giant is merely measured and hidden.
+                if ((type.GetField("_openedThread", Flags)!.GetValue(panels) as string) != threadId)
+                    type.GetMethod("OpenThread", Flags)!.Invoke(panels, [threadId, true, giant.Id]);
+                else
+                    type.GetMethod("ArrangeDetailAtEnd", Flags)!.Invoke(panels, [giant.Id, true]);
                 panels.CloseComposer();
                 Layout();
-                type.GetMethod("SetHistoryCollapsed", Flags)!.Invoke(panels, [giant.Id, false]);
-                Layout();
                 panels.ResetWheelJourney();
+                var projected = (HistoryRow[])Field("_history");
+                Require(projected.Length == 82 && projected[79].Id == past[^1].Id &&
+                    projected[80].Id == giant.Id && projected[81].Id == after.Id &&
+                    DetailEnd() == giant.Id && panels.HistoryOpen && !panels.ComposerOpen,
+                    "Fixture must select the explicit giant detail target with both genuine neighbors. " + Diagnostics());
+                Require(Offered(giant.Id) && !Offered(past[^1].Id) && !Offered(after.Id) &&
+                    Body(giant.Id).IsVisible && Body(giant.Id).IsArrangeValid && Body(giant.Id).IsMeasureValid &&
+                    PresentationSource.FromVisual(Body(giant.Id)) is not null &&
+                    Body(giant.Id).ActualHeight > 0,
+                    "A measured but hidden candidate is not a real giant viewport. " + Diagnostics());
             }
             ShowGiant();
             var body = Body(giant.Id);
             var max = body.ExtentHeight - body.ViewportHeight;
-            Require(Offered(giant.Id) && !Offered(past[^1].Id) && !Offered(after.Id) && max > 200 &&
-                bar.IsVisible && Math.Abs(bar.Maximum - max) < .01 && Math.Abs(bar.ViewportSize - body.ViewportHeight) < .01,
-                $"The actual giant viewport is independent of its 80 older cards and successor: max={max}/{bar.Maximum}, view={body.ViewportHeight}/{bar.ViewportSize}.");
+            Require(max > 200 && bar.IsVisible && Math.Abs(bar.Maximum - max) < .01 &&
+                Math.Abs(bar.ViewportSize - body.ViewportHeight) < .01,
+                "The actual giant viewport is independent of its 80 older cards and successor. " + Diagnostics());
             // The former projection divided body travel into one ordinal
             // unit among all 82 rows. Verify actual offset and thumb travel,
             // without selecting any of the surrounding cards.
@@ -1933,7 +1973,7 @@ internal static class Program
             Wheel(120, 1351, 1);
             Require(Offered(giant.Id) && body.VerticalOffset <= 1, "Returning to the same edge does not release ownership.");
             Wheel(120, 1601, 2);
-            Require(Offered(past[^1].Id) && !Offered(giant.Id) && !bar.IsVisible,
+            Require(Offered(past[^1].Id) && DetailEnd() == past[^1].Id && !Offered(giant.Id) && !bar.IsVisible,
                 "The exact quiet boundary permits the adjacent short card; its actual content fits and hides the bar.");
             ShowGiant();
             body = Body(giant.Id);
@@ -1949,8 +1989,8 @@ internal static class Program
             // changing any viewport/neighbor; that permits the old transition.
             panels.ResetWheelJourney();
             Wheel(-120, 2250, 3);
-            Require(Offered(after.Id) && !Offered(giant.Id) && !bar.IsVisible,
-                "Negative control: without the retained body lease, the same endpoint selects the successor.");
+            Require(Offered(after.Id) && DetailEnd() == after.Id && !bar.IsVisible,
+                "Negative control: without the retained body lease, the same endpoint selects the successor. " + Diagnostics());
             ShowGiant();
             body = Body(giant.Id);
             body.ScrollToVerticalOffset(body.ExtentHeight - body.ViewportHeight - 20);
@@ -1959,8 +1999,113 @@ internal static class Program
             Wheel(-120, 2849, 4);
             Require(Offered(giant.Id), "Positive repeat holds the lower endpoint.");
             Wheel(-120, 3099, 5);
-            Require(Offered(after.Id) && !bar.IsVisible && panels.HistoryOpen,
-                "New lower-edge lease selects the successor, not a window-stage transition.");
+            Require(Offered(after.Id) && DetailEnd() == after.Id && !bar.IsVisible && panels.HistoryOpen,
+                "New lower-edge lease selects the successor, not a window-stage transition. " + Diagnostics());
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
+            if (owner.IsVisible) owner.Close();
+        }
+    }
+
+    private static void CheckHistoryNormalBodyNavigation()
+    {
+        var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
+            Height = 140, ShowActivated = false, ShowInTaskbar = false };
+        var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(DesktopPanels);
+        object? Field(string name) => type.GetField(name, Flags)!.GetValue(panels);
+        bool Offered(string id) => (bool)type.GetMethod("IsOfferedHistoryRow", Flags)!.Invoke(panels, [id])!;
+        TextBoxBase Body(string id)
+        {
+            var card = ((System.Collections.IDictionary)Field("_liveHistory")!)[id]
+                ?? throw new LayoutCheckFailure("Missing normal-history card " + id);
+            return (TextBoxBase)card.GetType().GetProperty("Body")!.GetValue(card)!;
+        }
+        void Layout()
+        {
+            panels.Conversation.UpdateLayout();
+            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+        void Wheel(int delta, long timestamp, long generation)
+        {
+            panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, delta, new(timestamp, generation));
+            Layout();
+        }
+        owner.Show();
+        try
+        {
+            var area = NativeDesktop.WorkArea(owner);
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
+            panels.Attach();
+            var earlier = new ChatMessage(1, "normal-scroll-earlier", "assistant", "前の短い発言", null, DateTimeOffset.UnixEpoch);
+            var giant = new ChatMessage(2, "normal-scroll-giant", "assistant",
+                string.Join("\n", Enumerable.Range(1, 300).Select(i => $"通常履歴の長文 {i}。")), null, DateTimeOffset.UnixEpoch.AddSeconds(1));
+            var latest = new ChatMessage(3, "normal-scroll-latest", "assistant", "次の短い発言", null, DateTimeOffset.UnixEpoch.AddSeconds(2));
+            panels.UpdateHistory([earlier, giant, latest], []);
+            panels.RevealMessage(latest.Id);
+            panels.CloseComposer();
+            Layout();
+            var bar = (ScrollBar)Field("_historyScrollBar")!;
+            string Diagnostics()
+            {
+                var rows = (HistoryRow[])Field("_renderedRows")!;
+                return $"anchor={Field("_anchorId")}, pinned={Field("_pinnedHistoryAnchor")}, " +
+                    $"expanded={Field("_expandedHistoryCard")}, detail={Field("_detailEndAnchor")}, " +
+                    $"offered=[{string.Join(",", rows.Where(row => Offered(row.Id)).Select(row => row.Id))}], " +
+                    $"arrangeQueued={Field("_arrangeQueued")}, bar={bar.Visibility}/{bar.IsVisible}, range={bar.Maximum}/{bar.ViewportSize}/{bar.Value}";
+            }
+            TextBoxBase EnterGiantFromLatest(long time, long generation)
+            {
+                panels.SelectLatest();
+                Layout();
+                panels.ResetWheelJourney();
+                Require(Offered(latest.Id) && !bar.IsVisible && Field("_openedThread") is null && Field("_detailEndAnchor") is null,
+                    "Normal history begins at the actual short latest row, not a detail view. " + Diagnostics());
+                Wheel(120, time, generation);
+                Require(Offered(giant.Id) && Equals(Field("_pinnedHistoryAnchor"), giant.Id),
+                    "Ordinary history wheel selects the preceding giant row. " + Diagnostics());
+                // Same disclosure handler as clicking the offered card.
+                type.GetMethod("SetHistoryCollapsed", Flags)!.Invoke(panels, [giant.Id, false]);
+                Layout();
+                panels.ResetWheelJourney();
+                var body = Body(giant.Id);
+                Require(Offered(giant.Id) && !Offered(earlier.Id) && !Offered(latest.Id) &&
+                    body.IsVisible && body.IsArrangeValid && body.IsMeasureValid && body.ActualHeight > 0 &&
+                    PresentationSource.FromVisual(body) is not null && Field("_detailEndAnchor") is null,
+                    "Ordinary navigation and disclosure must really offer the sole giant body. " + Diagnostics());
+                Require(body.ExtentHeight - body.ViewportHeight > 200 && bar.IsVisible &&
+                    Math.Abs(bar.Maximum - (body.ExtentHeight - body.ViewportHeight)) < .01 &&
+                    Math.Abs(bar.ViewportSize - body.ViewportHeight) < .01,
+                    "The actual normal-history giant has a physical scrollbar. " + Diagnostics());
+                return body;
+            }
+            var current = EnterGiantFromLatest(1000, 1);
+            current.ScrollToVerticalOffset(20);
+            Layout();
+            Wheel(120, 1500, 2);
+            Require(current.VerticalOffset <= 1 && Offered(giant.Id), "Ordinary giant reaches its real upper edge.");
+            Wheel(120, 1749, 2);
+            Require(Offered(giant.Id) && !Offered(earlier.Id) && !panels.ComposerOpen &&
+                ReferenceEquals(current, Body(giant.Id)) && current.VerticalOffset <= 1,
+                "Same ordinary-history gesture cannot leave the upper edge. " + Diagnostics());
+            Wheel(120, 1999, 3);
+            Require(Offered(earlier.Id) && Equals(Field("_pinnedHistoryAnchor"), earlier.Id) && !bar.IsVisible,
+                "New upper-edge gesture selects the preceding ordinary card. " + Diagnostics());
+            current = EnterGiantFromLatest(2300, 4);
+            var maximum = current.ExtentHeight - current.ViewportHeight;
+            current.ScrollToVerticalOffset(maximum - 20);
+            Layout();
+            Wheel(-120, 2700, 5);
+            Require(current.VerticalOffset >= maximum - 1 && Offered(giant.Id), "Ordinary giant reaches its real lower edge.");
+            Wheel(-120, 2949, 5);
+            Require(Offered(giant.Id) && !Offered(latest.Id) && current.VerticalOffset >= maximum - 1,
+                "Same ordinary-history gesture cannot leave the lower edge. " + Diagnostics());
+            Wheel(-120, 3199, 6);
+            Require(Offered(latest.Id) && Equals(Field("_pinnedHistoryAnchor"), latest.Id) && !bar.IsVisible,
+                "New lower-edge gesture selects the succeeding ordinary card. " + Diagnostics());
         }
         finally
         {
