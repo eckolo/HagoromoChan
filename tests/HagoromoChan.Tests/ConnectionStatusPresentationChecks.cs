@@ -82,18 +82,44 @@ internal static class ConnectionStatusPresentationChecks
             notices.All(notice => structured.CopyText.Contains(notice.FullText)) &&
             structured.CopyText.Contains("配信の長い詳細") && structured.CopyText.Contains("同期の長い説明"),
             "Narrow display rows are separately structured; full copy retains every explanation.");
+        var matched = Enumerable.Range(0, 193).Select(i => new CloudConversationThread($"matched-{i}",
+            new CloudConversationMetadata(new("chatgpt", "fixture-owner", $"m-{i}"), "chat", "名称",
+                true, null, null, DateTimeOffset.UnixEpoch, i < 190 ? null : DateTimeOffset.UnixEpoch, null)
+            { TitleVersionUnverified = true })).ToArray();
+        var unverified = Enumerable.Range(0, 14).Select(i => new CloudConversationThread($"unknown-{i}",
+            new CloudConversationMetadata(new("chatgpt", "fixture-owner", $"u-{i}"), "chat", "名称",
+                true, null, null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, null)
+            { TitleUnverified = true })).ToArray();
         var cloudView = new CloudReadView(Guid.NewGuid(), "chatgpt", "fixture-owner", true, false, null,
-            [new("t", new CloudConversationMetadata(new("chatgpt", "fixture-owner", "one"), "chat", "名称",
-                true, null, null, DateTimeOffset.UnixEpoch, null, null) with { TitleVersionUnverified = true })],
-            [], []) with { PendingRefreshCount = 9, CatalogNotice = "提供元が返した長い一覧説明です。" };
+            matched.Concat(unverified).ToArray(), [],
+            matched.Take(9).Select(row => new CloudThreadHistoryState(row.ThreadId, false, true, null, HistoryMayHaveGaps: true)).ToArray())
+            with { PendingRefreshCount = 9, CatalogNotice = "提供元が返した長い一覧説明です。" };
         var cloudStatus = CloudSyncStatus.FromView(cloudView);
         Require(cloudStatus.DisplaySummary.Contains("一覧：同期中") &&
             cloudStatus.DisplaySummary.Contains("履歴未照合：9件") &&
-            cloudStatus.DisplayDetails.Contains("照合済名の版差：1件") &&
-            cloudStatus.DisplayDetails.Contains("発言日時未確認：1件") &&
+            cloudStatus.DisplaySummary.Contains("履歴欠損可能性：9件") && cloudStatus.DisplaySummary.Contains("会話名未照合：14件") &&
+            cloudStatus.DisplayDetails.Contains("照合済名の版差：193件") &&
+            cloudStatus.DisplayDetails.Contains("発言日時未確認：190件") &&
             cloudStatus.DisplayDetails.Contains("一覧：補足あり") &&
             !cloudStatus.DisplayDetails.Contains("提供元が返した") &&
             cloudStatus.Details.Contains("会話名照合済み・取得元版差") && cloudStatus.Details.Contains("提供元が返した"),
             "The same cloud observations drive short rows and complete details without implying missing-title work.");
+        ConnectionStatusPresentation Example(int pendingReply) => ConnectionStatusPresentation.Create(
+            new RelayStatus("hagoromo-mini", true, null, 0, pendingReply, null), false, false, null, "", 0,
+            false, "", "管理詳細", false, false, cloudStatus.Summary, cloudStatus.Details,
+            new(true, 0, 0, 0, 2, 0, 0),
+            cloudDisplaySummary: cloudStatus.DisplaySummary, cloudDisplayDetails: cloudStatus.DisplayDetails);
+        var exampleWaiting = Example(1);
+        var exampleIdle = Example(0);
+        Require(exampleWaiting.Waiting && !exampleIdle.Waiting &&
+            exampleWaiting.QueueDisplay == $"送信待ち：0件{Environment.NewLine}返信待ち：1件" &&
+            exampleIdle.QueueDisplay == $"送信待ち：0件{Environment.NewLine}返信待ち：0件" &&
+            exampleWaiting.WarningDisplay == "送信：成否不明 2件" &&
+            exampleIdle.WarningDisplay == exampleWaiting.WarningDisplay && exampleIdle.ShouldShowCompact &&
+            !exampleIdle.WarningDisplay.Contains("確認が必要") && !exampleIdle.WarningDisplay.Contains("自動確認中") &&
+            exampleWaiting.CopyText.Contains("返信待ち 1 件") && exampleIdle.CopyText.Contains("成否不明 2 件") &&
+            exampleIdle.CopyText.Contains("自動再送しません") && !exampleIdle.CopyText.Contains("確認が必要") &&
+            exampleIdle.CopyText.Contains("193 件") && exampleIdle.CopyText.Contains("190 件"),
+            "The real mixed-count shape keeps unknown rows while only the active reply wait disappears; copy stays complete.");
     }
 }

@@ -268,6 +268,30 @@ internal static class Program
                 ((string)panels.RuntimeDetail.ToolTip).Contains("完全な説明") &&
                 panels.StatusCopyText.Contains("一覧取得元の長い詳細"),
                 "Narrow detailed rows remain structured, and complete source details are still available.");
+            var fullSync = "Chat／Work\n一覧同期中\n履歴未照合 9 件\n履歴欠損可能性 9 件\n会話名未照合 14 件\n会話名照合済み・取得元版差\n193 件\n発言日時未確認\n190 件";
+            var shortSync = "Chat／Work\n一覧：同期中\n履歴未照合：9件\n履歴欠損可能性：9件\n会話名未照合：14件";
+            var shortDetail = shortSync + "\n照合済名の版差：193件\n発言日時未確認：190件";
+            ConnectionStatusPresentation Example(int reply) => ConnectionStatusPresentation.Create(
+                new RelayStatus("hagoromo-mini", true, null, 0, reply, null), false, false, null, "", 0, false,
+                "", "管理詳細", false, false, fullSync, fullSync, new(true, 0, 0, 0, 2, 0, 0),
+                cloudDisplaySummary: shortSync, cloudDisplayDetails: shortDetail);
+            var withReply = Example(1);
+            panels.ApplyConnectionStatus(withReply, expanded: true, retrying: false);
+            Layout();
+            Require(panels.ConnectionWaitIcon.IsVisible && panels.QueueText.Text == $"送信待ち：0件{Environment.NewLine}返信待ち：1件" &&
+                panels.StatusDetail.Text == "送信：成否不明 2件" && panels.CloudStatus.Text == shortDetail &&
+                panels.CloudStatus.TextWrapping == TextWrapping.Wrap && panels.CloudStatus.TextTrimming == TextTrimming.None &&
+                panels.CloudStatus.ActualHeight + 2 >= panels.CloudStatus.DesiredSize.Height &&
+                panels.StatusCopyText.Contains("返信待ち 1 件") && panels.StatusCopyText.Contains("193 件") &&
+                panels.StatusCopyText.Contains("190 件"),
+                "Reported multi-digit status shape remains distinct, readable and fully copied in the narrow window.");
+            panels.ApplyConnectionStatus(Example(0), expanded: false, retrying: false);
+            Layout();
+            Require(!panels.ConnectionWaitIcon.IsVisible && !panels.QueueText.IsVisible &&
+                panels.StatusDetail.IsVisible && panels.StatusDetail.Text == "送信：成否不明 2件" &&
+                !panels.StatusDetail.Text.Contains("確認が必要") && !panels.StatusDetail.Text.Contains("自動確認中") &&
+                panels.StatusCopyText.Contains("自動再送しません") && !panels.StatusCopyText.Contains("確認が必要"),
+                "Actual reply wait disappearing only removes the clock; unknown state does not request user action.");
         }
         finally
         {
