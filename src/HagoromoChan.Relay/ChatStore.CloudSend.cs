@@ -238,8 +238,11 @@ public sealed partial class ChatStore
         {
             ThrowIfDisposed();
             using var cmd = connection.CreateCommand();
-            cmd.CommandText = threadId is null ? "SELECT record_json FROM cloud_send_ledger" :
-                "SELECT record_json FROM cloud_send_ledger WHERE thread_id=$thread";
+            cmd.CommandText = "SELECT record_json FROM cloud_send_ledger WHERE json_extract(record_json,'$.GrantBinding')=$binding " +
+                "AND json_extract(record_json,'$.Intent.Target.Identity.AccountScope')=$scope" +
+                (threadId is null?"":" AND thread_id=$thread");
+            cmd.Parameters.AddWithValue("$binding",binding);
+            cmd.Parameters.AddWithValue("$scope",accountScope);
             if (threadId is not null) cmd.Parameters.AddWithValue("$thread", threadId);
             using var rows = cmd.ExecuteReader();
             var result = new List<CloudSendRecord>();
@@ -250,6 +253,19 @@ public sealed partial class ChatStore
                     result.Add(row);
             }
             return result.ToArray();
+        }
+    }
+
+    public CloudSendRecord? GetCloudSendForGrant(Guid requestId,string binding,string accountScope)
+    {
+        lock(gate)
+        {
+            ThrowIfDisposed();
+            using var tx=connection.BeginTransaction();
+            var row=ReadCloudSend(requestId,tx);
+            tx.Commit();
+            return row is not null && row.GrantBinding==binding && row.Intent.Target.Identity.AccountScope==accountScope
+                ? row:null;
         }
     }
 
@@ -309,7 +325,7 @@ public sealed partial class ChatStore
     }
 
     public CloudSendRecord ObserveCloudSend(Guid requestId, CloudSendTarget target, string binding,
-        CloudSendObservation evidence)
+        CloudSendObservation evidence, DateTimeOffset? observedSourceRevision = null)
     {
         ArgumentNullException.ThrowIfNull(evidence);
         lock (gate)
@@ -321,7 +337,7 @@ public sealed partial class ChatStore
             if (evidence.Target != target) throw new ValidationException("Cloud send observation mismatch.");
             if (record.Delivery is CloudSendDelivery.Preparing or CloudSendDelivery.Queued or CloudSendDelivery.Rejected)
                 throw new ConflictException("Cloud send not invoked.");
-            var result = CloudSendMatching.Apply(record, evidence);
+            var result = CloudSendMatching.Apply(record, evidence) with { ObservedSourceRevision = observedSourceRevision ?? record.ObservedSourceRevision };
             WriteCloudSend(result, tx);
             tx.Commit();
             return result;
@@ -350,7 +366,8 @@ internal static class CloudSendMatching
                 boundary.KnownTurnIds.Contains(t.TurnId, StringComparer.Ordinal) ||
                 boundary.KnownUserIds.Contains(t.UserId, StringComparer.Ordinal) ||
                 !t.AllItemsKnown || !t.UserTextComplete || t.UserText is null ||
-                t.CompleteAgentIds is null || t.CompleteAgentIds.Any(string.IsNullOrWhiteSpace)) ||
+                t.CompleteAgentIds is null || t.CompleteAgentIds.Any(string.IsNullOrWhiteSpace) ||
+                t.AgentItemCount is { } count && (count < t.CompleteAgentIds.Length || count > 100)) ||
             evidence.NewTurns.Select(t => t.TurnId).Distinct(StringComparer.Ordinal).Count() != evidence.NewTurns.Length ||
             evidence.NewTurns.Select(t => t.UserId).Distinct(StringComparer.Ordinal).Count() != evidence.NewTurns.Length ||
             evidence.NewTurns.SelectMany(t => t.CompleteAgentIds).Distinct(StringComparer.Ordinal).Count() !=
@@ -364,8 +381,9 @@ internal static class CloudSendMatching
         if (record.CandidateTurnId is not null &&
             (record.CandidateTurnId != match.TurnId || record.CandidateUserId != match.UserId))
             return Reset(CloudSendCorrelation.Ambiguous);
-        var answer = match.Completed && match.CompleteAgentIds.Length == 1 ? match.CompleteAgentIds[0] : null;
-        if (match.CompleteAgentIds.Length > 1 || (record.CandidateAnswerId is not null &&
+        var agentCount=match.AgentItemCount ?? match.CompleteAgentIds.Length;
+        var answer = match.Completed && agentCount==1 && match.CompleteAgentIds.Length == 1 ? match.CompleteAgentIds[0] : null;
+        if (agentCount > 1 || (record.CandidateAnswerId is not null &&
             answer != record.CandidateAnswerId))
             return Reset(CloudSendCorrelation.Ambiguous);
         return record with

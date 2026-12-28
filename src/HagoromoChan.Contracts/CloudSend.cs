@@ -15,7 +15,7 @@ public sealed record CloudSendBoundary(string? LatestTurnId, string[] KnownTurnI
     bool VerifiedEmpty);
 
 public sealed record CloudSendTurnEvidence(string TurnId, string UserId, string? UserText, bool UserTextComplete,
-    bool Completed, string[] CompleteAgentIds, bool AllItemsKnown);
+    bool Completed, string[] CompleteAgentIds, bool AllItemsKnown, int? AgentItemCount = null);
 
 // Evidence is built from a validated complete newest-to-boundary traversal,
 // not from the normal M05 history cache or a latest-turn timestamp.
@@ -25,7 +25,7 @@ public sealed record CloudSendObservation(CloudSendTarget Target, bool CompleteR
 public sealed record CloudSendRecord(CloudSendIntent Intent, string GrantBinding, CloudSendBoundary? Boundary,
     CloudSendDelivery Delivery, CloudSendCorrelation Correlation,
     string? CandidateTurnId = null, string? CandidateUserId = null, string? CandidateAnswerId = null,
-    DateTimeOffset? CreatedAt = null, DateTimeOffset? StartedAt = null);
+    DateTimeOffset? CreatedAt = null, DateTimeOffset? StartedAt = null, DateTimeOffset? ObservedSourceRevision = null);
 
 public sealed record CloudSendSubmitRequest(Guid ReaderSessionId, string ThreadId, Guid RequestId, string Text);
 public sealed record CloudSendStatus(Guid RequestId,string ThreadId,CloudSendOrigin Origin,

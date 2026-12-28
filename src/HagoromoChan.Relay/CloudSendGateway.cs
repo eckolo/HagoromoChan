@@ -29,12 +29,13 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
         public Guid Session { get; } = Guid.NewGuid();
         public Dictionary<Guid,Lease> Leases { get; } = [];
     }
-    private sealed class Lease(Guid request, Guid readerSession, string phase, DateTimeOffset now)
+    private sealed class Lease(Guid request, Guid readerSession, string phase, DateTimeOffset now, DateTimeOffset? sourceRevision)
     {
         public Guid Id { get; } = Guid.NewGuid();
         public Guid RequestId { get; } = request;
         public Guid ReaderSessionId { get; } = readerSession;
         public string Phase { get; } = phase;
+        public DateTimeOffset? ObservedRevision { get; } = sourceRevision;
         public DateTimeOffset Expires { get; } = now.Add(OperationLifetime);
         public DateTimeOffset NextWake { get; set; } = now;
     }
@@ -164,19 +165,25 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
                 if(delivery==CloudSendDelivery.Started)
                     delivery=store.FinishCloudSend(row.Intent.RequestId,target,grant.RegistrationBinding,
                         CloudSendDelivery.Unknown).Delivery;
+                var revision=reader.ObservedCloudSendRevision(readerSession,target.ThreadId);
                 var phase=delivery switch
                 {
                     CloudSendDelivery.Preparing=>"prepare",
                     CloudSendDelivery.Queued=>"send",
                     CloudSendDelivery.Started or CloudSendDelivery.Unknown or CloudSendDelivery.Accepted
                         when row.Correlation is not (CloudSendCorrelation.Ambiguous or CloudSendCorrelation.AnswerCandidate)=>"observe",
+                    CloudSendDelivery.Accepted when row.Correlation==CloudSendCorrelation.AnswerCandidate &&
+                        row.ObservedSourceRevision is { } previousRevision && revision is { } currentRevision &&
+                        currentRevision>previousRevision &&
+                        !records.Any(other=>other.Intent.Target.ThreadId==target.ThreadId &&
+                            other.Intent.RequestId!=row.Intent.RequestId && other.CreatedAt>=row.CreatedAt)=>"observe",
                     _=>null
                 };
                 if(phase is null || (phase=="observe" && observeAfter.GetValueOrDefault(row.Intent.RequestId)>now))
                     continue;
                 // Keep operation and wake capacity bounded.
                 if(a.Leases.Count>=32) break;
-                a.Leases.Add(row.Intent.RequestId,new Lease(row.Intent.RequestId,readerSession,phase,now));
+                a.Leases.Add(row.Intent.RequestId,new Lease(row.Intent.RequestId,readerSession,phase,now,revision));
             }
             var next=a.Leases.Values.Where(l=>l.NextWake<=now).OrderBy(l=>l.NextWake).FirstOrDefault();
             if(next is null) return null;
@@ -191,8 +198,8 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
         if(a is null || a.Session!=session || !a.Leases.TryGetValue(request,out var lease) ||
             lease.Id!=operation || lease.Expires<=time.GetUtcNow())
             throw new UnauthorizedAccessException("Cloud send lease does not exist.");
-        var row=store.ListCloudSendRecords(grant.RegistrationBinding,grant.AccountScope)
-            .SingleOrDefault(r=>r.Intent.RequestId==request) ?? throw new KeyNotFoundException();
+        var row=store.GetCloudSendForGrant(request,grant.RegistrationBinding,grant.AccountScope)
+            ?? throw new KeyNotFoundException();
         if(reader.TryResolveCloudSendTarget(lease.ReaderSessionId,row.Intent.Target.ThreadId)!=row.Intent.Target)
             throw new UnauthorizedAccessException("Cloud send destination changed.");
         return(a,lease,row);
@@ -269,7 +276,7 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
             var (a,lease,row)=Require(session,operation,request);
             CheckWorker(row,target,binding);
             if(lease.Phase!="observe") throw new ValidationException("Cloud send phase mismatch.");
-            var result=store.ObserveCloudSend(request,target,binding,evidence);
+            var result=store.ObserveCloudSend(request,target,binding,evidence,lease.ObservedRevision);
             a.Leases.Remove(request);
             observeAfter[request]=time.GetUtcNow().Add(ObserveDelay);
             return result;

@@ -99,11 +99,12 @@ internal static class CloudSendChecks
 
     private sealed class SendReader(string scope, string id) : IAuthorizedCloudReader
     {
+        public DateTimeOffset Revision {get;set;}=DateTimeOffset.UnixEpoch;
         public string Provider => "chatgpt";
         public string AccountScope => scope;
         public Task<CloudConversationCatalogPage> ReadPageAsync(string? cursor,CancellationToken token) =>
             Task.FromResult(new CloudConversationCatalogPage([new(new("chatgpt",scope,id),"work","same title",
-                true,null,null,DateTimeOffset.UnixEpoch,null,null)],null));
+                true,null,null,Revision,null,null)],null));
         public Task<CloudReaderHistoryPage> ReadHistoryAsync(CloudConversationIdentity identity,string? cursor,
             CancellationToken token) => Task.FromResult(new CloudReaderHistoryPage(identity,cursor,[],null));
     }
@@ -167,6 +168,59 @@ internal static class CloudSendChecks
             "Revoked send grant ceases operation.");
         Throws<UnauthorizedAccessException>(()=>restarted.Status(session,target.ThreadId));
         Require(store.ReadMessages().Messages.Count==0,"Normal Dot messages unaffected.");
+    }
+
+    private sealed class SendClock(DateTimeOffset initial) : TimeProvider
+    {
+        public DateTimeOffset Now {get;set;}=initial;
+        public override DateTimeOffset GetUtcNow()=>Now;
+    }
+
+    public static void RevisionTriggersCandidateRecheck()
+    {
+        using var store=new ChatStore(":memory:");
+        var reader=new CloudReadSession(store);
+        var provider=new SendReader("scope","work-test");
+        var session=reader.AttachAuthorizedReader(provider);
+        reader.EnumerateAsync(session,CancellationToken.None).GetAwaiter().GetResult();
+        var target=reader.View().Catalog.Single();
+        var grant=new CloudSendGrant("scope",new string('a',64),new string('b',64),new string('c',64));
+        var clock=new SendClock(DateTimeOffset.UtcNow);
+        var gateway=new CloudSendGateway(store,reader,grant,()=>true,clock);
+        gateway.RegisterVerified(new Subscription("send-fixture","https://example.com/send",
+            "whsec_"+Convert.ToBase64String(new byte[32]),clock.Now.AddDays(1)));
+        var request=new CloudSendSubmitRequest(session,target.ThreadId,Guid.NewGuid(),"same direct body");
+        gateway.Submit(request);
+        var prepare=gateway.NextWake()!.Value.Wake;
+        var op=gateway.Pending(prepare.SessionId,prepare.OperationId,prepare.RequestId);
+        gateway.CompleteBoundary(prepare.SessionId,prepare.OperationId,prepare.RequestId,
+            op.Intent.Target,op.GrantBinding,Boundary);
+        var send=gateway.NextWake()!.Value.Wake;
+        var sendOp=gateway.Pending(send.SessionId,send.OperationId,send.RequestId);
+        Require(gateway.Claim(send.SessionId,send.OperationId,send.RequestId,sendOp.Intent.Target,sendOp.GrantBinding).Claimed,
+            "One send claim.");
+        gateway.Finish(send.SessionId,send.OperationId,send.RequestId,sendOp.Intent.Target,sendOp.GrantBinding,
+            CloudSendDelivery.Accepted,sendOp.Intent.Target.Identity.ConversationId);
+        var check=gateway.NextWake()!.Value.Wake;
+        var checkOp=gateway.Pending(check.SessionId,check.OperationId,check.RequestId);
+        var first=gateway.CompleteObservation(check.SessionId,check.OperationId,check.RequestId,
+            checkOp.Intent.Target,checkOp.GrantBinding,Evidence(checkOp.Intent.Target,Turn("new",request.Text),
+                Turn("unrelated","other",answers:[]) with {AgentItemCount=1}));
+        Require(first.Correlation==CloudSendCorrelation.AnswerCandidate &&
+            first.ObservedSourceRevision==provider.Revision,
+            "An unrelated omitted answer does not hide the exact new user candidate.");
+        clock.Now=clock.Now.AddMinutes(1);
+        Require(gateway.NextWake() is null,"No indefinitely repeated read of completed candidate.");
+        provider.Revision=provider.Revision.AddMinutes(1);
+        reader.RefreshRecentAsync(session,CancellationToken.None).GetAwaiter().GetResult();
+        var again=gateway.NextWake()!.Value.Wake;
+        var againOp=gateway.Pending(again.SessionId,again.OperationId,again.RequestId);
+        Require(againOp.Phase=="observe","A new observed catalog revision schedules readback only.");
+        var conflict=gateway.CompleteObservation(again.SessionId,again.OperationId,again.RequestId,
+            againOp.Intent.Target,againOp.GrantBinding,Evidence(againOp.Intent.Target,Turn("new",request.Text),
+                Turn("later-direct",request.Text)));
+        Require(conflict.Correlation==CloudSendCorrelation.Ambiguous && conflict.CandidateUserId is null,
+            "Later direct identical input can revoke inferred origin without a new send.");
     }
 
     private sealed class SenderWebhook : WebhookClient

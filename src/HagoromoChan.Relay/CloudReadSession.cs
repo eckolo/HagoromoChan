@@ -137,6 +137,13 @@ public sealed class CloudReadSession(ChatStore store)
                 ? new CloudSendTarget(t.ThreadId, t.Metadata.Identity, t.Metadata.Kind) : null;
     }
 
+    internal DateTimeOffset? ObservedCloudSendRevision(Guid session,string threadId)
+    {
+        lock(gate)
+            return active is { } s && s.Id==session && s.Observed.TryGetValue(threadId,out var thread)
+                ? thread.Metadata.SourceUpdatedAt:null;
+    }
+
     internal T UseObservedCloudSendTarget<T>(Guid session, string threadId, Func<CloudSendTarget,T> action)
     {
         lock (gate)

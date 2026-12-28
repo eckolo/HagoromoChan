@@ -22,12 +22,19 @@ function readFixture(turns,opts={}){
   };
 }
 const boundary=await prepareCloudSendBoundary(op,cfg,{readThread:readFixture([old])});
+const truncatedOld={...old,items:old.items.map(x=>({...x,truncated:true}))};
+assert.deepEqual(await prepareCloudSendBoundary(op,cfg,{readThread:readFixture([truncatedOld])}),boundary);
 assert.deepEqual(boundary,{latestTurnId:'old',knownTurnIds:['old'],knownUserIds:['old-user'],verifiedEmpty:false});
 let evidence=await observeCloudSend(op,cfg,{readThread:readFixture([direct,sent,old])},boundary);
 assert.equal(evidence.completeRange,true);assert.equal(evidence.newTurns.length,2);
 assert.equal(evidence.newTurns[1].userText,op.intent.text);
 assert.equal(evidence.newTurns[1].completed,true);
 assert.deepEqual(evidence.newTurns[1].completeAgentIds,['new-agent']);
+assert.equal(evidence.newTurns[1].agentItemCount,1);
+const unrelatedIncomplete={...direct,items:direct.items.map(x=>x.type==='agentMessage'?{...x,truncated:true}:x)};
+const mixed=await observeCloudSend(op,cfg,{readThread:readFixture([unrelatedIncomplete,sent,old])},boundary);
+assert.equal(mixed.completeRange,true);assert.equal(mixed.newTurns[0].allItemsKnown,true);
+assert.deepEqual(mixed.newTurns[0].completeAgentIds,[]);
 assert.equal((await observeCloudSend(op,cfg,{readThread:readFixture([direct,sent])},boundary)).completeRange,false);
 assert.equal((await observeCloudSend(op,cfg,{readThread:readFixture([sent,old],{
   thread:{id:'wrong',kind:'chatgpt',isWork:true,status:{type:'idle'}}})},boundary)).completeRange,false);

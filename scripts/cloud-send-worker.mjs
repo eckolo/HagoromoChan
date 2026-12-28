@@ -73,10 +73,10 @@ function parseTurn(t) {
     x.text.length>0 && x.phase!=='commentary' && x.phase!=='analysis').map(x=>x.id);
   // Multiple agent items, or a sole incomplete/explicitly non-final agent,
   // cannot be reported as a complete unique answer.
-  const allItemsKnown=agents.length===completeAgentIds.length;
+  const allItemsKnown=fullyEnumerated;
   return {turnId:t.id,userId:user.id,userText:complete?user.content[0].text:null,
     userTextComplete:complete,completed:t.status==='completed',completeAgentIds,
-    allItemsKnown};
+    allItemsKnown,agentItemCount:agents.length};
 }
 export async function prepareCloudSendBoundary(op,cfg,io) {
   assertOperation(op,cfg);
@@ -87,7 +87,7 @@ export async function prepareCloudSendBoundary(op,cfg,io) {
     return {latestTurnId:null,knownTurnIds:[],knownUserIds:[],verifiedEmpty:true};
   }
   const t=parseTurn(d.turns[0]);
-  if (!t.completed || !t.userTextComplete || !t.allItemsKnown) error('provider_boundary_unverified');
+  if (!t.completed || !t.allItemsKnown) error('provider_boundary_unverified');
   return {latestTurnId:t.turnId,knownTurnIds:[t.turnId],knownUserIds:[t.userId],verifiedEmpty:false};
 }
 
