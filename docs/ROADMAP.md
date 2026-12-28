@@ -120,6 +120,8 @@
 | MGMT-112 | 共通検査で判明した残件の登録・分離 | 管理 | MGMT-91、M33・M110・MGMT-111の範囲と採番照合 | `milestone/MGMT-112-register-regression-followups` | [MGMT-112](milestones/MGMT-112.md) |
 | M113 | 一覧カードからスレッド詳細を開く操作の統一 | 本人変更依頼・着手 | M32・M58・M62・M93・M105、M05外部認可・M95/M104回帰 | `milestone/M113-thread-card-activation` | [M113](milestones/M113.md) |
 | MGMT-114 | M113の登録 | 管理 | 既存M32/M62/M105範囲・採番照合 | `milestone/MGMT-114-register-thread-card-activation` | [MGMT-114](milestones/MGMT-114.md) |
+| M115 | 履歴カード右上アイコンの表示順修正 | 優先度は着手時に確認 | M28・M47・M32（統合済み）、M79・M113との回帰 | `milestone/M115-history-card-icon-order` | [M115](milestones/M115.md) |
+| MGMT-116 | M115の登録 | 管理 | M28・M47・M32の規定と既存採番照合 | `milestone/MGMT-116-register-card-icon-order` | [MGMT-116](milestones/MGMT-116.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
