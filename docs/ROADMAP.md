@@ -122,6 +122,8 @@
 | MGMT-114 | M113の登録 | 管理 | 既存M32/M62/M105範囲・採番照合 | `milestone/MGMT-114-register-thread-card-activation` | [MGMT-114](milestones/MGMT-114.md) |
 | M115 | 履歴カード右上アイコンの表示順修正 | 優先度は着手時に確認 | M28・M47・M32（統合済み）、M79・M113との回帰 | `milestone/M115-history-card-icon-order` | [M115](milestones/M115.md) |
 | MGMT-116 | M115の登録 | 管理 | M28・M47・M32の規定と既存採番照合 | `milestone/MGMT-116-register-card-icon-order` | [MGMT-116](milestones/MGMT-116.md) |
+| M117 | 履歴スクロールと窓切替の分離・スクロールバー表示 | 優先度は着手時に確認 | M101・M104・M47・M83・M89・M79、M05外部履歴・M113との回帰 | `milestone/M117-history-scroll-boundary-and-overlay` | [M117](milestones/M117.md) |
+| MGMT-118 | M117の登録 | 管理 | M101・M104と履歴表示規定・採番照合 | `milestone/MGMT-118-register-history-scroll-usability` | [MGMT-118](milestones/MGMT-118.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
