@@ -93,6 +93,9 @@ internal static class Program
             ("HistoryBookmarks", CheckHistoryBookmarks),
             ("ConversationPlanPublication", CheckConversationPlanPublication),
             ("AttachmentPreviewPublication", CheckAttachmentPreviewPublication),
+            ("HistoryWheelBoundaryAndOverlay", CheckHistoryWheelBoundaryAndOverlay),
+            ("HistoryOverlayGeometry", CheckHistoryOverlayGeometry),
+            ("HistoryExternalScrollOverlay", CheckHistoryExternalScrollOverlay),
             ("ConversationLayout", CheckConversationLayout)
         };
         int failed = 0;
@@ -1635,6 +1638,366 @@ internal static class Program
             panels.PrepareForShutdown();
             foreach (var item in pending) item.Completion.TrySetResult(null);
             if (owner.IsVisible) owner.Close();
+        }
+    }
+
+    private static void CheckHistoryWheelBoundaryAndOverlay()
+    {
+        var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
+            Height = 140, ShowActivated = false, ShowInTaskbar = false };
+        var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(DesktopPanels);
+        object Field(string name) => type.GetField(name, Flags)!.GetValue(panels)!;
+        object Card(string id) => ((System.Collections.IDictionary)Field("_liveHistory"))[id]!;
+        FrameworkElement Element(string id) => (FrameworkElement)Card(id).GetType().GetProperty("Card")!.GetValue(Card(id))!;
+        TextBoxBase Body(string id) => (TextBoxBase)Card(id).GetType().GetProperty("Body")!.GetValue(Card(id))!;
+        void Layout()
+        {
+            panels.Conversation.UpdateLayout();
+            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+        void Wheel(int delta, long timestamp, long generation)
+        {
+            panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, delta, new(timestamp, generation));
+            Layout();
+        }
+        owner.Show();
+        try
+        {
+            var area = NativeDesktop.WorkArea(owner);
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
+            panels.Attach();
+            var bar = (ScrollBar)Field("_historyScrollBar");
+            var shortMessage = new ChatMessage(1, "scroll-short", "assistant", "短文", null, DateTimeOffset.UnixEpoch);
+            panels.UpdateHistory([shortMessage], []);
+            panels.RevealMessage(shortMessage.Id);
+            Layout();
+            Require(!bar.IsVisible, "All short history fits: the window overlay must be absent.");
+            var longMessage = new ChatMessage(2, "scroll-long", "assistant",
+                string.Join("\n", Enumerable.Range(1, 300).Select(i => $"本文 {i} これは長い履歴です。")), null, DateTimeOffset.UnixEpoch.AddSeconds(1));
+            panels.UpdateHistory([longMessage], []);
+            panels.RevealMessage(longMessage.Id);
+            panels.OpenBoth();
+            Layout();
+            type.GetMethod("SetHistoryCollapsed", Flags)!.Invoke(panels, [longMessage.Id, false]);
+            Layout();
+            var body = Body(longMessage.Id);
+            var element = Element(longMessage.Id);
+            var maximum = body.ExtentHeight - body.ViewportHeight;
+            Require(maximum > 200 && bar.IsVisible && panels.HistoryOpen && panels.ComposerOpen,
+                $"Long sole card and one overlay must be active; maximum={maximum}, bar={bar.IsVisible}.");
+            // Compare the exact same WPF tree with overlay painted and hidden;
+            // no changes to card/body rect, width or native wrapping viewport.
+            object Geometry() => (element.TranslatePoint(new Point(), panels.Conversation),
+                element.ActualWidth, element.ActualHeight, body.TranslatePoint(new Point(), panels.Conversation),
+                body.ActualWidth, body.ActualHeight, body.ExtentHeight, body.ViewportHeight);
+            var original = Geometry();
+            var root = (FrameworkElement)Field("_conversationRoot");
+            var bodyRight = body.TranslatePoint(new Point(body.ActualWidth, 0), root).X;
+            var barLeft = bar.TranslatePoint(new Point(), root).X;
+            Require(barLeft >= bodyRight && bar.ActualWidth <= NativeConversationLayout.HistoryOverlayWidth + .01,
+                $"Overlay must use the existing outside margin, bar={barLeft}, bodyRight={bodyRight}.");
+            type.GetField("_updatingHistoryScrollBar", Flags)!.SetValue(panels, true);
+            bar.Visibility = Visibility.Hidden;
+            panels.Conversation.UpdateLayout();
+            Require(!bar.IsVisible && Equals(original, Geometry()), "Overlay visibility cannot alter layout, body wrapping or card position.");
+            type.GetField("_updatingHistoryScrollBar", Flags)!.SetValue(panels, false);
+            type.GetMethod("UpdateHistoryScrollBar", Flags)!.Invoke(panels, null);
+            Layout();
+            Require(bar.IsVisible && Equals(original, Geometry()), "Restored bar does not change the retained history layout.");
+            // Exercise the real WPF template's Thumb routed drag and
+            // track repeat-button command, not a direct call to SeekHistory.
+            bar.ApplyTemplate();
+            var track = (Track)bar.Template.FindName("PART_Track", bar)!;
+            var thumb = track.Thumb;
+            body.ScrollToHome();
+            Layout();
+            Require(thumb.ActualHeight > 0 && track.ActualHeight > thumb.ActualHeight,
+                "The actual visible Track has a draggable thumb.");
+            var travel = track.ActualHeight - thumb.ActualHeight;
+            thumb.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            thumb.RaiseEvent(new DragDeltaEventArgs(0, travel * .45) { RoutedEvent = Thumb.DragDeltaEvent });
+            thumb.RaiseEvent(new DragCompletedEventArgs(0, travel * .45, false) { RoutedEvent = Thumb.DragCompletedEvent });
+            Layout();
+            Require(body.VerticalOffset > maximum * .2 && panels.HistoryOpen && panels.ComposerOpen,
+                "Actual Thumb drag routed through ScrollBar changes the offered body only.");
+            var beforePage = body.VerticalOffset;
+            Require(track.IncreaseRepeatButton.Command == ScrollBar.PageDownCommand,
+                "The visible lower track uses the native page-down command.");
+            var repeat = track.IncreaseRepeatButton;
+            var clickable = Enumerable.Range(1, 9).Select(i => repeat.TranslatePoint(
+                new Point(repeat.ActualWidth / 2, repeat.ActualHeight * i / 10), bar))
+                .Any(point => bar.InputHitTest(point) is Visual target &&
+                    (ReferenceEquals(target, repeat) || repeat.IsAncestorOf(target)));
+            Require(clickable, "A painted lower track portion really hit-tests to the native page action.");
+            ScrollBar.PageDownCommand.Execute(null, repeat);
+            Layout();
+            Require(body.VerticalOffset > beforePage && panels.HistoryOpen && panels.ComposerOpen,
+                "The actual track command advances history, without window-stage transition.");
+            // RangeValue automation uses the same native handler.
+            var range = (IRangeValueProvider?)new ScrollBarAutomationPeer(bar).GetPattern(PatternInterface.RangeValue);
+            Require(range is not null && !range.IsReadOnly, "One native accessible range is exposed.");
+            range!.SetValue(.8);
+            Layout();
+            Require(body.VerticalOffset > maximum * .7 && panels.HistoryOpen && panels.ComposerOpen,
+                "Direct scrollbar movement reads the long body without changing stages.");
+            body.ScrollToVerticalOffset(Math.Max(0, maximum - 20));
+            Layout();
+            Wheel(-120, 1000, 1);
+            Require(body.VerticalOffset >= maximum - 1 && panels.HistoryOpen, "First wheel reaches actual lower endpoint.");
+            Wheel(-120, 1200, 1);
+            Require(panels.HistoryOpen, "Following physical notch in same lease must not close history.");
+            Wheel(120, 1300, 1);
+            Require(body.VerticalOffset < maximum - 1 && panels.HistoryOpen, "Direction reversal reads immediately.");
+            Wheel(-120, 1400, 1);
+            Wheel(-120, 1600, 1);
+            Require(panels.HistoryOpen, "Returning to end within same lease remains at history.");
+            Wheel(-60, 1850, 2);
+            Require(panels.HistoryOpen && panels.ComposerOpen, "New high-resolution half-notch is not a complete stage input.");
+            Wheel(-60, 1870, 2);
+            Require(!panels.HistoryOpen && panels.ComposerOpen, "A new edge-directed lease permits exactly the existing next stage.");
+            Wheel(-360, 1900, 2);
+            Require(!panels.HistoryOpen && panels.ComposerOpen, "One lease cannot skip the composer stage.");
+            panels.OpenBoth();
+            panels.CloseComposer();
+            Layout();
+            type.GetMethod("SetHistoryCollapsed", Flags)!.Invoke(panels, [longMessage.Id, false]);
+            Layout();
+            body = Body(longMessage.Id);
+            body.ScrollToEnd();
+            Layout();
+            var topTestMaximum = body.ExtentHeight - body.ViewportHeight;
+            Wheel(120, 2200, 3);
+            Require(body.VerticalOffset < topTestMaximum - 1 && !panels.ComposerOpen && panels.HistoryOpen,
+                "History-only upward gesture reads the body before composer opening.");
+            body.ScrollToHome();
+            Layout();
+            Wheel(120, 2400, 3);
+            Require(!panels.ComposerOpen, "The same upper-reaching lease cannot open the composer.");
+            Wheel(120, 2650, 4);
+            Require(panels.ComposerOpen && panels.HistoryOpen,
+                "A new upper-edge gesture allows the existing composer-opening stage.");
+            body.ScrollToEnd();
+            Layout();
+            panels.ResetWheelJourney();
+            panels.SetDraftText("保存する下書き");
+            var destination = panels.DraftDestination;
+            panels.ContinueOwnedWheelAt(ScrollGestureTarget.Navigation, -360, new(3000, 5));
+            Layout();
+            Require(!panels.HistoryOpen && panels.ComposerOpen, "Explicit navigation retains the existing next-stage action.");
+            panels.ContinueOwnedWheelAt(ScrollGestureTarget.Navigation, 120, new(3010, 5));
+            Layout();
+            Require(panels.HistoryOpen && panels.ComposerOpen && panels.DraftDestination == destination &&
+                panels.DraftText == "保存する下書き", "Explicit navigation reverses without waiting and preserves draft ownership.");
+            // Multiple real acquired cards: seeking an ordinal uses the same
+            // anchor path, and an active Thumb capture must not be overwritten
+            // by the next committed projection while the user drags.
+            panels.SetDraftText("");
+            var rows = Enumerable.Range(0, 35).Select(i => new ChatMessage(100 + i, $"scroll-card-{i}", "assistant",
+                $"カード {i}", null, DateTimeOffset.UnixEpoch.AddMinutes(i + 10))).ToArray();
+            panels.UpdateHistory(rows, []);
+            panels.SelectLatest();
+            Layout();
+            Require(bar.IsVisible && bar.Maximum == rows.Length, "Card range uses the loaded projection, not long-body length.");
+            bar.ApplyTemplate();
+            track = (Track)bar.Template.FindName("PART_Track", bar)!;
+            thumb = track.Thumb;
+            Require(thumb.CaptureMouse(), "The real Thumb must take capture for the drag writeback test.");
+            try
+            {
+                const double requested = 15.25;
+                bar.Value = requested;
+                Layout();
+                Require((bool)type.GetMethod("IsOfferedHistoryRow", Flags)!.Invoke(panels, [rows[15].Id])! &&
+                    Math.Abs(bar.Value - requested) < .001 && bar.IsMouseCaptureWithin && panels.HistoryOpen && panels.ComposerOpen,
+                    "During Thumb capture, direct loaded-row selection must not be overwritten by projection.");
+            }
+            finally { thumb.ReleaseMouseCapture(); }
+            Layout();
+            Require(bar.IsVisible && !bar.IsMouseCaptureWithin && panels.HistoryOpen && panels.ComposerOpen,
+                "Releasing the drag restores committed-position projection without changing windows.");
+
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
+            if (owner.IsVisible) owner.Close();
+        }
+    }
+
+    private static void CheckHistoryExternalScrollOverlay()
+    {
+        var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
+            Height = 140, ShowActivated = false, ShowInTaskbar = false };
+        var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(DesktopPanels);
+        object Card(string id) => ((System.Collections.IDictionary)type.GetField("_liveHistory", Flags)!.GetValue(panels)!)[id]!;
+        TextBoxBase Body(string id) => (TextBoxBase)Card(id).GetType().GetProperty("Body")!.GetValue(Card(id))!;
+        void Layout()
+        {
+            panels.Conversation.UpdateLayout();
+            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+        void Wheel(int delta, long timestamp, long generation)
+        {
+            panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, delta, new(timestamp, generation));
+            Layout();
+        }
+        owner.Show();
+        try
+        {
+            var area = NativeDesktop.WorkArea(owner);
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
+            panels.Attach();
+            var bar = (ScrollBar)type.GetField("_historyScrollBar", Flags)!.GetValue(panels)!;
+            // Separate projection/unknown-range scenario on the same production
+            // entry, with one acquired long external card and genuine cursor.
+            var cloudId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+            var identity = new CloudConversationIdentity("chatgpt", "scroll-fixture", "opaque-scroll");
+            var cloud = new CloudConversationThread(cloudId, new CloudConversationMetadata(identity, "work",
+                "過去取得可能", true, null, null, DateTimeOffset.UnixEpoch.AddMinutes(4), DateTimeOffset.UnixEpoch.AddMinutes(3), "履歴"));
+            var latest = new CloudCachedMessage("cloud-scroll-latest", cloudId, new("remote-scroll", "assistant",
+                string.Join("\n", Enumerable.Range(1, 300).Select(i => $"外部履歴 {i} これは長い履歴です。")), DateTimeOffset.UnixEpoch.AddMinutes(3), DateTimeOffset.UnixEpoch.AddMinutes(3), 1, true, true));
+            var requests = new List<(string ThreadId, string? Before)>();
+            Action<string, string?> observer = (threadId, before) => requests.Add((threadId, before));
+            type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [observer]);
+            void Publish(CloudThreadHistoryState state)
+            {
+                type.GetMethod("UpdateCloudHistory", Flags)!.Invoke(panels, [1L, "chatgpt", "scroll-fixture", new[] { cloud },
+                    new[] { latest }, new[] { state }, Array.Empty<string>()]);
+                Layout();
+            }
+            panels.UpdateHistory([], []);
+            Publish(new CloudThreadHistoryState(cloudId, false, true, null));
+            panels.SelectLatest();
+            type.GetMethod("NavigateThreadTitle", Flags)!.Invoke(panels, [cloudId, true]);
+            panels.CloseComposer();
+            Layout();
+            Require(requests.SequenceEqual(new[] { (cloudId, (string?)null) }),
+                "Opening an existing cached detail still initiates the ordinary fresh/latest request.");
+            // The real MainWindow callback releases the request in finally;
+            // the reader publishes loading and completed snapshots. An
+            // unchanged cached view alone cannot retire that request.
+            Publish(new CloudThreadHistoryState(cloudId, true, true, null));
+            panels.ReleaseCloudHistoryRequest(cloudId, null);
+            Publish(new CloudThreadHistoryState(cloudId, false, true, null));
+            type.GetMethod("SetHistoryCollapsed", Flags)!.Invoke(panels, [latest.MessageId, false]);
+            Layout();
+            var externalBody = Body(latest.MessageId);
+            externalBody.ScrollToHome();
+            Layout();
+            bar.ApplyTemplate();
+            var marker = (System.Windows.Shapes.Path)bar.Template.FindName("OlderMarker", bar)!;
+            Require(bar.IsVisible && marker.IsVisible && !marker.IsHitTestVisible &&
+                Equals(bar.Tag, "MoreOlder") && ((string)bar.ToolTip).Contains("全長未確定") &&
+                ((string)bar.ToolTip).Contains("取得可能") && bar.Maximum == 1,
+                "Provider unknown length is labeled as loaded scope; the range contains exactly one acquired row.");
+            var beforeOlder = requests.Count;
+            Wheel(120, 3000, 3);
+            Require(requests.Count == beforeOlder + 1 && requests.Last() == (cloudId, latest.MessageId) && !panels.ComposerOpen,
+                "Real upper boundary requests the existing older cursor, not the composer.");
+            Wheel(120, 3200, 3);
+            Require(requests.Count == beforeOlder + 1 && !panels.ComposerOpen &&
+                marker.IsVisible && Equals(bar.Tag, "PendingOlder") && ((string)bar.ToolTip).Contains("取得待ち"),
+                "Pending external history is not a terminal stage and does not duplicate the cursor request.");
+            Wheel(-120, 3300, 3);
+            Require(externalBody.VerticalOffset > 0 && panels.HistoryOpen,
+                "Reverse direction still reads the acquired body while older retrieval waits.");
+            Publish(new CloudThreadHistoryState(cloudId, true, true, null));
+            panels.ReleaseCloudHistoryRequest(cloudId, latest.MessageId);
+            Publish(new CloudThreadHistoryState(cloudId, false, false, null, VerifiedRange: true));
+            Require(bar.IsVisible && !marker.IsVisible && bar.Tag is null && bar.Maximum == 1 &&
+                !((string)bar.ToolTip).Contains("全長未確定"),
+                "A completed verified cursor (no additional rows) removes the unknown-range marker, not the actual long-body scrollbar.");
+            // A later independently observed incomplete range is not an
+            // available cursor or a request in progress. It has its own
+            // open-ended marker and accessible description.
+            Publish(new CloudThreadHistoryState(cloudId, false, false, "取得範囲未確定", VerifiedRange: false, HistoryMayHaveGaps: true));
+            Require(bar.IsVisible && marker.IsVisible && Equals(bar.Tag, "UnknownOlder") &&
+                ((string)bar.ToolTip).Contains("続行先未確認") && ((string)bar.ToolTip).Contains("全長未確定") &&
+                requests.Count == beforeOlder + 1 && panels.HistoryOpen && !panels.ComposerOpen,
+                "A provider gap without a known cursor remains distinct from successful completion or pending retrieval.");
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
+            if (owner.IsVisible) owner.Close();
+        }
+    }
+
+    private static void CheckHistoryOverlayGeometry()
+    {
+        var bubbleMethod = typeof(DesktopPanels).GetMethod("Bubble", BindingFlags.Static | BindingFlags.NonPublic)!;
+        foreach (var scale in new[] { 1.0, 1.25, 1.5, 2.0 })
+        foreach (var width in new[] { 112.0, 245.0, 320.0 })
+        foreach (var side in new[] { OverlaySide.Left, OverlaySide.Right, OverlaySide.Above, OverlaySide.Below })
+        foreach (var translucent in new[] { false, true })
+        {
+            var root = new NativeConversationLayout { UseLayoutRounding = true, ClipToBounds = true };
+            var stack = new NativeHistoryStack();
+            var bar = new ScrollBar { Orientation = Orientation.Vertical, Width = NativeConversationLayout.HistoryOverlayWidth,
+                Maximum = 5, ViewportSize = 1, Value = 2, OverridesDefaultStyle = true };
+            bar.SetResourceReference(FrameworkElement.StyleProperty, "HistoryOverlayScrollBar");
+            var title = new TextBlock { Text = "見出し", TextTrimming = TextTrimming.CharacterEllipsis };
+            var action = new Button { Content = "☆", Width = 24, Height = 24, Padding = new Thickness(0) };
+            var header = new DockPanel();
+            DockPanel.SetDock(action, Dock.Right);
+            header.Children.Add(action);
+            header.Children.Add(title);
+            var link = new Hyperlink(new Run("リンク")) { NavigateUri = new Uri("https://example.com") };
+            var rich = new RichTextBox(new FlowDocument(new Paragraph(link))) { IsReadOnly = true, Height = 52, Padding = new Thickness(0) };
+            rich.Document.PagePadding = new Thickness(0);
+            var plain = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Height = 44,
+                Text = "狭い幅で折り返しを確認するための本文" };
+            var image = new Image { Source = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4),
+                Height = 24, Stretch = Stretch.Uniform };
+            var content = new StackPanel();
+            foreach (var child in new FrameworkElement[] { header, rich, plain, image }) content.Children.Add(child);
+            var paper = new SolidColorBrush(Color.FromArgb(translucent ? (byte)200 : (byte)255, 255, 247, 229));
+            var bubble = (DockPanel)bubbleMethod.Invoke(null, [content, paper, side])!;
+            var summary = (Border)DesktopPanels.BuildThreadSummary(new HistoryRow("summary", null, "summary", "一覧の題名", "取得済み"),
+                () => { }, 2026, paper);
+            stack.Children.Add(summary);
+            stack.Children.Add(bubble);
+            stack.SetMinimumCardHeight(20);
+            root.History = stack;
+            root.HistoryOverlay = bar;
+            root.Children.Add(stack);
+            root.Children.Add(bar);
+            root.SetClientBudget(width, 600);
+            VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
+            void Layout()
+            {
+                root.Measure(new Size(width, 600));
+                root.Arrange(new Rect(0, 0, width, root.DesiredSize.Height));
+                root.UpdateLayout();
+            }
+            Rect Bounds(FrameworkElement element) => element.TransformToAncestor(root).TransformBounds(new Rect(element.RenderSize));
+            var observed = new FrameworkElement[] { stack, summary, (FrameworkElement)summary.Child, bubble, header, title, action, rich, plain, image };
+            (Rect[], Size, double, double) Snapshot() => (observed.Select(Bounds).ToArray(), root.DesiredSize, plain.ExtentHeight, rich.ExtentHeight);
+            Layout();
+            Require(stack.Offers(summary) && stack.Offers(bubble), "Geometry fixture must offer both actual surfaces.");
+            var a = Snapshot();
+            var lane = Bounds(bar);
+            foreach (var element in observed.Skip(4).Prepend((FrameworkElement)summary.Child))
+                Require(!lane.IntersectsWith(Bounds(element)),
+                    $"Overlay lane intersects existing interactive/readable content: {element.GetType().Name}, scale={scale}, width={width}, side={side}.");
+            var tail = (FrameworkElement)bubble.Children[0];
+            var overlap = Rect.Intersect(lane, Bounds(tail));
+            if (!overlap.IsEmpty && overlap.Width > .01 && overlap.Height > .01)
+            {
+                var point = new Point(overlap.X + overlap.Width / 2 - lane.X, overlap.Y + overlap.Height / 2 - lane.Y);
+                Require(bar.Clip is { } clip && !clip.FillContains(point), "Actual tail intersection must be excluded from painting and hit testing.");
+                Require(new RectangleGeometry(new Rect(bar.RenderSize)).FillContains(point),
+                    "Negative control: the uncut lane would cover the existing tail.");
+            }
+            bar.Visibility = Visibility.Hidden;
+            Layout();
+            var b = Snapshot();
+            Require(a.Item1.SequenceEqual(b.Item1) && a.Item2 == b.Item2 && a.Item3 == b.Item3 && a.Item4 == b.Item4,
+                $"Non-occupying geometry changed at scale={scale}, width={width}, side={side}, translucent={translucent}.");
         }
     }
 

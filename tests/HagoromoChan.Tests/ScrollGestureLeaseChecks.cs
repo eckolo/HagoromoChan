@@ -34,4 +34,39 @@ internal static class ScrollGestureLeaseChecks
         lease.Begin(ScrollGestureTarget.Composer, 3000);
         Require(!lease.TryContinue(2999, true, out _, out _), "A clock discontinuity fails open.");
     }
+    public static void HistoryBoundaryAndPosition()
+    {
+        var journey = new HistoryWheelJourney();
+        Require(!journey.Observe(new(1000, 1)) && journey.AllowsStage(true), "Fresh real gesture.");
+        journey.ConsumeHistory();
+        Require(journey.Observe(new(1249, 1)) && !journey.AllowsStage(true), "Continuation at last moment cannot switch stage.");
+        Require(journey.Observe(new(1498, 1)) && !journey.AllowsStage(true), "Rolling lease, including delayed callbacks.");
+        Require(!journey.Observe(new(1748, 2)) && journey.AllowsStage(true), "New physical generation can switch.");
+        journey.ChangeStage();
+        Require(!journey.AllowsStage(true) && journey.AllowsStage(false), "History route only one stage; explicit non-history reverse unchanged.");
+        Require(journey.Observe(new(1750, 2)) && !journey.AllowsStage(true), "Direction is not a new lease.");
+        Require(!journey.Observe(new(1751, 3)) && journey.AllowsStage(true), "Explicit cancellation/new ownership starts a new intent.");
+        journey.Reset();
+        journey.Observe(new(0, null));
+        journey.ConsumeHistory();
+        Require(journey.Observe(new(249, null)) && !journey.AllowsStage(true), "Local fallback uses 250ms too.");
+        Require(!journey.Observe(new(499, null)) && journey.AllowsStage(true), "Exact quiet boundary.");
+        journey.ConsumeHistory();
+        Require(!journey.Observe(new(498, null)) && journey.AllowsStage(true), "Clock reversal does not retain old fallback.");
+        Require(!HistoryScrollPosition.From(2, 0, 1, 0, 0, 0, 0).Visible, "All short rows visible: no bar.");
+        var first = HistoryScrollPosition.From(4, 0, 1, 0, 0, 0, 0);
+        var middle = HistoryScrollPosition.From(4, 1, 2, 1, 0, 0, 0);
+        var last = HistoryScrollPosition.From(4, 2, 3, 2, 0, 0, 0);
+        Require(first.Visible && first.Value == 0 && middle.Value > first.Value && last.Value == 4, "Actual offered range projects loaded order.");
+        foreach (var offset in new[] { 0.0, 20.0, 40.0, 80.0 })
+        {
+            var position = HistoryScrollPosition.From(1, 0, 0, 0, offset, 80, 20);
+            var target = HistoryScrollPosition.Target(1, position.Value);
+            Require(position.Visible && target.Row == 0 && Math.Abs(target.Fraction - offset / 80) < .001,
+                "Sole long body projected to its actual fraction and recovered.");
+        }
+        Require(HistoryScrollPosition.Target(4, 4) == (3, 1.0) &&
+            HistoryScrollPosition.Target(4, 1.25) == (1, .25), "Endpoint and interior map to loaded row.");
+        Require(!HistoryScrollPosition.From(3, -1, 1, 0, 0, 0, 0).Visible, "Unlaid out view cannot claim position.");
+    }
 }

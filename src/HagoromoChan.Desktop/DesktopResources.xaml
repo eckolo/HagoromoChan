@@ -38,4 +38,52 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Cursor" Value="Hand" />
     </Style>
+    <!-- One narrow overlay in the existing history margin; no arrow boxes
+         or minimum track height imposed on history measurement. -->
+    <Style x:Key="HistoryOverlayScrollBar" TargetType="{x:Type primitives:ScrollBar}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type primitives:ScrollBar}">
+                    <Border Background="#8853677A" CornerRadius="3" SnapsToDevicePixels="True">
+                        <Grid>
+                        <primitives:Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
+                            <primitives:Track.DecreaseRepeatButton>
+                                <primitives:RepeatButton Command="{x:Static primitives:ScrollBar.PageUpCommand}" Focusable="False" Interval="150">
+                                    <primitives:RepeatButton.Template><ControlTemplate TargetType="{x:Type primitives:RepeatButton}"><Border Background="Transparent"/></ControlTemplate></primitives:RepeatButton.Template>
+                                </primitives:RepeatButton>
+                            </primitives:Track.DecreaseRepeatButton>
+                            <primitives:Track.Thumb>
+                                <primitives:Thumb MinHeight="12" Focusable="False">
+                                    <primitives:Thumb.Template><ControlTemplate TargetType="{x:Type primitives:Thumb}"><Border Background="#E6C8994A" CornerRadius="3"/></ControlTemplate></primitives:Thumb.Template>
+                                </primitives:Thumb>
+                            </primitives:Track.Thumb>
+                            <primitives:Track.IncreaseRepeatButton>
+                                <primitives:RepeatButton Command="{x:Static primitives:ScrollBar.PageDownCommand}" Focusable="False" Interval="150">
+                                    <primitives:RepeatButton.Template><ControlTemplate TargetType="{x:Type primitives:RepeatButton}"><Border Background="Transparent"/></ControlTemplate></primitives:RepeatButton.Template>
+                                </primitives:RepeatButton>
+                            </primitives:Track.IncreaseRepeatButton>
+                        </primitives:Track>
+                        <!-- Open upper edge indicates that loaded scope is not
+                             the remote total. The pointer still hits the Track. -->
+                        <Path x:Name="OlderMarker" Data="M 0,4 L 2.5,1 L 5,4" Stroke="#FFF7E5" StrokeThickness="1.2"
+                              Width="6" Height="6" HorizontalAlignment="Center" VerticalAlignment="Top"
+                              IsHitTestVisible="False" Visibility="Collapsed" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Tag" Value="MoreOlder"><Setter TargetName="OlderMarker" Property="Visibility" Value="Visible" /></Trigger>
+                        <Trigger Property="Tag" Value="UnknownOlder">
+                            <Setter TargetName="OlderMarker" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="OlderMarker" Property="StrokeDashArray" Value="1,1" />
+                        </Trigger>
+                        <Trigger Property="Tag" Value="PendingOlder">
+                            <Setter TargetName="OlderMarker" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="OlderMarker" Property="Stroke" Value="#F6B653" />
+                            <Setter TargetName="OlderMarker" Property="StrokeDashArray" Value="1,1" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 </ResourceDictionary>

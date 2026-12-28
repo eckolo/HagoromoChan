@@ -421,6 +421,7 @@ internal sealed partial class DesktopPanels
         if (_cloudStates.Any(s => s.ThreadId == thread.ThreadId && (s.Loading || s.CatalogPending))) return false;
         if (!_cloudPageRequests.Add((thread.ThreadId, before))) return false;
         CloudHistoryRequested.Invoke(thread.ThreadId, before);
+        UpdateHistoryScrollBar();
         return true;
     }
 
