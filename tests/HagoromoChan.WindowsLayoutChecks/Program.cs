@@ -1762,6 +1762,8 @@ internal static class Program
             panels.OpenBoth();
             panels.CloseComposer();
             Layout();
+            type.GetMethod("SetHistoryCollapsed", Flags)!.Invoke(panels, [longMessage.Id, false]);
+            Layout();
             body = Body(longMessage.Id);
             body.ScrollToEnd();
             Layout();
@@ -1861,13 +1863,26 @@ internal static class Program
             var requests = new List<(string ThreadId, string? Before)>();
             Action<string, string?> observer = (threadId, before) => requests.Add((threadId, before));
             type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [observer]);
+            void Publish(CloudThreadHistoryState state)
+            {
+                type.GetMethod("UpdateCloudHistory", Flags)!.Invoke(panels, [1L, "chatgpt", "scroll-fixture", new[] { cloud },
+                    new[] { latest }, new[] { state }, Array.Empty<string>()]);
+                Layout();
+            }
             panels.UpdateHistory([], []);
-            type.GetMethod("UpdateCloudHistory", Flags)!.Invoke(panels, [1L, "chatgpt", "scroll-fixture", new[] { cloud },
-                new[] { latest }, new[] { new CloudThreadHistoryState(cloudId, false, true, null) }, Array.Empty<string>()]);
+            Publish(new CloudThreadHistoryState(cloudId, false, true, null));
             panels.SelectLatest();
             type.GetMethod("NavigateThreadTitle", Flags)!.Invoke(panels, [cloudId, true]);
             panels.CloseComposer();
             Layout();
+            Require(requests.SequenceEqual(new[] { (cloudId, (string?)null) }),
+                "Opening an existing cached detail still initiates the ordinary fresh/latest request.");
+            // The real MainWindow callback releases the request in finally;
+            // the reader publishes loading and completed snapshots. An
+            // unchanged cached view alone cannot retire that request.
+            Publish(new CloudThreadHistoryState(cloudId, true, true, null));
+            panels.ReleaseCloudHistoryRequest(cloudId, null);
+            Publish(new CloudThreadHistoryState(cloudId, false, true, null));
             type.GetMethod("SetHistoryCollapsed", Flags)!.Invoke(panels, [latest.MessageId, false]);
             Layout();
             var externalBody = Body(latest.MessageId);
@@ -1890,6 +1905,20 @@ internal static class Program
             Wheel(-120, 3300, 3);
             Require(externalBody.VerticalOffset > 0 && panels.HistoryOpen,
                 "Reverse direction still reads the acquired body while older retrieval waits.");
+            Publish(new CloudThreadHistoryState(cloudId, true, true, null));
+            panels.ReleaseCloudHistoryRequest(cloudId, latest.MessageId);
+            Publish(new CloudThreadHistoryState(cloudId, false, false, null, VerifiedRange: true));
+            Require(bar.IsVisible && !marker.IsVisible && bar.Tag is null && bar.Maximum == 1 &&
+                !((string)bar.ToolTip).Contains("全長未確定"),
+                "A completed verified cursor (no additional rows) removes the unknown-range marker, not the actual long-body scrollbar.");
+            // A later independently observed incomplete range is not an
+            // available cursor or a request in progress. It has its own
+            // open-ended marker and accessible description.
+            Publish(new CloudThreadHistoryState(cloudId, false, false, "取得範囲未確定", VerifiedRange: false, HistoryMayHaveGaps: true));
+            Require(bar.IsVisible && marker.IsVisible && Equals(bar.Tag, "UnknownOlder") &&
+                ((string)bar.ToolTip).Contains("続行先未確認") && ((string)bar.ToolTip).Contains("全長未確定") &&
+                requests.Count == beforeOlder + 1 && panels.HistoryOpen && !panels.ComposerOpen,
+                "A provider gap without a known cursor remains distinct from successful completion or pending retrieval.");
         }
         finally
         {
