@@ -3750,13 +3750,9 @@ internal static class Program
             throw new LayoutCheckFailure("The live history body must be backed by its actual bubble paper.");
         Require(livePaper.Color.A == expectedPaperAlpha && livePaper.Opacity == 1,
             $"Terminal capture paper setting differs: expected alpha={expectedPaperAlpha}, actual={livePaper.Color.A}, opacity={livePaper.Opacity}.");
-        // Prove the current paint on the production paper before comparing
-        // text. Do not let two equally stale alpha values pass as equivalent.
-        var livePadding = CaptureInteriorPixel(client, liveFrame,
-            new Point(5, liveFrame.ActualHeight / 2), dpi);
-        Console.WriteLine($"INFORMATION terminal paper preflight: expected alpha={expectedPaperAlpha}, live brush={livePaper.Color}, actual BGRA={string.Join(",", livePadding)}");
-        Require(livePadding[3] == expectedPaperAlpha,
-            $"Terminal live paper preflight differs: expected alpha={expectedPaperAlpha}, actual BGRA={string.Join(",", livePadding)}.");
+        // The actual card can extend beyond its ancestor's visible history
+        // area. Verify paper on the registered terminal text pixels below,
+        // not at an unrelated (and possibly clipped) frame midpoint.
         // The reference has the same color but an independent immutable
         // resource. Sharing a mutable brush between successive live HWNDs
         // lets their composition-channel lifetime affect the reference.
@@ -3817,11 +3813,6 @@ internal static class Program
             referenceClient.UpdateLayout();
             var referenceAnchor = Anchor(reference, referenceClient, 0);
             var referenceEnd = Anchor(reference, referenceClient, finalLine.Length - 1);
-            var referencePaddingPixel = CaptureInteriorPixel(referenceClient, referenceRoot,
-                new Point(referenceRoot.ActualWidth / 2, referenceRoot.ActualHeight - 8), dpi);
-            Console.WriteLine($"INFORMATION terminal reference preflight: expected alpha={expectedPaperAlpha}, reference BGRA={string.Join(",", referencePaddingPixel)}, live BGRA={string.Join(",", livePadding)}");
-            Require(TerminalPaperMatches(referencePaddingPixel, livePadding, expectedPaperAlpha),
-                $"Terminal paper preflight differs: expected alpha={expectedPaperAlpha}, ref={string.Join(",", referencePaddingPixel)}, live={string.Join(",", livePadding)}.");
             Require(Math.Abs(referenceAnchor.Y - referenceEnd.Y) < 1 / dpi.DpiScaleY &&
                 Math.Abs((end.X - liveAnchor.X) - (referenceEnd.X - referenceAnchor.X)) < 1 / dpi.DpiScaleX,
                 "Production marker and reference do not share single-line metrics.");
@@ -3856,11 +3847,26 @@ internal static class Program
                 var offset = i * 4;
                 var referencePixel = referencePaper.AsSpan(offset, 4);
                 var actualPixel = actualPaper.AsSpan(offset, 4);
+                if (sampleOffset < 0)
+                {
+                    // Select this sample by the independent reference ink
+                    // mask and the actual visible viewport, not by finding a
+                    // color that happens to match. The no-ink bytes are from
+                    // exactly the same raster/registered pixels as the text.
+                    var referenceCenter = new Point(referenceX + (i % w + .5) / dpi.DpiScaleX,
+                        referenceY + (i / w + .5) / dpi.DpiScaleY);
+                    var liveHit = VisualTreeHelper.HitTest(client, center)?.VisualHit;
+                    var referenceHit = VisualTreeHelper.HitTest(referenceClient, referenceCenter)?.VisualHit;
+                    Require(IsOnSurface(liveHit, liveFrame) && IsOnSurface(referenceHit, referenceRoot),
+                        $"Terminal registered preflight is not on its actual paper: live center={center}, hit={liveHit?.GetType().Name ?? "none"}, " +
+                        $"reference center={referenceCenter}, hit={referenceHit?.GetType().Name ?? "none"}.");
+                    Console.WriteLine($"INFORMATION terminal registered paper preflight: expected alpha={expectedPaperAlpha}, live center={center}, hit={liveHit!.GetType().Name}, actual BGRA={string.Join(",", actualPixel.ToArray())}, reference center={referenceCenter}, hit={referenceHit!.GetType().Name}, reference BGRA={string.Join(",", referencePixel.ToArray())}");
+                    sampleOffset = offset;
+                }
                 Require(TerminalPaperMatches(referencePixel, actualPixel, expectedPaperAlpha),
                     $"Terminal no-ink paper differs at [{i % w},{i / w}] ({center}): expected alpha={expectedPaperAlpha}, " +
                     $"ref={string.Join(",", referencePixel.ToArray())}, live={string.Join(",", actualPixel.ToArray())}, " +
                     $"BGRA equal={referencePixel.SequenceEqual(actualPixel)}.");
-                if (sampleOffset < 0) sampleOffset = offset;
                 checkedPaperPixels++;
             }
             Require(checkedPaperPixels > 0, "No interior terminal marker pixels verified equivalent paper.");
@@ -4014,6 +4020,13 @@ internal static class Program
         return mask;
     }
 
+    private static bool IsOnSurface(DependencyObject? hit, FrameworkElement surface)
+    {
+        for (var ancestor = hit; ancestor is not null; ancestor = VisualTreeHelper.GetParent(ancestor))
+            if (ReferenceEquals(ancestor, surface)) return true;
+        return false;
+    }
+
     private static byte[] CaptureInteriorPixel(FrameworkElement root, FrameworkElement surface, Point local, DpiScale dpi)
     {
         AwaitRenderPass(root);
@@ -4021,10 +4034,7 @@ internal static class Program
         int x = (int)Math.Floor(point.X * dpi.DpiScaleX), y = (int)Math.Floor(point.Y * dpi.DpiScaleY);
         var center = new Point((x + .5) / dpi.DpiScaleX, (y + .5) / dpi.DpiScaleY);
         var hit = VisualTreeHelper.HitTest(root, center)?.VisualHit;
-        bool onSurface = false;
-        for (DependencyObject? ancestor = hit; ancestor is not null; ancestor = VisualTreeHelper.GetParent(ancestor))
-            if (ReferenceEquals(ancestor, surface)) { onSurface = true; break; }
-        Require(onSurface, $"Terminal preflight pixel {center} is not on its intended surface {surface.GetType().Name}.");
+        Require(IsOnSurface(hit, surface), $"Terminal preflight pixel {center} is not on its intended surface {surface.GetType().Name}.");
         // Use the same actual-root direct-capture physical pixel grid, after
         // the render barrier and the pixel-center surface check.
         return CopyTerminalPixels(root, x / dpi.DpiScaleX, y / dpi.DpiScaleY, 1, 1, dpi);
