@@ -2955,20 +2955,48 @@ internal static class Program
                 CloudSendDelivery.Accepted,CloudSendCorrelation.AnswerCandidate,
                 oldCloud.Entry.SourceMessageId,latestCloud.Entry.SourceMessageId,DateTimeOffset.UnixEpoch,DateTimeOffset.UnixEpoch);
             var originTarget=new CloudSendTarget(cloudId,cloudIdentity,"work");
+            TextBlock CurrentOriginLabel()
+            {
+                var card=live[oldCloud.MessageId] ?? throw new LayoutCheckFailure("Origin fixture card no longer offered.");
+                return (TextBlock)card.GetType().GetProperty("Metadata")!.GetValue(card)!;
+            }
+            string OriginDetails() =>
+                $"label={CurrentOriginLabel().Text}, retained={ReferenceEquals(requestLabel,CurrentOriginLabel())}, " +
+                $"draftLength={editor.Text.Length}, draftExact={editor.Text=="クラウド下書き"}, " +
+                $"destination={Destination().ThreadId}, expected={cloudId}, scope={cloudIdentity.AccountScope}, " +
+                $"rows={string.Join(",",OfferedHistory())}, planApplications={type.GetField("_conversationPlanApplications",Flags)!.GetValue(panels)}";
+            void CheckOrigin(string expected,string context)
+            {
+                Console.WriteLine("INFORMATION "+context+": "+OriginDetails());
+                Require(CurrentOriginLabel().Text.StartsWith(expected) &&
+                    (expected!="依頼" || !CurrentOriginLabel().Text.Contains("推定")) &&
+                    editor.Text=="クラウド下書き" && Destination().ThreadId==cloudId,
+                    context+". "+OriginDetails());
+            }
+
+            Invoke("SetCloudSendStatuses",0L,originTarget,new[]{originStatus});
+            Layout("stale generation may not attribute an external request");
+            CheckOrigin("依頼","Stale generation is a negative origin control");
+            Invoke("SetCloudSendStatuses",1L,originTarget with {
+                Identity=originTarget.Identity with {AccountScope="other-fixture"}},new[]{originStatus});
+            Layout("different account may not attribute an external request");
+            CheckOrigin("依頼","Different account is a negative origin control");
+            Invoke("SetCloudSendStatuses",1L,originTarget,new[]{originStatus with {
+                CandidateUserId="another-source-message"}});
+            Layout("nonmatching source identity may not attribute an external request");
+            CheckOrigin("依頼","Different source identity is a negative origin control");
+
             Invoke("SetCloudSendStatuses",1L,originTarget,new[]{originStatus});
             Layout("external request origin from local send candidate");
-            Require(requestLabel.Text.StartsWith("あなた（SSP推定）") && editor.Text=="クラウド下書き",
-                "Only a scoped candidate changes the speaker label; draft text unchanged.");
+            CheckOrigin("あなた（SSP推定）","Only a scoped candidate changes the speaker label; draft text unchanged");
             Invoke("SetCloudSendStatuses",1L,originTarget,new[]{originStatus with {
                 Origin=CloudSendOrigin.DotSent}});
             Layout("external request Dot origin candidate");
-            Require(requestLabel.Text.StartsWith("羽衣ちゃん（送信元推定）"),
-                "A separately recorded Dot-origin candidate has its own label.");
+            CheckOrigin("羽衣ちゃん（送信元推定）","A separately recorded Dot-origin candidate has its own label");
             Invoke("SetCloudSendStatuses",1L,originTarget,new[]{originStatus with {
                 Correlation=CloudSendCorrelation.Ambiguous,CandidateUserId=null,CandidateAnswerId=null}});
             Layout("ambiguous origin removes attribution");
-            Require(requestLabel.Text.StartsWith("依頼")&&!requestLabel.Text.Contains("推定"),
-                "A competing candidate revokes the display-only attribution.");
+            CheckOrigin("依頼","A competing candidate revokes the display-only attribution");
 
             Phase("Transient cloud transport recovery preserves only verified same-session navigation");
             var cloudSession = Guid.NewGuid();

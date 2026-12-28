@@ -55,8 +55,21 @@ internal sealed partial class DesktopPanels
             statuses.Select(row=>row.RequestId).Distinct().Count()!=statuses.Length)
             throw new ArgumentException("Cloud send status scope mismatch.");
         if(_cloudSendStatuses.TryGetValue(target.ThreadId,out var prior)&&prior.SequenceEqual(statuses))return;
+        var before=prior??[];
+        var affected=before.Concat(statuses).Select(row=>row.CandidateUserId).OfType<string>()
+            .Distinct(StringComparer.Ordinal);
+        var headerChanged=affected.Any(sourceId=>
+            CloudSendPresentation.OriginLabel(target.ThreadId,sourceId,before)!=
+            CloudSendPresentation.OriginLabel(target.ThreadId,sourceId,statuses));
         _cloudSendStatuses[target.ThreadId]=statuses.ToArray();
-        RequestArrange();
+        if(headerChanged)
+        {
+            // Origin is view metadata outside the immutable M05 HistoryRow.
+            // EquivalentHistory otherwise sees an identical plan and skips
+            // ConfigureHistoryCard/ApplyHistoryHeader on retained cards.
+            _lastConversationPlan=null;
+            RequestArrange();
+        }
     }
 
     private string? CloudSendOriginLabel(HistoryRow row) =>
@@ -147,6 +160,7 @@ internal sealed partial class DesktopPanels
             _cloudViewProvider = provider;
             _cloudViewScope = accountScope;
             _cloudPageRequests.Clear();
+            if(_cloudSendStatuses.Count!=0)_lastConversationPlan=null;
             _cloudSendStatuses.Clear();
             _cloudUnreadNavigation = null;
             // Old draft survives in its own buffer, but it cannot become
