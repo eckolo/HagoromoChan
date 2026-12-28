@@ -135,9 +135,10 @@ export async function invokeCloudSend(op,cfg,io) {
   // A provider send may only be attempted on the first successful durable
   // claim. A lost claim response must not call send. Replays only read status.
   let receipt;
-  try { receipt=await io.claim({requestId:op.intent.requestId,target:op.intent.target,
+  try { receipt=await io.claim({sessionId:op.sessionId,operationId:op.operationId,requestId:op.intent.requestId,target:op.intent.target,
     grantBinding:cfg.grantBinding}); } catch { return {state:'claim_unconfirmed'}; }
-  if(receipt?.claimed!==true || receipt.requestId!==op.intent.requestId ||
+  if(receipt?.claimed!==true || receipt.sessionId!==op.sessionId || receipt.operationId!==op.operationId ||
+     receipt.requestId!==op.intent.requestId ||
      !sameTarget(receipt.target,op.intent.target) || receipt.grantBinding!==cfg.grantBinding ||
      receipt.intent?.requestId!==op.intent.requestId || !sameTarget(receipt.intent.target,op.intent.target) ||
      receipt.intent.text!==op.intent.text || receipt.intent.origin!==op.intent.origin)
@@ -151,7 +152,7 @@ export async function invokeCloudSend(op,cfg,io) {
     // Even a human-readable busy/error is conservatively unknown.
   }catch{/* Do not auto-retry; the provider may have accepted. */}
   try{
-    await io.finish({requestId:op.intent.requestId,target:op.intent.target,grantBinding:cfg.grantBinding,...result});
+    await io.finish({sessionId:op.sessionId,operationId:op.operationId,requestId:op.intent.requestId,target:op.intent.target,grantBinding:cfg.grantBinding,...result});
   }catch{return {state:'result_unconfirmed'};}
   return {state:'recorded',...result};
 }

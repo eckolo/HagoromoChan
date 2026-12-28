@@ -98,11 +98,17 @@ public sealed partial class ChatStore
 
     // At most one unresolved submission per scoped destination. An ambiguous
     // result isn't an invitation to send again; different threads may progress.
-    public CloudSendRecord RegisterCloudSend(CloudSendIntent intent, string binding, CloudSendBoundary boundary)
+    public CloudSendRecord RegisterCloudSend(CloudSendIntent intent, string binding, CloudSendBoundary boundary) =>
+        RegisterCloudSendCore(intent, binding, boundary);
+
+    public CloudSendRecord PrepareCloudSend(CloudSendIntent intent, string binding) =>
+        RegisterCloudSendCore(intent, binding, null);
+
+    private CloudSendRecord RegisterCloudSendCore(CloudSendIntent intent, string binding, CloudSendBoundary? boundary)
     {
         ArgumentNullException.ThrowIfNull(intent);
         ValidateCloudSendKey(binding);
-        ValidateCloudSendBoundary(boundary);
+        if (boundary is not null) ValidateCloudSendBoundary(boundary);
         if (intent.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(intent.Text) ||
             System.Text.Encoding.UTF8.GetByteCount(intent.Text) > 64 * 1024 ||
             !Enum.IsDefined(intent.Origin))
@@ -116,7 +122,7 @@ public sealed partial class ChatStore
             if (prior is not null)
             {
                 if (prior.Intent != intent || prior.GrantBinding != binding ||
-                    !SameCloudSendBoundary(prior.Boundary, boundary))
+                    (boundary is not null && (prior.Boundary is null || !SameCloudSendBoundary(prior.Boundary, boundary))))
                     throw new ConflictException("A cloud send request cannot be changed.");
                 tx.Commit();
                 return prior;
@@ -136,13 +142,66 @@ public sealed partial class ChatStore
                         throw new ConflictException("The conversation contains an unresolved cloud send.");
                 }
             }
-            var entry = new CloudSendRecord(intent, binding, boundary with
+            var entry = new CloudSendRecord(intent, binding, boundary is null ? null : boundary with
             {
                 KnownTurnIds = boundary.KnownTurnIds.ToArray(), KnownUserIds = boundary.KnownUserIds.ToArray()
-            }, CloudSendDelivery.Queued, CloudSendCorrelation.Unknown);
+            }, boundary is null ? CloudSendDelivery.Preparing : CloudSendDelivery.Queued, CloudSendCorrelation.Unknown,
+                CreatedAt:DateTimeOffset.UtcNow);
             WriteCloudSend(entry, tx, insert: true);
             tx.Commit();
             return entry;
+        }
+    }
+
+    public CloudSendRecord BindCloudSendBoundary(Guid requestId, CloudSendTarget target, string binding,
+        CloudSendBoundary boundary)
+    {
+        ValidateCloudSendBoundary(boundary);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            ValidateCloudSendTarget(target);
+            using var tx = connection.BeginTransaction();
+            var record = RequireCloudSend(requestId, target, binding, tx);
+            if (record.Boundary is not null)
+            {
+                if (!SameCloudSendBoundary(record.Boundary, boundary))
+                    throw new ConflictException("Cloud send boundary cannot change.");
+                tx.Commit();
+                return record;
+            }
+            if (record.Delivery != CloudSendDelivery.Preparing)
+                throw new ConflictException("Cloud send cannot prepare.");
+            var result = record with { Delivery = CloudSendDelivery.Queued, Boundary = boundary with
+            {
+                KnownTurnIds = boundary.KnownTurnIds.ToArray(), KnownUserIds = boundary.KnownUserIds.ToArray()
+            }};
+            WriteCloudSend(result, tx);
+            tx.Commit();
+            return result;
+        }
+    }
+
+    public CloudSendRecord[] ListCloudSendRecords(string binding, string accountScope, string? threadId = null)
+    {
+        ValidateCloudSendKey(binding);
+        ValidateCloudSendKey(accountScope);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = threadId is null ? "SELECT record_json FROM cloud_send_ledger" :
+                "SELECT record_json FROM cloud_send_ledger WHERE thread_id=$thread";
+            if (threadId is not null) cmd.Parameters.AddWithValue("$thread", threadId);
+            using var rows = cmd.ExecuteReader();
+            var result = new List<CloudSendRecord>();
+            while (rows.Read())
+            {
+                var row = DecodeCloudSend(rows.GetString(0));
+                if (row.GrantBinding == binding && row.Intent.Target.Identity.AccountScope == accountScope)
+                    result.Add(row);
+            }
+            return result.ToArray();
         }
     }
 
@@ -170,7 +229,7 @@ public sealed partial class ChatStore
             using var tx = connection.BeginTransaction();
             var record = RequireCloudSend(requestId, target, binding, tx);
             if (record.Delivery != CloudSendDelivery.Queued) return false;
-            WriteCloudSend(record with { Delivery = CloudSendDelivery.Started }, tx);
+            WriteCloudSend(record with { Delivery = CloudSendDelivery.Started, StartedAt = DateTimeOffset.UtcNow }, tx);
             tx.Commit();
             return true;
         }
@@ -212,7 +271,7 @@ public sealed partial class ChatStore
             using var tx = connection.BeginTransaction();
             var record = RequireCloudSend(requestId, target, binding, tx);
             if (evidence.Target != target) throw new ValidationException("Cloud send observation mismatch.");
-            if (record.Delivery is CloudSendDelivery.Queued or CloudSendDelivery.Rejected)
+            if (record.Delivery is CloudSendDelivery.Preparing or CloudSendDelivery.Queued or CloudSendDelivery.Rejected)
                 throw new ConflictException("Cloud send not invoked.");
             var result = CloudSendMatching.Apply(record, evidence);
             WriteCloudSend(result, tx);
@@ -233,7 +292,7 @@ internal static class CloudSendMatching
             Correlation = state, CandidateTurnId = null, CandidateUserId = null, CandidateAnswerId = null
         };
         if (record.Correlation == CloudSendCorrelation.Ambiguous) return record;
-        var boundary = record.Boundary;
+        var boundary = record.Boundary ?? throw new InvalidOperationException("Cloud send boundary is not verified.");
         if (!evidence.CompleteRange || evidence.NewTurns is null || evidence.NewTurns.Length > 512 ||
             (boundary.VerifiedEmpty
                 ? !evidence.ReachedVerifiedEmpty || evidence.ReachedBoundaryTurnId is not null

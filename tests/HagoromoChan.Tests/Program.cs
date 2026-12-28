@@ -14,6 +14,7 @@ try
 TestDiagnostic.ConfigureRedirectedConsole();
 var tests = new (string Id, string Name, Action Run)[]
 {
+    ("Core.CloudSendChecks.AuthorizedGatewayPhases", "External send requires a distinct verified sender and current observed destination", CloudSendChecks.AuthorizedGatewayPhases),
     ("Core.CloudSendChecks.DurableClaimAndScope", "Cloud send claim is one-shot across timeout, restart and scopes", CloudSendChecks.DurableClaimAndScope),
     ("Core.CloudSendChecks.ScopedCandidateAndAmbiguity", "Cloud send correlation uses complete boundary and revokes ambiguous candidates", CloudSendChecks.ScopedCandidateAndAmbiguity),
     ("Core.TestDiagnostics", "Caught test exceptions use safe shared diagnostic output", CheckTestDiagnostics),

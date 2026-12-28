@@ -123,6 +123,30 @@ public sealed class CloudReadSession(ChatStore store)
             if (active?.Id == session) active = null;
     }
 
+    // A sender may use only a freshly observed binding of the current reader.
+    // This is identity evidence; it grants no permission to send.
+    internal Guid? CurrentObservedSessionId()
+    {
+        lock (gate) return active?.Id;
+    }
+
+    internal CloudSendTarget? TryResolveCloudSendTarget(Guid session, string threadId)
+    {
+        lock (gate)
+            return active is { } s && s.Id == session && s.Observed.TryGetValue(threadId, out var t)
+                ? new CloudSendTarget(t.ThreadId, t.Metadata.Identity, t.Metadata.Kind) : null;
+    }
+
+    internal T UseObservedCloudSendTarget<T>(Guid session, string threadId, Func<CloudSendTarget,T> action)
+    {
+        lock (gate)
+        {
+            var target = TryResolveCloudSendTarget(session, threadId) ??
+                throw new UnauthorizedAccessException("Cloud send destination not current.");
+            return action(target);
+        }
+    }
+
     public CloudReadView View() => ViewIfChanged(null, null)!;
 
     public CloudReadView? ViewIfChanged(Guid? knownSession, long? knownRevision,

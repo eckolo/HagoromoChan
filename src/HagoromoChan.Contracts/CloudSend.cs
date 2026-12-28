@@ -4,7 +4,7 @@ namespace HagoromoChan.Contracts;
 // from the selected window when a notification arrives.
 public sealed record CloudSendTarget(string ThreadId, CloudConversationIdentity Identity, string Kind);
 public enum CloudSendOrigin { UserSsp, DotSent }
-public enum CloudSendDelivery { Queued, Started, Accepted, Unknown, Rejected }
+public enum CloudSendDelivery { Queued, Started, Accepted, Unknown, Rejected, Preparing }
 public enum CloudSendCorrelation { Unknown, Candidate, AnswerCandidate, Ambiguous }
 
 public sealed record CloudSendIntent(Guid RequestId, CloudSendTarget Target, string Text, CloudSendOrigin Origin);
@@ -22,6 +22,7 @@ public sealed record CloudSendTurnEvidence(string TurnId, string UserId, string?
 public sealed record CloudSendObservation(CloudSendTarget Target, bool CompleteRange,
     string? ReachedBoundaryTurnId, bool ReachedVerifiedEmpty, CloudSendTurnEvidence[] NewTurns);
 
-public sealed record CloudSendRecord(CloudSendIntent Intent, string GrantBinding, CloudSendBoundary Boundary,
+public sealed record CloudSendRecord(CloudSendIntent Intent, string GrantBinding, CloudSendBoundary? Boundary,
     CloudSendDelivery Delivery, CloudSendCorrelation Correlation,
-    string? CandidateTurnId = null, string? CandidateUserId = null, string? CandidateAnswerId = null);
+    string? CandidateTurnId = null, string? CandidateUserId = null, string? CandidateAnswerId = null,
+    DateTimeOffset? CreatedAt = null, DateTimeOffset? StartedAt = null);
