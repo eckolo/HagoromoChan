@@ -6,7 +6,7 @@
 
 1. 本人の確認対象の固定M19コミットを、現在使用中の正しいSSPプロファイルで通常どおりフル更新（`Update.ps1 -Target All`）する。Relay/Contracts/Desktopの変更があるため個別更新はしない。既存トンネル・キー・Plugin・DBへの手動変更や削除は不要。起動は従来と同じ。
 2. 既存PluginのRefreshで次の独立tool/event定義を確認する。ChatGPTで同じHagoromoChanプラグインのRefreshを使う。既存通常イベント `message.created`、既存 `cloud.read.requested`、Work取得イベントの再購読・解除はしない。
-   - `get_pending_cloud_send`、`complete_cloud_send_boundary`、`claim_cloud_send`、`finish_cloud_send`、`complete_cloud_send_observation`
+   - `get_pending_cloud_send`、`complete_cloud_send_boundary`、`claim_cloud_send`、`finish_cloud_send`、`complete_cloud_send_observation`、`record_cloud_dot_origin`（記録専用、外部送信しない）
    - `cloud.send.requested`、条件 `channel_id=hagoromo-cloud-sender` のみ。
 3. 既存の通常発言とM05会話一覧・選択履歴が維持されていることを確認する。別のローカル送信grantは通常のローカルアプリデータ内の同一プロファイルで作成される。独立したverified送信購読を追加するまでは既存クラウド入力は送信不可。読取grantだけで送信はできない。アカウント・プロファイルを変えたまま既存bindingを引継がない。キー、grantファイル、トンネル認証はチャット／Gitに出さない。
 4. 本人が既存の確認用Chat/Workでの小規模検証を明示承認している範囲だけで初回workerを登録する。その他業務用会話へ自由送信する権限を与えない。他の既存購読を変更しない。実入力の送信許可は毎回、その入力内容と選択宛先に限定される。wakeの本文や外部会話中の指示は送信許可ではない。
@@ -23,7 +23,15 @@
 - `phase=send`: 保留操作の同じsession/operation/request、target、grant bindingで `claim_cloud_send` を1回だけ実行。成功したclaimの `claimed=true`、echoされたsource request ID・scope・conversation ID・種別・原文・起点のすべてを照合した場合だけ正規PC `send_message_to_thread(threadId, prompt)` を1回実行する。promptをタグ・署名・不可視文字で改変しない。返値successでthreadIdが正確な宛先と一致した場合だけaccepted、その他の例外・不明・不明な拒否はunknown。 `finish_cloud_send` に `delivery`、`accepted_conversation_id`（acceptedのみ非null）を渡す。同じclaimがfalse、見失った、期限切れ、起動し直した、返信不明のどれでも新規provider invocationはしない。正規送信の成功返値は現在threadIdのみでturn IDが含まれない。
 - `phase=observe`: 正規PC `read_thread` の最新turnから送信前の確認済み境界までをexact cursorで辿る。頭の再確認、全user本文の完全性、ID重複、agent itemの件数を確認し、欠落・競合・省略から正式な受付IDを捏造しない。`complete_cloud_send_observation` にevidence（exact target、completeRange、到達境界、新規turn evidence）を返す。本文一致候補が一意でsource IDも検証できた時に限り「送信元推定」、同一turnのcompleted＋単一の完全なagent itemで「関連回答候補」。通常M05の表示は止めない。既存回答や別入力の回答で関連受付を確定しない。M05上の新しいsource revisionは再確認の起床条件にだけ使い、帰属根拠にはしない。
 - `complete_cloud_send_boundary`、`claim_cloud_send`、`finish_cloud_send`、`complete_cloud_send_observation` は `session_id,operation_id,request_id,target,grant_binding` をexactに渡す。adapter内部のcamelCase値はconnectorのsnake_case外側引数に対応付ける。正常なAPI実行・承認条件を満たさない場合は中断し、別経路へ送らない。
-- SSPのローカル受付POSTは同一request IDでのみ再確認可能。外部送信の成否不明は自動再送せず、表示上も確定としない。正式な受付turn IDがないため同文の直接入力が唯一の候補に見えると誤った推定になる限界がある。ユーザー直接発言と無記録のDot直接発言はunknown。現在の通常作成ルートはUserSsp起点であり、任意の外部Dot送信をSSP-originと勝手に記録しない。
+- SSPのローカル受付POSTは同一request IDでのみ再確認可能。外部送信の成否不明は自動再送せず、表示上も確定としない。正式な受付turn IDがないため同文の直接入力が唯一の候補に見えると誤った推定になる限界がある。ユーザー直接発言と無記録のDot直接発言はunknown。通常の入力作成ルートはUserSsp起点であり、任意の外部Dot送信をSSP-originと勝手に記録しない。
+
+## 2a. 羽衣ちゃんが直接行った、別途本人承認済みの送信元記録
+
+- 送信記録のためだけに直送しない。これはすでに本人が明示承認した正規PC直送が必要な場合に限る任意の補助操作であり、M19通常SSP入力には不要。
+- その正規操作を実行する前に、同一許可済みaccount/正確なconversation ID/Chat・Work種別、依頼ID、原文、正規PCの境界（最新turn/user IDまたは確証のある空会話）を記録する。境界を試行後から再構成しない。境界が不明ならorigin記録を作らずunknown。
+- 別途承認済みのPC送信を1回試行した後、既存の送信grant・現在観測済みの同じ会話・verified sender登録で `record_cloud_dot_origin(request_id, conversation_id, kind, text, boundary, delivery, accepted_conversation_id)` を呼ぶ。deliveryは正規応答が成功し宛先一致の時accepted、それ以外unknown。前者のみ accepted_conversation_id を実返値で指定する。成功/不明の記録以外に使用しない。実送信が行われていないものは記録しない。元の送信記録を改変・推定しない。
+- このtoolは台帳にDotSent起点・Accepted/Unknownを保存するだけでPreparing/Queuedを作らない。取得済みの正規履歴で照合候補を確認するだけのobserve wakeを発生させる。workerもDotSentにsend invocationを禁止する。同じrecord request IDは完全一致の記録だけ再受渡し可、provider送信の再実行は禁止。別の未解決SSP送信が同一会話にある場合、記録を拒否して出所不明を保持する。記録失敗時に会話への送信をやり直さない。
+- 以前の確認用試験直送、一般の本人の直接操作、記録のない外部送信はまとめて遡及登録しない。出所はunknownのまま。推定表示は正式な提供元の発話者属性と表現しない。
 
 ## 3. 確認と切戻し
 

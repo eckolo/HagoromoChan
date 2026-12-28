@@ -42,7 +42,7 @@ public static class ProtocolChecks
             var read = new HashSet<string> { "get_context", "get_pending_work_retrieval", "get_pending_cloud_read", "get_pending_cloud_send" };
             var write = new HashSet<string> { "reply", "send_message", "move_message_to_thread", "import_cloud_answer",
                 "complete_work_retrieval", "complete_work_discovery", "complete_work_answer_choices", "complete_cloud_read", "stage_cloud_read_chunk", "complete_cloud_send_boundary", "claim_cloud_send",
-                "finish_cloud_send", "complete_cloud_send_observation" };
+                "finish_cloud_send", "complete_cloud_send_observation", "record_cloud_dot_origin" };
             if (body) read.Add("get_message_chunk");
             if (attachments) read.Add("get_attachment_chunk");
             if (attachments && attachmentStage) write.Add("stage_attachment_chunk");

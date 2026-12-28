@@ -144,6 +144,20 @@ public sealed class CloudReadSession(ChatStore store)
                 ? thread.Metadata.SourceUpdatedAt:null;
     }
 
+    internal T UseObservedCloudDotOriginTarget<T>(string scope,string conversationId,string kind,Func<CloudSendTarget,T> action)
+    {
+        lock(gate)
+        {
+            if(active is not { } s || s.Scope!=scope || s.Provider!="chatgpt")
+                throw new UnauthorizedAccessException("Cloud origin account is not current.");
+            var candidates=s.Observed.Values.Where(t=>t.Metadata.Identity.ConversationId==conversationId &&
+                t.Metadata.Kind==kind).ToArray();
+            if(candidates.Length!=1)throw new UnauthorizedAccessException("Cloud origin target is not observed.");
+            var match=candidates[0];
+            return action(new(match.ThreadId,match.Metadata.Identity,match.Metadata.Kind));
+        }
+    }
+
     internal T UseObservedCloudSendTarget<T>(Guid session, string threadId, Func<CloudSendTarget,T> action)
     {
         lock (gate)

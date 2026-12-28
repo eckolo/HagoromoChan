@@ -230,6 +230,53 @@ internal static class CloudSendChecks
         { Verified++;return Task.CompletedTask; }
     }
 
+    public static void DotOriginMetadataOnly()=>DotOriginMetadataOnlyAsync().GetAwaiter().GetResult();
+    private static async Task DotOriginMetadataOnlyAsync()
+    {
+        using var store=new ChatStore(":memory:");
+        var reader=new CloudReadSession(store);
+        var conversationId=Guid.NewGuid().ToString("D");
+        var session=reader.AttachAuthorizedReader(new SendReader("scope",conversationId));
+        await reader.EnumerateAsync(session,CancellationToken.None);
+        var thread=reader.View().Catalog.Single();
+        var grant=new CloudSendGrant("scope",new string('a',64),new string('b',64),new string('c',64));
+        var gateway=new CloudSendGateway(store,reader,grant,()=>true);
+        using var normalWebhooks=new WebhookClient();
+        using var sender=new CloudSendMcpHandler(gateway,new SenderWebhook());
+        var normal=new McpHandler(store,normalWebhooks);
+        var handler=new McpHandler(store,normalWebhooks,null,null,null,null,sender,()=>true);
+        var request=Guid.NewGuid();
+        object args()=>new {request_id=request,conversation_id=conversationId,kind="work",text="already attempted text",
+            boundary=JsonSerializer.SerializeToElement(Boundary,new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+            delivery="accepted",accepted_conversation_id=conversationId};
+        async Task<JsonElement> Record(McpHandler mcp)
+        {
+            var rpc=JsonSerializer.SerializeToElement(new {jsonrpc="2.0",id=1,method="tools/call",
+                @params=new {name="record_cloud_dot_origin",arguments=args()}});
+            return JsonSerializer.SerializeToElement(await mcp.HandleAsync(rpc,CancellationToken.None));
+        }
+        Require((await Record(normal)).TryGetProperty("error",out _) &&
+            (await Record(handler)).TryGetProperty("error",out _),"A shared reader or unregistered sender cannot record.");
+        gateway.RegisterVerified(new Subscription("origin-fixture","https://example.com/send",
+            "whsec_"+Convert.ToBase64String(new byte[32]),DateTimeOffset.UtcNow.AddDays(1)));
+        Require((await Record(handler)).TryGetProperty("result",out _) &&
+            (await Record(handler)).TryGetProperty("result",out _),"Identical tracking-only record can retry without extra action.");
+        var status=gateway.Status(session,thread.ThreadId).Single();
+        Require(status.Intent.Origin==CloudSendOrigin.DotSent && status.Delivery==CloudSendDelivery.Accepted,
+            "The already-attempted direct send is recorded as tracking-only.");
+        var wake=gateway.NextWake()!.Value.Wake;
+        var op=gateway.Pending(wake.SessionId,wake.OperationId,wake.RequestId);
+        Require(op.Phase=="observe" && op.Intent.Origin=="dotSent","Dot origin can wake only observation.");
+        Throws<ValidationException>(()=>gateway.Claim(wake.SessionId,wake.OperationId,wake.RequestId,
+            op.Intent.Target,op.GrantBinding));
+        Require(!store.TryClaimCloudSend(request,op.Intent.Target,op.GrantBinding),
+            "Even direct store claim cannot issue another provider send.");
+        var read=gateway.CompleteObservation(wake.SessionId,wake.OperationId,wake.RequestId,op.Intent.Target,
+            op.GrantBinding,Evidence(op.Intent.Target,Turn("dot-turn","already attempted text")));
+        Require(read.Correlation==CloudSendCorrelation.AnswerCandidate && read.Intent.Origin==CloudSendOrigin.DotSent &&
+            store.ReadMessages().Messages.Count==0,"Only scoped origin candidate; no ordinary Dot messages or provider invocation.");
+    }
+
     public static void SharedMcpAndLocalRoutes()=>SharedMcpAndLocalRoutesAsync().GetAwaiter().GetResult();
     private static async Task SharedMcpAndLocalRoutesAsync()
     {

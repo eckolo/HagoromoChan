@@ -52,6 +52,8 @@ const io={claim:async args=>{const first=!claimed;claimed=true;return {...args,c
 assert.equal((await invokeCloudSend(op,cfg,io)).delivery,'unknown');
 assert.equal((await invokeCloudSend(op,cfg,io)).state,'not_claimed');
 assert.equal(externalCalls,1);assert.equal(finished.length,1);
+assert.equal((await invokeCloudSend({...op,intent:{...op.intent,origin:'dotSent'}},cfg,io)).state,'metadata_only');
+assert.equal(externalCalls,1);
 let lost=false;
 const lostClaim={...io,claim:async()=>{lost=true;throw Error('response lost');}};
 assert.equal((await invokeCloudSend(op,cfg,lostClaim)).state,'claim_unconfirmed');

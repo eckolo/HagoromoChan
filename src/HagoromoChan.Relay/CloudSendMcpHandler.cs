@@ -17,7 +17,7 @@ public sealed class CloudSendMcpHandler(CloudSendGateway gateway, WebhookClient?
         { UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow };
     private static readonly string[] ToolNames=[
         "get_pending_cloud_send","complete_cloud_send_boundary","claim_cloud_send",
-        "finish_cloud_send","complete_cloud_send_observation"];
+        "finish_cloud_send","complete_cloud_send_observation","record_cloud_dot_origin"];
 
     internal static bool Handles(string method,JsonElement p)
     {
@@ -55,7 +55,17 @@ public sealed class CloudSendMcpHandler(CloudSendGateway gateway, WebhookClient?
                 new(){["delivery"]=new {type="string",@enum=new[]{"accepted","unknown","rejected"}},
                     ["accepted_conversation_id"]=new {type=new[]{"string","null"}}}),
             Define(ToolNames[4],"Return complete exact post-boundary native turn evidence, or incomplete range. Does not assert authoritative receipt association.",
-                new(){["evidence"]=new {type="object",description="target, completeRange, reachedBoundaryTurnId, reachedVerifiedEmpty, newTurns[] with turnId/userId/userText/userTextComplete/completed/completeAgentIds/allItemsKnown."}})
+                new(){["evidence"]=new {type="object",description="target, completeRange, reachedBoundaryTurnId, reachedVerifiedEmpty, newTurns[] with turnId/userId/userText/userTextComplete/completed/completeAgentIds/allItemsKnown."}}),
+            new {
+                name="record_cloud_dot_origin",description="Record metadata only for a separately owner-authorized direct PC send already attempted, using its exact pre-send boundary and observed receipt. This never invokes or queues a provider send. The result allows provisional origin matching only.",
+                inputSchema=new {type="object",properties=new {request_id=Uuid(),conversation_id=Uuid(),
+                    kind=new {type="string",@enum=new[]{"chat","work"}},text=new {type="string",maxLength=65536},
+                    boundary=new {type="object",description="Exact pre-send latestTurnId, knownTurnIds, knownUserIds, verifiedEmpty."},
+                    delivery=new {type="string",@enum=new[]{"accepted","unknown"}},
+                    accepted_conversation_id=new {type=new[]{"string","null"}}},
+                    required=new[]{"request_id","conversation_id","kind","text","boundary","delivery","accepted_conversation_id"},additionalProperties=false},
+                annotations=new {readOnlyHint=false,destructiveHint=false,idempotentHint=true,openWorldHint=false}
+            }
         ];
     }
 
@@ -100,6 +110,19 @@ public sealed class CloudSendMcpHandler(CloudSendGateway gateway, WebhookClient?
     {
         var name=String(p,"name");
         var args=Object(p,"arguments");
+        if(name=="record_cloud_dot_origin")
+        {
+            Exact(args,"request_id","conversation_id","kind","text","boundary","delivery","accepted_conversation_id");
+            var receipt=String(args,"delivery") switch
+            {
+                "accepted"=>CloudSendDelivery.Accepted,"unknown"=>CloudSendDelivery.Unknown,
+                _=>throw new ValidationException("Invalid origin receipt.")
+            };
+            var recorded=gateway.RecordDotOrigin(ParseId(args,"request_id"),String(args,"conversation_id"),
+                String(args,"kind"),String(args,"text"),Deserialize<CloudSendBoundary>(args,"boundary"),receipt,
+                args.GetProperty("accepted_conversation_id").ValueKind==JsonValueKind.Null?null:String(args,"accepted_conversation_id"));
+            return Result(new {recorded=true,request_id=recorded.Intent.RequestId,thread_id=recorded.Intent.Target.ThreadId});
+        }
         Guid session=ParseId(args,"session_id"),operation=ParseId(args,"operation_id"),request=ParseId(args,"request_id");
         if(name==ToolNames[0])
         {

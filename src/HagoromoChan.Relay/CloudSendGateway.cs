@@ -97,6 +97,23 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
         }
     }
 
+    // Metadata-only evidence for a separately owner-authorized PC direct send.
+    // This never creates a Preparing/Queued operation and cannot invoke it.
+    public CloudSendRecord RecordDotOrigin(Guid request,string conversationId,string kind,string text,
+        CloudSendBoundary boundary,CloudSendDelivery delivery,string? acceptedConversationId)
+    {
+        lock(gate)
+        {
+            if(Current() is null)throw new UnauthorizedAccessException("Cloud sender registration is not active.");
+            return reader.UseObservedCloudDotOriginTarget(grant.AccountScope,conversationId,kind,target=>
+            {
+                if(Current() is null)throw new UnauthorizedAccessException();
+                return store.RecordDotOrigin(new(request,target,text,CloudSendOrigin.DotSent),grant.RegistrationBinding,
+                    boundary,delivery,acceptedConversationId);
+            });
+        }
+    }
+
     public CloudSendRecord[] Status(Guid readerSession,string threadId)
     {
         lock(gate)
@@ -168,8 +185,8 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
                 var revision=reader.ObservedCloudSendRevision(readerSession,target.ThreadId);
                 var phase=delivery switch
                 {
-                    CloudSendDelivery.Preparing=>"prepare",
-                    CloudSendDelivery.Queued=>"send",
+                    CloudSendDelivery.Preparing when row.Intent.Origin==CloudSendOrigin.UserSsp=>"prepare",
+                    CloudSendDelivery.Queued when row.Intent.Origin==CloudSendOrigin.UserSsp=>"send",
                     CloudSendDelivery.Started or CloudSendDelivery.Unknown or CloudSendDelivery.Accepted
                         when row.Correlation is not (CloudSendCorrelation.Ambiguous or CloudSendCorrelation.AnswerCandidate)=>"observe",
                     CloudSendDelivery.Accepted when row.Correlation==CloudSendCorrelation.AnswerCandidate &&

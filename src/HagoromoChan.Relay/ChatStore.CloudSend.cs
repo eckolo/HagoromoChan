@@ -147,19 +147,30 @@ public sealed partial class ChatStore
     // At most one unresolved submission per scoped destination. An ambiguous
     // result isn't an invitation to send again; different threads may progress.
     public CloudSendRecord RegisterCloudSend(CloudSendIntent intent, string binding, CloudSendBoundary boundary) =>
-        RegisterCloudSendCore(intent, binding, boundary);
+        RegisterCloudSendCore(intent, binding, boundary, null);
 
     public CloudSendRecord PrepareCloudSend(CloudSendIntent intent, string binding) =>
-        RegisterCloudSendCore(intent, binding, null);
+        RegisterCloudSendCore(intent, binding, null, null);
 
-    private CloudSendRecord RegisterCloudSendCore(CloudSendIntent intent, string binding, CloudSendBoundary? boundary)
+    public CloudSendRecord RecordDotOrigin(CloudSendIntent intent,string binding,CloudSendBoundary boundary,
+        CloudSendDelivery delivery,string? acceptedConversationId)
+    {
+        if(intent.Origin!=CloudSendOrigin.DotSent || delivery is not (CloudSendDelivery.Accepted or CloudSendDelivery.Unknown) ||
+            (delivery==CloudSendDelivery.Accepted ? acceptedConversationId!=intent.Target.Identity.ConversationId : acceptedConversationId is not null))
+            throw new ValidationException("Invalid Dot origin receipt.");
+        return RegisterCloudSendCore(intent,binding,boundary,delivery);
+    }
+
+    private CloudSendRecord RegisterCloudSendCore(CloudSendIntent intent, string binding, CloudSendBoundary? boundary,
+        CloudSendDelivery? trackedDelivery)
     {
         ArgumentNullException.ThrowIfNull(intent);
         ValidateCloudSendKey(binding);
         if (boundary is not null) ValidateCloudSendBoundary(boundary);
         if (intent.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(intent.Text) ||
             System.Text.Encoding.UTF8.GetByteCount(intent.Text) > 64 * 1024 ||
-            !Enum.IsDefined(intent.Origin))
+            !Enum.IsDefined(intent.Origin) || (trackedDelivery is null && intent.Origin != CloudSendOrigin.UserSsp) ||
+            (trackedDelivery is not null && (intent.Origin != CloudSendOrigin.DotSent || boundary is null)))
             throw new ValidationException("Invalid cloud send intent.");
         lock (gate)
         {
@@ -170,7 +181,8 @@ public sealed partial class ChatStore
             if (prior is not null)
             {
                 if (prior.Intent != intent || prior.GrantBinding != binding ||
-                    (boundary is not null && (prior.Boundary is null || !SameCloudSendBoundary(prior.Boundary, boundary))))
+                    (boundary is not null && (prior.Boundary is null || !SameCloudSendBoundary(prior.Boundary, boundary))) ||
+                    (trackedDelivery is { } tracked && prior.Delivery != tracked))
                     throw new ConflictException("A cloud send request cannot be changed.");
                 tx.Commit();
                 return prior;
@@ -193,7 +205,7 @@ public sealed partial class ChatStore
             var entry = new CloudSendRecord(intent, binding, boundary is null ? null : boundary with
             {
                 KnownTurnIds = boundary.KnownTurnIds.ToArray(), KnownUserIds = boundary.KnownUserIds.ToArray()
-            }, boundary is null ? CloudSendDelivery.Preparing : CloudSendDelivery.Queued, CloudSendCorrelation.Unknown,
+            }, trackedDelivery ?? (boundary is null ? CloudSendDelivery.Preparing : CloudSendDelivery.Queued), CloudSendCorrelation.Unknown,
                 CreatedAt:DateTimeOffset.UtcNow);
             WriteCloudSend(entry, tx, insert: true);
             tx.Commit();
@@ -292,7 +304,7 @@ public sealed partial class ChatStore
             ValidateCloudSendTarget(target);
             using var tx = connection.BeginTransaction();
             var record = RequireCloudSend(requestId, target, binding, tx);
-            if (record.Delivery != CloudSendDelivery.Queued) return false;
+            if (record.Delivery != CloudSendDelivery.Queued || record.Intent.Origin != CloudSendOrigin.UserSsp) return false;
             WriteCloudSend(record with { Delivery = CloudSendDelivery.Started, StartedAt = DateTimeOffset.UtcNow }, tx);
             tx.Commit();
             return true;

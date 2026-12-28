@@ -3,6 +3,8 @@
 const uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const key = v => typeof v === 'string' && v.length > 0 && v.length <= 512 && v.trim() === v;
 const error = msg => { throw new Error(msg); };
+// Node and managed V8 worker runners do not share TextEncoder.
+function utf8Bytes(value){let size=0;for(const char of value){const cp=char.codePointAt(0);size+=cp<=0x7f?1:cp<=0x7ff?2:cp<=0xffff?3:4;}return size;}
 function unwrap(value) {
   // The native desktop tools return a text content block containing JSON on
   // success. An error/opaque text cannot be invented into a receipt.
@@ -30,7 +32,7 @@ function assertOperation(op, cfg) {
       !validTarget(op.intent.target, cfg.accountScope) ||
       !['userSsp','dotSent'].includes(op.intent.origin) ||
       typeof op.intent.text !== 'string' || !op.intent.text.trim() ||
-      new TextEncoder().encode(op.intent.text).byteLength > 65536)
+      utf8Bytes(op.intent.text) > 65536)
     error('invalid_exact_operation');
 }
 function validatePage(d, target) {
@@ -127,13 +129,14 @@ export async function observeCloudSend(op,cfg,io,boundary) {
     if(turns.length && JSON.stringify(parseTurn(check.turns[0]))!==JSON.stringify(turns[0])) return unknown();
     const result={target,completeRange:true,reachedBoundaryTurnId:reached?boundary.latestTurnId:null,
       reachedVerifiedEmpty:reachedEmpty,newTurns:turns};
-    if(new TextEncoder().encode(JSON.stringify(result)).byteLength>96*1024) return unknown();
+    if(utf8Bytes(JSON.stringify(result))>96*1024) return unknown();
     return result;
   } catch { return unknown(); }
 }
 
 export async function invokeCloudSend(op,cfg,io) {
   assertOperation(op,cfg);
+  if(op.intent.origin!=='userSsp') return {state:'metadata_only'};
   // A provider send may only be attempted on the first successful durable
   // claim. A lost claim response must not call send. Replays only read status.
   let receipt;
