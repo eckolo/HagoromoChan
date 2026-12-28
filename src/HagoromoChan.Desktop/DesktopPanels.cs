@@ -1273,9 +1273,15 @@ internal sealed partial class DesktopPanels
             var external = CloudThread(_openedThread) is not null && !BookmarkViewOpen;
             var state = _cloudStates.FirstOrDefault(s => s.ThreadId == _openedThread);
             var pending = external && (_cloudPageRequests.Any(r => r.ThreadId == _openedThread) || state is { Loading: true } or { CatalogPending: true });
-            var description = external && state is not { HasMoreOlder: false }
-                ? pending ? "取得済み履歴の位置（過去履歴の取得待ち・全長未確定）" : "取得済み履歴の位置（過去履歴の取得可能・全長未確定）"
+            var unknownRange = external && (state is not { HasMoreOlder: false, VerifiedRange: true, HistoryMayHaveGaps: false } || pending);
+            var canContinue = external && CanRequestOlderCloudPage;
+            var description = unknownRange
+                ? pending ? "取得済み履歴の位置（過去履歴の取得待ち・全長未確定）"
+                    : canContinue ? "取得済み履歴の位置（過去履歴の取得可能・全長未確定）"
+                    : "取得済み履歴の位置（続行先未確認・全長未確定）"
                 : "表示対象履歴の位置（カード順と本文内）";
+            _historyScrollBar.Tag = unknownRange
+                ? pending ? "PendingOlder" : canContinue ? "MoreOlder" : "UnknownOlder" : null;
             _historyScrollBar.ToolTip = description;
             System.Windows.Automation.AutomationProperties.SetName(_historyScrollBar, description);
         }
@@ -1417,6 +1423,7 @@ internal sealed partial class DesktopPanels
                 !_conversationRoot.IsMeasureValid || !_conversationRoot.IsArrangeValid ||
                 (HistoryOpen && (!_historyStack.IsMeasureValid || !_historyStack.IsArrangeValid)))
                 return;
+            UpdateHistoryScrollBar();
             if (!HistoryOpen)
             {
                 UpdateComposerIdleDisplay();
@@ -2600,7 +2607,7 @@ internal sealed partial class DesktopPanels
             if (_composerBubble is null)
             {
                 _composerBubble = Bubble(_composerBody, _userPaper, Opposite(plan.Zone.Side));
-                _conversationRoot.Children.Insert(_conversationRoot.Children.Count - 1, _composerBubble);
+                _conversationRoot.Children.Insert(_conversationRoot.Children.IndexOf(_navFrame), _composerBubble);
                 _conversationRoot.Composer = _composerBubble;
             }
             else SetTail(_composerBubble, Opposite(plan.Zone.Side));

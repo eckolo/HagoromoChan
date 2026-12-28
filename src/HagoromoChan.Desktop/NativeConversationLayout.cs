@@ -120,7 +120,7 @@ internal sealed class NativeConversationLayout : Panel
             Geometry clip = new RectangleGeometry(new Rect(0, 0, HistoryOverlayWidth, height));
             if (History is { } history)
                 foreach (var card in history.Children.OfType<DockPanel>().Where(history.Offers))
-                    if (card.Children.Count > 0 && card.Children[0] is System.Windows.Shapes.Polygon tail && tail.IsVisible)
+                    if (card.Children.Count > 0 && card.Children[0] is System.Windows.Shapes.Polygon tail && tail.Visibility == Visibility.Visible)
                     {
                         var origin = tail.TranslatePoint(new Point(0, 0), this);
                         var rect = new Rect(origin.X - left, origin.Y, tail.ActualWidth, tail.ActualHeight);
