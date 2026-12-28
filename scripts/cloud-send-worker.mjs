@@ -125,8 +125,10 @@ export async function observeCloudSend(op,cfg,io,boundary) {
     const check=await page(io,target,null);
     if((check.turns[0]?.id??null)!==headId) return unknown();
     if(turns.length && JSON.stringify(parseTurn(check.turns[0]))!==JSON.stringify(turns[0])) return unknown();
-    return {target,completeRange:true,reachedBoundaryTurnId:reached?boundary.latestTurnId:null,
+    const result={target,completeRange:true,reachedBoundaryTurnId:reached?boundary.latestTurnId:null,
       reachedVerifiedEmpty:reachedEmpty,newTurns:turns};
+    if(new TextEncoder().encode(JSON.stringify(result)).byteLength>96*1024) return unknown();
+    return result;
   } catch { return unknown(); }
 }
 

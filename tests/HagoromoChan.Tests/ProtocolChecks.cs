@@ -39,9 +39,10 @@ public static class ProtocolChecks
             using var webhooks = new TestWebhookClient();
             using var preparation = attachmentStage ? new AttachmentPreparation() : null;
             var handler = new McpHandler(store, webhooks, null, preparation);
-            var read = new HashSet<string> { "get_context", "get_pending_work_retrieval", "get_pending_cloud_read" };
+            var read = new HashSet<string> { "get_context", "get_pending_work_retrieval", "get_pending_cloud_read", "get_pending_cloud_send" };
             var write = new HashSet<string> { "reply", "send_message", "move_message_to_thread", "import_cloud_answer",
-                "complete_work_retrieval", "complete_work_discovery", "complete_work_answer_choices", "complete_cloud_read", "stage_cloud_read_chunk" };
+                "complete_work_retrieval", "complete_work_discovery", "complete_work_answer_choices", "complete_cloud_read", "stage_cloud_read_chunk", "complete_cloud_send_boundary", "claim_cloud_send",
+                "finish_cloud_send", "complete_cloud_send_observation" };
             if (body) read.Add("get_message_chunk");
             if (attachments) read.Add("get_attachment_chunk");
             if (attachments && attachmentStage) write.Add("stage_attachment_chunk");
@@ -79,7 +80,8 @@ public static class ProtocolChecks
         {
             ("message.created", "hagoromo-mini", ["request_id", "channel_id", "text", "in_reply_to", "context"]),
             ("work.retrieval.requested", "hagoromo-work-retrieval", ["channel_id", "operation_id"]),
-            ("cloud.read.requested", "hagoromo-cloud-reader", ["channel_id", "session_id", "operation_id"])
+            ("cloud.read.requested", "hagoromo-cloud-reader", ["channel_id", "session_id", "operation_id"]),
+            ("cloud.send.requested", "hagoromo-cloud-sender", ["channel_id", "session_id", "operation_id", "request_id"])
         };
         True(specs.Keys.ToHashSet().SetEquals(expected.Select(e => e.Name)),
             "Every wire event retains its distinct public event identity.");

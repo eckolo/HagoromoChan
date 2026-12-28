@@ -2,8 +2,7 @@ using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Relay;
 
-public sealed record CloudSendSubmitRequest(Guid ReaderSessionId, string ThreadId, Guid RequestId, string Text);
-public sealed record CloudSenderRegistration(string Id, DateTimeOffset RefreshBefore);
+public sealed record CloudSenderRegistration(string Id, DateTimeOffset RefreshBefore,string GrantBinding,string AccountScope);
 public sealed record CloudSendWake(Guid SessionId, Guid OperationId, Guid RequestId);
 public sealed record CloudSendWorkerIntent(Guid RequestId, CloudSendTarget Target, string Text, string Origin);
 public sealed record CloudSendWorkerOperation(Guid SessionId, Guid OperationId, string Phase,
@@ -56,7 +55,8 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
                 previous.Subscription=subscription;
             }
             else active=new Active(subscription);
-            return new(subscription.Id,subscription.RefreshBefore);
+            store.SaveCloudSenderRegistration(grant.RegistrationBinding,subscription);
+            return new(subscription.Id,subscription.RefreshBefore,grant.RegistrationBinding,grant.AccountScope);
         }
     }
 
@@ -64,7 +64,8 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
     {
         lock(gate)
         {
-            if(active?.Subscription.Id!=id) return false;
+            if(Current()?.Subscription.Id!=id) return false;
+            store.RemoveCloudSenderRegistration(grant.RegistrationBinding);
             active=null;
             return true;
         }
@@ -100,19 +101,38 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
         lock(gate)
         {
             // Visibility still requires the exact currently observed account.
-            var target=reader.TryResolveCloudSendTarget(readerSession,threadId)
-                ?? throw new UnauthorizedAccessException("Cloud send target is not observed in this session.");
-            if(!grantStillCurrent() || target.Identity.AccountScope!=grant.AccountScope)
-                throw new UnauthorizedAccessException("Cloud send account mismatch.");
-            return store.ListCloudSendRecords(grant.RegistrationBinding,grant.AccountScope,threadId)
-                .Where(r=>r.Intent.Target==target).ToArray();
+            return reader.UseObservedCloudSendTarget(readerSession,threadId,target=>
+            {
+                if(!grantStillCurrent() || target.Identity.AccountScope!=grant.AccountScope)
+                    throw new UnauthorizedAccessException("Cloud send account mismatch.");
+                return store.ListCloudSendRecords(grant.RegistrationBinding,grant.AccountScope,threadId)
+                    .Where(r=>r.Intent.Target==target).ToArray();
+            });
         }
     }
 
     private Active? Current()
     {
-        if(active is not null && (!grantStillCurrent() || active.Subscription.RefreshBefore<=time.GetUtcNow()))
+        if(!grantStillCurrent())
+        {
+            store.RemoveCloudSenderRegistration(grant.RegistrationBinding);
             active=null;
+            return null;
+        }
+        if(active is not null && active.Subscription.RefreshBefore<=time.GetUtcNow())
+        {
+            store.RemoveCloudSenderRegistration(grant.RegistrationBinding);
+            active=null;
+        }
+        if(active is null && store.ReadCloudSenderRegistration(grant.RegistrationBinding) is { } saved)
+        {
+            if(saved.RefreshBefore<=time.GetUtcNow()) store.RemoveCloudSenderRegistration(grant.RegistrationBinding);
+            else
+            {
+                try { WebhookClient.ValidateSubscription(saved); active=new Active(saved); }
+                catch(WebhookDeliveryException) { store.RemoveCloudSenderRegistration(grant.RegistrationBinding); }
+            }
+        }
         return active;
     }
     private static CloudSendWorkerIntent WorkerIntent(CloudSendIntent intent) => new(intent.RequestId,

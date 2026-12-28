@@ -19,8 +19,56 @@ public sealed partial class ChatStore
                 record_json TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS cloud_send_thread ON cloud_send_ledger(thread_id);
+            CREATE TABLE IF NOT EXISTS cloud_send_registration (
+                binding TEXT PRIMARY KEY NOT NULL,
+                subscription_json TEXT NOT NULL
+            );
             """;
         cmd.ExecuteNonQuery();
+    }
+
+    public void SaveCloudSenderRegistration(string binding, Subscription registration)
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var cmd=connection.CreateCommand();
+            // Only one separate sender registration; replacing a grant cannot
+            // resurrect a registration from a different account.
+            using var tx=connection.BeginTransaction();
+            cmd.Transaction=tx;
+            cmd.CommandText="DELETE FROM cloud_send_registration";
+            cmd.ExecuteNonQuery();
+            cmd.CommandText="INSERT INTO cloud_send_registration(binding,subscription_json) VALUES($binding,$json)";
+            cmd.Parameters.AddWithValue("$binding",binding);
+            cmd.Parameters.AddWithValue("$json",JsonSerializer.Serialize(registration));
+            cmd.ExecuteNonQuery();
+            tx.Commit();
+        }
+    }
+
+    public Subscription? ReadCloudSenderRegistration(string binding)
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var cmd=connection.CreateCommand();
+            cmd.CommandText="SELECT subscription_json FROM cloud_send_registration WHERE binding=$binding";
+            cmd.Parameters.AddWithValue("$binding",binding);
+            return cmd.ExecuteScalar() is string value ? JsonSerializer.Deserialize<Subscription>(value) : null;
+        }
+    }
+
+    public void RemoveCloudSenderRegistration(string binding)
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var cmd=connection.CreateCommand();
+            cmd.CommandText="DELETE FROM cloud_send_registration WHERE binding=$binding";
+            cmd.Parameters.AddWithValue("$binding",binding);
+            cmd.ExecuteNonQuery();
+        }
     }
 
     private static void ValidateCloudSendKey(string? id)

@@ -84,6 +84,12 @@ catch (Exception error) when (error is IOException or UnauthorizedAccessExceptio
     // existing Dot or normal SSP. Never print credential / scope data.
     Console.Error.WriteLine("クラウド会話読取の設定が無効です。読取は無効のまま通常接続を起動します。");
 }
+CloudSendGrant? senderGrant=null;
+try { senderGrant=CloudSendGrant.ForRuntime(settings,localToken,readerGrant,enableCloudConversations); }
+catch(Exception error) when(error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+{
+    Console.Error.WriteLine("クラウド送信設定が無効です。通常の送受信と読取を継続します。");
+}
 var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>
 {
@@ -105,13 +111,22 @@ if (readerGrant is { } grant)
         service.GetRequiredService<CloudReaderGateway>()));
     builder.Services.AddHostedService<CloudReaderWakeDispatcher>();
 }
+if(senderGrant is { } send && readerGrant is { } senderReader)
+{
+    builder.Services.AddSingleton(service=>new CloudSendGateway(store,service.GetRequiredService<CloudReadSession>(),
+        send,()=>send.IsStillConfigured(settings,localToken,senderReader)));
+    builder.Services.AddSingleton(service=>new CloudSendMcpHandler(service.GetRequiredService<CloudSendGateway>()));
+    builder.Services.AddHostedService<CloudSendWakeDispatcher>();
+}
 if (prepareAttachments)
     builder.Services.AddSingleton<AttachmentPreparation>();
 builder.Services.AddSingleton<WebhookClient>();
 builder.Services.AddSingleton(service => new McpHandler(store, service.GetRequiredService<WebhookClient>(),
     service.GetRequiredService<ILogger<McpHandler>>(), prepareAttachments ? service.GetRequiredService<AttachmentPreparation>() : null,
     readerGrant?.SharedConnection == true ? service.GetRequiredService<CloudReaderMcpHandler>() : null,
-    () => readerGrant?.SharedConnection == true && readerGrant.IsStillConfigured(settings, localToken)));
+    () => readerGrant?.SharedConnection == true && readerGrant.IsStillConfigured(settings, localToken),
+    senderGrant is not null ? service.GetRequiredService<CloudSendMcpHandler>() : null,
+    () => senderGrant is not null && readerGrant is not null && senderGrant.IsStillConfigured(settings,localToken,readerGrant)));
 builder.Services.AddHostedService<EventDispatcher>();
 builder.Services.AddHostedService<WorkWakeDispatcher>();
 var app = builder.Build();
@@ -194,6 +209,7 @@ app.MapPost("/api/retry", (ChatStore store) =>
 
 app.MapCloudImportRoutes();
 app.MapCloudReadRoutes();
+app.MapCloudSendRoutes();
 
 if (readerGrant is { SharedConnection: false })
 {

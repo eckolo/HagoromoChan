@@ -1,3 +1,10 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using HagoromoChan.Contracts;
 using HagoromoChan.Relay;
 
@@ -160,6 +167,110 @@ internal static class CloudSendChecks
             "Revoked send grant ceases operation.");
         Throws<UnauthorizedAccessException>(()=>restarted.Status(session,target.ThreadId));
         Require(store.ReadMessages().Messages.Count==0,"Normal Dot messages unaffected.");
+    }
+
+    private sealed class SenderWebhook : WebhookClient
+    {
+        public int Verified {get;private set;}
+        public override Task VerifyAsync(Subscription registration,CancellationToken token)
+        { Verified++;return Task.CompletedTask; }
+    }
+
+    public static void SharedMcpAndLocalRoutes()=>SharedMcpAndLocalRoutesAsync().GetAwaiter().GetResult();
+    private static async Task SharedMcpAndLocalRoutesAsync()
+    {
+        using var store=new ChatStore(":memory:");
+        var reader=new CloudReadSession(store);
+        var session=reader.AttachAuthorizedReader(new SendReader("owner","external"));
+        await reader.EnumerateAsync(session,CancellationToken.None);
+        var thread=reader.View().Catalog.Single();
+        using var normalWebhooks=new WebhookClient();
+        var normal=new McpHandler(store,normalWebhooks);
+        var grant=new CloudSendGrant("owner",new string('a',64),new string('b',64),new string('c',64));
+        var gateway=new CloudSendGateway(store,reader,grant,()=>true);
+        var webhooks=new SenderWebhook();
+        using var sender=new CloudSendMcpHandler(gateway,webhooks);
+        var combined=new McpHandler(store,normalWebhooks,null,null,null,null,sender,()=>true);
+        static async Task<JsonElement> Call(McpHandler handler,string method,object args)
+        {
+            var request=JsonSerializer.SerializeToElement(new {jsonrpc="2.0",id=1,method,@params=args});
+            return JsonSerializer.SerializeToElement(await handler.HandleAsync(request,CancellationToken.None));
+        }
+        var subscribe=new {name=CloudSendMcpHandler.EventName,arguments=new {channel_id=CloudSendMcpHandler.ChannelId},
+            delivery=new {mode="webhook",url="https://example.com/send",secret="whsec_"+Convert.ToBase64String(new byte[32])}};
+        Require((await Call(normal,"events/subscribe",subscribe)).TryGetProperty("error",out _),
+            "Ordinary MCP alone cannot authorize sender.");
+        Require((await Call(combined,"events/subscribe",subscribe)).TryGetProperty("result",out _) &&
+            webhooks.Verified==1,"Only separate verified sender subscribes.");
+        var builder=WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(gateway);
+        await using var app=builder.Build();
+        app.MapCloudSendRoutes();
+        await app.StartAsync();
+        try
+        {
+            using var http=new HttpClient {BaseAddress=new Uri(app.Urls.Single())};
+            var request=new CloudSendSubmitRequest(session,thread.ThreadId,Guid.NewGuid(),"unchanged");
+            var initial=await http.GetFromJsonAsync<CloudSendThreadView>(
+                CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
+            Require(initial is {Available:true} && initial.Records.Length==0,"Local exact route available.");
+            using var submitted=await http.PostAsJsonAsync(CloudSendHttp.Prefix+"/",request);
+            Require(submitted.IsSuccessStatusCode,"Local input persisted.");
+            var status=await submitted.Content.ReadFromJsonAsync<CloudSendStatus>();
+            Require(status is {Delivery:CloudSendDelivery.Preparing} && status.RequestId==request.RequestId,
+                "No provider send from ordinary local submit.");
+            using var wrong=await http.PostAsJsonAsync(CloudSendHttp.Prefix+"/",request with {ReaderSessionId=Guid.NewGuid()});
+            Require(wrong.StatusCode==HttpStatusCode.Forbidden,"A stale account session cannot submit.");
+            var wake=gateway.NextWake()!.Value.Wake;
+            object Ids(CloudSendWake w)=>new {session_id=w.SessionId,operation_id=w.OperationId,request_id=w.RequestId};
+            var pending=await Call(combined,"tools/call",new {name="get_pending_cloud_send",arguments=Ids(wake)});
+            Require(pending.TryGetProperty("result",out var result),"Scoped worker can fetch exact pending operation.");
+            var operation=result.GetProperty("structuredContent").GetProperty("operation");
+            // Inspect the actual text payload too: the official MCP adapter
+            // reads Web-camelcase JSON from a text content block.
+            var encoded=JsonDocument.Parse(result.GetProperty("content")[0].GetProperty("text").GetString()!);
+            using(encoded)
+            {
+                var wire=encoded.RootElement.GetProperty("operation");
+                Require(wire.GetProperty("phase").GetString()=="prepare" &&
+                    wire.GetProperty("intent").GetProperty("text").GetString()==request.Text,"Worker wire exact text.");
+            }
+            var target=operation.GetProperty("Intent").GetProperty("Target");
+            // JsonSerializer.SerializeToElement uses default (PascalCase) for
+            // structuredContent in this direct test, while real wire is Web.
+            var targetWire=JsonSerializer.SerializeToElement(target.Deserialize<CloudSendTarget>()!,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            var binding=operation.GetProperty("GrantBinding").GetString();
+            var boundary=JsonSerializer.SerializeToElement(Boundary,new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            var prep=await Call(combined,"tools/call",new {name="complete_cloud_send_boundary",arguments=new {
+                session_id=wake.SessionId,operation_id=wake.OperationId,request_id=wake.RequestId,
+                target=targetWire,grant_binding=binding,boundary}});
+            Require(prep.TryGetProperty("result",out _),"Separate worker completes boundary.");
+            var send=gateway.NextWake()!.Value.Wake;
+            object ClaimArgs()=>new {session_id=send.SessionId,operation_id=send.OperationId,request_id=send.RequestId,
+                target=targetWire,grant_binding=binding};
+            var rejected=await Call(normal,"tools/call",new {name="claim_cloud_send",arguments=ClaimArgs()});
+            Require(rejected.TryGetProperty("error",out _),"Ordinary MCP cannot claim.");
+            var first=await Call(combined,"tools/call",new {name="claim_cloud_send",arguments=ClaimArgs()});
+            var second=await Call(combined,"tools/call",new {name="claim_cloud_send",arguments=ClaimArgs()});
+            Require(first.GetProperty("result").GetProperty("structuredContent").GetProperty("Claimed").GetBoolean() &&
+                !second.GetProperty("result").GetProperty("structuredContent").GetProperty("Claimed").GetBoolean(),
+                "Only first sender claim may trigger official provider.");
+            var finished=await Call(combined,"tools/call",new {name="finish_cloud_send",arguments=new {
+                session_id=send.SessionId,operation_id=send.OperationId,request_id=send.RequestId,
+                target=targetWire,grant_binding=binding,delivery="accepted",accepted_conversation_id="external"}});
+            Require(finished.TryGetProperty("result",out _),"Exact target receipt recorded.");
+            var after=await http.GetFromJsonAsync<CloudSendThreadView>(
+                CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
+            Require(after is not null && after.Records.Single().Delivery==CloudSendDelivery.Accepted &&
+                after.Records.Single().Correlation==CloudSendCorrelation.Unknown,
+                "Receipt acceptance is not a final answer.");
+            Require(store.GetSubscription() is null && store.ReadMessages().Messages.Count==0,
+                "Independent sender neither registers normal subscription nor writes Dot history.");
+        }
+        finally{await app.StopAsync();}
     }
 
     public static void ScopedCandidateAndAmbiguity()

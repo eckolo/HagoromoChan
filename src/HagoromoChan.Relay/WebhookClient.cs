@@ -169,6 +169,19 @@ public class WebhookClient : IDisposable
         await PostAsync(subscription, eventId, body, readResponse: false, cancellationToken);
     }
 
+    public virtual async Task SendCloudSendWakeAsync(Subscription subscription, CloudSendWake wake,
+        CancellationToken cancellationToken)
+    {
+        var eventId="cloud_send_"+wake.OperationId.ToString("D");
+        var body=JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            eventId,name=CloudSendMcpHandler.EventName,timestamp=DateTimeOffset.UtcNow,
+            data=new {channel_id=CloudSendMcpHandler.ChannelId,session_id=wake.SessionId,
+                operation_id=wake.OperationId,request_id=wake.RequestId}
+        });
+        await PostAsync(subscription,eventId,body,readResponse:false,cancellationToken);
+    }
+
     private static object[] BuildInlineContext(PendingDelivery delivery)
     {
         var messages = new List<object>();

@@ -26,3 +26,13 @@ public sealed record CloudSendRecord(CloudSendIntent Intent, string GrantBinding
     CloudSendDelivery Delivery, CloudSendCorrelation Correlation,
     string? CandidateTurnId = null, string? CandidateUserId = null, string? CandidateAnswerId = null,
     DateTimeOffset? CreatedAt = null, DateTimeOffset? StartedAt = null);
+
+public sealed record CloudSendSubmitRequest(Guid ReaderSessionId, string ThreadId, Guid RequestId, string Text);
+public sealed record CloudSendStatus(Guid RequestId,string ThreadId,CloudSendOrigin Origin,
+    CloudSendDelivery Delivery,CloudSendCorrelation Correlation,string? CandidateUserId,
+    string? CandidateAnswerId,DateTimeOffset? CreatedAt,DateTimeOffset? StartedAt);
+public sealed record CloudSendThreadView(bool Available,CloudSendStatus[] Records);
+public static class CloudSendHttp
+{
+    public const string Prefix="/api/cloud-sends";
+}
