@@ -117,6 +117,21 @@ internal static class CloudSendPresentation
             ? Describe(row):null;
     }
 
+    // Summary.Available is the current sender subscription, not whether
+    // the authorized ledger rows were observed. A successful response can
+    // still contain extant requests while that sender is unavailable.
+    // Null (failed poll) and Empty (unavailable, no observable rows) cannot
+    // supply counts. A nonempty authorized summary is current evidence.
+    internal static AdditionalConnectionActivity ObservedConnectionActivity(CloudSendQueueSummary? external) =>
+        external is { } summary && (summary.Available || summary.HasOutstanding)
+            ? new(true, summary.QueuedCount, summary.AwaitingReplyCount, summary.CheckingCount,
+                summary.UnknownCount, summary.AmbiguousCount, summary.RejectedCount)
+            : default;
+
+    internal static string? ObservedConnectionAttention(CloudSendQueueSummary? external) =>
+        external is { Available: false, HasOutstanding: true }
+            ? "送信接続・購読は未確認／利用不可です（確認済み要求の状態を表示）" : null;
+
     internal static string SharedQueueText(RelayStatus? ordinary,CloudSendQueueSummary? external,bool sending)
     {
         var queued=(long)(ordinary?.QueuedCount??0)+(external?.QueuedCount??0);

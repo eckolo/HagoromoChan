@@ -38,6 +38,54 @@ internal static class CloudSendPresentationChecks
             "Hiding the composer status cannot unlock uncertain external sends.");
     }
 
+    public static void UnifiedConnectionObservation()
+    {
+        var dot = new RelayStatus("hagoromo-mini", true, null, 2, 3, null);
+        ConnectionStatusPresentation View(RelayStatus? relay, bool failed, CloudSendQueueSummary? external) =>
+            ConnectionStatusPresentation.Create(relay, failed, false, failed ? "中継未確認" : null,
+                CloudSendPresentation.ObservedConnectionAttention(external) ?? "", 0, false, "", "管理の詳細",
+                false, false, null, null, CloudSendPresentation.ObservedConnectionActivity(external));
+        var mixed = new CloudSendQueueSummary(true, 4, 5, 1, 2, 3, 1);
+        var shared = View(dot, false, mixed);
+        Require(shared.Waiting && shared.Queue.Contains("送信待ち 6 件　返信待ち 8 件") &&
+            shared.Queue.Contains("受付確認中 1 件") && shared.Queue.Contains("成否不明 2 件") &&
+            shared.Queue.Contains("関連先不明 3 件") && shared.Queue.Contains("送信失敗 1 件") &&
+            !shared.Queue.Contains("クラウド") && !shared.Queue.Contains("Chat") && !shared.Queue.Contains("Work"),
+            "M19's observed source enters the same connection view without separate conversation-type counts.");
+        var staleDot = View(dot, true, mixed);
+        Require(staleDot.Waiting && !staleDot.LocallySubscribed && !staleDot.RetryAvailable &&
+            staleDot.Queue.Contains("送信待ち 4 件　返信待ち 5 件") && staleDot.Queue.Contains("中継の送信・返信状態は未確認") &&
+            !staleDot.Queue.Contains("送信待ち 6 件"), "A current external summary cannot renew failed local counts.");
+        var uncertainty = View(dot with { QueuedCount = 0, AwaitingReplyCount = 0 }, false,
+            mixed with { QueuedCount = 0, AwaitingReplyCount = 0, CheckingCount = 0 });
+        Require(!uncertainty.Waiting && uncertainty.ShouldShowCompact &&
+            uncertainty.Warnings.Contains("確認が必要") && uncertainty.CopyText.Contains("送信失敗 1 件"),
+            "Unknown, ambiguous and rejected cloud sends are attention, not an active wait.");
+        var unavailableSender = View(dot, true, mixed with { Available = false });
+        Require(unavailableSender.Waiting && unavailableSender.Queue.Contains("送信待ち 4 件　返信待ち 5 件") &&
+            unavailableSender.Warnings.Contains("購読は未確認／利用不可") &&
+            unavailableSender.CopyText.Contains("成否不明 2 件") && !unavailableSender.Queue.Contains("送信待ち 6 件"),
+            "Current authorized ledger counts survive sender unavailability; the sender warning is independent of waiting.");
+        var unavailableUncertainty = View(dot with { QueuedCount = 0, AwaitingReplyCount = 0 }, false,
+            mixed with { Available = false, QueuedCount = 0, AwaitingReplyCount = 0, CheckingCount = 0 });
+        Require(!unavailableUncertainty.Waiting && unavailableUncertainty.ShouldShowCompact &&
+            unavailableUncertainty.Warnings.Contains("購読は未確認／利用不可") &&
+            unavailableUncertainty.CopyText.Contains("成否不明 2 件"),
+            "The same unavailable source with uncertain outcomes only raises attention, not active wait.");
+        foreach (var absent in new CloudSendQueueSummary?[] { null, CloudSendQueueSummary.Empty })
+        {
+            var unavailable = View(dot, true, absent);
+            Require(!unavailable.Waiting && unavailable.Queue.Contains("未確認") &&
+                !unavailable.Queue.Contains("送信待ち 4 件") && !unavailable.CopyText.Contains("成否不明 2 件") &&
+                !unavailable.Warnings.Contains("確認済み要求"),
+                "Failed poll or Empty response must not carry over an earlier external observation.");
+        }
+        var restored = View(dot with { QueuedCount = 0, AwaitingReplyCount = 0 }, false,
+            new CloudSendQueueSummary(true, 0, 0, 0, 0, 0, 0));
+        Require(!restored.Waiting && !restored.ShouldShowCompact && restored.Queue.Contains("送信待ち 0 件"),
+            "Independent current observations with no wait recover to the compact idle state.");
+    }
+
     public static void PendingAndOriginIsolation()
     {
         var root=Path.Combine(Path.GetTempPath(),"cloud-send-pending-fixture-"+Guid.NewGuid().ToString("N"));

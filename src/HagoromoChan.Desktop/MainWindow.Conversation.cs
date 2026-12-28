@@ -17,6 +17,7 @@ namespace HagoromoChan.Desktop;
 public partial class MainWindow : Window
 {
     private string? _sendFeedback;
+    private string? _connectionError;
     private DesktopPanels.SendPresentation? _sendPresentation;
     private string OversizeDraftFeedback(string text) =>
         _status?.BodyRetrievalProtocol == ConversationTextLimits.BodyRetrievalVersion
@@ -90,10 +91,8 @@ public partial class MainWindow : Window
             catch (Exception error) when (IsRecoverable(error))
             {
                 _connectionProblem = true;
-                ConnectionText.Text = "ローカル中継に接続できません";
-                RelayRetryButton.Visibility = Visibility.Collapsed;
-                QueueText.Text = "送信・返信状態は未確認";
-                ConnectionIndicator.Fill = new SolidColorBrush(Color.FromRgb(217, 187, 122));
+                // Keep the last negotiated capabilities for sending, but
+                // do not project its counts or subscription as current.
                 ShowConnectionError(DescribeError(error));
             }
 
@@ -440,24 +439,16 @@ public partial class MainWindow : Window
         var capabilityChanged = _status?.BodyRetrievalProtocol != status.BodyRetrievalProtocol ||
             _status?.AttachmentReceiveProtocol != status.AttachmentReceiveProtocol;
         _status = status;
+        _connectionProblem = false;
+        _connectionError = status.LastError;
         if (capabilityChanged)
             RefreshComposer();
-        _connectionProblem = false;
-        ConnectionText.Text = status.Subscribed ? "購読有効（ローカル中継）" : "羽衣ちゃんの購読待ち";
-        ConnectionIndicator.Fill = new SolidColorBrush(status.Subscribed
-            ? Color.FromRgb(168, 217, 198)
-            : Color.FromRgb(217, 187, 122));
-        ShowConnectionError(status.LastError);
-        RelayRetryButton.Visibility = status.QueuedCount > 0 && !string.IsNullOrWhiteSpace(status.LastError)
-            ? Visibility.Visible : Visibility.Collapsed;
-        RelayRetryButton.IsEnabled = !_relayRetrying;
         RefreshStatus();
     }
 
     private void ShowConnectionError(string? message)
     {
-        ConnectionErrorText.Text = message;
-        ConnectionErrorText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+        _connectionError = message;
         RefreshStatus();
     }
 
@@ -648,42 +639,27 @@ public partial class MainWindow : Window
         if (!_initialized || _closing)
             return;
         EnsureCloudSendGeneration();
-        QueueText.Text=CloudSendPresentation.SharedQueueText(_status,_cloudSendSummary,_sending);
-        _panels.CloudStatus.Text = _cloudSyncStatus is { } cloudStatus
-            ? (_expandedStatus ? cloudStatus.Details : cloudStatus.Summary) : "";
-        _panels.CloudStatus.ToolTip = _cloudSyncStatus?.Details;
-        _panels.CloudStatus.Visibility = string.IsNullOrWhiteSpace(_panels.CloudStatus.Text)
-            ? Visibility.Collapsed : Visibility.Visible;
-        if (_compactSuppressed && !_expandedStatus)
-        {
-            _panels.SetVisible(_panels.Status, false);
-            return;
-        }
-
-        var selectedSendDetail=SelectedSendStatusDetail();
-        var warnings = new[] { _assetWarning, _preferencesWarning,
-            SendFeedbackText.Text,selectedSendDetail };
+        var selectedSendDetail = SelectedSendStatusDetail();
+        var warnings = new[] { _assetWarning, _preferencesWarning, SendFeedbackText.Text, selectedSendDetail,
+            CloudSendPresentation.ObservedConnectionAttention(_cloudSendSummary) };
         var details = string.Join(Environment.NewLine, warnings.Where(s => !string.IsNullOrWhiteSpace(s)));
-        _panels.StatusDetail.Text = details;
-        _panels.StatusDetail.Visibility = details.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        _panels.OpenInputButton.Visibility = (!string.IsNullOrWhiteSpace(SendFeedbackText.Text) ||
-            !string.IsNullOrWhiteSpace(selectedSendDetail)) && !_panels.ComposerOpen ? Visibility.Visible : Visibility.Collapsed;
-        var unread = _panels.CombinedUnreadCount;
-        _panels.UnreadButton.Content = $"新着 {unread}";
-        _panels.UnreadButton.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var waiting = (_status is { } status && (status.QueuedCount > 0 || status.AwaitingReplyCount > 0)) ||
-            _cloudSendSummary?.HasOutstanding==true;
         var summary = string.IsNullOrEmpty(_managedSession) ? ""
             : _runtime is null ? "管理状態: 未確認"
             : !_runtime.RelayReady ? "中継: 未準備"
             : !_runtime.TunnelReady ? "トンネル: 未準備／停止"
             : "";
-        _panels.SetRuntimeDetails(_expandedStatus, DescribeRuntime(), summary);
         var runtimeProblem = _managedSession is not null &&
             (_runtime is null || !_runtime.RelayReady || !_runtime.TunnelReady);
-        var shouldShow = _expandedStatus || runtimeProblem || _connectionProblem || _status is { Subscribed: false } || waiting || _sending
-            || _preferencesSaveBlocked || details.Length != 0 || !string.IsNullOrEmpty(ConnectionErrorText.Text)
-            || unread > 0 || _panels.CloudStatus.Visibility == Visibility.Visible;
+        var view = ConnectionStatusPresentation.Create(_status, _connectionProblem, _sending, _connectionError,
+            details, _panels.CombinedUnreadCount,
+            (!string.IsNullOrWhiteSpace(SendFeedbackText.Text) || !string.IsNullOrWhiteSpace(selectedSendDetail)) && !_panels.ComposerOpen,
+            summary, DescribeRuntime(), runtimeProblem, _preferencesSaveBlocked,
+            _cloudSyncStatus?.Summary, _cloudSyncStatus?.Details,
+            CloudSendPresentation.ObservedConnectionActivity(_cloudSendSummary));
+        // A suppressed compact window still owns a current copy/detail
+        // projection; suppression is a display choice, not stale state.
+        _panels.ApplyConnectionStatus(view, _expandedStatus, _relayRetrying);
+        var shouldShow = _expandedStatus || (!_compactSuppressed && view.ShouldShowCompact);
         _panels.SetVisible(_panels.Status, shouldShow);
         if (shouldShow)
             _panels.RequestArrange();
