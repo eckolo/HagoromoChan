@@ -22,19 +22,23 @@ public partial class MainWindow : Window
     private bool DesktopGestureBlocked => !_initialized || _closing || _exitRequested || _sessionEnding ||
         _pointerDown || _dragging || _contextMenu is { IsOpen: true } || DesktopRetreatIsEngaged;
 
-    private void BeginOwnedWheel(ScrollGestureTarget target, Window surface)
+    private ScrollGestureInput? BeginOwnedWheel(ScrollGestureTarget target, Window surface)
     {
         _ownedWheel ??= new NativeScrollGesture(Dispatcher,
             () => !DesktopGestureBlocked && _panels.OwnedWheelAllowed && Mouse.Captured is null,
-            (route, delta) =>
+            (route, delta, input) =>
             {
                 if (route != ScrollGestureTarget.Mascot) ObservePanelCursorActivity();
-                _panels.ContinueOwnedWheel(route, delta);
+                _panels.ContinueOwnedWheelAt(route, delta, input);
             });
-        _ownedWheel.Begin(target, surface);
+        return _ownedWheel.Begin(target, surface);
     }
 
-    private void CancelOwnedWheel() => _ownedWheel?.Cancel();
+    private void CancelOwnedWheel()
+    {
+        _ownedWheel?.Cancel();
+        _panels?.ResetWheelJourney();
+    }
 
     private void WireDesktopEvents()
     {

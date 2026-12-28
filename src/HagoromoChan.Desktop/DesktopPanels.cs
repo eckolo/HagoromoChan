@@ -41,6 +41,11 @@ internal sealed partial class DesktopPanels
     private readonly HashSet<Window> _hooked = [];
     private readonly NativeConversationLayout _conversationRoot = new() { ClipToBounds = true };
     private readonly NativeHistoryStack _historyStack = new();
+    private readonly ScrollBar _historyScrollBar = new() { Orientation = Orientation.Vertical, Focusable = false,
+        Visibility = Visibility.Hidden, Width = NativeConversationLayout.HistoryOverlayWidth, MinWidth = 0, MinHeight = 0,
+        OverridesDefaultStyle = true, Minimum = 0, SmallChange = 1, LargeChange = 1 };
+    private bool _updatingHistoryScrollBar;
+    private long _historyScrollRequest;
     private readonly DockPanel _composerBody = new();
     private readonly StackPanel _draftAttachmentRows = new();
     private readonly ScrollViewer _draftAttachmentList = new()
@@ -432,11 +437,17 @@ internal sealed partial class DesktopPanels
         _conversationRoot.Hint = _historyUnavailable;
         _conversationRoot.Navigation = _navFrame;
         _historyStack.AddHandler(ScrollViewer.ScrollChangedEvent,
-            new ScrollChangedEventHandler((_, _) => UpdateHistoryArrows()));
+            new ScrollChangedEventHandler((_, _) => { UpdateHistoryArrows(); UpdateHistoryScrollBar(); }));
         _conversationRoot.Children.Add(_historyStack);
         _historyUnavailable.Visibility = Visibility.Collapsed;
         _conversationRoot.Children.Add(_historyUnavailable);
         _conversationRoot.Children.Add(_navFrame);
+        _historyScrollBar.SetResourceReference(FrameworkElement.StyleProperty, "HistoryOverlayScrollBar");
+        _conversationRoot.HistoryOverlay = _historyScrollBar;
+        _conversationRoot.Children.Add(_historyScrollBar);
+        Panel.SetZIndex(_historyScrollBar, 10);
+        _historyScrollBar.ValueChanged += (_, e) => { if (!_updatingHistoryScrollBar) SeekHistoryScrollBar(e.NewValue); };
+        _historyScrollBar.LostMouseCapture += (_, _) => UpdateHistoryScrollBar();
         _conversationRoot.VerticalAlignment = VerticalAlignment.Bottom;
         Conversation = Surface("会話", _conversationRoot, dismissAll);
         _historyIdleTimer.Tick += (_, _) =>
@@ -463,6 +474,7 @@ internal sealed partial class DesktopPanels
         _composerBody.PreviewDrop += (_, _) => SetComposerDragActive(false);
         Conversation.PreviewMouseDown += (_, e) =>
         {
+            ResetWheelJourney();
             // Continue from the first still-visible row when the user resumes
             // operating the view. Earlier rows still require normal scrolling.
             var preserve = _historyCardClicks.ContinuesPending(e.OriginalSource, e.ChangedButton, e.ClickCount, Keyboard.Modifiers, e.GetPosition);
@@ -478,6 +490,7 @@ internal sealed partial class DesktopPanels
         {
             QueueHistoryDisplayCommit();
             UpdateHistoryArrows();
+            UpdateHistoryScrollBar();
         };
         Conversation.Activated += (_, _) =>
         {
@@ -1202,6 +1215,13 @@ internal sealed partial class DesktopPanels
             return;
         }
         if (target >= _history.Length) return;
+        SelectHistoryRow(target, end, direction);
+    }
+
+    private void SelectHistoryRow(int target, int end, int direction, double? fraction = null)
+    {
+        if (target < 0 || target >= _history.Length || !HistoryOpen) return;
+        var request = ++_historyScrollRequest;
         var before = VisibleHistoryPages();
         _historyIdle.Restart();
         var selected = _anchorId = _history[target].Id;
@@ -1212,13 +1232,77 @@ internal sealed partial class DesktopPanels
         Arrange();
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            if (_closing || !HistoryOpen || (_detailEndAnchor ?? _anchorId) != selected ||
+            if (_closing || !HistoryOpen || request != _historyScrollRequest ||
+                (_detailEndAnchor ?? _anchorId) != selected ||
                 !_liveHistory.TryGetValue(selected, out var card) || !_historyStack.Offers(card.Card)) return;
-            if (direction < 0 && !card.Collapsed) card.Body.ScrollToEnd();
+            if (fraction is { } position)
+            {
+                if (double.IsFinite(card.Body.ExtentHeight - card.Body.ViewportHeight) && !card.Collapsed)
+                    card.Body.ScrollToVerticalOffset(Math.Max(0, card.Body.ExtentHeight - card.Body.ViewportHeight) * position);
+            }
+            else if (direction < 0 && !card.Collapsed) card.Body.ScrollToEnd();
             else card.Body.ScrollToHome();
+            UpdateHistoryScrollBar();
         }));
         QueueHistoryRead(HistoryReadGesture.Navigation, before, ignoreComposerFocus: true);
         VisibilityChanged?.Invoke();
+    }
+
+    private void UpdateHistoryScrollBar()
+    {
+        if (_closing || _updatingHistoryScrollBar || _historyScrollBar.IsMouseCaptureWithin) return;
+        // Only the actual offered slots of a committed stack participate.
+        if (_arranging || _arrangeQueued || !_historyStack.IsArrangeValid || !_historyStack.IsMeasureValid) return;
+        var offered = _renderedRows.Where(row => IsOfferedHistoryRow(row.Id))
+            .Select(row => Array.FindIndex(_history, item => item.Id == row.Id)).Where(i => i >= 0).ToArray();
+        var active = DetailEndIndex();
+        if (active < 0) active = HistoryNavigationPosition();
+        var body = SoleScrollableHistoryCard()?.Body;
+        var position = HistoryOpen && Conversation.IsVisible && offered.Length > 0
+            ? HistoryScrollPosition.From(_history.Length, offered.Min(), offered.Max(), active,
+                body?.VerticalOffset ?? 0, body is null ? 0 : body.ExtentHeight - body.ViewportHeight, body?.ViewportHeight ?? 0)
+            : default;
+        _updatingHistoryScrollBar = true;
+        try
+        {
+            _historyScrollBar.Visibility = position.Visible ? Visibility.Visible : Visibility.Hidden;
+            if (!position.Visible) return;
+            _historyScrollBar.Maximum = _history.Length;
+            _historyScrollBar.ViewportSize = position.Viewport;
+            _historyScrollBar.Value = position.Value;
+            var external = CloudThread(_openedThread) is not null && !BookmarkViewOpen;
+            var state = _cloudStates.FirstOrDefault(s => s.ThreadId == _openedThread);
+            var pending = external && (_cloudPageRequests.Any(r => r.ThreadId == _openedThread) || state is { Loading: true } or { CatalogPending: true });
+            var description = external && state is not { HasMoreOlder: false }
+                ? pending ? "取得済み履歴の位置（過去履歴の取得待ち・全長未確定）" : "取得済み履歴の位置（過去履歴の取得可能・全長未確定）"
+                : "表示対象履歴の位置（カード順と本文内）";
+            _historyScrollBar.ToolTip = description;
+            System.Windows.Automation.AutomationProperties.SetName(_historyScrollBar, description);
+        }
+        finally { _updatingHistoryScrollBar = false; }
+    }
+
+    private void SeekHistoryScrollBar(double position)
+    {
+        if (_closing || !HistoryOpen || !_historyScrollBar.IsVisible || _composing ||
+            _composerDragActive || _historyStack.IsMouseCaptureWithin || _composerBody.IsMouseCaptureWithin ||
+            DesktopShortcutBlocked?.Invoke() == true) return;
+        var (target, fraction) = HistoryScrollPosition.Target(_history.Length, position);
+        if (target < 0) return;
+        _historyCardClicks.Cancel();
+        ResetWheelJourney();
+        RecordConversationInput();
+        var end = DetailEndIndex();
+        var current = end >= 0 ? end : HistoryNavigationPosition();
+        if (target == current && SoleScrollableHistoryCard() is { } card)
+        {
+            ++_historyScrollRequest;
+            var maximum = card.Body.ExtentHeight - card.Body.ViewportHeight;
+            if (double.IsFinite(maximum) && maximum > 0)
+                card.Body.ScrollToVerticalOffset(maximum * fraction);
+            return;
+        }
+        SelectHistoryRow(target, end, target < current ? -1 : 1, fraction);
     }
 
     private HistoryPageIdentity HistoryPage(string key) =>

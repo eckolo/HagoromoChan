@@ -38,4 +38,33 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Cursor" Value="Hand" />
     </Style>
+    <!-- One narrow overlay in the existing history margin; no arrow boxes
+         or minimum track height imposed on history measurement. -->
+    <Style x:Key="HistoryOverlayScrollBar" TargetType="{x:Type primitives:ScrollBar}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type primitives:ScrollBar}">
+                    <Border Background="#8853677A" CornerRadius="3" SnapsToDevicePixels="True">
+                        <primitives:Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
+                            <primitives:Track.DecreaseRepeatButton>
+                                <primitives:RepeatButton Command="{x:Static primitives:ScrollBar.PageUpCommand}" Focusable="False" Interval="150">
+                                    <primitives:RepeatButton.Template><ControlTemplate TargetType="{x:Type primitives:RepeatButton}"><Border Background="Transparent"/></ControlTemplate></primitives:RepeatButton.Template>
+                                </primitives:RepeatButton>
+                            </primitives:Track.DecreaseRepeatButton>
+                            <primitives:Track.Thumb>
+                                <primitives:Thumb MinHeight="12" Focusable="False">
+                                    <primitives:Thumb.Template><ControlTemplate TargetType="{x:Type primitives:Thumb}"><Border Background="#E6C8994A" CornerRadius="3"/></ControlTemplate></primitives:Thumb.Template>
+                                </primitives:Thumb>
+                            </primitives:Track.Thumb>
+                            <primitives:Track.IncreaseRepeatButton>
+                                <primitives:RepeatButton Command="{x:Static primitives:ScrollBar.PageDownCommand}" Focusable="False" Interval="150">
+                                    <primitives:RepeatButton.Template><ControlTemplate TargetType="{x:Type primitives:RepeatButton}"><Border Background="Transparent"/></ControlTemplate></primitives:RepeatButton.Template>
+                                </primitives:RepeatButton>
+                            </primitives:Track.IncreaseRepeatButton>
+                        </primitives:Track>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 </ResourceDictionary>

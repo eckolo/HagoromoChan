@@ -93,6 +93,7 @@ internal static class Program
             ("HistoryBookmarks", CheckHistoryBookmarks),
             ("ConversationPlanPublication", CheckConversationPlanPublication),
             ("AttachmentPreviewPublication", CheckAttachmentPreviewPublication),
+            ("HistoryWheelBoundaryAndOverlay", CheckHistoryWheelBoundaryAndOverlay),
             ("ConversationLayout", CheckConversationLayout)
         };
         int failed = 0;
@@ -1634,6 +1635,100 @@ internal static class Program
         {
             panels.PrepareForShutdown();
             foreach (var item in pending) item.Completion.TrySetResult(null);
+            if (owner.IsVisible) owner.Close();
+        }
+    }
+
+    private static void CheckHistoryWheelBoundaryAndOverlay()
+    {
+        var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
+            Height = 140, ShowActivated = false, ShowInTaskbar = false };
+        var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(DesktopPanels);
+        object Field(string name) => type.GetField(name, Flags)!.GetValue(panels)!;
+        object Card(string id) => ((System.Collections.IDictionary)Field("_liveHistory"))[id]!;
+        FrameworkElement Element(string id) => (FrameworkElement)Card(id).GetType().GetProperty("Card")!.GetValue(Card(id))!;
+        TextBoxBase Body(string id) => (TextBoxBase)Card(id).GetType().GetProperty("Body")!.GetValue(Card(id))!;
+        void Layout()
+        {
+            panels.Conversation.UpdateLayout();
+            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+        void Wheel(int delta, long timestamp, long generation)
+        {
+            panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, delta, new(timestamp, generation));
+            Layout();
+        }
+        owner.Show();
+        try
+        {
+            var area = NativeDesktop.WorkArea(owner);
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
+            panels.Attach();
+            var bar = (ScrollBar)Field("_historyScrollBar");
+            var shortMessage = new ChatMessage(1, "scroll-short", "assistant", "短文", null, DateTimeOffset.UnixEpoch);
+            panels.UpdateHistory([shortMessage], []);
+            panels.RevealMessage(shortMessage.Id);
+            Layout();
+            Require(!bar.IsVisible, "All short history fits: the window overlay must be absent.");
+            var longMessage = new ChatMessage(2, "scroll-long", "assistant",
+                string.Join("\n", Enumerable.Range(1, 300).Select(i => $"本文 {i} これは長い履歴です。")), null, DateTimeOffset.UnixEpoch.AddSeconds(1));
+            panels.UpdateHistory([longMessage], []);
+            panels.RevealMessage(longMessage.Id);
+            panels.OpenBoth();
+            Layout();
+            type.GetMethod("SetHistoryCollapsed", Flags)!.Invoke(panels, [longMessage.Id, false]);
+            Layout();
+            var body = Body(longMessage.Id);
+            var element = Element(longMessage.Id);
+            var maximum = body.ExtentHeight - body.ViewportHeight;
+            Require(maximum > 200 && bar.IsVisible && panels.HistoryOpen && panels.ComposerOpen,
+                $"Long sole card and one overlay must be active; maximum={maximum}, bar={bar.IsVisible}.");
+            // Compare the exact same WPF tree with overlay painted and hidden;
+            // no changes to card/body rect, width or native wrapping viewport.
+            object Geometry() => (element.TranslatePoint(new Point(), panels.Conversation),
+                element.ActualWidth, element.ActualHeight, body.TranslatePoint(new Point(), panels.Conversation),
+                body.ActualWidth, body.ActualHeight, body.ExtentHeight, body.ViewportHeight);
+            var original = Geometry();
+            var root = (FrameworkElement)Field("_conversationRoot");
+            var bodyRight = body.TranslatePoint(new Point(body.ActualWidth, 0), root).X;
+            var barLeft = bar.TranslatePoint(new Point(), root).X;
+            Require(barLeft >= bodyRight && bar.ActualWidth <= NativeConversationLayout.HistoryOverlayWidth + .01,
+                $"Overlay must use the existing outside margin, bar={barLeft}, bodyRight={bodyRight}.");
+            type.GetField("_updatingHistoryScrollBar", Flags)!.SetValue(panels, true);
+            bar.Visibility = Visibility.Hidden;
+            panels.Conversation.UpdateLayout();
+            Require(!bar.IsVisible && Equals(original, Geometry()), "Overlay visibility cannot alter layout, body wrapping or card position.");
+            type.GetField("_updatingHistoryScrollBar", Flags)!.SetValue(panels, false);
+            type.GetMethod("UpdateHistoryScrollBar", Flags)!.Invoke(panels, null);
+            Layout();
+            Require(bar.IsVisible && Equals(original, Geometry()), "Restored bar does not change the retained history layout.");
+            // Native RangeBase value change uses the same handler as a thumb
+            // click/drag or automation; it must move within the history only.
+            bar.Value = .8;
+            Layout();
+            Require(body.VerticalOffset > maximum * .7 && panels.HistoryOpen && panels.ComposerOpen,
+                "Direct scrollbar movement reads the long body without changing stages.");
+            body.ScrollToVerticalOffset(Math.Max(0, maximum - 20));
+            Layout();
+            Wheel(-120, 1000, 1);
+            Require(body.VerticalOffset >= maximum - 1 && panels.HistoryOpen, "First wheel reaches actual lower endpoint.");
+            Wheel(-120, 1200, 1);
+            Require(panels.HistoryOpen, "Following physical notch in same lease must not close history.");
+            Wheel(120, 1300, 1);
+            Require(body.VerticalOffset < maximum - 1 && panels.HistoryOpen, "Direction reversal reads immediately.");
+            Wheel(-120, 1400, 1);
+            Wheel(-120, 1600, 1);
+            Require(panels.HistoryOpen, "Returning to end within same lease remains at history.");
+            Wheel(-120, 1850, 2);
+            Require(!panels.HistoryOpen && panels.ComposerOpen, "A new edge-directed lease permits exactly the existing next stage.");
+            Wheel(-360, 1900, 2);
+            Require(!panels.HistoryOpen && panels.ComposerOpen, "One lease cannot skip the composer stage.");
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
             if (owner.IsVisible) owner.Close();
         }
     }

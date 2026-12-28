@@ -14,9 +14,10 @@ internal sealed partial class DesktopPanels
     private int _previousWheelDirection;
     private long _previousWheelMs = long.MinValue;
     private bool _changedStageInWheelBurst;
+    private readonly HistoryWheelJourney _historyWheelJourney = new();
     private long _verticalButtonStageGesture;
     internal Func<bool>? DesktopShortcutBlocked { private get; set; }
-    internal Action<ScrollGestureTarget, Window>? OwnedWheelStarted { private get; set; }
+    internal Func<ScrollGestureTarget, Window, ScrollGestureInput?>? OwnedWheelStarted { private get; set; }
     internal Action? OwnedWheelCanceled { private get; set; }
 
     internal bool OwnedWheelAllowed => !VerticalShortcutBlocked;
@@ -26,7 +27,7 @@ internal sealed partial class DesktopPanels
         _historyStack.IsMouseCaptureWithin || _composerBody.IsMouseCaptureWithin ||
         (DesktopShortcutBlocked?.Invoke() ?? false);
 
-    private VerticalStep InspectVertical(int direction)
+    private VerticalStep InspectVertical(int direction, bool historyFirst = false)
     {
         if (VerticalShortcutBlocked)
             return VerticalStep.None;
@@ -50,7 +51,7 @@ internal sealed partial class DesktopPanels
         // Read-only external detail must be able to reach its provider
         // cursor without opening the composer first. Ordinary SSP retains
         // the existing input-stage priority.
-        if (direction < 0 && !ComposerOpen && !external)
+        if (direction < 0 && !ComposerOpen && !external && !historyFirst)
             return CanRestoreShortcutHistory() ? VerticalStep.OpenComposer : VerticalStep.None;
         if (SoleScrollableHistoryCard() is { } card)
         {
@@ -62,6 +63,13 @@ internal sealed partial class DesktopPanels
         if (index + direction >= 0 && index + direction < _history.Length)
             return VerticalStep.History;
         if (direction < 0 && CanRequestOlderCloudPage) return VerticalStep.CloudOlder;
+        if (historyFirst && direction < 0 && !ComposerOpen && !external && CanRestoreShortcutHistory())
+            return VerticalStep.OpenComposer;
+        // A provider cursor, pending request or unavailable body is not a
+        // locally verified terminal position for a history-surface transition.
+        if (historyFirst && external && (_history[index].CloudEntry is { BodyComplete: false } || _cloudPageRequests.Any(r => r.ThreadId == _openedThread) ||
+            _cloudStates.Any(s => s.ThreadId == _openedThread && (s.Loading || s.CatalogPending))))
+            return VerticalStep.None;
         return direction > 0 ? VerticalStep.CloseHistory : VerticalStep.None;
     }
 
@@ -135,9 +143,10 @@ internal sealed partial class DesktopPanels
 
     internal void HandleMascotShortcutWheel(MouseWheelEventArgs e)
     {
+        ScrollGestureInput? input = null;
         if (!e.Handled && e.Delta != 0 && !VerticalShortcutBlocked)
-            OwnedWheelStarted?.Invoke(ScrollGestureTarget.Mascot, _owner);
-        if (HandleVerticalWheel(WheelSurface.Mascot, e.Delta))
+            input = OwnedWheelStarted?.Invoke(ScrollGestureTarget.Mascot, _owner);
+        if (HandleVerticalWheel(WheelSurface.Mascot, e.Delta, input))
             e.Handled = true;
     }
 
@@ -153,7 +162,7 @@ internal sealed partial class DesktopPanels
             return; // The native attachment scroller owns the initial event.
         }
         var overDraft = ComposerOpen && IsWheelOver(MessageInput, e);
-        if (overDraft) OwnedWheelStarted?.Invoke(ScrollGestureTarget.DraftEditor, Conversation);
+        ScrollGestureInput? input = overDraft ? OwnedWheelStarted?.Invoke(ScrollGestureTarget.DraftEditor, Conversation) : null;
         if (overDraft && ScrollBody(MessageInput, e.Delta))
         {
             ResetWheelJourney();
@@ -165,24 +174,27 @@ internal sealed partial class DesktopPanels
             return;
         var surface = IsWheelOver(_navFrame, e) ? WheelSurface.Navigation :
             _composerBubble is { IsVisible: true } composer && IsWheelOver(composer, e) ? WheelSurface.Composer :
-            _historyStack.IsVisible && IsWheelOver(_historyStack, e) ? WheelSurface.History : (WheelSurface?)null;
+            _historyStack.IsVisible && (IsWheelOver(_historyStack, e) || IsWheelOver(_historyScrollBar, e)) ? WheelSurface.History : (WheelSurface?)null;
         if (surface is { } actual)
         {
             if (!overDraft)
-                OwnedWheelStarted?.Invoke(actual switch
+                input = OwnedWheelStarted?.Invoke(actual switch
                 {
                     WheelSurface.Navigation => ScrollGestureTarget.Navigation,
                     WheelSurface.Composer => ScrollGestureTarget.Composer,
                     _ => ScrollGestureTarget.History
                 }, Conversation);
-            if (HandleVerticalWheel(actual, e.Delta)) e.Handled = true;
+            if (HandleVerticalWheel(actual, e.Delta, input)) e.Handled = true;
         }
     }
 
     // The hook has already claimed only a continuation of a real local wheel.
     // Retain its logical route even if the originating HWND now shrank or hid.
     // Do not raise system input or consult the current hover position.
-    internal void ContinueOwnedWheel(ScrollGestureTarget target, int delta)
+    internal void ContinueOwnedWheel(ScrollGestureTarget target, int delta) =>
+        ContinueOwnedWheelAt(target, delta, new(Environment.TickCount64, null));
+
+    internal void ContinueOwnedWheelAt(ScrollGestureTarget target, int delta, ScrollGestureInput input)
     {
         if (delta == 0 || VerticalShortcutBlocked) return;
         if (target == ScrollGestureTarget.DraftAttachments)
@@ -212,41 +224,56 @@ internal sealed partial class DesktopPanels
             ScrollGestureTarget.Composer or ScrollGestureTarget.DraftEditor => WheelSurface.Composer,
             _ => WheelSurface.History
         };
-        HandleVerticalWheel(surface, delta);
+        HandleVerticalWheel(surface, delta, input);
     }
 
-    private void ResetWheelJourney()
+    internal void ResetWheelJourney()
     {
         _wheelRemainder = 0;
         _changedStageInWheelBurst = false;
         _previousWheelSurface = null;
+        _historyWheelJourney.Reset();
     }
 
-    private bool HandleVerticalWheel(WheelSurface surface, int delta)
+    private bool HandleVerticalWheel(WheelSurface surface, int delta, ScrollGestureInput? physical = null)
     {
         if (delta == 0 || VerticalShortcutBlocked)
             return false;
         var direction = delta > 0 ? -1 : 1;
-        var now = Environment.TickCount64;
+        var input = physical ?? new ScrollGestureInput(Environment.TickCount64, null);
+        var now = input.Time;
+        var sameGesture = _historyWheelJourney.Observe(input);
+        var historySurface = surface == WheelSurface.History;
         var sameDirection = direction == _previousWheelDirection;
         var sameSurface = surface == _previousWheelSurface;
-        var sameBurst = sameDirection && _previousWheelSurface is not null && now - _previousWheelMs < StageWheelQuietMs;
-        if (!sameDirection || !sameSurface || !sameBurst)
+        var sameBurst = sameDirection && _previousWheelSurface is not null && sameGesture && now >= _previousWheelMs && now - _previousWheelMs < StageWheelQuietMs;
+        if (!sameDirection || !sameSurface || !(historySurface ? sameGesture : sameBurst))
             _wheelRemainder = 0;
         if (!sameBurst)
             _changedStageInWheelBurst = false;
         _previousWheelDirection = direction;
         _previousWheelMs = now;
         _previousWheelSurface = surface;
-        var initial = InspectVertical(direction);
-        if (initial == VerticalStep.None)
-            return false;
-        if (_changedStageInWheelBurst)
+        var initial = InspectVertical(direction, historySurface);
+        if (historySurface && HistoryOpen && (!_historyStack.IsArrangeValid || !_historyStack.IsMeasureValid || _historyMaximum <= 0 ||
+            !_history.Any(row => IsOfferedHistoryRow(row.Id)) || initial == VerticalStep.None))
+        {
+            _historyWheelJourney.ConsumeHistory();
+            _wheelRemainder = 0;
             return true;
+        }
+        if (initial == VerticalStep.None) return false;
+        if (!historySurface && _changedStageInWheelBurst) return true;
+        if (initial != VerticalStep.History && initial != VerticalStep.CloudOlder && !_historyWheelJourney.AllowsStage(historySurface))
+        {
+            _wheelRemainder = 0;
+            return true;
+        }
         RecordConversationInput();
         if (initial == VerticalStep.History && SoleScrollableHistoryCard() is { } entry &&
             ScrollBody(entry.Body, delta))
         {
+            _historyWheelJourney.ConsumeHistory();
             _wheelRemainder = 0;
             return true;
         }
@@ -258,21 +285,28 @@ internal sealed partial class DesktopPanels
         while (Math.Abs(_wheelRemainder) >= WheelUnit)
         {
             _wheelRemainder -= Math.Sign(_wheelRemainder) * WheelUnit;
-            var step = InspectVertical(direction);
+            var step = InspectVertical(direction, historySurface);
             if (step == VerticalStep.None)
                 break;
             if (step == VerticalStep.CloudOlder)
             {
+                _historyWheelJourney.ConsumeHistory();
                 RequestCloudHistory(_openedThread, older: true);
+                _wheelRemainder = 0;
                 break;
             }
             if (step != VerticalStep.History)
             {
-                if (!movedHistory && ApplyVerticalStage(step))
+                if (!movedHistory && _historyWheelJourney.AllowsStage(historySurface) && ApplyVerticalStage(step))
+                {
                     _changedStageInWheelBurst = true;
+                    _historyWheelJourney.ChangeStage();
+                }
+                _wheelRemainder = 0;
                 break;
             }
             NavigateHistory(direction, recordInput: false);
+            _historyWheelJourney.ConsumeHistory();
             movedHistory = true;
             if (Math.Abs(_wheelRemainder) >= WheelUnit)
                 Conversation.UpdateLayout();

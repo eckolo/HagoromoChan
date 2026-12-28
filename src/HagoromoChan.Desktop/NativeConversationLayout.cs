@@ -25,6 +25,8 @@ internal sealed class NativeConversationLayout : Panel
     public FrameworkElement? Hint { get; set; }
     public FrameworkElement? Navigation { get; set; }
     public FrameworkElement? Composer { get; set; }
+    public FrameworkElement? HistoryOverlay { get; set; }
+    internal const double HistoryOverlayWidth = 6;
     private double _minimumComposerHeight;
     private double _workAreaHistoryBudget;
 
@@ -86,6 +88,8 @@ internal sealed class NativeConversationLayout : Panel
         }
         if (!_showHintWithHistory)
             _hintHeight = _historyHeight == 0 ? Measure(Hint, width, historyBudget) : 0;
+        // Overlay is measured independently; it never participates in budgets.
+        HistoryOverlay?.Measure(new Size(HistoryOverlayWidth, _historyHeight));
         return new Size(width, _historyHeight + _hintHeight + _composerHeight + _navigationHeight);
     }
 
@@ -105,6 +109,26 @@ internal sealed class NativeConversationLayout : Panel
         Place(Hint, _hintHeight);
         Place(Composer, _composerHeight);
         Place(Navigation, _navigationHeight);
+        if (HistoryOverlay is { } overlay)
+        {
+            var height = Math.Min(_historyHeight, finalSize.Height);
+            var left = Math.Max(0, finalSize.Width - HistoryOverlayWidth);
+            overlay.Arrange(new Rect(left, 0, Math.Min(HistoryOverlayWidth, finalSize.Width), height));
+            // The guaranteed outer margin is 7 DIP even on summaries. An
+            // actual right-pointing tail can occupy that lane: exclude its
+            // rectangle from both painting and hit testing, preserving clicks.
+            Geometry clip = new RectangleGeometry(new Rect(0, 0, HistoryOverlayWidth, height));
+            if (History is { } history)
+                foreach (var card in history.Children.OfType<DockPanel>().Where(history.Offers))
+                    if (card.Children.Count > 0 && card.Children[0] is System.Windows.Shapes.Polygon tail && tail.IsVisible)
+                    {
+                        var origin = tail.TranslatePoint(new Point(0, 0), this);
+                        var rect = new Rect(origin.X - left, origin.Y, tail.ActualWidth, tail.ActualHeight);
+                        if (rect.IntersectsWith(new Rect(0, 0, HistoryOverlayWidth, height)))
+                            clip = new CombinedGeometry(GeometryCombineMode.Exclude, clip, new RectangleGeometry(rect));
+                    }
+            overlay.Clip = clip;
+        }
         return finalSize;
     }
 }
