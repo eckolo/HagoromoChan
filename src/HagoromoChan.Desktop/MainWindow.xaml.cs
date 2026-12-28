@@ -85,6 +85,7 @@ public partial class MainWindow : Window
         _runtimeDirectory = dataDirectory;
         _relay = new RelayClient(dataDirectory);
         _pendingStore = new PendingMessageStore(dataDirectory);
+        _cloudPendingStore = new CloudSendPendingStore(dataDirectory);
         _preferencesStore = new DesktopPreferencesStore(dataDirectory);
         try
         {
@@ -166,7 +167,7 @@ public partial class MainWindow : Window
             StartDesktopRetreat();
             await RestorePendingAsync();
             RefreshStatus();
-            await Task.WhenAll(PollAsync(_lifetime.Token), PollCloudAsync(_lifetime.Token));
+            await Task.WhenAll(PollAsync(_lifetime.Token), PollCloudAsync(_lifetime.Token), PollCloudSendAsync(_lifetime.Token));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {

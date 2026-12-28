@@ -14,6 +14,7 @@ try
 TestDiagnostic.ConfigureRedirectedConsole();
 var tests = new (string Id, string Name, Action Run)[]
 {
+    ("Core.CloudSendPresentationChecks.PendingAndOriginIsolation", "Cloud send local journal and inferred origin remain exact and scoped", CloudSendPresentationChecks.PendingAndOriginIsolation),
     ("Core.CloudSendChecks.SharedMcpAndLocalRoutes", "Cloud sender MCP/HTTP uses independent registration and durable exact claim", CloudSendChecks.SharedMcpAndLocalRoutes),
     ("Core.CloudSendChecks.AuthorizedGatewayPhases", "External send requires a distinct verified sender and current observed destination", CloudSendChecks.AuthorizedGatewayPhases),
     ("Core.CloudSendChecks.DurableClaimAndScope", "Cloud send claim is one-shot across timeout, restart and scopes", CloudSendChecks.DurableClaimAndScope),

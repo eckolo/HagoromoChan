@@ -222,10 +222,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_pending is null && _panels.DraftTargetsCloud && !_storageBlocked)
+        if (_panels.DraftTargetsCloud)
         {
-            ShowSendFeedback(null);
-            return;
+            if (_pending is null && !_storageBlocked) await SendCloudDraftAsync();
+            return; // Never redirect a cloud input to the ordinary Dot pending request.
         }
         if (_storageBlocked)
         {
@@ -393,13 +393,16 @@ public partial class MainWindow : Window
 
     private void RefreshComposer()
     {
-        MessageInput.IsReadOnly = _pending is not null || _sending || _storageBlocked;
+        MessageInput.IsReadOnly = _pending is not null || _sending || _storageBlocked ||
+            (_panels.DraftTargetsCloud && CurrentCloudPending is not null);
         SendButton.Content = "➤";
         if (_pending is not null)
         {
             SendButton.Content = _pendingAccepted ? "確定を再試行" : "再試行";
         }
 
+        if (_panels.DraftTargetsCloud && CurrentCloudPending is not null)
+            SendButton.Content = "受付再確認";
         if (_storageBlocked)
         {
             SendButton.Content = "読込を再試行";
@@ -414,12 +417,15 @@ public partial class MainWindow : Window
             : _storageBlocked ? "未確認メッセージの読込を再試行"
             : _pendingAccepted ? "受付済みデータの整理を再試行"
             : _pending is not null ? "同じメッセージの送信受付を再確認"
+            : _panels.DraftTargetsCloud && CurrentCloudPending is not null ? "同じクラウド送信依頼の受付を再確認（外部再送なし）"
             : "送信（Ctrl+Enter）、Enterで改行";
         SendButton.ToolTip = sendDescription;
         System.Windows.Automation.AutomationProperties.SetName(SendButton, sendDescription);
-        SendButton.IsEnabled = !_closing && !_exitRequested && !_controlRequest && !_sending && (_storageBlocked || _pending is not null
-            || (_historyLoaded && !_panels.DraftTargetsCloud && (!string.IsNullOrWhiteSpace(_panels.DraftText) || SelectedAttachments.Count > 0)
-                && DraftFitsConnection() && !AttachmentReselectionRequired && (SelectedAttachments.Count == 0 || CanSendAttachments)));
+        SendButton.IsEnabled = !_closing && !_exitRequested && !_controlRequest && !_sending &&
+            (_panels.DraftTargetsCloud ? _pending is null && !_storageBlocked && CanSendCloudDraft :
+                (_storageBlocked || _pending is not null ||
+                (_historyLoaded && (!string.IsNullOrWhiteSpace(_panels.DraftText) || SelectedAttachments.Count > 0)
+                && DraftFitsConnection() && !AttachmentReselectionRequired && (SelectedAttachments.Count == 0 || CanSendAttachments))));
         RefreshAttachmentButton();
         RefreshSendFeedback();
         if (_initialized)
@@ -475,9 +481,10 @@ public partial class MainWindow : Window
             ? "未送信：現在の購読は添付に対応していません。本文と添付の下書きは残っています。" : null;
         var needsReselect = AttachmentReselectionRequired
             ? "未送信：添付メニューでファイルを選び直すか、添付なしにしてください。" : null;
-        var cloudUnavailable = _pending is null && _panels.DraftTargetsCloud
-            ? "クラウド会話は閲覧のみ対応しています。下書きは保持します。" : null;
-        var message = cloudUnavailable ?? oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
+        var message = _panels.DraftTargetsCloud
+            ? _pending is not null || _storageBlocked ? "通常会話の送信受付を確認中です。通常会話の入力から確認してください。"
+                : CloudDraftFeedback()
+            : oversize ?? needsReselect ?? unavailableAttachment ?? _sendFeedback;
         SendFeedbackText.Text = message;
         SendFeedbackText.ToolTip = message;
         SendFeedbackText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;

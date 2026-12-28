@@ -1889,11 +1889,11 @@ internal sealed partial class DesktopPanels
     }
 
     private static string HistoryMetadata(ChatMessage message, CloudConversationThread? cloud = null,
-        CloudHistoryEntry? entry = null, bool explanation = false)
+        CloudHistoryEntry? entry = null, bool explanation = false, string? origin = null)
     {
-        var role = cloud is not null
+        var role = origin ?? (cloud is not null
             ? explanation ? CloudConversationLabels.RoleExplanation(cloud, message.Role) : CloudConversationLabels.Role(cloud, message.Role)
-            : message.Role == "user" ? "あなた" : message.Role == "assistant" ? "羽衣ちゃん" : "お知らせ";
+            : message.Role == "user" ? "あなた" : message.Role == "assistant" ? "羽衣ちゃん" : "お知らせ");
         var phase = explanation && entry is { Role: "assistant", FinalAssistantAnswer: false }
             ? entry.FinalityKnown == true ? "　途中応答" : "　回答確定未確認" : "";
         var body = explanation && entry is { BodyComplete: false } ? "　本文取得不可" : "";
@@ -1902,9 +1902,11 @@ internal sealed partial class DesktopPanels
 
     private void ApplyHistoryHeader(HistoryCard card, HistoryRow row, ChatMessage message)
     {
-        card.Metadata.Text = HistoryMetadata(message, row.CloudThread, row.CloudEntry)
+        var origin=CloudSendOriginLabel(row);
+        card.Metadata.Text = HistoryMetadata(message, row.CloudThread, row.CloudEntry, origin:origin)
             + (row.ShowsThreadTitle ? "　｜　" : "");
-        card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true) +
+        card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true, origin:origin) +
+            (row.CloudEntry is {Role:"user"} && origin is null ? "　発言経路未確認" : "") +
             (row.Bookmarkable || _bookmarks.Contains(row.Id) ? "\nダブルクリックでブックマーク切替" : "");
         card.Header.Text = row.Title ?? "";
         card.Header.ToolTip = row.CloudThread?.Metadata.Title is null && row.CloudThread is { } unresolved

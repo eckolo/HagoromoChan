@@ -2831,7 +2831,7 @@ internal static class Program
                 "A blank title with only unthreaded rows must not open a thread. " + ShortcutDetails());
             Console.WriteLine("PASS blank composer title: latest-only, visible predecessor and removal");
 
-            Phase("Cloud metadata-only thread, read-only destination and paged history");
+            Phase("Cloud metadata-only thread, scoped destination and paged history");
             var cloudId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
             var cloudIdentity = new CloudConversationIdentity("chatgpt", "owner-fixture", "opaque-fixture");
             var cloudMetadata = new CloudConversationMetadata(cloudIdentity, "work", "クラウド会話",
@@ -2950,6 +2950,25 @@ internal static class Program
             Require(requestLabel.Text.StartsWith("依頼") && !requestLabel.Text.Contains("あなた") &&
                 !requestLabel.Text.Contains("羽衣ちゃん") && requestLabel.ToolTip?.ToString()?.Contains("個人名は提供元で未確認") == true,
                 "A user-role external request may be sent by Dot: do not attribute it to the desktop owner.");
+
+            var originStatus=new CloudSendStatus(Guid.NewGuid(),cloudId,CloudSendOrigin.UserSsp,
+                CloudSendDelivery.Accepted,CloudSendCorrelation.AnswerCandidate,
+                oldCloud.Entry.SourceMessageId,latestCloud.Entry.SourceMessageId,DateTimeOffset.UnixEpoch,DateTimeOffset.UnixEpoch);
+            var originTarget=new CloudSendTarget(cloudId,cloudIdentity,"work");
+            Invoke("SetCloudSendStatuses",1L,originTarget,new[]{originStatus});
+            Layout("external request origin from local send candidate");
+            Require(requestLabel.Text.StartsWith("あなた（SSP推定）") && editor.Text=="クラウド下書き",
+                "Only a scoped candidate changes the speaker label; draft text unchanged.");
+            Invoke("SetCloudSendStatuses",1L,originTarget,new[]{originStatus with {
+                Origin=CloudSendOrigin.DotSent}});
+            Layout("external request Dot origin candidate");
+            Require(requestLabel.Text.StartsWith("羽衣ちゃん（送信元推定）"),
+                "A separately recorded Dot-origin candidate has its own label.");
+            Invoke("SetCloudSendStatuses",1L,originTarget,new[]{originStatus with {
+                Correlation=CloudSendCorrelation.Ambiguous,CandidateUserId=null,CandidateAnswerId=null}});
+            Layout("ambiguous origin removes attribution");
+            Require(requestLabel.Text.StartsWith("依頼")&&!requestLabel.Text.Contains("推定"),
+                "A competing candidate revokes the display-only attribution.");
 
             Phase("Transient cloud transport recovery preserves only verified same-session navigation");
             var cloudSession = Guid.NewGuid();

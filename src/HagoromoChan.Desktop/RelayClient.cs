@@ -51,6 +51,14 @@ internal sealed class RelayClient : IDisposable
             ?? throw new InvalidDataException("クラウド履歴の応答が空です。");
     }
 
+    public Task<CloudSendThreadView> GetCloudSendViewAsync(Guid session,string threadId,CancellationToken token)=>
+        SendAsync<CloudSendThreadView>(HttpMethod.Get,
+            CloudSendHttp.Prefix+"/?readerSessionId="+session.ToString("D")+"&threadId="+Uri.EscapeDataString(threadId),
+            null,token);
+
+    public Task<CloudSendStatus> SubmitCloudSendAsync(CloudSendSubmitRequest request,CancellationToken token)=>
+        SendAsync<CloudSendStatus>(HttpMethod.Post,CloudSendHttp.Prefix+"/",request,token);
+
     public Task RequestCloudHistoryAsync(CloudReadHistoryRequest selection, CancellationToken cancellationToken) =>
         PostCloudAsync("/history", selection, cancellationToken);
 
