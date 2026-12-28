@@ -793,10 +793,39 @@ internal static class Program
                 "The actual presentation-root capture must recover the independently known translucent color.");
             Require(!PaperSampleMatches(known, sample, rgb, 255, known),
                 "The corrected capture must reject an opaque expectation over the known translucent visual.");
-            known.Background = new SolidColorBrush(Color.FromRgb(0x36, 0xA5, 0xD7));
+            var currentBrush = new SolidColorBrush(Color.FromRgb(0x36, 0xA5, 0xD7));
+            known.Background = currentBrush;
             window.UpdateLayout();
             Require(PaperSampleMatches(known, sample, rgb, 255, known),
                 "The same presentation-root position must recover the independently known opaque color.");
+            // Exercise the exact registered terminal capture and value
+            // comparison with independently known Pbgra32 bytes. Mutate the
+            // same brush OFF -> ON, as the existing history card does.
+            var sourcePoint = known.TranslatePoint(sample, window);
+            var cropX = Math.Floor(sourcePoint.X * dpi.DpiScaleX) / dpi.DpiScaleX;
+            var cropY = Math.Floor(sourcePoint.Y * dpi.DpiScaleY) / dpi.DpiScaleY;
+            byte[] ReadKnown() => CaptureTerminalPixels(window, cropX, cropY, 1, 1, dpi);
+            byte[] opaque = [215, 165, 54, 255];
+            byte[] translucent = [194, 149, 49, 230];
+            var opaqueActual = ReadKnown();
+            Require(TerminalPaperMatches(opaque, opaqueActual, 255),
+                $"Terminal registered OFF control: expected={string.Join(",", opaque)}, actual={string.Join(",", opaqueActual)}.");
+            currentBrush.Color = Color.FromArgb(230, 0x36, 0xA5, 0xD7);
+            window.UpdateLayout();
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            var translucentActual = ReadKnown();
+            Require(TerminalPaperMatches(translucent, translucentActual, 230) &&
+                !TerminalPaperMatches(translucent, translucentActual, 255) &&
+                !TerminalPaperMatches(opaque, opaqueActual, 230),
+                $"Terminal registered ON control: expected={string.Join(",", translucent)}, actual={string.Join(",", translucentActual)}.");
+            for (int channel = 0; channel < 4; channel++)
+            {
+                var changed = translucent.ToArray();
+                changed[channel] ^= 1;
+                Require(!TerminalPaperMatches(translucent, changed, 230),
+                    $"Terminal BGRA value comparison ignored channel {channel}.");
+            }
+            Console.WriteLine($"INFORMATION offset terminal capture: OFF={string.Join(",", opaqueActual)}, ON={string.Join(",", translucentActual)}; exact equal-value and wrong alpha/channel controls passed.");
             Console.WriteLine("PASS offset paper capture: old local crop, actual source root, alpha and light/dark controls");
         }
         finally { if (window.IsLoaded) window.Close(); }
@@ -3708,19 +3737,30 @@ internal static class Program
             throw new LayoutCheckFailure("The live history body must be backed by its actual bubble paper.");
         Require(livePaper.Color.A == expectedPaperAlpha && livePaper.Opacity == 1,
             $"Terminal capture paper setting differs: expected alpha={expectedPaperAlpha}, actual={livePaper.Color.A}, opacity={livePaper.Opacity}.");
-        var referenceRoot = new Grid { ClipToBounds = true, Background = livePaper };
-        Phase($"terminal matched reference paper: {livePaper.Color}, opacity={livePaper.Opacity}");
+        // Leave room around the reference so its guard pixels and fractional
+        // registration can be captured from a native integer pixel grid.
+        const double referencePadding = 16;
+        var referenceRoot = new Grid
+        {
+            ClipToBounds = true, Background = livePaper, Width = body.ActualWidth, Height = 100,
+            Margin = new Thickness(referencePadding), HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        Console.WriteLine($"INFORMATION terminal matched reference paper: expected alpha={expectedPaperAlpha}, brush={livePaper.Color}, opacity={livePaper.Opacity}");
         referenceRoot.Children.Add(reference);
-        var p = root.PointToScreen(new Point());
+        var referenceHost = new Grid { Background = Brushes.Transparent };
+        referenceHost.Children.Add(referenceRoot);
+        var p = client.PointToScreen(new Point());
         var window = new Window
         {
             AllowsTransparency = host.AllowsTransparency, Background = host.Background,
             Left = p.X / dpi.DpiScaleX, Top = p.Y / dpi.DpiScaleY,
             WindowStartupLocation = WindowStartupLocation.Manual,
-            Width = body.ActualWidth, Height = 100, ShowActivated = false, ShowInTaskbar = false,
+            Width = body.ActualWidth + 2 * referencePadding, Height = 100 + 2 * referencePadding,
+            ShowActivated = false, ShowInTaskbar = false,
             WindowStyle = host.WindowStyle, ResizeMode = host.ResizeMode,
             UseLayoutRounding = host.UseLayoutRounding, FontFamily = host.FontFamily, FontSize = host.FontSize,
-            Content = referenceRoot
+            Content = referenceHost
         };
         TextOptions.SetTextFormattingMode(reference, TextOptions.GetTextFormattingMode(body));
         TextOptions.SetTextRenderingMode(reference, TextOptions.GetTextRenderingMode(body));
@@ -3740,6 +3780,16 @@ internal static class Program
             var currentView = viewport.TransformToAncestor(client).TransformBounds(new Rect(new Point(), viewport.RenderSize));
             Require(currentAnchor == liveAnchor && currentView == view,
                 $"Live coordinate registration changed while opening the reference: [{liveAnchor}, {view}] -> [{currentAnchor}, {currentView}].");
+            var initialReferenceAnchor = Anchor(reference, referenceClient, 0);
+            // Physically align the reference caret phase by moving only the
+            // reference content, not by interpolating already-painted pixels.
+            // The source root itself remains untransformed.
+            static double PixelPhaseOffset(double distance, double scale) =>
+                (Math.Round(distance * scale) - distance * scale) / scale;
+            var shift = new Vector(PixelPhaseOffset(initialReferenceAnchor.X - liveAnchor.X, dpi.DpiScaleX),
+                PixelPhaseOffset(initialReferenceAnchor.Y - liveAnchor.Y, dpi.DpiScaleY));
+            referenceRoot.RenderTransform = new TranslateTransform(shift.X, shift.Y);
+            referenceClient.UpdateLayout();
             var referenceAnchor = Anchor(reference, referenceClient, 0);
             var referenceEnd = Anchor(reference, referenceClient, finalLine.Length - 1);
             Require(Math.Abs(referenceAnchor.Y - referenceEnd.Y) < 1 / dpi.DpiScaleY &&
@@ -3756,7 +3806,7 @@ internal static class Program
             Phase("terminal registered pixel comparison");
             var referenceX = x0 / dpi.DpiScaleX - liveAnchor.X + referenceAnchor.X;
             var referenceY = y0 / dpi.DpiScaleY - liveAnchor.Y + referenceAnchor.Y;
-            Phase($"terminal capture origins in HWND: live=({x0 / dpi.DpiScaleX:F4},{y0 / dpi.DpiScaleY:F4}), reference=({referenceX:F4},{referenceY:F4}), pixels={w}x{h}");
+            Console.WriteLine($"INFORMATION terminal capture origins in HWND: live=({x0 / dpi.DpiScaleX:F4},{y0 / dpi.DpiScaleY:F4}), reference=({referenceX:F4},{referenceY:F4}), pixels={w}x{h}, reference phase shift={shift}, dpi={dpi.DpiScaleX}/{dpi.DpiScaleY}, viewport={view}, anchor={liveAnchor}, reference anchor={referenceAnchor}");
             var expected = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi, out var referencePaper);
             var actual = Capture(client, body, tint, x0 / dpi.DpiScaleX, y0 / dpi.DpiScaleY, w, h, dpi, out var actualPaper);
             // Independently verify the captured no-ink paper at all reference
@@ -3764,6 +3814,7 @@ internal static class Program
             // or beyond the clip edge remain part of the exact mask comparison,
             // not part of this setup check.
             var checkedPaperPixels = 0;
+            int sampleOffset = -1;
             for (var i = 0; i < expected.Length; i++)
             {
                 if (expected[i] == 0) continue;
@@ -3773,34 +3824,44 @@ internal static class Program
                     center.Y <= view.Top + 1 / dpi.DpiScaleY || center.Y >= view.Bottom - 1 / dpi.DpiScaleY)
                     continue;
                 var offset = i * 4;
-                Require(referencePaper[offset + 3] == expectedPaperAlpha &&
-                    referencePaper.AsSpan(offset, 4).SequenceEqual(actualPaper.AsSpan(offset, 4)),
-                    $"Terminal no-ink paper differs at [{i % w},{i / w}] ({center}): " +
-                    $"ref={string.Join(",", referencePaper.AsSpan(offset, 4).ToArray())}, " +
-                    $"live={string.Join(",", actualPaper.AsSpan(offset, 4).ToArray())}.");
+                var referencePixel = referencePaper.AsSpan(offset, 4);
+                var actualPixel = actualPaper.AsSpan(offset, 4);
+                Require(TerminalPaperMatches(referencePixel, actualPixel, expectedPaperAlpha),
+                    $"Terminal no-ink paper differs at [{i % w},{i / w}] ({center}): expected alpha={expectedPaperAlpha}, " +
+                    $"ref={string.Join(",", referencePixel.ToArray())}, live={string.Join(",", actualPixel.ToArray())}, " +
+                    $"BGRA equal={referencePixel.SequenceEqual(actualPixel)}.");
+                if (sampleOffset < 0) sampleOffset = offset;
                 checkedPaperPixels++;
             }
             Require(checkedPaperPixels > 0, "No interior terminal marker pixels verified equivalent paper.");
-            Phase($"terminal no-ink paper matched: alpha={expectedPaperAlpha}, interior pixels={checkedPaperPixels}");
+            Console.WriteLine($"INFORMATION terminal no-ink paper matched: expected alpha={expectedPaperAlpha}, interior pixels={checkedPaperPixels}, ref BGRA={string.Join(",", referencePaper.AsSpan(sampleOffset, 4).ToArray())}, live BGRA={string.Join(",", actualPaper.AsSpan(sampleOffset, 4).ToArray())}");
             // The original fixture has other lines above the marker. Only
             // ignore rows *above* its independently determined first ink;
             // never ignore a missing or extra bottom row.
             var first = Array.FindIndex(expected, pixel => pixel != 0);
             Require(first >= 0, "The aligned reference contains no marker pixels.");
-            var legacyActual = diagnoseLegacyReference ? actual.ToArray() : null;
             Array.Clear(actual, 0, first / w * w);
             var verdict = TerminalMask.Compare(expected, actual, w, out var expectedLast, out var actualLast);
-            if (legacyActual is not null)
+            if (diagnoseLegacyReference)
             {
                 // Reproduce the former reference on the very same coordinate
                 // grid, without using it to decide pass/fail. This diagnoses
                 // the previous mismatch rather than assuming it is universal
                 // across DPI/font rasterizers.
+                // Also sample the old VisualBrush pipeline while the same
+                // matched ON paper is present. It previously returned opaque
+                // BGRA on both sides despite the brush's alpha being 230.
+                _ = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi,
+                    out var legacyReferencePaper, legacyVisualBrush: true);
+                var legacyActual = Capture(client, body, tint, x0 / dpi.DpiScaleX, y0 / dpi.DpiScaleY, w, h, dpi,
+                    out var legacyActualPaper, legacyVisualBrush: true);
+                Console.WriteLine($"INFORMATION terminal old VisualBrush no-ink paper: expected alpha={expectedPaperAlpha}, ref BGRA={string.Join(",", legacyReferencePaper.AsSpan(sampleOffset, 4).ToArray())}, live BGRA={string.Join(",", legacyActualPaper.AsSpan(sampleOffset, 4).ToArray())}");
                 byte[] legacy;
                 try
                 {
                     referenceRoot.Background = Brushes.Transparent;
-                    legacy = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi, out _);
+                    legacy = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi,
+                        out _, legacyVisualBrush: true);
                 }
                 finally { referenceRoot.Background = livePaper; }
                 var legacyFirst = Array.FindIndex(legacy, pixel => pixel != 0);
@@ -3809,9 +3870,9 @@ internal static class Program
                     Array.Clear(legacyActual, 0, legacyFirst / w * w);
                     var legacyVerdict = TerminalMask.Compare(legacy, legacyActual, w, out var legacyLast, out var legacyLiveLast);
                     var legacyDifference = legacy.Zip(legacyActual).Count(pair => pair.First != pair.Second);
-                    Phase($"terminal legacy transparent reference={legacyVerdict}: ref={legacyLast}, live={legacyLiveLast}, differing pixels={legacyDifference}; matched-paper verdict={verdict}");
+                    Console.WriteLine($"INFORMATION terminal legacy transparent reference={legacyVerdict}: ref={legacyLast}, live={legacyLiveLast}, differing pixels={legacyDifference}; matched-paper verdict={verdict}");
                 }
-                else Phase($"terminal legacy transparent reference had no ink; matched-paper verdict={verdict}");
+                else Console.WriteLine($"INFORMATION terminal legacy transparent reference had no ink; matched-paper verdict={verdict}");
             }
             Require(expectedLast >= topGuard && expectedLast < h - 1,
                 "The reference marker has no complete painted tail inside the comparison grid.");
@@ -3842,10 +3903,10 @@ internal static class Program
                 Array.Clear(expectedOneRowClip, expectedLast * w, w);
                 Require(clipVerdict == TerminalMaskResult.BottomRowsMissing && clipped.AsSpan().SequenceEqual(expectedOneRowClip),
                     $"One-device-pixel ancestor clip was not isolated: ref={expectedLast}, clipped={clippedLast}, verdict={clipVerdict}.");
-                Phase("terminal reference: physical one-row ancestor clip detected");
+                Console.WriteLine($"INFORMATION terminal physical one-row ancestor clip detected: reference={expectedLast}, clipped={clippedLast}, verdict={clipVerdict}");
             }
             var lastVisible = view.Bottom * dpi.DpiScaleY - y0;
-            Phase($"terminal mask={verdict}: ref={expectedLast}, live={actualLast}, viewport-bottom={lastVisible:F2}");
+            Console.WriteLine($"INFORMATION terminal mask={verdict}: ref={expectedLast}, live={actualLast}, viewport-bottom={lastVisible:F2}");
             var description = verdict == TerminalMaskResult.BottomRowsMissing
                 ? (Math.Abs(lastVisible - (actualLast + 1)) <= 1
                     ? "lower viewport edge agrees with missing suffix"
@@ -3896,15 +3957,21 @@ internal static class Program
         return null;
     }
 
+    private static bool TerminalPaperMatches(ReadOnlySpan<byte> reference, ReadOnlySpan<byte> actual, byte expectedAlpha) =>
+        reference.Length == 4 && actual.Length == 4 && reference[3] == expectedAlpha &&
+        reference.SequenceEqual(actual);
+
     private static byte[] Capture(FrameworkElement root, TextBox body, Brush tint,
-        double x, double y, int w, int h, DpiScale dpi, out byte[] paper)
+        double x, double y, int w, int h, DpiScale dpi, out byte[] paper, bool legacyVisualBrush = false)
     {
         // Subtract a no-ink control drawn on this exact surface, preserving
         // clips, paper and the same subpixel grid in both capture pairs.
         body.Foreground = Brushes.Transparent;
-        paper = CapturePixels(root, x, y, w, h, dpi);
+        byte[] Read() => legacyVisualBrush ? CapturePixels(root, x, y, w, h, dpi) :
+            CaptureTerminalPixels(root, x, y, w, h, dpi);
+        paper = Read();
         body.Foreground = tint;
-        var ink = CapturePixels(root, x, y, w, h, dpi);
+        var ink = Read();
         var mask = new byte[w * h];
         for (var i = 0; i < mask.Length; i++)
         {
@@ -3915,6 +3982,38 @@ internal static class Program
             mask[i] = Math.Min(blue, red) - green >= 42 ? (byte)1 : (byte)0;
         }
         return mask;
+    }
+
+    private static byte[] CaptureTerminalPixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi)
+    {
+        root.UpdateLayout();
+        if (root is not Window window)
+            throw new LayoutCheckFailure("Terminal capture must use the actual native Window root.");
+        var (clientWidth, clientHeight) = NativeDesktop.ClientSize(window);
+        double deviceX = x * dpi.DpiScaleX, deviceY = y * dpi.DpiScaleY;
+        int px = (int)Math.Round(deviceX), py = (int)Math.Round(deviceY);
+        Require(Math.Abs(deviceX - px) < 1e-6 && Math.Abs(deviceY - py) < 1e-6 &&
+            clientWidth > 0 && clientHeight > 0 && w > 0 && h > 0,
+            $"Terminal capture grid is not integral: ({deviceX},{deviceY}), client={clientWidth}x{clientHeight}.");
+        // Directly render the unshifted native root, as in the live paper
+        // sample test. CopyPixels preserves the actual Pbgra32 bytes without
+        // introducing a second VisualBrush composition or interpolation.
+        var raster = new RenderTargetBitmap(clientWidth, clientHeight,
+            dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        raster.Render(root);
+        var result = new byte[w * h * 4];
+        int left = Math.Max(0, px), top = Math.Max(0, py);
+        int right = Math.Min(clientWidth, px + w), bottom = Math.Min(clientHeight, py + h);
+        int copyWidth = right - left, copyHeight = bottom - top;
+        if (copyWidth <= 0 || copyHeight <= 0) return result;
+        var crop = new byte[copyWidth * copyHeight * 4];
+        raster.CopyPixels(new Int32Rect(left, top, copyWidth, copyHeight), crop, copyWidth * 4, 0);
+        for (int row = 0; row < copyHeight; row++)
+            Buffer.BlockCopy(crop, row * copyWidth * 4, result,
+                ((top - py + row) * w + left - px) * 4, copyWidth * 4);
+        // A guard outside the actual native client remains transparent; it is
+        // never filled from the reference or removed from the mask comparison.
+        return result;
     }
 
     private static byte[] CapturePixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi,
