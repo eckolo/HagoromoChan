@@ -196,7 +196,7 @@ public sealed partial class ChatStore
                 while (rows.Read())
                 {
                     var active = DecodeCloudSend(rows.GetString(0));
-                    if (active.Delivery != CloudSendDelivery.Rejected &&
+                    if (active.Delivery is not (CloudSendDelivery.Rejected or CloudSendDelivery.NotSent) &&
                         !(active.Delivery == CloudSendDelivery.Accepted &&
                             active.Correlation == CloudSendCorrelation.AnswerCandidate))
                         throw new ConflictException("The conversation contains an unresolved cloud send.");
@@ -337,10 +337,38 @@ public sealed partial class ChatStore
             ValidateCloudSendTarget(target);
             using var tx = connection.BeginTransaction();
             var record = RequireCloudSend(requestId, target, binding, tx);
-            if (record.Delivery != CloudSendDelivery.Queued || record.Intent.Origin != CloudSendOrigin.UserSsp) return false;
+            if (record.Delivery != CloudSendDelivery.Queued || record.Intent.Origin != CloudSendOrigin.UserSsp ||
+                record.StartedAt is not null || record.StopReason is not null) return false;
             WriteCloudSend(record with { Delivery = CloudSendDelivery.Started, StartedAt = DateTimeOffset.UtcNow }, tx);
             tx.Commit();
             return true;
+        }
+    }
+
+    // A confirmed local STOP is neither a provider rejection nor an unknown
+    // send result. Serialize with TryClaimCloudSend in the same durable ledger;
+    // once the claim was consumed, no preclaim terminal result is possible.
+    internal CloudSendRecord StopUnclaimedCloudSend(CloudSendIntent expected,string binding,
+        CloudSendDelivery expectedDelivery,CloudSendStopReason reason)
+    {
+        if(expectedDelivery is not (CloudSendDelivery.Preparing or CloudSendDelivery.Queued) ||
+            !Enum.IsDefined(reason) || expected.Origin!=CloudSendOrigin.UserSsp ||
+            reason==CloudSendStopReason.BoundaryChanged && expectedDelivery!=CloudSendDelivery.Queued)
+            throw new ValidationException("Invalid preclaim stop.");
+        lock(gate)
+        {
+            ThrowIfDisposed();
+            ValidateCloudSendTarget(expected.Target);
+            using var tx=connection.BeginTransaction();
+            var record=RequireCloudSend(expected.RequestId,expected.Target,binding,tx);
+            if(record.Intent!=expected || record.Delivery!=expectedDelivery ||
+                record.StartedAt is not null || record.Correlation!=CloudSendCorrelation.Unknown ||
+                record.StopReason is not null)
+                throw new ConflictException("Cloud send is not unclaimed.");
+            var result=record with {Delivery=CloudSendDelivery.NotSent,StopReason=reason};
+            WriteCloudSend(result,tx);
+            tx.Commit();
+            return result;
         }
     }
 
@@ -380,7 +408,7 @@ public sealed partial class ChatStore
             using var tx = connection.BeginTransaction();
             var record = RequireCloudSend(requestId, target, binding, tx);
             if (evidence.Target != target) throw new ValidationException("Cloud send observation mismatch.");
-            if (record.Delivery is CloudSendDelivery.Preparing or CloudSendDelivery.Queued or CloudSendDelivery.Rejected)
+            if (record.Delivery is CloudSendDelivery.Preparing or CloudSendDelivery.Queued or CloudSendDelivery.Rejected or CloudSendDelivery.NotSent)
                 throw new ConflictException("Cloud send not invoked.");
             var result = CloudSendMatching.Apply(record, evidence) with { ObservedSourceRevision = observedSourceRevision ?? record.ObservedSourceRevision };
             WriteCloudSend(result, tx);

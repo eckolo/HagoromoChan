@@ -173,14 +173,36 @@ export async function handleCloudSendWake(event,cfg,io) {
   if(op?.sessionId!==d.session_id || op?.operationId!==d.operation_id ||
      op?.intent?.requestId!==d.request_id) return {state:'unconfirmed_operation'};
   assertOperation(op,cfg);
-  if(op.phase==='prepare'){
-    let boundary=null;
-    try{boundary=await prepareCloudSendBoundary(op,cfg,io);}catch{/* unavailable, no send */}
-    await io.completeBoundary({sessionId:d.session_id,operationId:d.operation_id,requestId:d.request_id,
-      target:op.intent.target,grantBinding:cfg.grantBinding,boundary});
-    return {state:boundary?'boundary_verified':'boundary_unavailable'};
+  if(op.phase==='prepare'||op.phase==='send'){
+    // The new worker must be able to durably stop an unclaimed request.
+    // An older endpoint cannot guarantee recovery if the boundary changed.
+    if(op.intent.origin!=='userSsp') return {state:'metadata_only'};
+    if(typeof io.stopUnclaimed!=='function') return {state:'stop_tool_unavailable_no_operation'};
+    const args={sessionId:d.session_id,operationId:d.operation_id,requestId:d.request_id,
+      target:op.intent.target,grantBinding:cfg.grantBinding};
+    const stop=async reason=>{
+      try{
+        const result=await io.stopUnclaimed({...args,intent:op.intent,reason});
+        if(result?.accepted!==true) return {state:'preclaim_stop_unconfirmed'};
+        return {state:'not_sent',reason};
+      }catch{return {state:'preclaim_stop_unconfirmed'};}
+    };
+    let boundary;
+    try{boundary=await prepareCloudSendBoundary(op,cfg,io);}
+    catch(e){return stop(e?.message==='provider_busy'?'provider_busy':'provider_unavailable');}
+    if(op.phase==='prepare'){
+      await io.completeBoundary({...args,boundary});
+      return {state:'boundary_verified'};
+    }
+    // Revalidate the exact current native thread immediately before the
+    // one-time claim. Never move the original immutable prepare boundary.
+    const prior=op.boundary;
+    const equal=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>v===b[i]);
+    if(!prior || prior.latestTurnId!==boundary.latestTurnId || prior.verifiedEmpty!==boundary.verifiedEmpty ||
+       !equal(prior.knownTurnIds,boundary.knownTurnIds)||!equal(prior.knownUserIds,boundary.knownUserIds))
+      return stop('boundary_changed');
+    return invokeCloudSend(op,cfg,io);
   }
-  if(op.phase==='send') return invokeCloudSend(op,cfg,io);
   if(op.phase==='observe'){
     const evidence=await observeCloudSend(op,cfg,io,op.boundary);
     await io.completeObservation({sessionId:d.session_id,operationId:d.operation_id,requestId:d.request_id,

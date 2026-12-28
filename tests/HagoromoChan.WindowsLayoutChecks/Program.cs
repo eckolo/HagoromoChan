@@ -3368,6 +3368,16 @@ internal static class Program
                 receivedLabel.ToolTip?.ToString()?.Contains("提供元履歴未照合")==true,
                 "A local accepted input is visibly an owner message without claiming provider history.");
             Invoke("SetCloudSendStatuses",1L,originTarget,new[]{receipt with {
+                Delivery=CloudSendDelivery.NotSent,StopReason=CloudSendStopReason.BoundaryChanged}});
+            Layout("definite local preclaim stop retains original and its reason");
+            var stoppedCard=live[receiptId]!;
+            var stoppedLabel=(TextBlock)stoppedCard.GetType().GetProperty("Metadata")!.GetValue(stoppedCard)!;
+            Require(OfferedHistory().Contains(receiptId) && stoppedLabel.ToolTip?.ToString()?.Contains("未送信")==true &&
+                stoppedLabel.ToolTip?.ToString()?.Contains("会話が更新")==true &&
+                editor.Text=="クラウド下書き" && Destination().ThreadId==cloudId,
+                "Definitely not sent is visible, original receipt and active draft persist.");
+            // Separate projection control for an actually invoked unknown request.
+            Invoke("SetCloudSendStatuses",1L,originTarget,new[]{receipt with {
                 Delivery=CloudSendDelivery.Unknown,StartedAt=receiptTime}});
             var synchronizedUser=new CloudCachedMessage("cloud-fixture-synchronized",cloudId,
                 new("remote-synchronized","user",receipt.LocalInputText!,receiptTime.AddSeconds(1),

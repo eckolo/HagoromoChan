@@ -101,7 +101,7 @@ public partial class MainWindow
 
     private void CompleteLocalCloudSubmission(PendingCloudInput entry,CloudSendStatus result)
     {
-        if(!CloudSendPresentation.Matches(entry,result))
+        if(!CloudSendPresentation.Matches(entry,result) || !CloudSendPresentation.ValidStopState(result))
             throw new InvalidDataException("クラウド送信の受付が確定した宛先と一致しません。");
         _cloudPendingStore.Clear(entry);
         _cloudPending[entry.Target.ThreadId]=null;
@@ -152,7 +152,7 @@ public partial class MainWindow
                         if(generation!=_cloudGeneration || _cloudSession!=session)break;
                         if(localVersion!=_cloudLocalSubmissionVersion)continue; // pre-receipt snapshot
                         if(view.Records is null || view.Records.Any(r=>r.ThreadId!=target.ThreadId ||
-                            r.RequestId==Guid.Empty || !Enum.IsDefined(r.Delivery) || !Enum.IsDefined(r.Correlation)) ||
+                            r.RequestId==Guid.Empty || !Enum.IsDefined(r.Delivery) || !Enum.IsDefined(r.Correlation) || !CloudSendPresentation.ValidStopState(r)) ||
                             view.Records.Select(r=>r.RequestId).Distinct().Count()!=view.Records.Length)
                             throw new InvalidDataException("クラウド送信状態が一致しません。");
                         if(!_cloudSendViews.TryGetValue(target.ThreadId,out var prior) ||

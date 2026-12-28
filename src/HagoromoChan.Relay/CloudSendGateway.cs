@@ -137,7 +137,7 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
         string? text=row.Intent.Origin==CloudSendOrigin.UserSsp &&
             !store.HasCloudLocalInputReplacement(row)?row.Intent.Text:null;
         return new(row.Intent.RequestId,row.Intent.Target.ThreadId,row.Intent.Origin,row.Delivery,
-            row.Correlation,row.CandidateUserId,row.CandidateAnswerId,row.CreatedAt,row.StartedAt,text);
+            row.Correlation,row.CandidateUserId,row.CandidateAnswerId,row.CreatedAt,row.StartedAt,text,row.StopReason);
     }
 
     public CloudSendQueueSummary Summary(Guid readerSession)
@@ -160,7 +160,7 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
                     rows.Count(r=>r.Delivery==CloudSendDelivery.Started),
                     rows.Count(r=>r.Delivery==CloudSendDelivery.Unknown),
                     rows.Count(r=>r.Delivery==CloudSendDelivery.Accepted && r.Correlation==CloudSendCorrelation.Ambiguous),
-                    latest.Count(r=>r.Delivery==CloudSendDelivery.Rejected));
+                    latest.Count(r=>r.Delivery is CloudSendDelivery.Rejected or CloudSendDelivery.NotSent));
             });
         }
     }
@@ -307,6 +307,32 @@ public sealed class CloudSendGateway(ChatStore store, CloudReadSession reader, C
             return new(first,session,operation,request,target,binding,WorkerIntent(row.Intent));
         }
     }
+    public CloudSendRecord StopUnclaimed(Guid session,Guid operation,Guid request,CloudSendTarget target,string binding,
+        CloudSendWorkerIntent expected,CloudSendStopReason reason)
+    {
+        lock(gate)
+        {
+            var (a,lease,row)=Require(session,operation,request);
+            CheckWorker(row,target,binding);
+            var delivery=lease.Phase switch
+            {
+                "prepare"=>CloudSendDelivery.Preparing,
+                "send"=>CloudSendDelivery.Queued,
+                _=>throw new ValidationException("Cloud send cannot stop this phase.")
+            };
+            if(expected!=WorkerIntent(row.Intent))throw new UnauthorizedAccessException("Cloud send intent changed.");
+            var result=reader.UseObservedCloudSendTarget(lease.ReaderSessionId,target.ThreadId,current=>
+            {
+                if(current!=target || Current() is null)throw new UnauthorizedAccessException();
+                return store.StopUnclaimedCloudSend(row.Intent,binding,delivery,reason);
+            });
+            // Terminal before invocation. An expired/repeated wake cannot
+            // acquire this request; no new send/observe lease is generated.
+            a.Leases.Remove(request);
+            return result;
+        }
+    }
+
     public CloudSendRecord Finish(Guid session,Guid operation,Guid request,CloudSendTarget target,string binding,
         CloudSendDelivery delivery,string? acceptedConversationId)
     {

@@ -70,8 +70,12 @@ internal static class CloudSendPresentation
 {
     internal static bool Fits(string? value)=>!string.IsNullOrWhiteSpace(value) &&
         System.Text.Encoding.UTF8.GetByteCount(value)<=64*1024;
-    internal static bool BlocksNew(CloudSendStatus row)=>row.Delivery!=CloudSendDelivery.Rejected &&
+    internal static bool BlocksNew(CloudSendStatus row)=>row.Delivery is not (CloudSendDelivery.Rejected or CloudSendDelivery.NotSent) &&
         !(row.Delivery==CloudSendDelivery.Accepted && row.Correlation==CloudSendCorrelation.AnswerCandidate);
+    internal static bool ValidStopState(CloudSendStatus row)=> row.Delivery==CloudSendDelivery.NotSent
+        ? row.StopReason is { } reason && Enum.IsDefined(reason) && row.StartedAt is null &&
+            row.Origin==CloudSendOrigin.UserSsp && row.Correlation==CloudSendCorrelation.Unknown
+        : row.StopReason is null;
     internal static bool Matches(PendingCloudInput pending,CloudSendStatus record)=>
         record.RequestId==pending.RequestId && record.ThreadId==pending.Target.ThreadId &&
         record.Origin==CloudSendOrigin.UserSsp;
@@ -108,7 +112,7 @@ internal static class CloudSendPresentation
     internal static string? AttentionDetail(CloudSendStatus? row)
     {
         if(row is null)return null;
-        return row.Delivery is CloudSendDelivery.Unknown or CloudSendDelivery.Rejected ||
+        return row.Delivery is CloudSendDelivery.Unknown or CloudSendDelivery.Rejected or CloudSendDelivery.NotSent ||
             row.Delivery==CloudSendDelivery.Accepted&&row.Correlation==CloudSendCorrelation.Ambiguous
             ? Describe(row):null;
     }
@@ -128,6 +132,14 @@ internal static class CloudSendPresentation
         return ordinary is {Subscribed:false}?"中継は起動しています":"";
     }
 
+    internal static string NotSentDescription(CloudSendStopReason? reason)=>"未送信："+(reason switch
+    {
+        CloudSendStopReason.ProviderBusy=>"送信前に提供元の会話が応答中でした。",
+        CloudSendStopReason.ProviderUnavailable=>"送信前に提供元の会話状態を確認できませんでした。",
+        CloudSendStopReason.BoundaryChanged=>"送信前に提供元の会話が更新されました。",
+        _=>"送信前に停止しました。"
+    })+" 本文は履歴に残っています。必要なら原文をコピーし、新しい発言として入力してください。";
+
     internal static string Describe(CloudSendStatus row)=>row.Delivery switch
     {
         CloudSendDelivery.Preparing=>"送信待ち：正規会話を確認しています。",
@@ -136,6 +148,7 @@ internal static class CloudSendPresentation
         CloudSendDelivery.Unknown=>"送信の成否不明。自動再送しません。"+
             (row.Correlation==CloudSendCorrelation.AnswerCandidate?" 関連した回答の候補を確認しました。":""),
         CloudSendDelivery.Rejected=>"送信は拒否されました。",
+        CloudSendDelivery.NotSent=>NotSentDescription(row.StopReason),
         CloudSendDelivery.Accepted=>row.Correlation switch
         {
             CloudSendCorrelation.AnswerCandidate=>"関連した回答の候補を確認しました（推定）。",

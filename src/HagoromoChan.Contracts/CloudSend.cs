@@ -4,7 +4,9 @@ namespace HagoromoChan.Contracts;
 // from the selected window when a notification arrives.
 public sealed record CloudSendTarget(string ThreadId, CloudConversationIdentity Identity, string Kind);
 public enum CloudSendOrigin { UserSsp, DotSent }
-public enum CloudSendDelivery { Queued, Started, Accepted, Unknown, Rejected, Preparing }
+public enum CloudSendDelivery { Queued, Started, Accepted, Unknown, Rejected, Preparing, NotSent }
+// Local pre-invocation terminal reason, never a provider receipt.
+public enum CloudSendStopReason { ProviderBusy, ProviderUnavailable, BoundaryChanged }
 public enum CloudSendCorrelation { Unknown, Candidate, AnswerCandidate, Ambiguous }
 
 public sealed record CloudSendIntent(Guid RequestId, CloudSendTarget Target, string Text, CloudSendOrigin Origin);
@@ -25,14 +27,15 @@ public sealed record CloudSendObservation(CloudSendTarget Target, bool CompleteR
 public sealed record CloudSendRecord(CloudSendIntent Intent, string GrantBinding, CloudSendBoundary? Boundary,
     CloudSendDelivery Delivery, CloudSendCorrelation Correlation,
     string? CandidateTurnId = null, string? CandidateUserId = null, string? CandidateAnswerId = null,
-    DateTimeOffset? CreatedAt = null, DateTimeOffset? StartedAt = null, DateTimeOffset? ObservedSourceRevision = null);
+    DateTimeOffset? CreatedAt = null, DateTimeOffset? StartedAt = null, DateTimeOffset? ObservedSourceRevision = null,
+    CloudSendStopReason? StopReason = null);
 
 public sealed record CloudSendSubmitRequest(Guid ReaderSessionId, string ThreadId, Guid RequestId, string Text);
 public sealed record CloudSendStatus(Guid RequestId,string ThreadId,CloudSendOrigin Origin,
     CloudSendDelivery Delivery,CloudSendCorrelation Correlation,string? CandidateUserId,
     string? CandidateAnswerId,DateTimeOffset? CreatedAt,DateTimeOffset? StartedAt,
     // Only the exact local Desktop submission, never provider history or a worker's body.
-    string? LocalInputText = null);
+    string? LocalInputText = null, CloudSendStopReason? StopReason = null);
 public sealed record CloudSendThreadView(bool Available,CloudSendStatus[] Records);
 // Scope-local counts for the existing shared status window. No provider
 // identity, message body or receipt detail is returned to its composer.

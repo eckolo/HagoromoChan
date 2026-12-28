@@ -51,7 +51,7 @@ internal sealed partial class DesktopPanels
     {
         if(generation!=_cloudViewGeneration || CloudThread(target.ThreadId) is not { } current ||
             current.Metadata.Identity!=target.Identity || current.Metadata.Kind!=target.Kind) return;
-        if(statuses is null || statuses.Any(row=>row.ThreadId!=target.ThreadId || row.RequestId==Guid.Empty ||
+        if(statuses is null || statuses.Any(row=>row.ThreadId!=target.ThreadId || row.RequestId==Guid.Empty || !CloudSendPresentation.ValidStopState(row) ||
             row.LocalInputText is not null && (row.Origin!=CloudSendOrigin.UserSsp ||
                 row.CreatedAt is null || !CloudSendPresentation.Fits(row.LocalInputText))) ||
             statuses.Select(row=>row.RequestId).Distinct().Count()!=statuses.Length)

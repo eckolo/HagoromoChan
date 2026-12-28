@@ -120,6 +120,20 @@ internal static class CloudSendPresentationChecks
                 .Any(r=>r.LocalCloudSubmission),"Incomplete provider text is not a complete replacement.");
             Require(Project(targetA.ThreadId,[unknown with {LocalInputText=null}]).Length==0,
                 "An already synchronized durable receipt cannot reappear during older paging.");
+            var notSent=local with {Delivery=CloudSendDelivery.NotSent,StopReason=CloudSendStopReason.BoundaryChanged};
+            Require(CloudSendPresentation.ValidStopState(notSent)&&!CloudSendPresentation.BlocksNew(notSent) &&
+                CloudSendPresentation.AttentionDetail(notSent)?.Contains("未送信")==true &&
+                CloudSendPresentation.AttentionDetail(notSent)?.Contains("新しい発言")==true,
+                "Confirmed local stop is displayed with a reason and an explicit new-input option.");
+            Require(!CloudSendPresentation.ValidStopState(notSent with {StartedAt=created}) &&
+                !CloudSendPresentation.ValidStopState(unknown with {StopReason=CloudSendStopReason.ProviderBusy}) &&
+                CloudSendPresentation.BlocksNew(unknown),
+                "A consumed invocation or unknown result cannot be recast as not sent.");
+            var stopped=Project(targetA.ThreadId,[notSent],newer);
+            Require(stopped.Length==2 && stopped.Single(r=>r.LocalCloudSubmission).LocalCloudStopReason==
+                CloudSendStopReason.BoundaryChanged && stopped.Single(r=>r.LocalCloudSubmission).Message?.Text==a.Text,
+                "Definitely unsent local original remains available even beside an identical real direct input.");
+
 
         }
         finally

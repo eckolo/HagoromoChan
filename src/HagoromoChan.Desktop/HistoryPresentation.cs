@@ -180,6 +180,7 @@ internal sealed record HistoryRow(string Id, HagoromoChan.Contracts.ChatMessage?
     public bool CloudSortTimeProvisional { get; init; }
     public bool CloudBodyUnavailable => CloudEntry is { BodyComplete: false };
     public bool LocalCloudSubmission { get; init; }
+    public CloudSendStopReason? LocalCloudStopReason { get; init; }
     public bool Bookmarkable => !LocalCloudSubmission && (CloudEntry is null || CloudEntry is { Role: "user", BodyComplete: true } ||
         CloudEntry is { HasCompleteFinalAnswer: true });
     public bool CloudBookmarkCacheOnly { get; init; }
@@ -401,7 +402,7 @@ internal static class ConversationHistory
                 };
                 return new HistoryRow(id,message,thread.ThreadId,Title(thread),null)
                 {
-                    CloudThread=thread,LocalCloudSubmission=true
+                    CloudThread=thread,LocalCloudSubmission=true,LocalCloudStopReason=row.StopReason
                 };
             });
             return rows.Concat(localInputs).OrderBy(row=>row.Message!.CreatedAt)

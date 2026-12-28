@@ -71,4 +71,44 @@ assert.equal((await handleCloudSendWake(event,cfg,workerIo)).state,'unconfirmed_
 assert.equal(pendingReads,1);assert.equal(externalCalls,1);
 assert.equal((await handleCloudSendWake({...event,data:{...event.data,channel_id:'hagoromo-mini'}},cfg,workerIo)).state,'ignored');
 assert.equal(pendingReads,1);
+
+const exactOp={...op,phase:'send',sessionId:event.data.session_id,operationId:event.data.operation_id,boundary};
+async function preclaimFixture(phase,readData,reason,opts={}){
+  const current={...exactOp,phase};
+  let claims=0,sends=0,stops=0,prepares=0,finished=0;
+  const fake={
+    getPending:async()=>current,readThread:readData,
+    completeBoundary:async a=>{prepares++;assert.deepEqual(a.boundary,boundary);},
+    claim:async a=>{claims++;return {...a,claimed:true,intent:current.intent};},
+    sendThread:async a=>{sends++;assert.deepEqual(a,{threadId:target.identity.conversationId,prompt:op.intent.text});return native({threadId:a.threadId});},
+    finish:async()=>{finished++;},
+    stopUnclaimed:async a=>{stops++;assert.equal(a.reason,reason);assert.deepEqual(a.intent,current.intent);
+      assert.equal(a.sessionId,event.data.session_id);assert.equal(a.operationId,event.data.operation_id);
+      assert.equal(a.requestId,current.intent.requestId);assert.equal(a.grantBinding,cfg.grantBinding);
+      assert.deepEqual(a.target,target);if(opts.lost)throw Error('preclaim receipt lost');return {accepted:true};}
+  };
+  if(opts.old)delete fake.stopUnclaimed;
+  const r=await handleCloudSendWake(event,cfg,fake);
+  if(opts.old){
+    assert.equal(r.state,'stop_tool_unavailable_no_operation');assert.deepEqual([claims,sends,stops,prepares,finished],[0,0,0,0,0]);
+  }else if(reason){
+    assert.equal(r.state,opts.lost?'preclaim_stop_unconfirmed':'not_sent');
+    if(!opts.lost)assert.equal(r.reason,reason);
+    assert.deepEqual([claims,sends,stops,prepares,finished],[0,0,1,0,0]);
+  }else if(phase==='prepare'){
+    assert.equal(r.state,'boundary_verified');assert.deepEqual([claims,sends,stops,prepares,finished],[0,0,0,1,0]);
+  }else{
+    assert.equal(r.delivery,'accepted');assert.deepEqual([claims,sends,stops,prepares,finished],[1,1,0,0,1]);
+  }
+}
+await preclaimFixture('prepare',readFixture([old]),null);
+await preclaimFixture('send',readFixture([old]),null);
+await preclaimFixture('prepare',readFixture([old],{thread:{id:target.identity.conversationId,kind:'chatgpt',isWork:true,status:{type:'running'}}}),'provider_busy');
+await preclaimFixture('send',readFixture([old],{thread:{id:target.identity.conversationId,kind:'chatgpt',isWork:true,status:{type:'running'}}}),'provider_busy');
+await preclaimFixture('send',readFixture([direct,old]),'boundary_changed');
+await preclaimFixture('send',readFixture([old],{thread:{id:'wrong',kind:'chatgpt',isWork:true,status:{type:'idle'}}}),'provider_unavailable');
+await preclaimFixture('send',async()=>{throw Error('read unavailable');},'provider_unavailable');
+await preclaimFixture('send',readFixture([direct,old]),'boundary_changed',{lost:true});
+await preclaimFixture('send',readFixture([old]),null,{old:true});
+await preclaimFixture('prepare',readFixture([old]),null,{old:true});
 console.log('CLOUD_SEND_WORKER_FIXTURES_OK');

@@ -1973,7 +1973,9 @@ internal sealed partial class DesktopPanels
         card.Metadata.Text = HistoryMetadata(message, row.CloudThread, row.CloudEntry, origin:origin)
             + (row.ShowsThreadTitle ? "　｜　" : "");
         card.Metadata.ToolTip = HistoryMetadata(message, row.CloudThread, row.CloudEntry, explanation: true, origin:origin) +
-            (row.LocalCloudSubmission ? "　SSP受付済・提供元履歴未照合" :
+            (row.LocalCloudSubmission ? row.LocalCloudStopReason is { } stopReason
+                ? "　"+CloudSendPresentation.NotSentDescription(stopReason)
+                : "　SSP受付済・提供元履歴未照合" :
                 row.CloudEntry is {Role:"user"} && origin is null ? "　発言経路未確認" : "") +
             (row.Bookmarkable || _bookmarks.Contains(row.Id) ? "\nダブルクリックでブックマーク切替" : "");
         card.Header.Text = row.Title ?? "";

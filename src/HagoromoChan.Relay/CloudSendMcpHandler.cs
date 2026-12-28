@@ -17,7 +17,7 @@ public sealed class CloudSendMcpHandler(CloudSendGateway gateway, WebhookClient?
         { UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow };
     private static readonly string[] ToolNames=[
         "get_pending_cloud_send","complete_cloud_send_boundary","claim_cloud_send",
-        "finish_cloud_send","complete_cloud_send_observation","record_cloud_dot_origin"];
+        "finish_cloud_send","complete_cloud_send_observation","record_cloud_dot_origin","stop_unclaimed_cloud_send"];
 
     internal static bool Handles(string method,JsonElement p)
     {
@@ -56,6 +56,9 @@ public sealed class CloudSendMcpHandler(CloudSendGateway gateway, WebhookClient?
                     ["accepted_conversation_id"]=new {type=new[]{"string","null"}}}),
             Define(ToolNames[4],"Return complete exact post-boundary native turn evidence, or incomplete range. Does not assert authoritative receipt association.",
                 new(){["evidence"]=new {type="object",description="target, completeRange, reachedBoundaryTurnId, reachedVerifiedEmpty, newTurns[] with turnId/userId/userText/userTextComplete/completed/completeAgentIds/allItemsKnown."}}),
+            Define(ToolNames[6],"Stop an exact local UserSsp request before its durable claim. Never use after claim, timeout or unknown provider result. A terminal not-sent status is recorded with the pre-invocation reason; no provider send.",
+                new(){["intent"]=new {type="object",description="Exact pending intent (requestId, target, text, origin), unmodified."},
+                    ["reason"]=new {type="string",@enum=new[]{"provider_busy","provider_unavailable","boundary_changed"}}}),
             new {
                 name="record_cloud_dot_origin",description="Record metadata only for a separately owner-authorized direct PC send already attempted, using its exact pre-send boundary and observed receipt. This never invokes or queues a provider send. The result allows provisional origin matching only.",
                 inputSchema=new {type="object",properties=new {request_id=Uuid(),conversation_id=Uuid(),
@@ -142,6 +145,18 @@ public sealed class CloudSendMcpHandler(CloudSendGateway gateway, WebhookClient?
             case "claim_cloud_send":
                 Exact(args,"session_id","operation_id","request_id","target","grant_binding");
                 return Result(gateway.Claim(session,operation,request,target,binding));
+            case "stop_unclaimed_cloud_send":
+                Exact(args,"session_id","operation_id","request_id","target","grant_binding","intent","reason");
+                var reason=String(args,"reason") switch
+                {
+                    "provider_busy"=>CloudSendStopReason.ProviderBusy,
+                    "provider_unavailable"=>CloudSendStopReason.ProviderUnavailable,
+                    "boundary_changed"=>CloudSendStopReason.BoundaryChanged,
+                    _=>throw new ValidationException("Invalid preclaim stop reason.")
+                };
+                gateway.StopUnclaimed(session,operation,request,target,binding,
+                    Deserialize<CloudSendWorkerIntent>(args,"intent"),reason);
+                return Result(new {accepted=true});
             case "finish_cloud_send":
                 Exact(args,"session_id","operation_id","request_id","target","grant_binding","delivery","accepted_conversation_id");
                 var delivery=String(args,"delivery") switch

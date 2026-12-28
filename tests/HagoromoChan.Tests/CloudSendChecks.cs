@@ -47,6 +47,7 @@ internal static class CloudSendChecks
             CloudSendIntent intent;
             CloudSendTarget target;
             var externalCalls = 0;
+            CloudSendRecord? stoppedBeforeRestart=null;
             using (var store = new ChatStore(path))
             {
                 var dot = store.AddUserMessage(new(Guid.NewGuid().ToString("D"), "Dot original", null));
@@ -72,9 +73,50 @@ internal static class CloudSendChecks
                 Require(store.ReadMessages().Messages.Single().Id == dot.Id && store.GetStatus().QueuedCount == 1,
                     "External ledger does not create Dot events or history.");
                 store.RegisterCloudSend(Intent(other), "grant-A", Boundary);
+                var reader=new CloudReadSession(store);
+                var session=reader.AttachAuthorizedReader(new SendReader("fixture-owner","stop-target"));
+                reader.EnumerateAsync(session,CancellationToken.None).GetAwaiter().GetResult();
+                var thread=reader.View().Catalog.Single(t=>t.Metadata.Identity.ConversationId=="stop-target");
+                var grant=new CloudSendGrant("fixture-owner",new string('a',64),new string('b',64),new string('c',64));
+                var gateway=new CloudSendGateway(store,reader,grant,()=>true);
+                gateway.RegisterVerified(new Subscription("sender-stop-fixture","https://example.com/stop",
+                    "whsec_"+Convert.ToBase64String(new byte[32]),DateTimeOffset.UtcNow.AddDays(1)));
+                var firstStop=gateway.Submit(new(session,thread.ThreadId,Guid.NewGuid(),"stop before restart"));
+                var wake=gateway.NextWake()!.Value.Wake;
+                var op=gateway.Pending(wake.SessionId,wake.OperationId,wake.RequestId);
+                stoppedBeforeRestart=gateway.StopUnclaimed(wake.SessionId,wake.OperationId,wake.RequestId,
+                    op.Intent.Target,op.GrantBinding,op.Intent,CloudSendStopReason.ProviderUnavailable);
+                Require(stoppedBeforeRestart.Intent==firstStop.Intent && stoppedBeforeRestart.StartedAt is null,
+                    "Preclaim stop is durable and keeps the original intent.");
+
+                var race=gateway.Submit(new(session,thread.ThreadId,Guid.NewGuid(),"race stop and claim"));
+                var prepareWake=gateway.NextWake()!.Value.Wake;
+                var prepareOp=gateway.Pending(prepareWake.SessionId,prepareWake.OperationId,prepareWake.RequestId);
+                gateway.CompleteBoundary(prepareWake.SessionId,prepareWake.OperationId,prepareWake.RequestId,
+                    prepareOp.Intent.Target,prepareOp.GrantBinding,Boundary);
+                var sendWake=gateway.NextWake()!.Value.Wake;
+                var sendOp=gateway.Pending(sendWake.SessionId,sendWake.OperationId,sendWake.RequestId);
+                var claimWon=0;var stopWon=0;
+                Parallel.Invoke(
+                    ()=>{try{if(gateway.Claim(sendWake.SessionId,sendWake.OperationId,sendWake.RequestId,
+                        sendOp.Intent.Target,sendOp.GrantBinding).Claimed)Interlocked.Increment(ref claimWon);}
+                        catch(UnauthorizedAccessException){}},
+                    ()=>{try{gateway.StopUnclaimed(sendWake.SessionId,sendWake.OperationId,sendWake.RequestId,
+                        sendOp.Intent.Target,sendOp.GrantBinding,sendOp.Intent,CloudSendStopReason.BoundaryChanged);
+                        Interlocked.Increment(ref stopWon);}
+                        catch(ConflictException){}});
+                var raced=store.GetCloudSend(race.Intent.RequestId,sendOp.Intent.Target,sendOp.GrantBinding);
+                Require(claimWon+stopWon==1 &&
+                    (claimWon==1 ? raced.Delivery==CloudSendDelivery.Started && raced.StartedAt is not null :
+                        raced.Delivery==CloudSendDelivery.NotSent && raced.StartedAt is null),
+                    "Concurrent stop and durable claim have exactly one winner.");
             }
             using (var store = new ChatStore(path))
             {
+                var stopped=stoppedBeforeRestart??throw new InvalidOperationException("Missing stop fixture");
+                Require(store.GetCloudSend(stopped.Intent.RequestId,stopped.Intent.Target,stopped.GrantBinding)==stopped &&
+                    !store.TryClaimCloudSend(stopped.Intent.RequestId,stopped.Intent.Target,stopped.GrantBinding),
+                    "Restart cannot turn a durable not-sent request into a provider send.");
                 if (store.TryClaimCloudSend(intent.RequestId, target, "grant-A")) externalCalls++;
                 Require(externalCalls == 1, "A restart after timeout cannot resend.");
                 var result = store.FinishCloudSend(intent.RequestId, target, "grant-A", CloudSendDelivery.Unknown);
@@ -331,6 +373,57 @@ internal static class CloudSendChecks
             var initial=await http.GetFromJsonAsync<CloudSendThreadView>(
                 CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
             Require(initial is {Available:true} && initial.Records.Length==0,"Local exact route available.");
+            var json=new JsonSerializerOptions(JsonSerializerDefaults.Web);
+             async Task StopBeforeClaim(bool queued)
+            {
+                var test=request with {RequestId=Guid.NewGuid(),Text=queued?"queued fixture":"preparing fixture"};
+                using var submit=await http.PostAsJsonAsync(CloudSendHttp.Prefix+"/",test);
+                Require(submit.IsSuccessStatusCode,"New explicit local request can be accepted after a prior not-sent terminal.");
+                var lease=gateway.NextWake()!.Value.Wake;
+                var pendingStop=gateway.Pending(lease.SessionId,lease.OperationId,lease.RequestId);
+                if(queued)
+                {
+                    gateway.CompleteBoundary(lease.SessionId,lease.OperationId,lease.RequestId,pendingStop.Intent.Target,
+                        pendingStop.GrantBinding,Boundary);
+                    lease=gateway.NextWake()!.Value.Wake;
+                    pendingStop=gateway.Pending(lease.SessionId,lease.OperationId,lease.RequestId);
+                }
+                var targetStop=JsonSerializer.SerializeToElement(pendingStop.Intent.Target,json);
+                object StopArgs(string reason,CloudSendWorkerIntent? intentOverride=null,string? bindingOverride=null,
+                    Guid? sessionOverride=null)=>new {session_id=sessionOverride??lease.SessionId,operation_id=lease.OperationId,
+                    request_id=lease.RequestId,target=targetStop,grant_binding=bindingOverride??pendingStop.GrantBinding,
+                    intent=JsonSerializer.SerializeToElement(intentOverride??pendingStop.Intent,json),reason};
+                async Task<JsonElement> Stop(McpHandler handler,object args)=>
+                    await Call(handler,"tools/call",new {name="stop_unclaimed_cloud_send",arguments=args});
+                var reason=queued?"boundary_changed":"provider_busy";
+                Require((await Stop(normal,StopArgs(reason))).TryGetProperty("error",out _) &&
+                    (await Stop(combined,StopArgs(reason,bindingOverride:"other"))).TryGetProperty("error",out _) &&
+                    (await Stop(combined,StopArgs(reason,sessionOverride:Guid.NewGuid()))).TryGetProperty("error",out _) &&
+                    (await Stop(combined,StopArgs(reason,pendingStop.Intent with {Text="modified"}))).TryGetProperty("error",out _),
+                    "Preclaim stop cannot be forged by ordinary MCP, changed binding/session or modified intent.");
+                if(!queued)
+                    Require((await Stop(combined,StopArgs("boundary_changed"))).TryGetProperty("error",out _),
+                        "Boundary changed is a send-phase stop only.");
+                Require((await Stop(combined,StopArgs(reason))).TryGetProperty("result",out _),
+                    "Exact scoped unclaimed local request can be stopped without provider invocation.");
+                Require((await Stop(combined,StopArgs(reason))).TryGetProperty("error",out _) &&
+                    !store.TryClaimCloudSend(test.RequestId,pendingStop.Intent.Target,pendingStop.GrantBinding) &&
+                    gateway.NextWake() is null,"Terminal request never produces a new send or observe lease.");
+                var view=await http.GetFromJsonAsync<CloudSendThreadView>(
+                    CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
+                var stopped=view!.Records.Single(row=>row.RequestId==test.RequestId);
+                Require(stopped.Delivery==CloudSendDelivery.NotSent && stopped.StartedAt is null &&
+                    stopped.Correlation==CloudSendCorrelation.Unknown && stopped.LocalInputText==test.Text &&
+                    stopped.StopReason==(queued?CloudSendStopReason.BoundaryChanged:CloudSendStopReason.ProviderBusy),
+                    "Stop preserves original text, explicit local reason, no provider start or correlation.");
+                var summary=await http.GetFromJsonAsync<CloudSendQueueSummary>(
+                    CloudSendHttp.Prefix+"/summary?readerSessionId="+session);
+                Require(summary is {QueuedCount:0,AwaitingReplyCount:0,UnknownCount:0,RejectedCount:1},
+                    "Not sent is the latest shared failure, neither queue, reply waiting nor unknown.");
+            }
+            await StopBeforeClaim(false);
+            await StopBeforeClaim(true);
+
             using var submitted=await http.PostAsJsonAsync(CloudSendHttp.Prefix+"/",request);
             Require(submitted.IsSuccessStatusCode,"Local input persisted.");
             var pendingSummary=await http.GetFromJsonAsync<CloudSendQueueSummary>(
@@ -344,7 +437,7 @@ internal static class CloudSendChecks
                 CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
             var staleReceipt=await http.GetFromJsonAsync<CloudSendThreadView>(
                 CloudSendHttp.Prefix+"/?readerSessionId="+Guid.NewGuid()+"&threadId="+thread.ThreadId);
-            Require(restoredReceipt?.Records.Single()==status && staleReceipt is {Records.Length:0},
+            Require(restoredReceipt?.Records.Single(row=>row.RequestId==request.RequestId)==status && staleReceipt is {Records.Length:0},
                 "A fresh scoped read reconstructs the same receipt, stale sessions cannot read it.");
             using var wrong=await http.PostAsJsonAsync(CloudSendHttp.Prefix+"/",request with {ReaderSessionId=Guid.NewGuid()});
             Require(wrong.StatusCode==HttpStatusCode.Forbidden,"A stale account session cannot submit.");
@@ -383,14 +476,22 @@ internal static class CloudSendChecks
             Require(first.GetProperty("result").GetProperty("structuredContent").GetProperty("Claimed").GetBoolean() &&
                 !second.GetProperty("result").GetProperty("structuredContent").GetProperty("Claimed").GetBoolean(),
                 "Only first sender claim may trigger official provider.");
+            var consumed=gateway.Pending(send.SessionId,send.OperationId,send.RequestId);
+            var stopAfterClaim=await Call(combined,"tools/call",new {name="stop_unclaimed_cloud_send",arguments=new {
+                session_id=send.SessionId,operation_id=send.OperationId,request_id=send.RequestId,
+                target=targetWire,grant_binding=binding,intent=JsonSerializer.SerializeToElement(consumed.Intent,json),
+                reason="provider_unavailable"}});
+            Require(stopAfterClaim.TryGetProperty("error",out _) &&
+                store.GetCloudSend(request.RequestId,consumed.Intent.Target,consumed.GrantBinding).Delivery==CloudSendDelivery.Started,
+                "A consumed claim cannot be reported as definitely not sent, even before its receipt.");
             var finished=await Call(combined,"tools/call",new {name="finish_cloud_send",arguments=new {
                 session_id=send.SessionId,operation_id=send.OperationId,request_id=send.RequestId,
                 target=targetWire,grant_binding=binding,delivery="accepted",accepted_conversation_id="external"}});
             Require(finished.TryGetProperty("result",out _),"Exact target receipt recorded.");
             var after=await http.GetFromJsonAsync<CloudSendThreadView>(
                 CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
-            Require(after is not null && after.Records.Single().Delivery==CloudSendDelivery.Accepted &&
-                after.Records.Single().Correlation==CloudSendCorrelation.Unknown,
+            Require(after is not null && after.Records.Single(row=>row.RequestId==request.RequestId).Delivery==CloudSendDelivery.Accepted &&
+                after.Records.Single(row=>row.RequestId==request.RequestId).Correlation==CloudSendCorrelation.Unknown,
                 "Receipt acceptance is not a final answer.");
             var awaitSummary=await http.GetFromJsonAsync<CloudSendQueueSummary>(
                 CloudSendHttp.Prefix+"/summary?readerSessionId="+session);
@@ -405,13 +506,13 @@ internal static class CloudSendChecks
                 [new("prior-user","user",request.Text,earlier,earlier,1,true,false)]);
             var stillLocal=await http.GetFromJsonAsync<CloudSendThreadView>(
                 CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
-            Require(stillLocal?.Records.Single().LocalInputText==request.Text,
+            Require(stillLocal?.Records.Single(row=>row.RequestId==request.RequestId).LocalInputText==request.Text,
                 "An earlier equal user body cannot suppress the local receipt.");
             store.ApplyCloudHistory(thread.Metadata.Identity,
                 [new("new-user","user",request.Text,later,later,2,true,false)]);
             var synchronized=await http.GetFromJsonAsync<CloudSendThreadView>(
                 CloudSendHttp.Prefix+"/?readerSessionId="+session+"&threadId="+thread.ThreadId);
-            Require(synchronized?.Records.Single() is {LocalInputText:null,
+            Require(synchronized?.Records.Single(row=>row.RequestId==request.RequestId) is {LocalInputText:null,
                 Delivery:CloudSendDelivery.Accepted,Correlation:CloudSendCorrelation.Unknown},
                 "Durable actual history suppresses only the provisional body, never resolves delivery/correlation.");
             Require(store.GetSubscription() is null && store.ReadMessages().Messages.Count==0,
