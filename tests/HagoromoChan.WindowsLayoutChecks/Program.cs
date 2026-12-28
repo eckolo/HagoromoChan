@@ -763,6 +763,13 @@ internal static class Program
         };
         var grid = new Grid { Background = Brushes.Transparent };
         grid.Children.Add(known);
+        var secondBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xF7, 0xE5));
+        var second = new Border
+        {
+            Width = 56, Height = 32, HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom, Background = secondBrush
+        };
+        grid.Children.Add(second);
         var window = new Window
         {
             Content = grid, Width = 200, Height = 148, WindowStyle = WindowStyle.None,
@@ -801,31 +808,37 @@ internal static class Program
             // Exercise the exact registered terminal capture and value
             // comparison with independently known Pbgra32 bytes. Mutate the
             // same brush OFF -> ON, as the existing history card does.
-            var sourcePoint = known.TranslatePoint(sample, window);
-            var cropX = Math.Floor(sourcePoint.X * dpi.DpiScaleX) / dpi.DpiScaleX;
-            var cropY = Math.Floor(sourcePoint.Y * dpi.DpiScaleY) / dpi.DpiScaleY;
-            byte[] ReadKnown() => CaptureTerminalPixels(window, cropX, cropY, 1, 1, dpi);
+            byte[] ReadKnown(Border border) => CaptureInteriorPixel(window, border,
+                new Point(border.ActualWidth / 2, border.ActualHeight / 2), dpi);
             byte[] opaque = [215, 165, 54, 255];
             byte[] translucent = [194, 149, 49, 230];
-            var opaqueActual = ReadKnown();
-            Require(TerminalPaperMatches(opaque, opaqueActual, 255),
-                $"Terminal registered OFF control: expected={string.Join(",", opaque)}, actual={string.Join(",", opaqueActual)}.");
-            currentBrush.Color = Color.FromArgb(230, 0x36, 0xA5, 0xD7);
-            window.UpdateLayout();
-            window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
-            var translucentActual = ReadKnown();
-            Require(TerminalPaperMatches(translucent, translucentActual, 230) &&
-                !TerminalPaperMatches(translucent, translucentActual, 255) &&
-                !TerminalPaperMatches(opaque, opaqueActual, 230),
-                $"Terminal registered ON control: expected={string.Join(",", translucent)}, actual={string.Join(",", translucentActual)}.");
-            for (int channel = 0; channel < 4; channel++)
+            byte[] secondOpaque = [229, 247, 255, 255];
+            byte[] secondTranslucent = [207, 223, 230, 230];
+            // Two independent mutable brushes are already resident on the
+            // render channel. Interleave reads as different roles would be
+            // sampled, then return to OFF to expose stale update state.
+            foreach (byte alpha in new byte[] { 255, 230, 255 })
             {
-                var changed = translucent.ToArray();
-                changed[channel] ^= 1;
-                Require(!TerminalPaperMatches(translucent, changed, 230),
-                    $"Terminal BGRA value comparison ignored channel {channel}.");
+                currentBrush.Color = Color.FromArgb(alpha, 0x36, 0xA5, 0xD7);
+                secondBrush.Color = Color.FromArgb(alpha, 0xFF, 0xF7, 0xE5);
+                var firstExpected = alpha == 255 ? opaque : translucent;
+                var secondExpected = alpha == 255 ? secondOpaque : secondTranslucent;
+                foreach (var (border, expected) in new[] { (known, firstExpected), (second, secondExpected) })
+                {
+                    var actual = ReadKnown(border);
+                    Require(TerminalPaperMatches(expected, actual, alpha) &&
+                        !TerminalPaperMatches(expected, actual, alpha == 255 ? (byte)230 : (byte)255),
+                        $"Terminal registered paper control: expected={string.Join(",", expected)}, actual={string.Join(",", actual)}.");
+                    for (int channel = 0; channel < 4; channel++)
+                    {
+                        var changed = actual.ToArray();
+                        changed[channel] ^= 1;
+                        Require(!TerminalPaperMatches(expected, changed, alpha),
+                            $"Terminal BGRA value comparison ignored channel {channel}.");
+                    }
+                    Console.WriteLine($"INFORMATION offset terminal capture: expected={string.Join(",", expected)}, actual={string.Join(",", actual)}, alpha={alpha}; exact equal-value and wrong alpha/channel controls passed.");
+                }
             }
-            Console.WriteLine($"INFORMATION offset terminal capture: OFF={string.Join(",", opaqueActual)}, ON={string.Join(",", translucentActual)}; exact equal-value and wrong alpha/channel controls passed.");
             Console.WriteLine("PASS offset paper capture: old local crop, actual source root, alpha and light/dark controls");
         }
         finally { if (window.IsLoaded) window.Close(); }
@@ -3733,16 +3746,28 @@ internal static class Program
         // source-over changes both premultiplied color and alpha, and the
         // threshold is applied after byte quantization. Use the actual live
         // frame paper; a transparent reference is not an equivalent surface.
-        if (body.Parent is not DockPanel { Parent: Border { Background: SolidColorBrush livePaper } })
+        if (body.Parent is not DockPanel { Parent: Border liveFrame } || liveFrame.Background is not SolidColorBrush livePaper)
             throw new LayoutCheckFailure("The live history body must be backed by its actual bubble paper.");
         Require(livePaper.Color.A == expectedPaperAlpha && livePaper.Opacity == 1,
             $"Terminal capture paper setting differs: expected alpha={expectedPaperAlpha}, actual={livePaper.Color.A}, opacity={livePaper.Opacity}.");
+        // Prove the current paint on the production paper before comparing
+        // text. Do not let two equally stale alpha values pass as equivalent.
+        var livePadding = CaptureInteriorPixel(client, liveFrame,
+            new Point(5, liveFrame.ActualHeight / 2), dpi);
+        Console.WriteLine($"INFORMATION terminal paper preflight: expected alpha={expectedPaperAlpha}, live brush={livePaper.Color}, actual BGRA={string.Join(",", livePadding)}");
+        Require(livePadding[3] == expectedPaperAlpha,
+            $"Terminal live paper preflight differs: expected alpha={expectedPaperAlpha}, actual BGRA={string.Join(",", livePadding)}.");
+        // The reference has the same color but an independent immutable
+        // resource. Sharing a mutable brush between successive live HWNDs
+        // lets their composition-channel lifetime affect the reference.
+        var referenceBrush = new SolidColorBrush(livePaper.Color);
+        referenceBrush.Freeze();
         // Leave room around the reference so its guard pixels and fractional
         // registration can be captured from a native integer pixel grid.
         const double referencePadding = 16;
         var referenceRoot = new Grid
         {
-            ClipToBounds = true, Background = livePaper, Width = body.ActualWidth, Height = 100,
+            ClipToBounds = true, Background = referenceBrush, Width = body.ActualWidth, Height = 100,
             Margin = new Thickness(referencePadding), HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top
         };
@@ -3792,6 +3817,11 @@ internal static class Program
             referenceClient.UpdateLayout();
             var referenceAnchor = Anchor(reference, referenceClient, 0);
             var referenceEnd = Anchor(reference, referenceClient, finalLine.Length - 1);
+            var referencePaddingPixel = CaptureInteriorPixel(referenceClient, referenceRoot,
+                new Point(referenceRoot.ActualWidth / 2, referenceRoot.ActualHeight - 8), dpi);
+            Console.WriteLine($"INFORMATION terminal reference preflight: expected alpha={expectedPaperAlpha}, reference BGRA={string.Join(",", referencePaddingPixel)}, live BGRA={string.Join(",", livePadding)}");
+            Require(TerminalPaperMatches(referencePaddingPixel, livePadding, expectedPaperAlpha),
+                $"Terminal paper preflight differs: expected alpha={expectedPaperAlpha}, ref={string.Join(",", referencePaddingPixel)}, live={string.Join(",", livePadding)}.");
             Require(Math.Abs(referenceAnchor.Y - referenceEnd.Y) < 1 / dpi.DpiScaleY &&
                 Math.Abs((end.X - liveAnchor.X) - (referenceEnd.X - referenceAnchor.X)) < 1 / dpi.DpiScaleX,
                 "Production marker and reference do not share single-line metrics.");
@@ -3863,7 +3893,7 @@ internal static class Program
                     legacy = Capture(referenceClient, reference, tint, referenceX, referenceY, w, h, dpi,
                         out _, legacyVisualBrush: true);
                 }
-                finally { referenceRoot.Background = livePaper; }
+                finally { referenceRoot.Background = referenceBrush; }
                 var legacyFirst = Array.FindIndex(legacy, pixel => pixel != 0);
                 if (legacyFirst >= 0)
                 {
@@ -3984,9 +4014,72 @@ internal static class Program
         return mask;
     }
 
+    private static byte[] CaptureInteriorPixel(FrameworkElement root, FrameworkElement surface, Point local, DpiScale dpi)
+    {
+        AwaitRenderPass(root);
+        var point = surface.TranslatePoint(local, root);
+        int x = (int)Math.Floor(point.X * dpi.DpiScaleX), y = (int)Math.Floor(point.Y * dpi.DpiScaleY);
+        var center = new Point((x + .5) / dpi.DpiScaleX, (y + .5) / dpi.DpiScaleY);
+        var hit = VisualTreeHelper.HitTest(root, center)?.VisualHit;
+        bool onSurface = false;
+        for (DependencyObject? ancestor = hit; ancestor is not null; ancestor = VisualTreeHelper.GetParent(ancestor))
+            if (ReferenceEquals(ancestor, surface)) { onSurface = true; break; }
+        Require(onSurface, $"Terminal preflight pixel {center} is not on its intended surface {surface.GetType().Name}.");
+        // Use the same actual-root direct-capture physical pixel grid, after
+        // the render barrier and the pixel-center surface check.
+        return CopyTerminalPixels(root, x / dpi.DpiScaleX, y / dpi.DpiScaleY, 1, 1, dpi);
+    }
+
+    private static void AwaitRenderPass(FrameworkElement root)
+    {
+        // WPF schedules mutable Freezable/Animatable resource updates for
+        // the next UI-thread render, not just UpdateLayout(). Registering
+        // Rendering requests such a pass; the event occurs BEFORE render.
+        // Complete only in a subsequent dispatcher callback, after the
+        // rendering handler has returned. No polling or retry-to-pass.
+        root.UpdateLayout();
+        var dispatcher = root.Dispatcher;
+        var frame = new DispatcherFrame();
+        bool observed = false, completed = false;
+        EventHandler onRender = null!;
+        DispatcherOperation? completion = null;
+        onRender = (_, _) =>
+        {
+            CompositionTarget.Rendering -= onRender;
+            observed = true;
+            completion = dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                completed = true;
+                frame.Continue = false;
+            }));
+        };
+        var timeout = new DispatcherTimer(DispatcherPriority.Send, dispatcher)
+            { Interval = TimeSpan.FromSeconds(5) };
+        timeout.Tick += (_, _) => frame.Continue = false;
+        try
+        {
+            CompositionTarget.Rendering += onRender;
+            timeout.Start();
+            Dispatcher.PushFrame(frame);
+        }
+        finally
+        {
+            timeout.Stop();
+            CompositionTarget.Rendering -= onRender;
+            if (!completed) completion?.Abort();
+        }
+        Require(observed && completed, "A WPF render/resource update barrier did not complete before terminal capture.");
+        root.UpdateLayout();
+    }
+
     private static byte[] CaptureTerminalPixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi)
     {
-        root.UpdateLayout();
+        AwaitRenderPass(root);
+        return CopyTerminalPixels(root, x, y, w, h, dpi);
+    }
+
+    private static byte[] CopyTerminalPixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi)
+    {
         if (root is not Window window)
             throw new LayoutCheckFailure("Terminal capture must use the actual native Window root.");
         var (clientWidth, clientHeight) = NativeDesktop.ClientSize(window);
@@ -4019,7 +4112,7 @@ internal static class Program
     private static byte[] CapturePixels(FrameworkElement root, double x, double y, int w, int h, DpiScale dpi,
         bool updateLayout = true, bool controlMarker = false)
     {
-        if (updateLayout) root.UpdateLayout();
+        if (updateLayout) AwaitRenderPass(root);
         var drawing = new DrawingVisual();
         using (var dc = drawing.RenderOpen())
         {
