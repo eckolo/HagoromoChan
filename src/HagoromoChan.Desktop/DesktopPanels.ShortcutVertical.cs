@@ -24,7 +24,7 @@ internal sealed partial class DesktopPanels
 
     private bool VerticalShortcutBlocked => _closing || _composing ||
         _composerDragActive || (Conversation.IsVisible && !Conversation.IsEnabled) ||
-        _historyStack.IsMouseCaptureWithin || _composerBody.IsMouseCaptureWithin ||
+        _historyStack.IsMouseCaptureWithin || _historyScrollBar.IsMouseCaptureWithin || _composerBody.IsMouseCaptureWithin ||
         (DesktopShortcutBlocked?.Invoke() ?? false);
 
     private VerticalStep InspectVertical(int direction, bool historyFirst = false)
@@ -273,7 +273,15 @@ internal sealed partial class DesktopPanels
         if (initial == VerticalStep.History && SoleScrollableHistoryCard() is { } entry &&
             ScrollBody(entry.Body, delta))
         {
-            _historyWheelJourney.ConsumeHistory();
+            _historyWheelJourney.ConsumeBody();
+            _wheelRemainder = 0;
+            return true;
+        }
+        // A sole body is its own real continuous viewport. Once this lease
+        // moved within it, both endpoints stop there; adjacent card/provider
+        // moves are discrete selection and require a new edge-directed lease.
+        if (!_historyWheelJourney.AllowsCardTransition(historySurface))
+        {
             _wheelRemainder = 0;
             return true;
         }
@@ -302,6 +310,15 @@ internal sealed partial class DesktopPanels
                     _changedStageInWheelBurst = true;
                     _historyWheelJourney.ChangeStage();
                 }
+                _wheelRemainder = 0;
+                break;
+            }
+            // A multi-notch card navigation can reveal an oversized body.
+            // Recheck the actual viewport before another discrete step.
+            if (historySurface && SoleScrollableHistoryCard() is { } nextBody &&
+                ScrollBody(nextBody.Body, -direction * WheelUnit))
+            {
+                _historyWheelJourney.ConsumeBody();
                 _wheelRemainder = 0;
                 break;
             }

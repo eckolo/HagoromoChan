@@ -94,6 +94,7 @@ internal static class Program
             ("ConversationPlanPublication", CheckConversationPlanPublication),
             ("AttachmentPreviewPublication", CheckAttachmentPreviewPublication),
             ("HistoryWheelBoundaryAndOverlay", CheckHistoryWheelBoundaryAndOverlay),
+            ("HistoryBodyBoundaryWithNeighbors", CheckHistoryBodyBoundaryWithNeighbors),
             ("HistoryOverlayGeometry", CheckHistoryOverlayGeometry),
             ("HistoryExternalScrollOverlay", CheckHistoryExternalScrollOverlay),
             ("ConversationLayout", CheckConversationLayout)
@@ -1685,8 +1686,9 @@ internal static class Program
             var body = Body(longMessage.Id);
             var element = Element(longMessage.Id);
             var maximum = body.ExtentHeight - body.ViewportHeight;
-            Require(maximum > 200 && bar.IsVisible && panels.HistoryOpen && panels.ComposerOpen,
-                $"Long sole card and one overlay must be active; maximum={maximum}, bar={bar.IsVisible}.");
+            Require(maximum > 200 && bar.IsVisible && panels.HistoryOpen && panels.ComposerOpen &&
+                Math.Abs(bar.Maximum - maximum) < .01 && Math.Abs(bar.ViewportSize - body.ViewportHeight) < .01,
+                $"Long sole card and actual physical overlay must be active; max={maximum}/{bar.Maximum}, viewport={body.ViewportHeight}/{bar.ViewportSize}, bar={bar.IsVisible}.");
             // Compare the exact same WPF tree with overlay painted and hidden;
             // no changes to card/body rect, width or native wrapping viewport.
             object Geometry() => (element.TranslatePoint(new Point(), panels.Conversation),
@@ -1713,9 +1715,23 @@ internal static class Program
             var thumb = track.Thumb;
             body.ScrollToHome();
             Layout();
-            Require(thumb.ActualHeight > 0 && track.ActualHeight > thumb.ActualHeight,
-                "The actual visible Track has a draggable thumb.");
+            Require(thumb.ActualHeight > 0 && track.ActualHeight > thumb.ActualHeight &&
+                Math.Abs(track.Maximum - maximum) < .01 && Math.Abs(track.ViewportSize - body.ViewportHeight) < .01,
+                "The actual template Track uses the physical native range and has a draggable thumb.");
             var travel = track.ActualHeight - thumb.ActualHeight;
+            double ThumbY() => thumb.TranslatePoint(new Point(), track).Y;
+            var top = ThumbY();
+            var expectedHeight = track.ActualHeight * body.ViewportHeight / body.ExtentHeight;
+            Require(Math.Abs(thumb.ActualHeight - Math.Max(thumb.MinHeight, expectedHeight)) < 3,
+                $"Thumb must represent physical viewport/extent: actual={thumb.ActualHeight}, expected={expectedHeight}, track={track.ActualHeight}.");
+            body.ScrollToEnd();
+            Layout();
+            var bottom = ThumbY();
+            Require(Math.Abs(bar.Value - maximum) < .01 && Math.Abs(track.Value - maximum) < .01 &&
+                bottom - top >= travel - 3 && travel > 20,
+                $"Physical thumb travels almost its full lane from actual top to bottom: top={top}, bottom={bottom}, travel={travel}.");
+            body.ScrollToHome();
+            Layout();
             thumb.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
             thumb.RaiseEvent(new DragDeltaEventArgs(0, travel * .45) { RoutedEvent = Thumb.DragDeltaEvent });
             thumb.RaiseEvent(new DragCompletedEventArgs(0, travel * .45, false) { RoutedEvent = Thumb.DragCompletedEvent });
@@ -1738,10 +1754,28 @@ internal static class Program
             // RangeValue automation uses the same native handler.
             var range = (IRangeValueProvider?)new ScrollBarAutomationPeer(bar).GetPattern(PatternInterface.RangeValue);
             Require(range is not null && !range.IsReadOnly, "One native accessible range is exposed.");
-            range!.SetValue(.8);
+            range!.SetValue(maximum * .8);
             Layout();
-            Require(body.VerticalOffset > maximum * .7 && panels.HistoryOpen && panels.ComposerOpen,
-                "Direct scrollbar movement reads the long body without changing stages.");
+            Require(body.VerticalOffset > maximum * .7 && panels.HistoryOpen && panels.ComposerOpen &&
+                Math.Abs(bar.Value - body.VerticalOffset) < .01,
+                "Direct scrollbar movement reads the actual long body without changing stages.");
+            Require(thumb.CaptureMouse(), "The real Thumb must take capture for the drag writeback test.");
+            try
+            {
+                var requested = maximum * .45;
+                bar.Value = requested;
+                Layout();
+                // Even a subsequent actual-view update may not snap the
+                // thumb away from the pointer during capture.
+                body.ScrollToVerticalOffset(maximum * .1);
+                Layout();
+                Require(Math.Abs(bar.Value - requested) < .01 && bar.IsMouseCaptureWithin,
+                    "During Thumb capture, the accepted body projection cannot overwrite the user's value.");
+            }
+            finally { thumb.ReleaseMouseCapture(); }
+            Layout();
+            Require(bar.IsVisible && !bar.IsMouseCaptureWithin && Math.Abs(bar.Value - body.VerticalOffset) < .01,
+                "Releasing the drag restores actual body-offset projection without changing windows.");
             body.ScrollToVerticalOffset(Math.Max(0, maximum - 20));
             Layout();
             Wheel(-120, 1000, 1);
@@ -1790,34 +1824,143 @@ internal static class Program
             Layout();
             Require(panels.HistoryOpen && panels.ComposerOpen && panels.DraftDestination == destination &&
                 panels.DraftText == "保存する下書き", "Explicit navigation reverses without waiting and preserves draft ownership.");
-            // Multiple real acquired cards: seeking an ordinal uses the same
-            // anchor path, and an active Thumb capture must not be overwritten
-            // by the next committed projection while the user drags.
+            // Discrete history selection is not a native content extent.
             panels.SetDraftText("");
             var rows = Enumerable.Range(0, 35).Select(i => new ChatMessage(100 + i, $"scroll-card-{i}", "assistant",
                 $"カード {i}", null, DateTimeOffset.UnixEpoch.AddMinutes(i + 10))).ToArray();
             panels.UpdateHistory(rows, []);
             panels.SelectLatest();
             Layout();
-            Require(bar.IsVisible && bar.Maximum == rows.Length, "Card range uses the loaded projection, not long-body length.");
-            bar.ApplyTemplate();
-            track = (Track)bar.Template.FindName("PART_Track", bar)!;
-            thumb = track.Thumb;
-            Require(thumb.CaptureMouse(), "The real Thumb must take capture for the drag writeback test.");
-            try
-            {
-                const double requested = 15.25;
-                bar.Value = requested;
-                Layout();
-                Require((bool)type.GetMethod("IsOfferedHistoryRow", Flags)!.Invoke(panels, [rows[15].Id])! &&
-                    Math.Abs(bar.Value - requested) < .001 && bar.IsMouseCaptureWithin && panels.HistoryOpen && panels.ComposerOpen,
-                    "During Thumb capture, direct loaded-row selection must not be overwritten by projection.");
-            }
-            finally { thumb.ReleaseMouseCapture(); }
+            Require(!bar.IsVisible && (bool)type.GetMethod("IsOfferedHistoryRow", Flags)!.Invoke(panels, [rows[^1].Id])!,
+                "A short latest card does not gain a scrollbar just because many prior cards exist.");
+            panels.CloseComposer();
+            panels.RevealMessage(rows[0].Id);
             Layout();
-            Require(bar.IsVisible && !bar.IsMouseCaptureWithin && panels.HistoryOpen && panels.ComposerOpen,
-                "Releasing the drag restores committed-position projection without changing windows.");
+            Require((bool)type.GetMethod("IsOfferedHistoryRow", Flags)!.Invoke(panels, [rows[0].Id])! &&
+                (bool)type.GetMethod("IsOfferedHistoryRow", Flags)!.Invoke(panels, [rows[1].Id])! && !bar.IsVisible,
+                "Multiple wholly fitted short cards have no continuous physical viewport overflow.");
+            panels.UpdateHistory(rows.Take(2).ToArray(), []);
+            panels.RevealMessage(rows[0].Id);
+            Layout();
+            Require((bool)type.GetMethod("IsOfferedHistoryRow", Flags)!.Invoke(panels, [rows[0].Id])! &&
+                (bool)type.GetMethod("IsOfferedHistoryRow", Flags)!.Invoke(panels, [rows[1].Id])! && !bar.IsVisible,
+                "All displayable short cards fit: no bar and no archive-ratio placeholder.");
 
+        }
+        finally
+        {
+            panels.PrepareForShutdown();
+            if (owner.IsVisible) owner.Close();
+        }
+    }
+
+    private static void CheckHistoryBodyBoundaryWithNeighbors()
+    {
+        var owner = new Window { WindowStartupLocation = WindowStartupLocation.Manual, Width = 132,
+            Height = 140, ShowActivated = false, ShowInTaskbar = false };
+        var panels = new DesktopPanels(owner, () => { }, () => { }, _ => { }, () => { });
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(DesktopPanels);
+        object Field(string name) => type.GetField(name, Flags)!.GetValue(panels)!;
+        object Card(string id) => ((System.Collections.IDictionary)Field("_liveHistory"))[id]!;
+        TextBoxBase Body(string id) => (TextBoxBase)Card(id).GetType().GetProperty("Body")!.GetValue(Card(id))!;
+        bool Offered(string id) => (bool)type.GetMethod("IsOfferedHistoryRow", Flags)!.Invoke(panels, [id])!;
+        void Layout()
+        {
+            panels.Conversation.UpdateLayout();
+            panels.Conversation.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+        void Wheel(int delta, long timestamp, long generation)
+        {
+            panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, delta, new(timestamp, generation));
+            Layout();
+        }
+        owner.Show();
+        try
+        {
+            var area = NativeDesktop.WorkArea(owner);
+            NativeDesktop.SetBounds(owner, new ScreenRect(area.Right - 136, area.Bottom - 144, 132, 140));
+            panels.Attach();
+            var past = Enumerable.Range(0, 80).Select(i => new ChatMessage(100 + i, $"neighbor-{i}", "assistant",
+                $"以前の短文 {i}", null, DateTimeOffset.UnixEpoch.AddSeconds(i))).ToArray();
+            var giant = new ChatMessage(200, "neighbor-giant", "assistant",
+                string.Join("\n", Enumerable.Range(1, 300).Select(i => $"長大な履歴 {i}。")), null, DateTimeOffset.UnixEpoch.AddSeconds(100));
+            var after = new ChatMessage(201, "neighbor-after", "assistant", "後ろの短文", null, DateTimeOffset.UnixEpoch.AddSeconds(101));
+            panels.UpdateHistory(past.Append(giant).Append(after).ToArray(), []);
+            var bar = (ScrollBar)Field("_historyScrollBar");
+            void ShowGiant()
+            {
+                panels.RevealMessage(giant.Id);
+                panels.CloseComposer();
+                Layout();
+                type.GetMethod("SetHistoryCollapsed", Flags)!.Invoke(panels, [giant.Id, false]);
+                Layout();
+                panels.ResetWheelJourney();
+            }
+            ShowGiant();
+            var body = Body(giant.Id);
+            var max = body.ExtentHeight - body.ViewportHeight;
+            Require(Offered(giant.Id) && !Offered(past[^1].Id) && !Offered(after.Id) && max > 200 &&
+                bar.IsVisible && Math.Abs(bar.Maximum - max) < .01 && Math.Abs(bar.ViewportSize - body.ViewportHeight) < .01,
+                $"The actual giant viewport is independent of its 80 older cards and successor: max={max}/{bar.Maximum}, view={body.ViewportHeight}/{bar.ViewportSize}.");
+            // The former projection divided body travel into one ordinal
+            // unit among all 82 rows. Verify actual offset and thumb travel,
+            // without selecting any of the surrounding cards.
+            bar.ApplyTemplate();
+            var track = (Track)bar.Template.FindName("PART_Track", bar)!;
+            body.ScrollToHome();
+            Layout();
+            var thumbTop = track.Thumb.TranslatePoint(new Point(), track).Y;
+            body.ScrollToEnd();
+            Layout();
+            var thumbBottom = track.Thumb.TranslatePoint(new Point(), track).Y;
+            var travel = track.ActualHeight - track.Thumb.ActualHeight;
+            Require(thumbBottom - thumbTop >= travel - 3 && travel > 20 && Math.Abs(bar.Value - max) < .01,
+                $"Surrounding rows must not compress giant-body thumb progress; top={thumbTop}, bottom={thumbBottom}, travel={travel}.");
+            // Real body movement reaches the upper endpoint; a further same
+            // physical lease previously selected the preceding card instead.
+            body.ScrollToVerticalOffset(20);
+            Layout();
+            Wheel(120, 1000, 1);
+            Require(body.VerticalOffset <= 1 && Offered(giant.Id) && bar.Value <= 1, "Initial upper movement reaches actual top.");
+            Wheel(120, 1249, 1);
+            Require(Offered(giant.Id) && !Offered(past[^1].Id) && !panels.ComposerOpen &&
+                ReferenceEquals(body, Body(giant.Id)) && body.VerticalOffset <= 1,
+                "Upper endpoint does not leak to preceding card during the occupied lease (old implementation failed here).");
+            Wheel(-120, 1300, 1);
+            Require(Offered(giant.Id) && body.VerticalOffset > 1, "Immediate reversal still scrolls the same body.");
+            Wheel(120, 1350, 1);
+            Wheel(120, 1351, 1);
+            Require(Offered(giant.Id) && body.VerticalOffset <= 1, "Returning to the same edge does not release ownership.");
+            Wheel(120, 1601, 2);
+            Require(Offered(past[^1].Id) && !Offered(giant.Id) && !bar.IsVisible,
+                "The exact quiet boundary permits the adjacent short card; its actual content fits and hides the bar.");
+            ShowGiant();
+            body = Body(giant.Id);
+            max = body.ExtentHeight - body.ViewportHeight;
+            body.ScrollToVerticalOffset(max - 20);
+            Layout();
+            Wheel(-120, 2000, 3);
+            Require(body.VerticalOffset >= max - 1 && Offered(giant.Id), "Initial lower movement reaches actual bottom.");
+            Wheel(-120, 2249, 3);
+            Require(Offered(giant.Id) && !Offered(after.Id) && body.VerticalOffset >= max - 1,
+                "Lower endpoint also does not leak to its adjacent card in the same physical lease.");
+            // Deliberate negative control removes the boundary latch without
+            // changing any viewport/neighbor; that permits the old transition.
+            panels.ResetWheelJourney();
+            Wheel(-120, 2250, 3);
+            Require(Offered(after.Id) && !Offered(giant.Id) && !bar.IsVisible,
+                "Negative control: without the retained body lease, the same endpoint selects the successor.");
+            ShowGiant();
+            body = Body(giant.Id);
+            body.ScrollToVerticalOffset(body.ExtentHeight - body.ViewportHeight - 20);
+            Layout();
+            Wheel(-120, 2600, 4);
+            Wheel(-120, 2849, 4);
+            Require(Offered(giant.Id), "Positive repeat holds the lower endpoint.");
+            Wheel(-120, 3099, 5);
+            Require(Offered(after.Id) && !bar.IsVisible && panels.HistoryOpen,
+                "New lower-edge lease selects the successor, not a window-stage transition.");
         }
         finally
         {
@@ -1892,7 +2035,7 @@ internal static class Program
             var marker = (System.Windows.Shapes.Path)bar.Template.FindName("OlderMarker", bar)!;
             Require(bar.IsVisible && marker.IsVisible && !marker.IsHitTestVisible &&
                 Equals(bar.Tag, "MoreOlder") && ((string)bar.ToolTip).Contains("全長未確定") &&
-                ((string)bar.ToolTip).Contains("取得可能") && bar.Maximum == 1,
+                ((string)bar.ToolTip).Contains("取得可能") && Math.Abs(bar.Maximum - (Body(latest.MessageId).ExtentHeight - Body(latest.MessageId).ViewportHeight)) < .01,
                 "Provider unknown length is labeled as loaded scope; the range contains exactly one acquired row.");
             var beforeOlder = requests.Count;
             Wheel(120, 3000, 3);
@@ -1908,7 +2051,7 @@ internal static class Program
             Publish(new CloudThreadHistoryState(cloudId, true, true, null));
             panels.ReleaseCloudHistoryRequest(cloudId, latest.MessageId);
             Publish(new CloudThreadHistoryState(cloudId, false, false, null, VerifiedRange: true));
-            Require(bar.IsVisible && !marker.IsVisible && bar.Tag is null && bar.Maximum == 1 &&
+            Require(bar.IsVisible && !marker.IsVisible && bar.Tag is null && Math.Abs(bar.Maximum - (Body(latest.MessageId).ExtentHeight - Body(latest.MessageId).ViewportHeight)) < .01 &&
                 !((string)bar.ToolTip).Contains("全長未確定"),
                 "A completed verified cursor (no additional rows) removes the unknown-range marker, not the actual long-body scrollbar.");
             // A later independently observed incomplete range is not an

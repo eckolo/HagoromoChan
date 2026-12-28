@@ -46,7 +46,9 @@
                 <ControlTemplate TargetType="{x:Type primitives:ScrollBar}">
                     <Border Background="#8853677A" CornerRadius="3" SnapsToDevicePixels="True">
                         <Grid>
-                        <primitives:Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
+                        <primitives:Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True"
+                            Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                            Value="{TemplateBinding Value}" ViewportSize="{TemplateBinding ViewportSize}">
                             <primitives:Track.DecreaseRepeatButton>
                                 <primitives:RepeatButton Command="{x:Static primitives:ScrollBar.PageUpCommand}" Focusable="False" Interval="150">
                                     <primitives:RepeatButton.Template><ControlTemplate TargetType="{x:Type primitives:RepeatButton}"><Border Background="Transparent"/></ControlTemplate></primitives:RepeatButton.Template>

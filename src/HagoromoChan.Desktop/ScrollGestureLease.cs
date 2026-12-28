@@ -60,6 +60,7 @@ internal sealed class HistoryWheelJourney
 {
     private ScrollGestureInput? _previous;
     internal bool HistoryConsumed { get; private set; }
+    internal bool BodyConsumed { get; private set; }
     internal bool StageChanged { get; private set; }
     internal bool Observe(ScrollGestureInput input)
     {
@@ -71,41 +72,27 @@ internal sealed class HistoryWheelJourney
         return same;
     }
     internal void ConsumeHistory() => HistoryConsumed = true;
+    internal void ConsumeBody() => BodyConsumed = HistoryConsumed = true;
+    internal bool AllowsCardTransition(bool historySurface) => !historySurface || !BodyConsumed;
     internal void ChangeStage() => StageChanged = true;
     internal bool AllowsStage(bool historySurface) => !historySurface || (!HistoryConsumed && !StageChanged);
     internal void Reset()
     {
         _previous = null;
-        HistoryConsumed = StageChanged = false;
+        HistoryConsumed = BodyConsumed = StageChanged = false;
     }
 }
 
-// One logical position in the loaded projection, not a claim about provider
-// total height. Each row owns one unit; an exposed sole long body supplies
-// the fractional location within its unit.
-internal readonly record struct HistoryScrollPosition(double Value, double Viewport, bool Visible)
+// Display the one real continuous scroll surface. Other retained or candidate
+// history rows are discrete navigation targets, not part of this viewport.
+internal readonly record struct HistoryScrollPosition(double Value, double Maximum, double Viewport, bool Visible)
 {
-    internal static HistoryScrollPosition From(int count, int first, int last, int active,
-        double offset, double maximum, double bodyViewport)
+    internal static HistoryScrollPosition From(bool actuallyPresented, double extent, double viewport, double offset)
     {
-        if (count <= 0 || first < 0 || last < first || last >= count || active < 0 || active >= count)
+        if (!actuallyPresented || !double.IsFinite(extent) || !double.IsFinite(viewport) ||
+            !double.IsFinite(offset) || viewport <= 0 || extent - viewport <= .01)
             return default;
-        var body = first == last && first == active && double.IsFinite(maximum) && maximum > .01;
-        if (!body && first == 0 && last == count - 1) return default;
-        var fraction = body ? Math.Clamp(offset / maximum, 0, 1)
-            : first == 0 ? 0 : last == count - 1 ? 1 : .5;
-        var position = body ? active + fraction : first == 0 ? 0 : last == count - 1 ? count : active + fraction;
-        var visible = body ? Math.Clamp(bodyViewport / (bodyViewport + maximum), .01, 1) : last - first + 1;
-        // ScrollBar thumb size is Viewport / (Maximum + Viewport).
-        var viewport = visible >= count ? count * 100 : visible * count / (count - visible);
-        return new(position, viewport, true);
-    }
-
-    internal static (int Row, double Fraction) Target(int count, double value)
-    {
-        if (count <= 0 || !double.IsFinite(value)) return (-1, 0);
-        value = Math.Clamp(value, 0, count);
-        var row = Math.Min(count - 1, (int)Math.Floor(value));
-        return (row, value - row);
+        var maximum = extent - viewport;
+        return new(Math.Clamp(offset, 0, maximum), maximum, viewport, true);
     }
 }
