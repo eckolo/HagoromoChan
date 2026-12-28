@@ -320,11 +320,18 @@ internal static class Program
             {
                 var text = (TextBlock)Card(id).GetType().GetProperty("Metadata")!.GetValue(Card(id))!;
                 var position = text.TranslatePoint(new Point(text.ActualWidth / 2, text.ActualHeight / 2), target.Bubble);
-                var source = target.Bubble.InputHitTest(position)!;
-                Require(HistoryCardClickTracker.Classify(target, source) == (target.GroupedThread() is null ?
-                    HistoryCardClickTracker.Region.BookmarkOnly : HistoryCardClickTracker.Region.BookmarkAndOrdinary),
-                    "The speaker/time hit must be a bookmark gesture with list navigation only in grouped scope.");
-                return (source, position);
+                var source = target.Bubble.InputHitTest(position);
+                var region = HistoryCardClickTracker.Classify(target, source, position);
+                var expected = target.GroupedThread() is null ?
+                    HistoryCardClickTracker.Region.BookmarkOnly : HistoryCardClickTracker.Region.BookmarkAndOrdinary;
+                var diagnostics = $"id={id}, grouped={target.GroupedThread() ?? "-"}, offered={target.IsOffered()}, " +
+                    $"bookmarkable={target.CanBookmark()}, visible={target.Bubble.IsVisible}/{text.IsVisible}, " +
+                    $"bubble={target.Bubble.ActualWidth:F1}x{target.Bubble.ActualHeight:F1}, " +
+                    $"metadata={text.ActualWidth:F1}x{text.ActualHeight:F1}, point={position}, " +
+                    $"hit={source?.GetType().Name ?? "<none>"}, actual={region}, expected={expected}";
+                Require(target.IsOffered() && source is not null && region == expected,
+                    "The actual offered speaker/time hit must be a bookmark gesture with list navigation only in grouped scope. " + diagnostics);
+                return (source!, position);
             }
             bool Press(HistoryCardClickTracker.Target target, (object Source, Point Position) hit, int count,
                 ModifierKeys modifiers = ModifierKeys.None)
@@ -688,10 +695,55 @@ internal static class Program
             // An old long message is offered, with its text scroll preserved.
             var longGroup = grouped with { Text = string.Join("\n", Enumerable.Repeat("長い履歴の本文が続きます。", 100)) };
             panels.SetBookmarks([longGroup.Id]);
+            // Observe the original failing setup without manufacturing an
+            // input to a possibly hidden candidate. Geometry varies by the
+            // monitor, so this is a diagnostic, not a relaxed assertion.
             panels.UpdateHistory([original, later, groupEarlier, longGroup, groupLatest, one], []);
             panels.RevealMessage(longGroup.Id);
             Layout();
+            var priorCandidate = ((System.Collections.IDictionary)Field("_liveHistory")!)[longGroup.Id];
+            if (priorCandidate is not null)
+            {
+                var priorTarget = (HistoryCardClickTracker.Target)priorCandidate.GetType().GetProperty("Gesture")!.GetValue(priorCandidate)!;
+                var priorMetadata = (TextBlock)priorCandidate.GetType().GetProperty("Metadata")!.GetValue(priorCandidate)!;
+                var priorPoint = priorMetadata.TranslatePoint(new Point(priorMetadata.ActualWidth / 2,
+                    priorMetadata.ActualHeight / 2), priorTarget.Bubble);
+                var priorHit = priorTarget.Bubble.InputHitTest(priorPoint);
+                Console.WriteLine($"INFORMATION long preview with unrelated newer list row: " +
+                    $"offered={priorTarget.IsOffered()}, visible={priorTarget.Bubble.IsVisible}/{priorMetadata.IsVisible}, " +
+                    $"bubble={priorTarget.Bubble.ActualWidth:F1}x{priorTarget.Bubble.ActualHeight:F1}, " +
+                    $"metadata={priorMetadata.ActualWidth:F1}x{priorMetadata.ActualHeight:F1}, " +
+                    $"hit={priorHit?.GetType().Name ?? "<none>"}, " +
+                    $"region={HistoryCardClickTracker.Classify(priorTarget, priorHit, priorPoint)}, actualRows={string.Join(",", Offered())}");
+            }
+            else Console.WriteLine("INFORMATION long preview with unrelated newer list row: target not in retained candidate set.");
+            // Make the long-card scenario a separate offered list endpoint.
+            // The later *thread message* remains in the canonical detail,
+            // while an unrelated newer list row from the preceding matrix
+            // must not win the bottom-priority allocator over this long card.
+            panels.UpdateHistory([original, later, groupEarlier, longGroup, groupLatest], []);
+            panels.SelectLatest();
+            Layout();
+            Require(((HistoryRow[])Field("_history")!).Last().Id == longGroup.Id &&
+                Offered().LastOrDefault() == longGroup.Id,
+                "The long preview fixture must start at the genuinely offered latest list row, not a hidden layout candidate.");
             var longTarget = Target(longGroup.Id);
+            var longMeta = Metadata(longGroup.Id, longTarget);
+            // A retained visual that is no longer offered cannot acquire a
+            // lease or open/toggle, even if its old hit geometry is replayed.
+            panels.ToggleHistory();
+            Layout();
+            Require(!longTarget.IsOffered(), "Closing history must retire the old preview's gesture lease.");
+            var marksBeforeRetired = changedMarks;
+            GestureClick(longTarget, longMeta, 1);
+            GestureClick(longTarget, longMeta, 2);
+            tracker.FlushSingle();
+            Require(opened.GetValue(panels) is null && changedMarks == marksBeforeRetired,
+                "An unoffered history candidate cannot dispatch navigation or bookmark toggling.");
+            panels.ToggleHistory();
+            panels.SelectLatest();
+            Layout();
+            longTarget = Target(longGroup.Id);
             GestureClick(longTarget, Metadata(longGroup.Id, longTarget), 1);
             tracker.FlushSingle();
             Layout();
