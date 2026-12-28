@@ -53,20 +53,27 @@ internal static class ScrollGestureLeaseChecks
         Require(!journey.Observe(new(499, null)) && journey.AllowsStage(true), "Exact quiet boundary.");
         journey.ConsumeHistory();
         Require(!journey.Observe(new(498, null)) && journey.AllowsStage(true), "Clock reversal does not retain old fallback.");
-        Require(!HistoryScrollPosition.From(2, 0, 1, 0, 0, 0, 0).Visible, "All short rows visible: no bar.");
-        var first = HistoryScrollPosition.From(4, 0, 1, 0, 0, 0, 0);
-        var middle = HistoryScrollPosition.From(4, 1, 2, 1, 0, 0, 0);
-        var last = HistoryScrollPosition.From(4, 2, 3, 2, 0, 0, 0);
-        Require(first.Visible && first.Value == 0 && middle.Value > first.Value && last.Value == 4, "Actual offered range projects loaded order.");
-        foreach (var offset in new[] { 0.0, 20.0, 40.0, 80.0 })
+        // Body ownership seals both discrete neighbors and stage changes,
+        // while the caller can still move the same body in either direction.
+        journey.ConsumeBody();
+        Require(!journey.AllowsCardTransition(true) && !journey.AllowsStage(true) &&
+            journey.AllowsCardTransition(false) && journey.AllowsStage(false),
+            "Body endpoint cannot leak into a neighboring card on the history surface; explicit routes retain their contract.");
+        Require(journey.Observe(new(747, null)) && !journey.AllowsCardTransition(true), "249ms continuation retains body boundary.");
+        Require(!journey.Observe(new(997, null)) && journey.AllowsCardTransition(true) && journey.AllowsStage(true),
+            "A new endpoint-directed gesture can choose the next discrete route.");
+        journey.ConsumeHistory();
+        Require(journey.AllowsCardTransition(true) && !journey.AllowsStage(true), "Normal multi-card movement still crosses cards, but not stages.");
+        Require(!HistoryScrollPosition.From(true, 100, 100, 0).Visible, "Actual text fits: no bar.");
+        Require(!HistoryScrollPosition.From(false, 10000, 100, 0).Visible, "Unpresented/contiguous archive entries are not a scroll range.");
+        Require(!HistoryScrollPosition.From(true, 100, 0, 0).Visible, "No real viewport: no bar.");
+        Require(!HistoryScrollPosition.From(true, double.PositiveInfinity, 100, 0).Visible, "Unknown extent cannot declare a range.");
+        foreach (var (offset, expected) in new[] { (-5.0, 0.0), (0.0, 0.0), (20.0, 20.0), (40.0, 40.0), (80.0, 80.0), (100.0, 80.0) })
         {
-            var position = HistoryScrollPosition.From(1, 0, 0, 0, offset, 80, 20);
-            var target = HistoryScrollPosition.Target(1, position.Value);
-            Require(position.Visible && target.Row == 0 && Math.Abs(target.Fraction - offset / 80) < .001,
-                "Sole long body projected to its actual fraction and recovered.");
+            var position = HistoryScrollPosition.From(true, 100, 20, offset);
+            Require(position.Visible && position.Maximum == 80 && position.Viewport == 20 && position.Value == expected &&
+                position.Viewport / (position.Maximum + position.Viewport) == .2,
+                "Actual native extent/viewport/offset drives range and thumb ratio, not loaded row ordinal.");
         }
-        Require(HistoryScrollPosition.Target(4, 4) == (3, 1.0) &&
-            HistoryScrollPosition.Target(4, 1.25) == (1, .25), "Endpoint and interior map to loaded row.");
-        Require(!HistoryScrollPosition.From(3, -1, 1, 0, 0, 0, 0).Visible, "Unlaid out view cannot claim position.");
     }
 }
