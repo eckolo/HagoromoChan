@@ -11,7 +11,7 @@ internal sealed partial class DesktopPanels
     private CloudCachedMessage[] _cloudBookmarkHistory = [];
     private HashSet<string> _cloudBookmarkUnread = new(StringComparer.Ordinal);
 
-    private sealed record BookmarkReturn(string? Anchor, string? Pinned, string? Expanded,
+    private sealed record BookmarkReturn(string? Anchor, string? Pinned, string? Expanded, string? DetailEnd,
         IReadOnlyDictionary<string, double> Offsets, HistoryPresentation.LayoutSnapshot Layout,
         HashSet<string> Displayed, HashSet<string> Sources, HashSet<string> Images);
     private BookmarkReturn? _bookmarkReturn;
@@ -94,7 +94,7 @@ internal sealed partial class DesktopPanels
     private void OpenBookmarks(string? target)
     {
         if (_composing || !HistoryOpen || BookmarkViewOpen) return;
-        _bookmarkReturn = new(_anchorId, _pinnedHistoryAnchor, _expandedHistoryCard,
+        _bookmarkReturn = new(_anchorId, _pinnedHistoryAnchor, _expandedHistoryCard, _detailEndAnchor,
             _renderedKeys.Where(id => _liveHistory.TryGetValue(id, out var card) && _historyStack.Offers(card.Card))
                 .ToDictionary(id => id, id => _liveHistory[id].Body.VerticalOffset, StringComparer.Ordinal),
             _historyPresentation.CaptureLayout(), new(_displayedHistory, StringComparer.Ordinal),
@@ -102,6 +102,7 @@ internal sealed partial class DesktopPanels
         // Keep openedThread, chronological mode and selected draft exactly as
         // they were. Only the projected history and its anchor are temporary.
         RecordConversationInput(restart: true);
+        _detailEndAnchor = null;
         _anchorId = _pinnedHistoryAnchor = _expandedHistoryCard = null;
         ProjectHistory();
         if (target is not null && _history.Any(row => row.Id == target))
@@ -122,6 +123,7 @@ internal sealed partial class DesktopPanels
         _anchorId = saved.Anchor;
         _pinnedHistoryAnchor = saved.Pinned;
         _expandedHistoryCard = saved.Expanded;
+        _detailEndAnchor = saved.DetailEnd;
         _historyPresentation.RestoreLayout(saved.Layout);
         var valid = _historyById.Keys.ToHashSet(StringComparer.Ordinal);
         _historyPresentation.KeepOnly(valid);

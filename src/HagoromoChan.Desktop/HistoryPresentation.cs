@@ -583,7 +583,7 @@ internal sealed class ConversationDrafts
 // while the external projection is hidden. These are not authorization.
 internal sealed record CloudViewRecovery(Guid Session, string Provider, string Scope, long Intent,
     string? OpenedThread, string? DraftThread, string? Anchor, string? ReturnAnchor,
-    string? PinnedAnchor, string? ExpandedCard, bool Chronological)
+    string? PinnedAnchor, string? ExpandedCard, bool Chronological, string? DetailEnd = null)
 {
     public bool Matches(Guid session, string? provider, string? scope, long intent) =>
         Session == session && Provider == provider && Scope == scope && Intent == intent;

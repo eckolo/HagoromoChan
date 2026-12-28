@@ -68,6 +68,9 @@ internal sealed partial class DesktopPanels
     private string? _openedThread;
     private string? _returnAnchor;
     private bool _openAtProtectedRange;
+    // An individual list card opens a detail page whose final visible row is
+    // that exact message. This is a view cursor, not history reordering.
+    private string? _detailEndAnchor;
     private string? _pinnedHistoryAnchor;
     private string? _expandedHistoryCard;
     private string? _lastPresentedAcceptance;
@@ -208,7 +211,12 @@ internal sealed partial class DesktopPanels
         var bookmarkVisible = HasVisibleBookmark;
         var restored = bookmarkVisible && _historyIdle.ProtectVisibleBookmark();
         if (_historyIdle.Advance(elapsed, HistoryOpen && (_historyStack.IsMouseCaptureWithin || bookmarkVisible)) || restored)
+        {
+            var end = DetailEndIndex();
+            if (_historyIdle.Stage == HistoryIdleStage.Hidden && end >= 0 && end < _historyProtectedStart)
+                _detailEndAnchor = null;
             Arrange();
+        }
     }
 
     private void RecordCardPointerInput(bool restart, bool preserve)
@@ -629,6 +637,7 @@ internal sealed partial class DesktopPanels
         }
         if (messageId is not null)
         {
+            _detailEndAnchor = null;
             _expandedHistoryCard = null;
             _anchorId = messageId;
             _pinnedHistoryAnchor = _unreadPlacement is not null ? messageId : null;
@@ -782,12 +791,15 @@ internal sealed partial class DesktopPanels
         if (_openedThread is not null && !ContainsThread(_openedThread))
         {
             _openedThread = null;
+            _detailEndAnchor = null;
             _anchorId = _returnAnchor;
         }
         _history = BookmarkViewOpen
             ? ConversationHistory.Bookmarked(_allMessages, _bookmarks, _cloudThreads, _cloudHistory, _cloudBookmarkHistory)
             : ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads,
                 _cloudHistory, _cloudUnreadOutsideRange, _bookmarks, _cloudBookmarkHistory, CloudSendHistoryRows());
+        if (_detailEndAnchor is { } selected && !_history.Any(row => row.Id == selected && row.ThreadId == _openedThread))
+            _detailEndAnchor = null;
         _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);
         // A moved final message can empty the source while a draft still
         // targets it. Its label must not fall back to “new” or change routing.
@@ -828,16 +840,19 @@ internal sealed partial class DesktopPanels
             OpenThread(threadId, showHistory: showHistory);
     }
 
-    private void OpenThread(string id, bool showHistory = false)
+    private void OpenThread(string id, bool showHistory = false, string? detailEnd = null)
     {
         if (_composing) return;
         if (BookmarkViewOpen) ReturnFromBookmarks();
         if (_openedThread == id) return;
         RecordConversationInput(restart: true);
         EnterThread(id, _openedThread is null ? _anchorId : _returnAnchor);
-        ArrangeHistoryAtRecentRange(showHistory);
-        // Explicitly opening the thread counts even when the same card was
-        // already visible as a still-unread preview in the grouped list.
+        // An optional display target is valid only in the current normal
+        // detail projection. Cache-only rows never become paging windows.
+        // Missing target is exactly the summary/latest path, with no deferred jump.
+        if (detailEnd is not null && _history.Any(row => row.Id == detailEnd && row.ThreadId == id && row.Message is not null))
+            ArrangeDetailAtEnd(detailEnd, showHistory);
+        else ArrangeHistoryAtRecentRange(showHistory);
         QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
         RequestCloudHistory(id, older: false);
         VisibilityChanged?.Invoke();
@@ -845,6 +860,7 @@ internal sealed partial class DesktopPanels
 
     private void EnterThread(string id, string? returnAnchor)
     {
+        _detailEndAnchor = null;
         _returnAnchor = returnAnchor;
         _openedThread = id;
         _anchorId = null;
@@ -855,8 +871,27 @@ internal sealed partial class DesktopPanels
         RefreshDraftSurface();
     }
 
+    private void ArrangeDetailAtEnd(string id, bool showHistory)
+    {
+        if (showHistory && !HistoryOpen)
+            SetConversation(_visibility with { History = true }, false);
+        _detailEndAnchor = id;
+        _anchorId = id;
+        _pinnedHistoryAnchor = null;
+        _expandedHistoryCard = id;
+        _historyPresentation.Expand(id);
+        _historyProtectionDirty = true;
+        Arrange();
+        if (_liveHistory.TryGetValue(id, out var card) && _historyStack.Offers(card.Card))
+            card.Body.ScrollToHome();
+    }
+
+    private int DetailEndIndex() => !BookmarkViewOpen && _openedThread is not null && _detailEndAnchor is { } end
+        ? Array.FindIndex(_history, row => row.Id == end && row.ThreadId == _openedThread) : -1;
+
     private void ArrangeHistoryAtRecentRange(bool showHistory)
     {
+        _detailEndAnchor = null;
         _pinnedHistoryAnchor = null;
         _expandedHistoryCard = null;
         _openAtProtectedRange = true;
@@ -900,6 +935,7 @@ internal sealed partial class DesktopPanels
     private void ProjectThreadList()
     {
         _openedThread = null;
+        _detailEndAnchor = null;
         RecordConversationInput(restart: true);
         _chronological = false;
         _anchorId = _returnAnchor;
@@ -940,6 +976,7 @@ internal sealed partial class DesktopPanels
 
     private void SetLatestAnchor()
     {
+        _detailEndAnchor = null;
         _pinnedHistoryAnchor = null;
         _expandedHistoryCard = null;
         _anchorId = _history.LastOrDefault()?.Id;
@@ -1165,7 +1202,8 @@ internal sealed partial class DesktopPanels
     private void NavigateHistory(int direction, bool recordInput)
     {
         if (_composing || _history.Length == 0 || !HistoryOpen || _historyMaximum <= 0) return;
-        var current = HistoryNavigationPosition();
+        var end = DetailEndIndex();
+        var current = end >= 0 ? end : HistoryNavigationPosition();
         if (recordInput) RecordConversationInput();
         if (SoleScrollableHistoryCard() is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
@@ -1179,12 +1217,13 @@ internal sealed partial class DesktopPanels
         _historyIdle.Restart();
         var selected = _anchorId = _history[target].Id;
         _expandedHistoryCard = null;
-        _pinnedHistoryAnchor = selected;
+        _detailEndAnchor = end >= 0 ? selected : null;
+        _pinnedHistoryAnchor = end >= 0 ? null : selected;
         _historyProtectionDirty = true;
         Arrange();
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            if (_closing || !HistoryOpen || _anchorId != selected ||
+            if (_closing || !HistoryOpen || (_detailEndAnchor ?? _anchorId) != selected ||
                 !_liveHistory.TryGetValue(selected, out var card) || !_historyStack.Offers(card.Card)) return;
             if (direction < 0 && !card.Collapsed) card.Body.ScrollToEnd();
             else card.Body.ScrollToHome();
@@ -1226,12 +1265,15 @@ internal sealed partial class DesktopPanels
         // Remember only pages offered by this gesture. A pending receive/layout
         // cannot expand the set before WPF commits the arrange.
         var openThreadId = _openedThread;
+        var detailEnd = _detailEndAnchor;
         var offered = _renderedKeys.Select(HistoryPage).ToArray();
         if (offered.Length == 0 || (gesture == HistoryReadGesture.Navigation && before.SequenceEqual(offered)))
             return;
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
-            if (_closing || BookmarkViewOpen || _historyReadMaskedByRetreat || !Conversation.IsVisible || !HistoryOpen || _openedThread != openThreadId)
+            if (_closing || BookmarkViewOpen || _historyReadMaskedByRetreat ||
+                !Conversation.IsVisible || !HistoryOpen || _openedThread != openThreadId ||
+                detailEnd is not null && detailEnd != _detailEndAnchor)
                 return;
             var composerFocused = !ignoreComposerFocus && _composerBody.IsKeyboardFocusWithin;
             var active = Conversation.IsActive;
@@ -1258,6 +1300,7 @@ internal sealed partial class DesktopPanels
     {
         _historyCardClicks.Cancel();
         if (BookmarkViewOpen) RestoreBookmarkReturn();
+        _detailEndAnchor = null;
         _expandedHistoryCard = null;
         _historyIdleTimer.Stop();
         _historyPresentation.LeftDisplay(_displayedHistory);
@@ -1483,6 +1526,9 @@ internal sealed partial class DesktopPanels
         }
         else
         {
+            // Explicitly opening another long card changes the reading
+            // location, so resume the ordinary expansion policy.
+            if (_detailEndAnchor is { } end && end != id) _detailEndAnchor = null;
             _historyPresentation.Expand(id);
             _expandedHistoryCard = id;
             RecordConversationInput();
@@ -1624,22 +1670,34 @@ internal sealed partial class DesktopPanels
         var found = Array.FindIndex(_history, row => row.Id == anchor);
         var normal = found >= 0 ? found : _history.Length - 1;
         var first = _historyIdle.Stage == HistoryIdleStage.Hidden ? Math.Max(normal, _historyProtectedStart) : normal;
+        var end = DetailEndIndex();
+        if (end >= 0)
+        {
+            // Candidate range ends at the clicked row. NativeHistoryStack
+            // lays out from the bottom, trimming only earlier overflow.
+            first = Math.Max(0, end - count + 1);
+            if (_historyIdle.Stage == HistoryIdleStage.Hidden) first = Math.Max(first, _historyProtectedStart);
+            if (first > end) return Empty(false) with { Available = available };
+            count = end - first + 1;
+            anchor = _history[first].Id;
+        }
         if (first == _history.Length) return Empty(false) with { Available = available };
-        if (_unreadPlacement is { } request && _history[first].Id == request.OldestId)
+        if (end < 0 && _unreadPlacement is { } request && _history[first].Id == request.OldestId)
         {
             first = ChooseUnreadAnchor(request, first, count, bodyWidth, layoutAvailable, minimum, chrome, side, scale, dpi, policy);
             anchor = _history[first].Id;
         }
         var openIndex = _expandedHistoryCard is { } openId ? Array.FindIndex(_history, row => row.Id == openId) : -1;
         var expandedIndex = -1;
-        if (openIndex >= 0 && (_historyIdle.Stage != HistoryIdleStage.Hidden || openIndex >= _historyProtectedStart))
+        if (openIndex >= 0 && (end < 0 || openIndex == end) &&
+            (_historyIdle.Stage != HistoryIdleStage.Hidden || openIndex >= _historyProtectedStart))
         {
             // When the screen shrinks, keep the target inside the bounded
             // candidate range instead of dropping the manual disclosure.
-            first = Math.Clamp(first, Math.Max(0, openIndex - count + 1), openIndex);
+            if (end < 0) first = Math.Clamp(first, Math.Max(0, openIndex - count + 1), openIndex);
             expandedIndex = openIndex - first;
         }
-        var pin = _unreadPlacement is not null || _pinnedHistoryAnchor == _history[first].Id;
+        var pin = end < 0 && (_unreadPlacement is not null || _pinnedHistoryAnchor == _history[first].Id);
         var rows = _history.Skip(first).Take(count).Select((row, i) =>
         {
             var id = row.Id;
@@ -2157,15 +2215,15 @@ internal sealed partial class DesktopPanels
         InGroupedList && _history.FirstOrDefault(row => row.Id == messageId)?.ThreadId is { } id &&
         ContainsThread(id) ? id : null;
 
-    private void OpenGroupedThread(string? threadId)
+    private void OpenGroupedThread(string? threadId, string? messageId = null)
     {
         if (!_closing && !_composing && InGroupedList && threadId is not null && ContainsThread(threadId))
-            OpenThread(threadId);
+            OpenThread(threadId, detailEnd: messageId);
     }
 
     private void ActivateHistoryTitle(string messageId)
     {
-        if (InGroupedList) OpenGroupedThread(GroupedCardThread(messageId));
+        if (InGroupedList) OpenGroupedThread(GroupedCardThread(messageId), messageId);
         else NavigateThreadTitle(_historyById.GetValueOrDefault(messageId)?.Thread?.ThreadId);
     }
 
@@ -2173,7 +2231,7 @@ internal sealed partial class DesktopPanels
     {
         if (_composing) return;
         if (GroupedCardThread(messageId) is { } threadId)
-            OpenGroupedThread(threadId);
+            OpenGroupedThread(threadId, messageId);
         else SetHistoryCollapsed(messageId, false);
     }
 
