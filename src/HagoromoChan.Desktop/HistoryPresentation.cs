@@ -272,8 +272,11 @@ internal static class CloudConversationLabels
 // or a complete history. Keep this separate from Dot reply/unread state.
 internal sealed record CloudSyncStatus(string Phase, string Summary, string Details, bool NeedsAttention)
 {
+    internal string DisplaySummary { get; init; } = Summary;
+    internal string DisplayDetails { get; init; } = Details;
     public static CloudSyncStatus ConnectionRetry { get; } = new("connection_retry",
-        "Chat／Work\n接続を再確認中", "クラウド会話の接続を再確認中", true);
+        "Chat／Work\n接続を再確認中", "クラウド会話の接続を再確認中", true)
+    { DisplaySummary = "Chat／Work\n接続：再確認中", DisplayDetails = "Chat／Work\n接続：再確認中" };
 
     public static CloudSyncStatus FromView(CloudReadView view)
     {
@@ -319,10 +322,40 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
             missingTimes > 0 ? $"発言日時未確認\n{missingTimes} 件" : null,
             missingProjects > 0 ? $"プロジェクト未確認\n{missingProjects} 件" : null,
             view.CatalogNotice }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        // Keep the original full status for copy/tooltips and derive short
+        // rows from the same counts, not by truncating the original text.
+        string? displayPhase = phase switch
+        {
+            "recent" => "一覧：更新確認中",
+            "initial" => "一覧：同期中",
+            "retry" => "一覧：取得失敗\n再試行：待ち",
+            "continuation" => "一覧：続行待ち",
+            _ => null
+        };
+        var compactRows = new[] { displayPhase,
+            historyRunning > 0 ? $"履歴取得中：{historyRunning}件" : null,
+            historyFailed > 0 ? $"履歴取得失敗：{historyFailed}件" : null,
+            view.PendingRefreshCount > 0 ? $"履歴未照合：{view.PendingRefreshCount}件" : null,
+            historyGaps > 0 ? $"履歴欠損可能性：{historyGaps}件" : null,
+            view.CatalogComplete && missingTitles > 0 ? $"会話名未取得：{missingTitles}件" : null,
+            unverifiedTitles > 0 ? $"会話名未照合：{unverifiedTitles}件" : null
+        }.Where(value => value is not null).ToArray();
+        var displaySummary = compactRows.Length == 0 ? "" : string.Join("\n", new[] { "Chat／Work" }.Concat(compactRows));
+        var displayDetails = string.Join("\n", new[] {
+            displaySummary.Length != 0 ? displaySummary : "Chat／Work",
+            phase == "complete" ? "一覧：取得完了" : null,
+            independentlyMatchedTitles > 0 ? $"照合済名の版差：{independentlyMatchedTitles}件" : null,
+            view.RecentScanState == "bounded" ? "最近の更新：一部確認" : null,
+            !view.CatalogComplete && missingTitles > 0 ? $"会話名未取得：{missingTitles}件" : null,
+            missingTimes > 0 ? $"発言日時未確認：{missingTimes}件" : null,
+            missingProjects > 0 ? $"所属未確認：{missingProjects}件" : null,
+            !string.IsNullOrWhiteSpace(view.CatalogNotice) ? "一覧：補足あり" : null
+        }.Where(value => !string.IsNullOrWhiteSpace(value)));
         // Opening a new busy/error phase can show the status once, but each
         // progress count/revision must not override an explicit dismissal.
         return new(phase + (historyRunning > 0 ? ":history" : "") + (historyFailed > 0 ? ":failed" : "") +
-            (gaps is not null ? ":gaps" : "") + (titles is not null || titleUnverified is not null ? ":metadata" : ""), summary, details, active.Length != 0);
+            (gaps is not null ? ":gaps" : "") + (titles is not null || titleUnverified is not null ? ":metadata" : ""), summary, details, active.Length != 0)
+        { DisplaySummary = displaySummary, DisplayDetails = displayDetails };
     }
 }
 

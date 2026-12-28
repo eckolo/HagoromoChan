@@ -311,7 +311,7 @@ public partial class MainWindow : Window
         // Keep its existing diagnostic and retry actions reachable without moving it away.
         if (_panels.StatusNeedsAlternateAccess)
         {
-            menu.Items.Add(new MenuItem { Header = ConnectionText.Text, IsEnabled = false });
+            menu.Items.Add(new MenuItem { Header = _panels.ConnectionStatusDescription, IsEnabled = false });
             menu.Items.Add(MenuCommand("状態の詳細をコピー", _panels.CopyStatus));
             if (RelayRetryButton.Visibility == Visibility.Visible && RelayRetryButton.IsEnabled)
                 menu.Items.Add(MenuCommand("配信を再試行",

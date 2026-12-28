@@ -294,6 +294,11 @@ internal sealed partial class DesktopPanels
     internal Button AttachButton { get; } = AttachmentIconButton("\uE723", "ファイルを添付");
     public TextBlock SendFeedbackText { get; } = Label("", 12);
     public TextBlock ConnectionText { get; } = Label("接続を確認しています", 12);
+    internal TextBlock ConnectionWaitIcon { get; } = Label("◷", 16);
+    private ConnectionStatusPresentation _connectionPresentation = ConnectionStatusPresentation.Create(
+        null, false, false, null, "", 0, false, "", "", false, false, null, null);
+    internal string ConnectionStatusDescription => _connectionPresentation.Connection;
+    internal string StatusCopyText => _connectionPresentation.CopyText;
     public Ellipse ConnectionIndicator { get; } = new()
     {
         Width = 7, Height = 7, Fill = ColorBrush(0xD9BB7A), Margin = new Thickness(0, 0, 6, 0)
@@ -508,13 +513,31 @@ internal sealed partial class DesktopPanels
         var connectionRow = new DockPanel();
         DockPanel.SetDock(ConnectionIndicator, Dock.Left);
         connectionRow.Children.Add(ConnectionIndicator);
+        ConnectionWaitIcon.Foreground = White;
+        ConnectionWaitIcon.Margin = new Thickness(0, 0, 4, 0);
+        ConnectionWaitIcon.VerticalAlignment = VerticalAlignment.Center;
+        ConnectionWaitIcon.Visibility = Visibility.Collapsed;
+        ConnectionWaitIcon.ToolTip = "通信待ちがあります（詳細で内訳を表示）";
+        System.Windows.Automation.AutomationProperties.SetName(ConnectionWaitIcon, "通信待ち");
+        DockPanel.SetDock(ConnectionWaitIcon, Dock.Left);
+        connectionRow.Children.Add(ConnectionWaitIcon);
+        ConnectionText.Visibility = Visibility.Collapsed;
+        QueueText.Visibility = Visibility.Collapsed;
+        ConnectionErrorText.Visibility = Visibility.Collapsed;
+        StatusDetail.Visibility = Visibility.Collapsed;
         connectionRow.Children.Add(ConnectionText);
         foreach (var label in new[] { ConnectionText, QueueText, ConnectionErrorText, StatusDetail })
         {
             label.Foreground = White;
-            label.MaxHeight = 48;
-            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            // The observation supplies short rows. Wrap them at the
+            // actual window width instead of clipping after two lines.
+            label.MaxHeight = double.PositiveInfinity;
+            label.TextWrapping = TextWrapping.Wrap;
+            label.TextTrimming = TextTrimming.None;
         }
+        // Detailed counts may span more than two lines (e.g. when an
+        // additional observed sender supplies outcome diagnostics).
+        QueueText.MaxHeight = double.PositiveInfinity;
         _statusContent.Children.Add(connectionRow);
         _statusContent.Children.Add(QueueText);
         _statusContent.Children.Add(ConnectionErrorText);
@@ -763,8 +786,41 @@ internal sealed partial class DesktopPanels
         oldest.Body.ScrollToHome();
     }
 
-    public void CopyStatus() => Copy(string.Join(Environment.NewLine,
-        new[] { ConnectionText.Text, QueueText.Text, ConnectionErrorText.Text, StatusDetail.Text, CloudStatus.Text, RuntimeDetail.Text }));
+    public void CopyStatus() => Copy(StatusCopyText);
+
+    internal void ApplyConnectionStatus(ConnectionStatusPresentation view, bool expanded, bool retrying)
+    {
+        _connectionPresentation = view;
+        ConnectionText.Text = view.ConnectionDisplay;
+        ConnectionText.ToolTip = view.Connection;
+        ConnectionText.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        var indicator = view.LocallySubscribed ? Color.FromRgb(168, 217, 198) : Color.FromRgb(217, 187, 122);
+        if (ConnectionIndicator.Fill is not SolidColorBrush brush || brush.Color != indicator)
+            ConnectionIndicator.Fill = new SolidColorBrush(indicator);
+        ConnectionIndicator.ToolTip = view.Connection;
+        System.Windows.Automation.AutomationProperties.SetName(ConnectionIndicator, view.Connection);
+        ConnectionWaitIcon.Visibility = view.Waiting ? Visibility.Visible : Visibility.Collapsed;
+        QueueText.Text = view.QueueDisplay;
+        QueueText.ToolTip = view.Queue;
+        QueueText.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionErrorText.Text = view.ErrorDisplay;
+        ConnectionErrorText.ToolTip = view.Error;
+        ConnectionErrorText.Visibility = string.IsNullOrWhiteSpace(view.Error) ? Visibility.Collapsed : Visibility.Visible;
+        StatusDetail.Text = view.WarningDisplay;
+        StatusDetail.ToolTip = view.Warnings;
+        StatusDetail.Visibility = string.IsNullOrWhiteSpace(view.WarningDisplay) ? Visibility.Collapsed : Visibility.Visible;
+        CloudStatus.Text = expanded ? view.CloudDisplayDetails : view.CloudDisplaySummary;
+        CloudStatus.ToolTip = view.CloudDetails;
+        CloudStatus.Visibility = string.IsNullOrWhiteSpace(CloudStatus.Text) ? Visibility.Collapsed : Visibility.Visible;
+        UnreadButton.Content = $"新着 {view.Unread}";
+        UnreadButton.Visibility = view.Unread > 0 ? Visibility.Visible : Visibility.Collapsed;
+        OpenInputButton.Visibility = view.OpenInput ? Visibility.Visible : Visibility.Collapsed;
+        RelayRetryButton.Visibility = view.RetryAvailable ? Visibility.Visible : Visibility.Collapsed;
+        RelayRetryButton.IsEnabled = !retrying;
+        SetRuntimeDetails(expanded, view.RuntimeDisplayDetails, view.RuntimeSummary);
+        RuntimeDetail.ToolTip = view.RuntimeDetails;
+        RuntimeSummary.ToolTip = view.RuntimeDetails;
+    }
 
     public void SetRuntimeDetails(bool expanded, string text, string summary)
     {

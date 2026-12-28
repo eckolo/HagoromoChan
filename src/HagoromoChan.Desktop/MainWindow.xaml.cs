@@ -73,10 +73,6 @@ public partial class MainWindow : Window
     private TextBox MessageInput => _panels.MessageInput;
     private Button SendButton => _panels.SendButton;
     private TextBlock SendFeedbackText => _panels.SendFeedbackText;
-    private TextBlock ConnectionText => _panels.ConnectionText;
-    private Ellipse ConnectionIndicator => _panels.ConnectionIndicator;
-    private TextBlock QueueText => _panels.QueueText;
-    private TextBlock ConnectionErrorText => _panels.ConnectionErrorText;
     private Button RelayRetryButton => _panels.RelayRetryButton;
 
     public MainWindow(string dataDirectory)
