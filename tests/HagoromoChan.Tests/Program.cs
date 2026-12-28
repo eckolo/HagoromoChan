@@ -14,6 +14,8 @@ try
 TestDiagnostic.ConfigureRedirectedConsole();
 var tests = new (string Id, string Name, Action Run)[]
 {
+    ("Core.CloudSendChecks.DurableClaimAndScope", "Cloud send claim is one-shot across timeout, restart and scopes", CloudSendChecks.DurableClaimAndScope),
+    ("Core.CloudSendChecks.ScopedCandidateAndAmbiguity", "Cloud send correlation uses complete boundary and revokes ambiguous candidates", CloudSendChecks.ScopedCandidateAndAmbiguity),
     ("Core.TestDiagnostics", "Caught test exceptions use safe shared diagnostic output", CheckTestDiagnostics),
     ("Core.CloudConversationChecks.CatalogIdentityAndRestart", "Cloud conversation registry is scoped, title-independent and restart-safe", CloudConversationChecks.CatalogIdentityAndRestart),
     ("Core.CloudTitleEvidenceChecks.ProvisionalTitleAndProject", "Provisional title is visible and separately versioned, reconciles safely", CloudTitleEvidenceChecks.ProvisionalTitleAndProject),
