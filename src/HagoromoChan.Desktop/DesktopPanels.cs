@@ -443,6 +443,8 @@ internal sealed partial class DesktopPanels
         _conversationRoot.Hint = _historyUnavailable;
         _conversationRoot.Navigation = _navFrame;
         _historyStack.AddHandler(ScrollViewer.ScrollChangedEvent,
+            new ScrollChangedEventHandler((_, e) => ConfirmHistoryBodyMovement(e)), true);
+        _historyStack.AddHandler(ScrollViewer.ScrollChangedEvent,
             new ScrollChangedEventHandler((_, _) => { UpdateHistoryArrows(); UpdateHistoryScrollBar(); }));
         _conversationRoot.Children.Add(_historyStack);
         _historyUnavailable.Visibility = Visibility.Collapsed;
@@ -494,6 +496,7 @@ internal sealed partial class DesktopPanels
         };
         _historyStack.LayoutUpdated += (_, _) =>
         {
+            ConfirmHistoryCardMovement();
             QueueHistoryDisplayCommit();
             UpdateHistoryArrows();
             UpdateHistoryScrollBar();
@@ -593,7 +596,11 @@ internal sealed partial class DesktopPanels
              return card is not null && IsLaidOutHistoryCard(card);
          })));
 
-    internal void SetHistoryReadMaskedByRetreat(bool masked) => _historyReadMaskedByRetreat = masked;
+    internal void SetHistoryReadMaskedByRetreat(bool masked)
+    {
+        _historyReadMaskedByRetreat = masked;
+        if (masked) ResetHistoryMovementEvidence();
+    }
 
     public bool Wants(Window window) => _requested.Contains(window);
 
@@ -673,6 +680,7 @@ internal sealed partial class DesktopPanels
         else if (visibility.History && (!wasOpen || _anchorId is null))
             SetLatestAnchor();
 
+        if (_visibility != visibility || messageId is not null) ResetHistoryMovementEvidence();
         if (HistoryOpen && !visibility.History) LeaveHistoryDisplay();
         _visibility = visibility;
         RefreshBookmarkButton();
@@ -844,6 +852,9 @@ internal sealed partial class DesktopPanels
 
     private void ProjectHistory()
     {
+        var previousProjection = _history;
+        var previousThread = _movementProjectionThread;
+        var previousMode = _movementProjectionMode;
         // An already displayed marked row may have been visible in the unread
         // suffix even when the elapsed ordinary stage was Hidden. Preserve it
         // across a projection change without moving the actual idle clock.
@@ -859,6 +870,15 @@ internal sealed partial class DesktopPanels
             ? ConversationHistory.Bookmarked(_allMessages, _bookmarks, _cloudThreads, _cloudHistory, _cloudBookmarkHistory)
             : ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads,
                 _cloudHistory, _cloudUnreadOutsideRange, _bookmarks, _cloudBookmarkHistory);
+        _movementProjectionThread = _openedThread;
+        _movementProjectionMode = (_chronological, BookmarkViewOpen);
+        if (previousThread != _movementProjectionThread || previousMode != _movementProjectionMode ||
+            !previousProjection.Select(row => row.Id).SequenceEqual(_history.Select(row => row.Id)))
+            ResetHistoryMovementEvidence();
+        else
+            // A new representation may replace a pending card/body without
+            // changing its ID. Do not attribute its layout to an old input.
+            CancelPendingHistoryMovement();
         if (_detailEndAnchor is { } selected && !_history.Any(row => row.Id == selected && row.ThreadId == _openedThread))
             _detailEndAnchor = null;
         _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);
@@ -1284,14 +1304,18 @@ internal sealed partial class DesktopPanels
 
     private void MoveHistory(int direction) => NavigateHistory(direction, recordInput: true);
 
-    private void NavigateHistory(int direction, bool recordInput)
+    private void NavigateHistory(int direction, bool recordInput, ScrollGestureInput? motionInput = null)
     {
+        ConfirmHistoryCardMovement();
+        if (motionInput is null) ResetHistoryMovementEvidence();
         if (_composing || _history.Length == 0 || !HistoryOpen || _historyMaximum <= 0) return;
         var viewport = CaptureHistoryViewport();
         var current = HistoryNavigationOrigin(viewport);
         if (current < 0) return;
         if (recordInput) RecordConversationInput();
-        if (SoleScrollableHistoryCard(viewport) is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
+        if (SoleScrollableHistoryCard(viewport) is { } entry &&
+            (motionInput is { } input ? ScrollObservedHistoryBody(entry, -direction * 120, input) :
+                ScrollBody(entry.Body, -direction * 120))) return;
         var target = current + direction;
         if (target < 0)
         {
@@ -1300,8 +1324,11 @@ internal sealed partial class DesktopPanels
         }
         if (target >= _history.Length) return;
         var before = VisibleHistoryPages();
+        var observeCard = motionInput is { } && MotionViewportIsReal(viewport);
         _historyIdle.Restart();
         var selected = _anchorId = _history[target].Id;
+        if (observeCard && motionInput is { } physical)
+            BeginHistoryCardMovement(physical, current, target, selected);
         _expandedHistoryCard = null;
         // The clicked-end anchor only determines the initial presentation.
         // Every subsequent card move starts at the actual displayed leading row.
@@ -1309,8 +1336,10 @@ internal sealed partial class DesktopPanels
         _pinnedHistoryAnchor = selected;
         _historyProtectionDirty = true;
         Arrange();
+        ConfirmHistoryCardMovement();
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
+            ConfirmHistoryCardMovement();
             if (_closing || !HistoryOpen || (_detailEndAnchor ?? _anchorId) != selected ||
                 !_liveHistory.TryGetValue(selected, out var card) || !_historyStack.Offers(card.Card)) return;
             if (direction < 0 && !card.Collapsed) card.Body.ScrollToEnd();

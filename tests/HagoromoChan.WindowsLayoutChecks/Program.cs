@@ -2276,6 +2276,29 @@ internal static class Program
             var travel = track.ActualHeight - track.Thumb.ActualHeight;
             Require(thumbBottom - thumbTop >= travel - 3 && travel > 20 && Math.Abs(bar.Value - max) < .01,
                 $"Surrounding rows must not compress giant-body thumb progress; top={thumbTop}, bottom={thumbBottom}, travel={travel}.");
+            var observed = new List<double>();
+            panels.HistoryMovementCommitted += (_, _, units) => observed.Add(units);
+            body.ScrollToHome();
+            Layout();
+            body.ScrollToVerticalOffset(20);
+            Layout();
+            Require(observed.Count == 0, "Programmatic offset changes are not local movement evidence.");
+            var actualBefore = body.VerticalOffset;
+            Require(actualBefore > .01 && actualBefore <= 48.01, "Fixture must begin within one real wheel step of the edge.");
+            var inputAt = Environment.TickCount64;
+            Wheel(120, inputAt, 100);
+            Require(body.VerticalOffset <= .01 && observed.Count == 1 &&
+                Math.Abs(observed[0] + actualBefore / 48) < .02,
+                "Actual clamped body offset, not wheel delta, supplies one correlated observation.");
+            Wheel(120, inputAt + 1, 100);
+            Require(observed.Count == 1, "An additional same-lease endpoint notch provides no movement evidence.");
+            panels.ResetWheelJourney();
+            Wheel(120, Environment.TickCount64, 101);
+            Require(Offered(past[^1].Id) && observed.Count == 2 && observed[1] == -1,
+                "Only a committed visible adjacent row contributes a discrete observation.");
+            ShowGiant();
+            body = Body(giant.Id);
+            max = body.ExtentHeight - body.ViewportHeight;
             // Real body movement reaches the upper endpoint; a further same
             // physical lease previously selected the preceding card instead.
             body.ScrollToVerticalOffset(20);

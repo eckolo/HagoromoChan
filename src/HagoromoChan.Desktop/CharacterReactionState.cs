@@ -192,7 +192,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         ReactionTimeline? CustomTimeline = null, Aim Aim = Aim.None, bool? Visible = null,
         bool Coalesce = false, string? DirectArtwork = null, double? UnreadLookFrom = null,
         bool WhileMenuOpen = false, string? LeftArtwork = null, int? ShutdownPlaybackLimitMs = null,
-        PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null, bool RestingOnStandard = false, int? PreferredIntervalMs = null);
+        PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null, bool RestingOnStandard = false, int? PreferredIntervalMs = null, ContextualReactionKind? Context = null);
     private readonly record struct Queued(MotionDefinition Definition, long At, bool FaceLeft);
     private readonly record struct Playing(MotionDefinition Definition, ReactionTimeline Timeline, long Started, string Artwork, long? EligibleAfter = null)
     {
@@ -350,6 +350,44 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
     // The selector owns frequencies and recent selections, not artwork or playback.
     private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next);
+    private readonly ContextualReactionSelection _contextSelection = new();
+    private ContextualReactionKind? _playingContext;
+    private long? _contextYieldRequestedAt;
+
+    // Only these short-lived observations enter the selector. The ordinary
+    // waiting pose continues to use its existing local acceptance bookkeeping.
+    public void ObserveHistoryMovement(long inputAt, long committedAt, double signedUnits)
+    {
+        if (_enabled && !_stopped && !IsClosing && _suspension == Suspension.None)
+            _contextSelection.ObserveMovement(inputAt, committedAt, signedUnits);
+    }
+
+    public void ResetHistoryMovement() => _contextSelection.ResetMovement();
+
+    public void ObserveAwaitingReplies(int? confirmedCount, long requestedAt, long receivedAt)
+    {
+        if (!_stopped && !IsClosing)
+            _contextSelection.ObserveAwaiting(confirmedCount, requestedAt, receivedAt);
+    }
+
+    private void EndContextual(long nowMs)
+    {
+        if (_playingContext is not { } context) return;
+        var ended = _finite is { } active ? Math.Min(nowMs, active.Started + active.Timeline.Duration) : nowMs;
+        _contextSelection.End(context, ended);
+        _idleSelection.NoteSharedEnd(ended);
+        _playingContext = null;
+        _contextYieldRequestedAt = null;
+    }
+
+    private MotionDefinition? ResolveContextualMotion(ContextualReactionKind kind)
+    {
+        // No confusion drawing is registered yet. Missing/unsupported artwork
+        // is a no-op, never a substituted pose or a consumed cooldown.
+        var motion = Motions.Values.SingleOrDefault(definition => definition.Context == kind);
+        return motion is not null && !customArtwork && LocalMotionCells.Contains(motion.Artwork) &&
+            idleArtworkAvailable?.Invoke(motion.Artwork) == true ? motion : null;
+    }
     private Playing? _idleGesture;
     private long? _idleYieldRequestedAt;
     private long _panelInputUntil;
@@ -500,6 +538,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
         if (next == Suspension.Drag)
         {
+            EndContextual(nowMs);
+            _contextSelection.ResetMovement();
             _finite = _background = null;
             _heldFrame = null;
             _pending.Clear();
@@ -508,6 +548,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         {
             var duration = nowMs - _suspendedAt;
             var resume = _suspension == Suspension.Hold && duration <= HoldLimitMs && _heldFrame.HasValue;
+            if (!resume) EndContextual(nowMs);
             _finite = resume && _finite is { } finite ? finite.ResumeAfterHold(duration, nowMs) : null;
             _background = resume && _background is { } background ? background.ResumeAfterHold(duration, nowMs) : null;
             _heldFrame = null;
@@ -522,6 +563,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     {
         if (IsClosing || _stopped) return;
         _closingAt = nowMs;
+        _contextSelection.ResetMovement();
+        EndContextual(nowMs);
         _idleSelection.Leave();
         _pending.Clear();
         if (_suspension != Suspension.None) _finite = _background = null;
@@ -538,6 +581,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     public void Stop()
     {
         _stopped = true;
+        _contextSelection.Reset();
+        _playingContext = null;
         ClearVisuals();
         _awaitingReplies.Clear();
         _accepted.Clear();
@@ -548,8 +593,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private void ClearVisuals(long? nowMs = null)
     {
         _idleSelection.Leave();
-        if (nowMs is long time) EndIdleGesture(time);
+        if (nowMs is long time)
+        {
+            EndIdleGesture(time);
+            EndContextual(time);
+        }
         else _idleGesture = null;
+        _contextSelection.ResetMovement();
         _pending.Clear();
         _finite = _background = null;
         _heldFrame = null;
@@ -691,9 +741,20 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         Prune(nowMs);
         if (_suspension != Suspension.None) return;
         var eligible = _pending.FindIndex(item => item.Definition.WhileMenuOpen == _menuOpen);
-        if (_finite is { } current && current.Elapsed(nowMs) < current.Timeline.Duration &&
-            (eligible < 0 || !current.CanYieldBetween(_pending[eligible].At, nowMs)))
-            return;
+        if (_finite is { } current && current.Elapsed(nowMs) < current.Timeline.Duration)
+        {
+            var yieldForEvent = eligible >= 0 && current.CanYieldBetween(_pending[eligible].At, nowMs);
+            if (_playingContext.HasValue)
+            {
+                if (_menuOpen || _panelInputHeld || nowMs < _panelInputUntil || _cursor.HasValue || eligible >= 0)
+                    _contextYieldRequestedAt ??= nowMs;
+                var yieldForContext = _contextYieldRequestedAt is long requestedAt &&
+                    current.CanYieldBetween(requestedAt, nowMs);
+                if (!yieldForEvent && !yieldForContext) return;
+            }
+            else if (!yieldForEvent) return;
+        }
+        EndContextual(nowMs);
         _finite = null;
 
         var demand = Demand(nowMs);
@@ -702,9 +763,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _wanted = demand;
             _wantedSince = nowMs;
         }
-        var idleEligible = allowIdle && !customArtwork && _startupObserved
-            && eligible < 0 && demand is ReactionPose.Idle or ReactionPose.Unread
-            && !_panelInputHeld && nowMs >= _panelInputUntil;
+        // A proposal is evaluated at the existing priority/boundary, never
+        // enqueued. Arrival/operation/gaze win, and an unavailable candidate
+        // leaves the old idle lottery and its cadence unchanged.
+        var quiet = allowIdle && !customArtwork && _startupObserved
+            && eligible < 0 && !_menuOpen && !_panelInputHeld && nowMs >= _panelInputUntil;
+        var offer = _contextSelection.Propose(nowMs, quiet && demand is not (ReactionPose.Look or ReactionPose.Unread),
+            _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
+        var idleEligible = quiet && offer is null && demand is ReactionPose.Idle or ReactionPose.Unread;
         if (!idleEligible || _idleContext != demand)
         {
             _idleSelection.Leave();
@@ -717,6 +783,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 (_idleYieldRequestedAt is not long requested || !gesture.CanYieldBetween(requested, nowMs)))
                 return;
             EndIdleGesture(nowMs);
+            offer = _contextSelection.Propose(nowMs, quiet && demand is not (ReactionPose.Look or ReactionPose.Unread),
+                _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
         }
 
         if (eligible >= 0)
@@ -725,6 +793,16 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             if (!CanLeaveBackground(leading.At, nowMs)) return;
             _pending.RemoveAt(eligible);
             _finite = Start(leading.Definition, nowMs, leading.FaceLeft);
+            _background = null;
+        }
+        else if (offer is { } proposal &&
+            CanLeaveBackground(proposal.EligibleAt, nowMs) &&
+            ResolveContextualMotion(proposal.Kind) is { } motion &&
+            _contextSelection.TryStart(proposal, nowMs))
+        {
+            _playingContext = proposal.Kind;
+            _contextYieldRequestedAt = null;
+            _finite = Start(motion, nowMs);
             _background = null;
         }
         else if (_background is null ||
@@ -807,6 +885,9 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next)
     private readonly Dictionary<Candidate, long> _lastEndByCandidate = [];
     private long? _lastNonBasicEnd;
     private Candidate? _playing;
+
+    public bool SharedReady(long now) => _lastNonBasicEnd is not long last || now - last >= SharedCooldownMs;
+    public void NoteSharedEnd(long ended) => _lastNonBasicEnd = ended;
 
     public void Leave()
     {
