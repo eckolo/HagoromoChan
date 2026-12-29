@@ -2,7 +2,7 @@
 
 API Gateway verifies JWT signature; Lambda only trusts its authorizer context
 and fences verified claims. No direct invokes, function URLs, source fetching,
-conversations, or remote event dispatch. MCP revision 2025-11-25 JSON only.
+conversations, or remote event dispatch. MCP JSON supports 2025-11-25 and 2026-07-28.
 """
 from __future__ import annotations
 import base64
@@ -21,6 +21,15 @@ MAX_DEPTH = 16
 MAX_ELEMENTS = 4096
 MAX_SAFE = (1 << 53) - 1
 LEGACY_VERSION = "2025-11-25"
+MODERN_VERSION = "2026-07-28"
+SUPPORTED_VERSIONS = (MODERN_VERSION, LEGACY_VERSION)
+META_VERSION = "io.modelcontextprotocol/protocolVersion"
+META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+META_CLIENT = "io.modelcontextprotocol/clientInfo"
+META_SERVER = "io.modelcontextprotocol/serverInfo"
+EVENT_METHODS = ("events/list", "events/subscribe", "events/unsubscribe")
+SERVER_INFO = {"name": "m81-synthetic-pilot", "version": "0.1.0"}
+INSTRUCTIONS = "Synthetic test data only. No real news or user message delivery."
 ROLES = ("publisher", "analyst")
 TOOL_NAMES = {
     "publisher": ("publish_news_issue",),
@@ -349,9 +358,11 @@ def _response(status, payload=None):
                                                            separators=(",", ":"))}
 
 
-def _rpc_error(status, code, message, request_id=None):
-    return _response(status, {"jsonrpc": "2.0", "id": request_id,
-                              "error": {"code": code, "message": message}})
+def _rpc_error(status, code, message, request_id=None, data=None):
+    err = {"code": code, "message": message}
+    if data is not None:
+        err["data"] = data
+    return _response(status, {"jsonrpc": "2.0", "id": request_id, "error": err})
 
 
 def _rpc_result(request_id, result):
@@ -471,7 +482,122 @@ def _tool_call(ledger, config, request_id, params, now):
         return _rpc_error(500, -32603, "Operation failed")
 
 
-def dispatch(event, ledger, config: Config, now: int):
+def _modern_response(response):
+    """Decorate our own RPC output, preserving business receipts and failures."""
+    payload = json.loads(response["body"])
+    if "result" in payload:
+        payload["result"] = {**payload["result"], "resultType": "complete",
+                             "_meta": {META_SERVER: SERVER_INFO}}
+    elif payload.get("error", {}).get("code") == -32602:
+        response["statusCode"] = 400
+    response["body"] = json.dumps(payload, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    return response
+
+
+def _modern_attempt(headers, method, params):
+    """Modern-shaped requests cannot silently fall back to legacy."""
+    meta = params.get("_meta") if type(params) is dict else None
+    return (headers.get("mcp-protocol-version") not in (None, LEGACY_VERSION)
+            or "mcp-method" in headers or "mcp-name" in headers
+            or any(k.startswith("mcp-param-") for k in headers)
+            or method == "server/discover"
+            or (type(meta) is dict and (META_VERSION in meta or META_CAPABILITIES in meta)))
+
+
+def _resolve_name_header(value):
+    if type(value) is not str:
+        _fail()
+    if value.startswith("=?base64?") and value.endswith("?="):
+        try:
+            return base64.b64decode(value[9:-2], validate=True).decode("utf-8", "strict")
+        except (UnicodeError, binascii.Error, ValueError) as exc:
+            raise Invalid("Invalid name header") from exc
+    if not value or value != value.strip() or any(not (32 <= ord(c) <= 126 or c == "\t") for c in value):
+        _fail()
+    return value
+
+
+def _validate_modern(headers, method, params, request_id):
+    """Official 2026-07-28: metadata and mirrored headers, before work."""
+    meta = params.get("_meta")
+    if (type(meta) is not dict or type(meta.get(META_VERSION)) is not str
+            or type(meta.get(META_CAPABILITIES)) is not dict):
+        return _rpc_error(400, -32602, "Required request metadata is missing or invalid", request_id)
+    version = meta[META_VERSION]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", version, re.ASCII):
+        return _rpc_error(400, -32602, "Invalid protocol version", request_id)
+    client = meta.get(META_CLIENT)
+    if META_CLIENT in meta and (type(client) is not dict
+            or type(client.get("name")) is not str or type(client.get("version")) is not str):
+        return _rpc_error(400, -32602, "Invalid client metadata", request_id)
+    if headers.get("mcp-protocol-version") != version or headers.get("mcp-method") != method:
+        return _rpc_error(400, -32020, "Required MCP header missing or mismatched", request_id)
+    if version != MODERN_VERSION:
+        return _rpc_error(400, -32022, "Unsupported protocol version", request_id,
+                          {"supported": list(SUPPORTED_VERSIONS), "requested": version})
+    named = {"tools/call": "name", "resources/read": "uri", "prompts/get": "name"}
+    try:
+        if method in named:
+            if (type(params.get(named[method])) is not str
+                    or _resolve_name_header(headers.get("mcp-name")) != params[named[method]]):
+                _fail()
+        elif "mcp-name" in headers:
+            _fail()
+        # No x-mcp-header declared; never trust unverified mirrors.
+        if any(k.startswith("mcp-param-") for k in headers):
+            _fail()
+    except Invalid:
+        return _rpc_error(400, -32020, "MCP name or parameter header mismatched", request_id)
+    return None
+
+
+def _events_service(service, config):
+    if config.role != "analyst" or service is None:
+        return None
+    return service() if callable(service) and not hasattr(service, "call") else service
+
+
+def _capabilities(config, service):
+    caps = {"tools": {"listChanged": False}}
+    if _events_service(service, config) is not None:
+        caps["events"] = {}
+    return caps
+
+
+def _event_call(method, params, request_id, config, now, service, modern):
+    try:
+        svc = _events_service(service, config)
+        if svc is None:
+            return _rpc_error(404 if modern else 400, -32601, "Method not found", request_id)
+        args = {key: value for key, value in params.items() if key != "_meta"}
+        result = svc.call(method, args, now)
+        if type(result) is not dict:
+            raise Invalid("Invalid event result")
+        return _rpc_result(request_id, result)
+    except Exception as exc:
+        try:
+            from events import EventsError
+        except ImportError:
+            return _rpc_error(500, -32603, "Event operation unavailable", request_id)
+        if isinstance(exc, EventsError):
+            code = getattr(exc, "code", None)
+            reason = getattr(exc, "reason", None)
+            if code == -32015:
+                # OpenAI's product documentation specifies -32015, distinct
+                # from the newer draft's -32027. Never expose callback text.
+                safe = "timeout" if reason == "timeout" else "challenge_failed"
+                return _rpc_error(400 if modern else 200, code, "Event operation rejected",
+                                  request_id, {"reason": safe})
+            if code == -32602:
+                return _rpc_error(400 if modern else 200, code, "Invalid event params", request_id)
+            if code == -32601:
+                return _rpc_error(404 if modern else 400, code, "Method not found", request_id)
+            if code == -32000:
+                return _rpc_error(400 if modern else 200, code, "Event operation unavailable or stale", request_id)
+        return _rpc_error(500, -32603, "Event operation unavailable", request_id)
+
+
+def dispatch(event, ledger, config: Config, now: int, events_service=None):
     if not config.valid() or type(now) is not int:
         return _response(503, {"error": "configuration_unavailable"})
     if not config.start <= now < config.end:
@@ -495,8 +621,6 @@ def dispatch(event, ledger, config: Config, now: int):
                       headers.get("accept", "").split(",")}
         if not {"application/json", "text/event-stream"} <= acceptable:
             return _response(406, {"error": "accept_json_and_sse_required"})
-        if headers.get("mcp-protocol-version") not in (None, LEGACY_VERSION):
-            return _response(400, {"error": "unsupported_protocol_version"})
         req = _read_body(event)
     except (KeyError, TypeError, Invalid):
         return _rpc_error(400, -32700, "Invalid request body")
@@ -509,29 +633,55 @@ def dispatch(event, ledger, config: Config, now: int):
     if type(method) is not str or ("id" in req and type(request_id) not in (str, int)):
         return _rpc_error(400, -32600, "Invalid request")
     params = req.get("params", {})
+    modern = _modern_attempt(headers, method, params)
     if type(params) is not dict:
         return _rpc_error(400, -32602, "Invalid params", request_id)
-    if "id" not in req:
+    if modern:
+        if "id" not in req:
+            return _rpc_error(400, -32600, "Unsupported notification")
+        invalid = _validate_modern(headers, method, params, request_id)
+        if invalid is not None:
+            return invalid
+    elif "id" not in req:
         if method == "notifications/initialized":
             return _response(202)
         return _rpc_error(400, -32600, "Unsupported notification")
-    if method == "initialize":
+    if method == "initialize" and not modern:
         if (type(params.get("protocolVersion")) is not str
                 or type(params.get("capabilities")) is not dict or type(params.get("clientInfo")) is not dict):
             return _rpc_error(200, -32602, "Invalid initialize params", request_id)
+        try:
+            caps = _capabilities(config, events_service)
+        except Exception:
+            return _rpc_error(500, -32603, "Capabilities unavailable", request_id)
         return _rpc_result(request_id, {"protocolVersion": LEGACY_VERSION,
-            "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "m81-synthetic-pilot", "version": "0.1.0"},
-            "instructions": "Synthetic test data only. No real news, messages, or event delivery."})
-    if method == "ping":
+            "capabilities": caps, "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS})
+    if method == "server/discover" and modern:
+        if set(params) != {"_meta"}:
+            return _rpc_error(400, -32602, "Invalid discover params", request_id)
+        try:
+            caps = _capabilities(config, events_service)
+        except Exception:
+            return _rpc_error(500, -32603, "Capabilities unavailable", request_id)
+        return _modern_response(_rpc_result(request_id, {
+            "supportedVersions": list(SUPPORTED_VERSIONS), "capabilities": caps,
+            "instructions": INSTRUCTIONS, "ttlMs": 0, "cacheScope": "private"}))
+    if method == "ping" and not modern:
         return _rpc_result(request_id, {})
     if method == "tools/list":
         if not set(params) <= {"_meta"}:
-            return _rpc_error(200, -32602, "Invalid list params", request_id)
-        return _rpc_result(request_id, {"tools": _tool_list(config)})
-    if method == "tools/call":
-        return _tool_call(ledger, config, request_id, params, now)
-    return _rpc_error(400, -32601, "Method not found", request_id)
+            return _rpc_error(400 if modern else 200, -32602, "Invalid list params", request_id)
+        result = {"tools": _tool_list(config)}
+        if modern:
+            result.update({"ttlMs": 0, "cacheScope": "private"})
+        response = _rpc_result(request_id, result)
+    elif method == "tools/call":
+        response = _tool_call(ledger, config, request_id, params, now)
+    elif method in EVENT_METHODS:
+        response = _event_call(method, params, request_id, config, now, events_service, modern)
+    else:
+        return _rpc_error(404 if modern else 400, -32601, "Method not found", request_id)
+    return _modern_response(response) if modern else response
 
 
 def handler(event, context):
@@ -541,6 +691,14 @@ def handler(event, context):
             def __getattr__(self, name):
                 from ledger import Ledger
                 return getattr(Ledger.from_environment(), name)
-        return dispatch(event, Lazy(), config, int(time.time()))
+        events_enabled = os.environ.get("PILOT_EVENTS_ENABLED", "NO")
+        if events_enabled not in ("YES", "NO"):
+            raise Invalid("Invalid Events configuration")
+        def events_factory():
+            from events import EventsService
+            expires = _epoch(event["requestContext"]["authorizer"]["jwt"]["claims"]["exp"])
+            return EventsService.from_environment(auth_expires=expires)
+        service = events_factory if events_enabled == "YES" and config.role == "analyst" else None
+        return dispatch(event, Lazy(), config, int(time.time()), service)
     except Exception:
         return _response(503, {"error": "pilot_unavailable"})

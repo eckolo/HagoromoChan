@@ -33,3 +33,9 @@ python estimate_cost.py
 - 元の設計合成の反復ではなく実AWS提供のローカルDBエンジンでトランザクションとデータ再起動を検査した。managed AWSの認可/地域/稼働料金/耐久性/スロットル/実ネットワーク障害の保証に置き換えない。
 
 本人が決める具体条件・料金と停止は[試行計画](../../docs/design/m81-aws-pilot.md)。AWS・IdP・実Grok/Dot接続が確定するまで実行しない。
+
+### 追加Events候補の再現（初期候補35件とは別）
+
+[設計・公式仕様・追加費用](../../docs/design/m81-aws-events.md)。`event_store.py`, `events.py`, `safe_webhook.py` は任意拡張。`requirements-test.txt` はAES-GCMローカルKMS代替fixtureのみ、Lambda packageに含めない。`openssl`による一時自己署名テスト証明書が必要。ローカルSDK＋test依存を入れ、上記の unittest に `test_events test_safe_webhook` を追加。実HTTPSのdialはループバックへ明示注入、実AWSアカウント・実callback・実購読にはアクセスしない。実KMS権限/署名済みJWT/IdP早期取消とOAuth discoveryは別途検証、Events既定OFF。初期記録 `verification.json` を上書きしない。
+
+追加候補の検査結果は `events-verification.json`。全56件＋追加の正規HTTP handler/実DDB結合1件、合計57/57。東京cfn-lint 1.64.0 exit0/warn0。固定ZIP2回同一、18,558,739 byte SHA256 `0a77ffcf569025764fd052a68aa3d4079b6d43085be6a35094e50eca0caa3bd4`。従来の固定35件の記録とは別であり、登録・実送信は行っていない。

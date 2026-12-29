@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "M81 synthetic pilot only. No callbacks, schedules, SSP modification or automatic deployment.",
+  "Description": "M81 synthetic pilot. Default no events; optional dedicated callback candidate only after approval. No SSP modification or automatic deployment.",
   "Parameters": {
     "PilotApproved": {
       "Type": "String",
@@ -124,6 +124,45 @@
       "AllowedPattern": "^[A-Za-z0-9_:/.~-]+$",
       "MinLength": 1,
       "MaxLength": 128
+    },
+    "EventsEnabled": {
+      "Type": "String",
+      "Description": "Only YES after separate official callback hostname and IdP approval; default NO keeps previous non-event pilot.",
+      "AllowedValues": [
+        "NO",
+        "YES"
+      ],
+      "Default": "NO"
+    },
+    "EventCallbackHost": {
+      "Type": "String",
+      "Description": "One exact canonical lowercase official callback DNS host; empty only when EventsEnabled=NO.",
+      "AllowedPattern": "^(?:|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?)$",
+      "MaxLength": 253,
+      "Default": ""
+    },
+    "EventScheduleEnabled": {
+      "Type": "String",
+      "Description": "Independent cost/activation gate. YES only after callback confirmation and schedule window verification.",
+      "AllowedValues": [
+        "NO",
+        "YES"
+      ],
+      "Default": "NO"
+    },
+    "EventScheduleStartUtc": {
+      "Type": "String",
+      "Description": "Schedule start ISO UTC YYYY-MM-DDTHH:mm:ssZ, must equal approved pilot start epoch. 1970-01-01T00:00:00Z is disabled-only sentinel; replace with verified UTC value to enable.",
+      "AllowedPattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "MaxLength": 20,
+      "Default": "1970-01-01T00:00:00Z"
+    },
+    "EventScheduleEndUtc": {
+      "Type": "String",
+      "Description": "Schedule end ISO UTC YYYY-MM-DDTHH:mm:ssZ, must equal approved pilot end epoch (<=7 days). 1970-01-01T00:00:00Z is disabled-only sentinel; replace with verified UTC value to enable.",
+      "AllowedPattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "MaxLength": 20,
+      "Default": "1970-01-01T00:00:00Z"
     }
   },
   "Rules": {
@@ -196,6 +235,106 @@
           "AssertDescription": "Publisher and analyst scope must differ."
         }
       ]
+    },
+    "EventsRequireExactHost": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "EventsEnabled"
+          },
+          "YES"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "EventCallbackHost"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Set one individually verified official callback hostname before enabling events."
+        }
+      ]
+    },
+    "EventScheduleRequiresActivation": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "EventScheduleEnabled"
+          },
+          "YES"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::And": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "EventsEnabled"
+                  },
+                  "YES"
+                ]
+              },
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "IngressEnabled"
+                  },
+                  "YES"
+                ]
+              },
+              {
+                "Fn::Not": [
+                  {
+                    "Fn::Equals": [
+                      {
+                        "Ref": "EventScheduleStartUtc"
+                      },
+                      "1970-01-01T00:00:00Z"
+                    ]
+                  }
+                ]
+              },
+              {
+                "Fn::Not": [
+                  {
+                    "Fn::Equals": [
+                      {
+                        "Ref": "EventScheduleEndUtc"
+                      },
+                      "1970-01-01T00:00:00Z"
+                    ]
+                  }
+                ]
+              },
+              {
+                "Fn::Not": [
+                  {
+                    "Fn::Equals": [
+                      {
+                        "Ref": "EventScheduleStartUtc"
+                      },
+                      {
+                        "Ref": "EventScheduleEndUtc"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Event schedule requires EventsEnabled and IngressEnabled, and a separately reviewed bounded UTC window."
+        }
+      ]
     }
   },
   "Conditions": {
@@ -228,6 +367,46 @@
           "Fn::Equals": [
             {
               "Ref": "IngressEnabled"
+            },
+            "YES"
+          ]
+        }
+      ]
+    },
+    "PilotEventsEnabled": {
+      "Fn::And": [
+        {
+          "Condition": "PilotResourcesEnabled"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "EventsEnabled"
+            },
+            "YES"
+          ]
+        }
+      ]
+    },
+    "PilotEventIngressEnabled": {
+      "Fn::And": [
+        {
+          "Condition": "PilotEventsEnabled"
+        },
+        {
+          "Condition": "PilotIngressEnabled"
+        }
+      ]
+    },
+    "PilotEventScheduleEnabled": {
+      "Fn::And": [
+        {
+          "Condition": "PilotEventIngressEnabled"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "EventScheduleEnabled"
             },
             "YES"
           ]
@@ -745,6 +924,106 @@
                 }
               ]
             }
+          },
+          {
+            "Fn::If": [
+              "PilotEventsEnabled",
+              {
+                "PolicyName": "EventSubscriptionOnly",
+                "PolicyDocument": {
+                  "Version": "2012-10-17",
+                  "Statement": [
+                    {
+                      "Sid": "DedicatedEventFeed",
+                      "Effect": "Allow",
+                      "Action": [
+                        "dynamodb:GetItem",
+                        "dynamodb:PutItem"
+                      ],
+                      "Resource": {
+                        "Fn::GetAtt": [
+                          "EventTable",
+                          "Arn"
+                        ]
+                      },
+                      "Condition": {
+                        "ForAllValues:StringEquals": {
+                          "dynamodb:LeadingKeys": [
+                            {
+                              "Fn::Sub": "FEED#${PilotFeed}"
+                            }
+                          ]
+                        },
+                        "Null": {
+                          "dynamodb:LeadingKeys": "false"
+                        }
+                      }
+                    },
+                    {
+                      "Sid": "NewsSequenceFence",
+                      "Effect": "Allow",
+                      "Action": [
+                        "dynamodb:ConditionCheckItem"
+                      ],
+                      "Resource": {
+                        "Fn::GetAtt": [
+                          "Ledger",
+                          "Arn"
+                        ]
+                      },
+                      "Condition": {
+                        "ForAllValues:StringEquals": {
+                          "dynamodb:LeadingKeys": [
+                            {
+                              "Fn::Sub": "FEED#${PilotFeed}"
+                            }
+                          ]
+                        },
+                        "Null": {
+                          "dynamodb:LeadingKeys": "false"
+                        }
+                      }
+                    },
+                    {
+                      "Sid": "DedicatedEnvelopeEncrypt",
+                      "Effect": "Allow",
+                      "Action": [
+                        "kms:Encrypt"
+                      ],
+                      "Resource": {
+                        "Fn::GetAtt": [
+                          "EventKey",
+                          "Arn"
+                        ]
+                      },
+                      "Condition": {
+                        "StringEquals": {
+                          "kms:EncryptionContext:m81_feed": {
+                            "Ref": "PilotFeed"
+                          }
+                        },
+                        "ForAllValues:StringEquals": {
+                          "kms:EncryptionContextKeys": [
+                            "m81_feed",
+                            "m81_subscription",
+                            "m81_generation",
+                            "m81_actor"
+                          ]
+                        },
+                        "Null": {
+                          "kms:EncryptionContext:m81_subscription": "false",
+                          "kms:EncryptionContext:m81_generation": "false",
+                          "kms:EncryptionContext:m81_actor": "false"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "Ref": "AWS::NoValue"
+              }
+            ]
           }
         ],
         "Tags": [
@@ -822,6 +1101,49 @@
             "PILOT_MAX_EDITIONS": "100",
             "PILOT_ALLOWED_DIGESTS": {
               "Ref": "AllowedEditionDigests"
+            },
+            "PILOT_EVENTS_ENABLED": {
+              "Fn::If": [
+                "PilotEventsEnabled",
+                "YES",
+                "NO"
+              ]
+            },
+            "EVENT_TABLE_NAME": {
+              "Fn::If": [
+                "PilotEventsEnabled",
+                {
+                  "Ref": "EventTable"
+                },
+                {
+                  "Ref": "AWS::NoValue"
+                }
+              ]
+            },
+            "EVENT_KEY_ARN": {
+              "Fn::If": [
+                "PilotEventsEnabled",
+                {
+                  "Fn::GetAtt": [
+                    "EventKey",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Ref": "AWS::NoValue"
+                }
+              ]
+            },
+            "EVENT_CALLBACK_HOST": {
+              "Fn::If": [
+                "PilotEventsEnabled",
+                {
+                  "Ref": "EventCallbackHost"
+                },
+                {
+                  "Ref": "AWS::NoValue"
+                }
+              ]
             }
           }
         },
@@ -985,6 +1307,496 @@
           "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/pilot/GET/mcp/analyst"
         }
       }
+    },
+    "EventTable": {
+      "Type": "AWS::DynamoDB::Table",
+      "Condition": "PilotEventsEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "BillingMode": "PAY_PER_REQUEST",
+        "TableClass": "STANDARD",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "pk",
+            "AttributeType": "S"
+          },
+          {
+            "AttributeName": "sk",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "pk",
+            "KeyType": "HASH"
+          },
+          {
+            "AttributeName": "sk",
+            "KeyType": "RANGE"
+          }
+        ],
+        "DeletionProtectionEnabled": false,
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "EventKey": {
+      "Type": "AWS::KMS::Key",
+      "Condition": "PilotEventsEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Description": "Dedicated synthetic M81 callback secret envelope key; not DynamoDB SSE CMK.",
+        "Enabled": true,
+        "EnableKeyRotation": false,
+        "KeySpec": "SYMMETRIC_DEFAULT",
+        "KeyUsage": "ENCRYPT_DECRYPT",
+        "MultiRegion": false,
+        "PendingWindowInDays": 7,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "EnableAccountIAMKeyAdministration",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "kms:*",
+              "Resource": "*"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "EventWorkerLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "PilotEventIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 7,
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "EventWorkerRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "PilotEventIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "EventDispatchOnly",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "DedicatedEventFeed",
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:ConditionCheckItem"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "EventTable",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "ForAllValues:StringEquals": {
+                      "dynamodb:LeadingKeys": [
+                        {
+                          "Fn::Sub": "FEED#${PilotFeed}"
+                        }
+                      ]
+                    },
+                    "Null": {
+                      "dynamodb:LeadingKeys": "false"
+                    }
+                  }
+                },
+                {
+                  "Sid": "ReadNewsOnly",
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:Query"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Ledger",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "ForAllValues:StringEquals": {
+                      "dynamodb:LeadingKeys": [
+                        {
+                          "Fn::Sub": "FEED#${PilotFeed}"
+                        }
+                      ]
+                    },
+                    "Null": {
+                      "dynamodb:LeadingKeys": "false"
+                    }
+                  }
+                },
+                {
+                  "Sid": "DedicatedEnvelopeDecrypt",
+                  "Effect": "Allow",
+                  "Action": [
+                    "kms:Decrypt"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "EventKey",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "kms:EncryptionContext:m81_feed": {
+                        "Ref": "PilotFeed"
+                      }
+                    },
+                    "ForAllValues:StringEquals": {
+                      "kms:EncryptionContextKeys": [
+                        "m81_feed",
+                        "m81_subscription",
+                        "m81_generation",
+                        "m81_actor"
+                      ]
+                    },
+                    "Null": {
+                      "kms:EncryptionContext:m81_subscription": "false",
+                      "kms:EncryptionContext:m81_generation": "false",
+                      "kms:EncryptionContext:m81_actor": "false"
+                    }
+                  }
+                },
+                {
+                  "Sid": "DedicatedWorkerLogStreams",
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${EventWorkerLogs}:log-stream:*"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "EventWorker": {
+      "Type": "AWS::Lambda::Function",
+      "Condition": "PilotEventIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Runtime": "python3.12",
+        "Architectures": [
+          "arm64"
+        ],
+        "MemorySize": 128,
+        "Timeout": 10,
+        "ReservedConcurrentExecutions": 1,
+        "Handler": "events.dispatch_handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "EventWorkerRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          },
+          "S3ObjectVersion": {
+            "Ref": "ArtifactVersion"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "TABLE_NAME": {
+              "Ref": "Ledger"
+            },
+            "PILOT_FEED": {
+              "Ref": "PilotFeed"
+            },
+            "PILOT_START_EPOCH": {
+              "Ref": "PilotStartEpoch"
+            },
+            "PILOT_END_EPOCH": {
+              "Ref": "PilotEndEpoch"
+            },
+            "JWT_ISSUER": {
+              "Ref": "AnalystIssuer"
+            },
+            "JWT_AUDIENCE": {
+              "Ref": "AnalystAudience"
+            },
+            "JWT_SUBJECT": {
+              "Ref": "AnalystSubject"
+            },
+            "JWT_SCOPE": {
+              "Ref": "AnalystScope"
+            },
+            "PILOT_ALLOWED_DIGESTS": {
+              "Ref": "AllowedEditionDigests"
+            },
+            "PILOT_MAX_EDITIONS": "100",
+            "PILOT_EVENTS_ENABLED": "YES",
+            "EVENT_TABLE_NAME": {
+              "Ref": "EventTable"
+            },
+            "EVENT_KEY_ARN": {
+              "Fn::GetAtt": [
+                "EventKey",
+                "Arn"
+              ]
+            },
+            "EVENT_CALLBACK_HOST": {
+              "Ref": "EventCallbackHost"
+            }
+          }
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "ApplicationLogLevel": "ERROR",
+          "SystemLogLevel": "INFO",
+          "LogGroup": {
+            "Ref": "EventWorkerLogs"
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "EventWorkerAsyncConfig": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Condition": "PilotEventIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "EventWorker"
+        },
+        "Qualifier": "$LATEST",
+        "MaximumRetryAttempts": 0,
+        "MaximumEventAgeInSeconds": 60
+      }
+    },
+    "EventScheduleGroup": {
+      "Type": "AWS::Scheduler::ScheduleGroup",
+      "Condition": "PilotEventScheduleEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "EventSchedulerRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "PilotEventScheduleEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnEquals": {
+                  "aws:SourceArn": {
+                    "Fn::GetAtt": [
+                      "EventScheduleGroup",
+                      "Arn"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "InvokeDedicatedWorkerOnly",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "EventWorker",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "EventSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Condition": "PilotEventScheduleEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "GroupName": {
+          "Ref": "EventScheduleGroup"
+        },
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "ScheduleExpression": "rate(1 minute)",
+        "ScheduleExpressionTimezone": "UTC",
+        "StartDate": {
+          "Ref": "EventScheduleStartUtc"
+        },
+        "EndDate": {
+          "Ref": "EventScheduleEndUtc"
+        },
+        "State": "ENABLED",
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "EventWorker",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "EventSchedulerRole",
+              "Arn"
+            ]
+          },
+          "Input": "{}",
+          "RetryPolicy": {
+            "MaximumRetryAttempts": 0,
+            "MaximumEventAgeInSeconds": 60
+          }
+        }
+      },
+      "DependsOn": "EventWorkerAsyncConfig"
     }
   },
   "Outputs": {
@@ -1035,6 +1847,45 @@
         "Ref": "AnalystLogs"
       },
       "Condition": "PilotResourcesEnabled"
+    },
+    "EventTableName": {
+      "Value": {
+        "Ref": "EventTable"
+      },
+      "Condition": "PilotEventsEnabled"
+    },
+    "EventKeyArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "EventKey",
+          "Arn"
+        ]
+      },
+      "Condition": "PilotEventsEnabled"
+    },
+    "EventWorkerName": {
+      "Value": {
+        "Ref": "EventWorker"
+      },
+      "Condition": "PilotEventIngressEnabled"
+    },
+    "EventWorkerLogGroup": {
+      "Value": {
+        "Ref": "EventWorkerLogs"
+      },
+      "Condition": "PilotEventIngressEnabled"
+    },
+    "EventScheduleName": {
+      "Value": {
+        "Ref": "EventSchedule"
+      },
+      "Condition": "PilotEventScheduleEnabled"
+    },
+    "EventScheduleGroupName": {
+      "Value": {
+        "Ref": "EventScheduleGroup"
+      },
+      "Condition": "PilotEventScheduleEnabled"
     }
   }
 }

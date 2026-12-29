@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse, base64, hashlib, importlib.metadata as md, io, re, zipfile
 from pathlib import Path, PurePosixPath
 SOURCE = Path(__file__).resolve().parent
-MEMBERS = ("ledger.py", "receiver.py")
+MEMBERS = ("event_store.py", "events.py", "ledger.py", "receiver.py", "safe_webhook.py", "signing.py")
 PINS = {"boto3":"1.45.9","botocore":"1.45.9","jmespath":"1.1.0",
         "python-dateutil":"4.0.0","s3transfer":"0.19.5","tzdata":"2026.6","urllib3":"2.8.1"}
 

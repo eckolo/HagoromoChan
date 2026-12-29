@@ -1,5 +1,5 @@
 """Offline independent expected pilot inventory and mutation tests; no AWS APIs."""
-import base64, hashlib, json, re, tempfile, unittest, zipfile
+import base64, copy, hashlib, json, re, tempfile, unittest, zipfile
 from pathlib import Path
 from package_candidate import build, PINS
 TEMPLATE=Path(__file__).with_name("template.json")
@@ -11,7 +11,7 @@ CORE={"Ledger",*[n+s for n in ROLES for s in ("Logs","Role","Function")]}
 INGRESS={"Api","ApiStage",*[n+s for n in ROLES for s in ("Authorizer","Integration","Route","GetRoute","Invoke","GetInvoke")]}
 PARAMS={"PilotFeed","PilotStartEpoch","PilotEndEpoch","ArtifactBucket","ArtifactKey","ArtifactVersion","AllowedEditionDigests",*[n+k for n in ROLES for k in ("Issuer","Audience","Subject","Scope")]}
 def load():return json.loads(TEMPLATE.read_text())
-def validate(t):
+def validate_core(t):
     ps=t["Parameters"];rs=t["Resources"]
     assert set(ps)==PARAMS|{"PilotApproved","IngressEnabled"}
     for key in PARAMS:assert "Default" not in ps[key]
@@ -68,6 +68,93 @@ def validate(t):
             assert props(n+prefix+"Route","AWS::ApiGatewayV2::Route")=={"ApiId":R("Api"),"RouteKey":method+" /mcp/"+role,"AuthorizationType":"JWT","AuthorizerId":R(n+"Authorizer"),"AuthorizationScopes":[R(n+"Scope")],"Target":S("integrations/${"+n+"Integration}")}
             assert props(n+prefix+"Invoke","AWS::Lambda::Permission")=={"Action":"lambda:InvokeFunction","FunctionName":A(n+"Function"),"Principal":"apigateway.amazonaws.com","SourceAccount":R("AWS::AccountId"),"SourceArn":S("arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/pilot/"+method+"/mcp/"+role)}
 
+
+EVENT_PARAMS={"EventsEnabled","EventCallbackHost","EventScheduleEnabled","EventScheduleStartUtc","EventScheduleEndUtc"}
+EVENT_BASE={"EventTable","EventKey"}
+EVENT_WORKER={"EventWorker","EventWorkerRole","EventWorkerLogs","EventWorkerAsyncConfig"}
+EVENT_SCHED={"EventSchedule","EventScheduleGroup","EventSchedulerRole"}
+EVENT_OUTS={"EventTableName","EventKeyArn","EventWorkerName","EventWorkerLogGroup","EventScheduleName","EventScheduleGroupName"}
+EVENT_ENV={"PILOT_EVENTS_ENABLED","EVENT_TABLE_NAME","EVENT_KEY_ARN","EVENT_CALLBACK_HOST"}
+EVENT_RULES={"EventsRequireExactHost","EventScheduleRequiresActivation"}
+EVENT_CONDS={"PilotEventsEnabled","PilotEventIngressEnabled","PilotEventScheduleEnabled"}
+IF=lambda cond,x,y:{"Fn::If":[cond,x,y]}
+C=lambda x:{"Condition":x}
+E=lambda x,y:{"Fn::Equals":[x,y]}
+N=lambda x:{"Fn::Not":[x]}
+AND=lambda *x:{"Fn::And":list(x)}
+
+def validate_events(t):
+    ps=t["Parameters"];r=t["Resources"]
+    assert set(ps)==PARAMS|{"PilotApproved","IngressEnabled"}|EVENT_PARAMS
+    for n in ["EventsEnabled","EventScheduleEnabled"]:
+        assert ps[n]["Default"]=="NO" and set(ps[n]["AllowedValues"])=={"NO","YES"}
+    h=ps["EventCallbackHost"]
+    assert h["Default"]=="" and h["MaxLength"]==253
+    assert re.fullmatch(h["AllowedPattern"],"callback.example.invalid")
+    for bad in ["https://callback.example.invalid","caller.example.invalid:443","evil.test.","eViL.test","127.0.0.1","localhost","user@host.test","host.test/a","a..b.test","*.test"]:
+        assert not re.fullmatch(h["AllowedPattern"],bad),bad
+    for n in ["EventScheduleStartUtc","EventScheduleEndUtc"]:
+        assert ps[n]["Default"]=="1970-01-01T00:00:00Z" and ps[n]["MaxLength"]==20
+        assert re.fullmatch(ps[n]["AllowedPattern"],"2026-12-29T00:00:00Z")
+        assert not re.fullmatch(ps[n]["AllowedPattern"],"1970-01-01")
+    assert t["Rules"]["EventsRequireExactHost"]["RuleCondition"]==E(R("EventsEnabled"),"YES")
+    assert t["Rules"]["EventsRequireExactHost"]["Assertions"][0]["Assert"]==N(E(R("EventCallbackHost"),""))
+    assert t["Rules"]["EventScheduleRequiresActivation"]["RuleCondition"]==E(R("EventScheduleEnabled"),"YES")
+    assert t["Rules"]["EventScheduleRequiresActivation"]["Assertions"][0]["Assert"]==AND(E(R("EventsEnabled"),"YES"),E(R("IngressEnabled"),"YES"),N(E(R("EventScheduleStartUtc"),"1970-01-01T00:00:00Z")),N(E(R("EventScheduleEndUtc"),"1970-01-01T00:00:00Z")),N(E(R("EventScheduleStartUtc"),R("EventScheduleEndUtc"))))
+    assert t["Conditions"]["PilotEventsEnabled"]==AND(C("PilotResourcesEnabled"),E(R("EventsEnabled"),"YES"))
+    assert t["Conditions"]["PilotEventIngressEnabled"]==AND(C("PilotEventsEnabled"),C("PilotIngressEnabled"))
+    assert t["Conditions"]["PilotEventScheduleEnabled"]==AND(C("PilotEventIngressEnabled"),E(R("EventScheduleEnabled"),"YES"))
+    assert set(r)==CORE|INGRESS|EVENT_BASE|EVENT_WORKER|EVENT_SCHED
+    for group,gate in [(EVENT_BASE,"PilotEventsEnabled"),(EVENT_WORKER,"PilotEventIngressEnabled"),(EVENT_SCHED,"PilotEventScheduleEnabled")]:
+        assert all(r[n]["Condition"]==gate and r[n]["DeletionPolicy"]==r[n]["UpdateReplacePolicy"]=="Delete" for n in group)
+    def props(n,typ):
+        assert r[n]["Type"]==typ
+        return r[n]["Properties"]
+    assert props("EventTable","AWS::DynamoDB::Table")==r["Ledger"]["Properties"]
+    key=props("EventKey","AWS::KMS::Key")
+    assert key["KeySpec"]=="SYMMETRIC_DEFAULT" and key["KeyUsage"]=="ENCRYPT_DECRYPT" and key["Enabled"] is True
+    assert key["EnableKeyRotation"] is False and key["PendingWindowInDays"]==7 and key["MultiRegion"] is False
+    # Key-local resource policy enables account IAM, not a runtime wildcard identity.
+    assert key["KeyPolicy"]=={"Version":"2012-10-17","Statement":[{"Sid":"EnableAccountIAMKeyAdministration","Effect":"Allow","Principal":{"AWS":S("arn:${AWS::Partition}:iam::${AWS::AccountId}:root")},"Action":"kms:*","Resource":"*"}]}
+    def ddb(n,acts,sid):
+        return {"Sid":sid,"Effect":"Allow","Action":acts,"Resource":A(n),"Condition":{"ForAllValues:StringEquals":{"dynamodb:LeadingKeys":[S("FEED#${PilotFeed}")]},"Null":{"dynamodb:LeadingKeys":"false"}}}
+    def kms(action):
+        return {"Sid":"DedicatedEnvelope"+action,"Effect":"Allow","Action":["kms:"+action],"Resource":A("EventKey"),"Condition":{"StringEquals":{"kms:EncryptionContext:m81_feed":R("PilotFeed")},"ForAllValues:StringEquals":{"kms:EncryptionContextKeys":["m81_feed","m81_subscription","m81_generation","m81_actor"]},"Null":{"kms:EncryptionContext:m81_subscription":"false","kms:EncryptionContext:m81_generation":"false","kms:EncryptionContext:m81_actor":"false"}}}
+    assert len(r["AnalystRole"]["Properties"]["Policies"])==2
+    assert r["AnalystRole"]["Properties"]["Policies"][1]==IF("PilotEventsEnabled",{"PolicyName":"EventSubscriptionOnly","PolicyDocument":{"Version":"2012-10-17","Statement":[ddb("EventTable",["dynamodb:GetItem","dynamodb:PutItem"],"DedicatedEventFeed"),ddb("Ledger",["dynamodb:ConditionCheckItem"],"NewsSequenceFence"),kms("Encrypt")]}},R("AWS::NoValue"))
+    aenv=r["AnalystFunction"]["Properties"]["Environment"]["Variables"]
+    assert {k:aenv[k] for k in EVENT_ENV}=={"PILOT_EVENTS_ENABLED":IF("PilotEventsEnabled","YES","NO"),"EVENT_TABLE_NAME":IF("PilotEventsEnabled",R("EventTable"),R("AWS::NoValue")),"EVENT_KEY_ARN":IF("PilotEventsEnabled",A("EventKey"),R("AWS::NoValue")),"EVENT_CALLBACK_HOST":IF("PilotEventsEnabled",R("EventCallbackHost"),R("AWS::NoValue"))}
+    # The publisher role and environment remain fully validated by validate_core.
+    assert props("EventWorkerLogs","AWS::Logs::LogGroup")["RetentionInDays"]==7
+    wrole=props("EventWorkerRole","AWS::IAM::Role")
+    assert wrole["AssumeRolePolicyDocument"]=={"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}
+    assert wrole["Policies"]==[{"PolicyName":"EventDispatchOnly","PolicyDocument":{"Version":"2012-10-17","Statement":[ddb("EventTable",["dynamodb:GetItem","dynamodb:PutItem","dynamodb:ConditionCheckItem"],"DedicatedEventFeed"),ddb("Ledger",["dynamodb:GetItem","dynamodb:Query"],"ReadNewsOnly"),kms("Decrypt"),{"Sid":"DedicatedWorkerLogStreams","Effect":"Allow","Action":["logs:CreateLogStream","logs:PutLogEvents"],"Resource":S("arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${EventWorkerLogs}:log-stream:*")}]}}]
+    w=props("EventWorker","AWS::Lambda::Function")
+    assert set(w)=={"Runtime","Architectures","MemorySize","Timeout","ReservedConcurrentExecutions","Handler","Role","Code","Environment","LoggingConfig","Tags"}
+    assert (w["Runtime"],w["Architectures"],w["MemorySize"],w["Timeout"],w["ReservedConcurrentExecutions"],w["Handler"],w["Role"])==("python3.12",["arm64"],128,10,1,"events.dispatch_handler",A("EventWorkerRole"))
+    expected_env={k:aenv[k] for k in ["TABLE_NAME","PILOT_FEED","PILOT_START_EPOCH","PILOT_END_EPOCH","JWT_ISSUER","JWT_AUDIENCE","JWT_SUBJECT","JWT_SCOPE","PILOT_ALLOWED_DIGESTS","PILOT_MAX_EDITIONS"]}
+    expected_env.update({"PILOT_EVENTS_ENABLED":"YES","EVENT_TABLE_NAME":R("EventTable"),"EVENT_KEY_ARN":A("EventKey"),"EVENT_CALLBACK_HOST":R("EventCallbackHost")})
+    assert w["Environment"]["Variables"]==expected_env
+    assert w["Code"]==r["AnalystFunction"]["Properties"]["Code"]
+    assert w["LoggingConfig"]=={"LogFormat":"JSON","ApplicationLogLevel":"ERROR","SystemLogLevel":"INFO","LogGroup":R("EventWorkerLogs")}
+    assert props("EventWorkerAsyncConfig","AWS::Lambda::EventInvokeConfig")=={"FunctionName":R("EventWorker"),"Qualifier":"$LATEST","MaximumRetryAttempts":0,"MaximumEventAgeInSeconds":60}
+    assert set(props("EventScheduleGroup","AWS::Scheduler::ScheduleGroup"))=={"Tags"}
+    sr=props("EventSchedulerRole","AWS::IAM::Role")
+    assert sr["AssumeRolePolicyDocument"]=={"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"scheduler.amazonaws.com"},"Action":"sts:AssumeRole","Condition":{"StringEquals":{"aws:SourceAccount":R("AWS::AccountId")},"ArnEquals":{"aws:SourceArn":A("EventScheduleGroup")}}}]}
+    assert sr["Policies"]==[{"PolicyName":"InvokeDedicatedWorkerOnly","PolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["lambda:InvokeFunction"],"Resource":A("EventWorker")}]}}]
+    assert props("EventSchedule","AWS::Scheduler::Schedule")=={"GroupName":R("EventScheduleGroup"),"FlexibleTimeWindow":{"Mode":"OFF"},"ScheduleExpression":"rate(1 minute)","ScheduleExpressionTimezone":"UTC","StartDate":R("EventScheduleStartUtc"),"EndDate":R("EventScheduleEndUtc"),"State":"ENABLED","Target":{"Arn":A("EventWorker"),"RoleArn":A("EventSchedulerRole"),"Input":"{}","RetryPolicy":{"MaximumRetryAttempts":0,"MaximumEventAgeInSeconds":60}}}
+    assert r["EventSchedule"]["DependsOn"]=="EventWorkerAsyncConfig"
+
+def validate(t):
+    validate_events(t)
+    # Strip only reviewed optional fields, then run original independent checks.
+    old=copy.deepcopy(t)
+    for group,names in [("Resources",EVENT_BASE|EVENT_WORKER|EVENT_SCHED),("Parameters",EVENT_PARAMS),("Rules",EVENT_RULES),("Conditions",EVENT_CONDS),("Outputs",EVENT_OUTS)]:
+        for n in names:old[group].pop(n)
+    old["Resources"]["AnalystRole"]["Properties"]["Policies"].pop()
+    for n in EVENT_ENV:old["Resources"]["AnalystFunction"]["Properties"]["Environment"]["Variables"].pop(n)
+    validate_core(old)
+
 class ContractTest(unittest.TestCase):
     def test_exact_inventory_and_contract(self):validate(load())
     def mutation(self,mut):
@@ -108,7 +195,7 @@ class ContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             r=Path(tmp);src=r/"src";src.mkdir();deps=r/"deps";deps.mkdir()
             (src/"requirements.txt").write_text("\n".join(k+"=="+v for k,v in PINS.items()))
-            for n in ["ledger","receiver"]:(src/(n+".py")).write_text("pass\n")
+            for n in ["event_store","events","ledger","receiver","safe_webhook","signing"]:(src/(n+".py")).write_text("pass\n")
             (src/".env").write_text("not shipped")
             for n,v in PINS.items():
                 norm=n.replace("-","_");meta=deps/(norm+"-"+v+".dist-info");meta.mkdir()
@@ -121,11 +208,36 @@ class ContractTest(unittest.TestCase):
             p,d=build(src,r/"out",deps)
             self.assertEqual(hashlib.sha256(p.read_bytes()).hexdigest(),d)
             with zipfile.ZipFile(p) as a:
-                self.assertIn("ledger.py",a.namelist());self.assertIn("boto3.py",a.namelist());self.assertNotIn(".env",a.namelist());self.assertIsNone(a.testzip())
+                self.assertTrue(all(n in a.namelist() for n in ["event_store.py","events.py","ledger.py","receiver.py","safe_webhook.py","signing.py","boto3.py"]));self.assertNotIn(".env",a.namelist());self.assertIsNone(a.testzip())
             self.assertEqual((p,d),build(src,r/"out",deps))
             (deps/"untracked.txt").write_text("extra")
             with self.assertRaises(ValueError):build(src,r/"out",deps)
             (deps/"untracked.txt").unlink();(deps/"boto3.py").write_text("tampered")
             with self.assertRaises(ValueError):build(src,r/"out",deps)
+
+
+    def test_default_events_off_and_separate_schedule_gate(self):
+        for k in ["EventsEnabled","EventScheduleEnabled"]:
+            self.mutation(lambda t:t["Parameters"][k].update(Default="YES"))
+        self.mutation(lambda t:t["Resources"]["EventWorker"].update(Condition="PilotResourcesEnabled"))
+        self.mutation(lambda t:t["Resources"]["EventSchedule"].update(Condition="PilotEventIngressEnabled"))
+        self.mutation(lambda t:t["Rules"]["EventsRequireExactHost"]["Assertions"][0].update(Assert=True))
+        self.mutation(lambda t:t["Rules"]["EventScheduleRequiresActivation"]["Assertions"][0].update(Assert=True))
+    def test_no_analyst_decrypt_or_publisher_event_authority(self):
+        self.mutation(lambda t:t["Resources"]["AnalystRole"]["Properties"]["Policies"][1]["Fn::If"][1]["PolicyDocument"]["Statement"][2]["Action"].append("kms:Decrypt"))
+        self.mutation(lambda t:t["Resources"]["PublisherRole"]["Properties"]["Policies"].append({"PolicyName":"EventAccess"}))
+    def test_worker_read_only_news_and_exact_kms_context(self):
+        self.mutation(lambda t:t["Resources"]["EventWorkerRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"][1]["Action"].append("dynamodb:UpdateItem"))
+        self.mutation(lambda t:t["Resources"]["EventWorkerRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"][2]["Condition"]["Null"].pop("kms:EncryptionContext:m81_actor"))
+        self.mutation(lambda t:t["Resources"]["EventWorkerRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"][2].update(Resource="*"))
+    def test_scheduler_invocation_and_retry_bound(self):
+        self.mutation(lambda t:t["Resources"]["EventSchedulerRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]["Condition"]["ArnEquals"].update({"aws:SourceArn":"*"}))
+        self.mutation(lambda t:t["Resources"]["EventSchedule"]["Properties"]["Target"]["RetryPolicy"].update(MaximumRetryAttempts=2))
+        self.mutation(lambda t:t["Resources"]["EventSchedule"]["Properties"].pop("EndDate"))
+        self.mutation(lambda t:t["Resources"]["EventWorkerAsyncConfig"]["Properties"].update(MaximumRetryAttempts=2))
+    def test_event_key_deletion_and_callback_no_widening(self):
+        self.mutation(lambda t:t["Resources"]["EventKey"]["Properties"].update(PendingWindowInDays=30))
+        self.mutation(lambda t:t["Parameters"]["EventCallbackHost"].update(AllowedPattern=".*"))
+        self.mutation(lambda t:t["Resources"]["EventTable"]["Properties"].update(StreamSpecification={}))
 
 if __name__=="__main__":unittest.main(verbosity=2)

@@ -376,6 +376,211 @@ class TransportTests(unittest.TestCase):
         schema = result["result"]["tools"][-1]["inputSchema"]["properties"]["result"]
         self.assertEqual(len(schema["oneOf"]), 2)
 
+def modern_event(config=PUB, req=None, version=receiver.MODERN_VERSION):
+    req = copy.deepcopy(req if req is not None else call("publish_news_issue", edition()))
+    req["params"]["_meta"] = {
+        receiver.META_VERSION: version,
+        receiver.META_CAPABILITIES: {},
+        receiver.META_CLIENT: {"name": "fixture", "version": "1.0"},
+    }
+    e = event(config, req)
+    e["headers"].update({"MCP-Protocol-Version": version, "Mcp-Method": req["method"]})
+    if req["method"] == "tools/call":
+        e["headers"]["Mcp-Name"] = req["params"]["name"]
+    return e
+
+
+class ModernTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.ledger = FakeLedger()
+        self.events_calls = []
+        self.service = SimpleNamespace(call=self.event_call)
+
+    def event_call(self, method, params, now):
+        self.events_calls.append((method, params, now))
+        return {"events": []} if method == "events/list" else {"id": "fixture"}
+
+    def run_event(self, e, cfg=PUB, service=None):
+        raw = dispatch(e, self.ledger, cfg, NOW, service)
+        return raw["statusCode"], json.loads(raw["body"]) if raw["body"] else None
+
+    def reject(self, e, status, code, cfg=PUB, service=None):
+        before = (len(self.ledger.calls), len(self.events_calls))
+        got, msg = self.run_event(e, cfg, service)
+        self.assertEqual(got, status)
+        if code is not None:
+            self.assertEqual(msg["error"]["code"], code)
+        self.assertEqual((len(self.ledger.calls), len(self.events_calls)), before)
+        return msg
+
+    def test_discover_and_tools_modern_request_shape(self):
+        e = modern_event(PUB, rpc("server/discover", request_id="discover-1"))
+        s, msg = self.run_event(e)
+        self.assertEqual(s, 200)
+        r = msg["result"]
+        self.assertEqual(msg["id"], "discover-1")
+        self.assertEqual(r["resultType"], "complete")
+        self.assertEqual(r["supportedVersions"], ["2026-07-28", "2025-11-25"])
+        self.assertEqual(r["capabilities"], {"tools": {"listChanged": False}})
+        self.assertEqual(r["_meta"], {receiver.META_SERVER: receiver.SERVER_INFO})
+        self.assertEqual((r["ttlMs"], r["cacheScope"]), (0, "private"))
+        for cfg, names in [(PUB, ["publish_news_issue"]),
+                            (AN, ["list_pending_news", "claim_news_issue", "commit_news_issue"])]:
+            e = modern_event(cfg, rpc("tools/list"))
+            body = json.loads(e["body"])
+            del body["params"]["_meta"][receiver.META_CLIENT]
+            e["body"] = json.dumps(body)
+            s, msg = self.run_event(e, cfg)
+            self.assertEqual(s, 200)
+            self.assertEqual([t["name"] for t in msg["result"]["tools"]], names)
+            self.assertEqual(msg["result"]["resultType"], "complete")
+            self.assertEqual((msg["result"]["ttlMs"], msg["result"]["cacheScope"]), (0, "private"))
+            self.assertEqual(msg["result"]["_meta"], {receiver.META_SERVER: receiver.SERVER_INFO})
+        self.assertFalse(self.ledger.calls)
+
+    def test_modern_publish_call_without_prior_handshake_and_base64_name(self):
+        e = modern_event()
+        e["headers"]["Mcp-Name"] = "=?base64?" + base64.b64encode(b"publish_news_issue").decode() + "?="
+        status, msg = self.run_event(e)
+        self.assertEqual(status, 200)
+        self.assertEqual(msg["result"]["resultType"], "complete")
+        self.assertFalse(msg["result"]["isError"])
+        self.assertEqual(msg["result"]["structuredContent"]["edition_id"], ISSUE)
+        self.assertEqual(self.ledger.calls[-1], ("publish", edition(), digest(edition()), NOW))
+        # Production content fences remain active after modern routing.
+        cfg = replace(PUB, allowed_digests=(digest(edition()),))
+        bad = edition()
+        bad["articles"][0]["headline"] = "unregistered synthetic text"
+        before = len(self.ledger.calls)
+        s, msg = self.run_event(modern_event(cfg, call("publish_news_issue", bad)), cfg)
+        self.assertEqual(s, 200)
+        self.assertEqual(msg["result"]["resultType"], "complete")
+        self.assertTrue(msg["result"]["isError"])
+        self.assertEqual(msg["result"]["structuredContent"]["code"], "unregistered_fixture")
+        self.assertEqual(len(self.ledger.calls), before)
+
+    def test_missing_and_mismatched_meta_headers(self):
+        for key in ("MCP-Protocol-Version", "Mcp-Method", "Mcp-Name"):
+            e = modern_event()
+            del e["headers"][key]
+            self.reject(e, 400, -32020)
+        for key, value in [("MCP-Protocol-Version", "2025-11-25"),
+                           ("Mcp-Method", "TOOLS/CALL"), ("Mcp-Name", "claim_news_issue"),
+                           ("Mcp-Name", "=?base64?!!!?="), ("Mcp-Name", " publish_news_issue"),
+                           ("Mcp-Param-unapproved", "x")]:
+            e = modern_event()
+            e["headers"][key] = value
+            self.reject(e, 400, -32020)
+        for missing in ("_meta", receiver.META_VERSION, receiver.META_CAPABILITIES):
+            e = modern_event()
+            body = json.loads(e["body"])
+            if missing == "_meta":
+                del body["params"]["_meta"]
+            else:
+                del body["params"]["_meta"][missing]
+            e["body"] = json.dumps(body)
+            self.reject(e, 400, -32602)
+        for key, value in [(receiver.META_CLIENT, {"name": 12, "version": "1"}),
+                           (receiver.META_CAPABILITIES, []), (receiver.META_VERSION, 20260728)]:
+            e = modern_event()
+            body = json.loads(e["body"])
+            body["params"]["_meta"][key] = value
+            e["body"] = json.dumps(body)
+            self.reject(e, 400, -32602)
+        msg = self.reject(modern_event(version="2099-01-01"), 400, -32022)
+        self.assertEqual(msg["error"]["data"], {
+            "supported": ["2026-07-28", "2025-11-25"], "requested": "2099-01-01"})
+        e = modern_event()
+        body = json.loads(e["body"])
+        body["params"]["_meta"]["untrusted"] = "client-asserted scope"
+        body["params"]["_meta"][receiver.META_CLIENT]["name"] = AN.subject
+        e["body"] = json.dumps(body)
+        del e["requestContext"]["authorizer"]
+        self.reject(e, 403, None)
+
+    def test_modern_removed_unsupported_and_no_execution(self):
+        for method in ("ping", "initialize", "subscriptions/listen", "resources/list", "invented/method"):
+            self.reject(modern_event(PUB, rpc(method)), 404, -32601)
+        self.reject(modern_event(PUB, rpc("notifications/initialized", request_id=None)), 400, -32600)
+        self.reject(modern_event(PUB, rpc("tools/list", {"cursor": "unsupported"})), 400, -32602)
+        self.reject(modern_event(PUB, call("list_pending_news")), 400, -32602)
+        e = modern_event()
+        e["requestContext"]["http"]["method"] = "DELETE"
+        e["routeKey"] = "DELETE /mcp/publisher"
+        self.reject(e, 405, None)
+        self.assertEqual(self.run_event(event(PUB, rpc("ping"))),
+                         (200, {"jsonrpc": "2.0", "id": 1, "result": {}}))
+
+    def test_events_opt_in_only_analyst_auth_and_version(self):
+        e = modern_event(AN, rpc("server/discover"))
+        _, msg = self.run_event(e, AN)
+        self.assertNotIn("events", msg["result"]["capabilities"])
+        _, msg = self.run_event(e, AN, self.service)
+        self.assertEqual(msg["result"]["capabilities"]["events"], {})
+        init = rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                  "clientInfo": {"name": "fixture", "version": "1"}})
+        _, msg = self.run_event(event(AN, init), AN, self.service)
+        self.assertEqual(msg["result"]["capabilities"]["events"], {})
+        self.assertNotIn("resultType", msg["result"])
+        _, msg = self.run_event(modern_event(PUB, rpc("server/discover")), PUB, self.service)
+        self.assertNotIn("events", msg["result"]["capabilities"])
+        self.reject(modern_event(PUB, rpc("events/list")), 404, -32601, PUB, self.service)
+        self.reject(modern_event(AN, rpc("events/list")), 404, -32601, AN)
+        for method in receiver.EVENT_METHODS:
+            status, msg = self.run_event(modern_event(AN, rpc(method)), AN, self.service)
+            self.assertEqual(status, 200)
+            self.assertEqual(msg["result"]["resultType"], "complete")
+            self.assertEqual(self.events_calls[-1], (method, {}, NOW))
+        status, msg = self.run_event(event(AN, rpc("events/list")), AN, self.service)
+        self.assertEqual(status, 200)
+        self.assertNotIn("resultType", msg["result"])
+        e = modern_event(AN, rpc("events/subscribe"))
+        e["headers"]["Mcp-Method"] = "events/unsubscribe"
+        self.reject(e, 400, -32020, AN, self.service)
+        e = modern_event(AN, rpc("events/list"))
+        e["requestContext"]["authorizer"]["jwt"]["claims"]["sub"] = PUB.subject
+        self.reject(e, 403, None, AN, self.service)
+
+    def test_event_errors_never_echo_callback_text(self):
+        class EventsError(Exception):
+            def __init__(self, code, reason):
+                self.code = code
+                self.reason = reason
+                self.message = "PRIVATE_CALLBACK_SECRET"
+        for reason, expected in [("unsafe_destination", "challenge_failed"), ("timeout", "timeout"),
+                                 ("PRIVATE_CALLBACK_SECRET", "challenge_failed")]:
+            service = SimpleNamespace(call=lambda *args: (_ for _ in ()).throw(EventsError(-32015, reason)))
+            with patch.dict("sys.modules", {"events": SimpleNamespace(EventsError=EventsError)}):
+                status, msg = self.run_event(modern_event(AN, rpc("events/subscribe")), AN, service)
+            self.assertEqual(status, 400)
+            self.assertEqual(msg["error"]["code"], -32015)
+            self.assertEqual(msg["error"]["data"], {"reason": expected})
+            self.assertNotIn("PRIVATE_CALLBACK_SECRET", json.dumps(msg))
+
+    def test_production_event_factory_passes_exp_only_after_authorization(self):
+        factory_calls = []
+        def factory(**kwargs):
+            factory_calls.append(kwargs)
+            return self.service
+        service_mod = SimpleNamespace(EventsService=SimpleNamespace(from_environment=factory))
+        fixture = SimpleNamespace(Ledger=SimpleNamespace(from_environment=lambda: self.ledger))
+        environment = env(AN)
+        environment["PILOT_EVENTS_ENABLED"] = "YES"
+        valid = modern_event(AN, rpc("events/list"))
+        bad = copy.deepcopy(valid)
+        del bad["requestContext"]["authorizer"]
+        invalid_header = copy.deepcopy(valid)
+        invalid_header["headers"]["Mcp-Method"] = "events/subscribe"
+        with patch.dict("os.environ", environment, clear=True), patch.dict("sys.modules",
+                {"ledger": fixture, "events": service_mod}), patch.object(receiver.time, "time", return_value=NOW):
+            self.assertEqual(receiver.handler(bad, None)["statusCode"], 403)
+            self.assertEqual(receiver.handler(invalid_header, None)["statusCode"], 400)
+            self.assertFalse(factory_calls)
+            raw = receiver.handler(valid, None)
+        self.assertEqual(raw["statusCode"], 200)
+        self.assertEqual(factory_calls, [{"auth_expires": END}])
+        self.assertEqual(self.events_calls, [("events/list", {}, NOW)])
+
 
 if __name__ == "__main__":
     unittest.main()

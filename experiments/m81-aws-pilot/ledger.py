@@ -130,22 +130,29 @@ class Ledger:
                 "ExpressionAttributeValues":_encode({":issued":issued})}})
         elif correction is not None:
             raise LedgerError("invalid","Only a correction may name its earlier issue")
+        # Allocate a monotonic accepted-edition sequence in the same transaction.
+        # This fences subscribe/no-replay against concurrent publication.
+        quota=self._get("QUOTA")
+        prior=quota["accepted"] if quota else 0
+        if prior>=self.limit:raise LedgerError("quota","Accepted-edition quota reached")
+        sequence=prior+1
         event_id=str(uuid.uuid5(uuid.NAMESPACE_URL,"m81-pilot/"+self.feed+"/"+eid))
         # Internal outbox body; not a registered OpenAI event envelope.
         body=json.dumps({"edition_id":eid,"event_id":event_id,"feed_id":self.feed,
                    "event_type":"news.issue.created"},ensure_ascii=True,sort_keys=True,separators=(",",":"))
         item={"edition_id":eid,"edition":edition,"issued_epoch":issued,"stored_at":now,
-              "digest":digest,"event_id":event_id}
+              "digest":digest,"event_id":event_id,"edition_seq":sequence}
         actions=[
             self._put(key,item),
             self._put("WORK#"+eid,{"edition_id":eid,"phase":"pending","version":0,"attempts":0,"stored_at":now}),
             self._put("EVENT#"+event_id,{"edition_id":eid,"event_id":event_id,"phase":"pending_not_dispatched",
-                "body":body,"body_digest":hashlib.sha256(body.encode()).hexdigest(),"stored_at":now}),
+                "body":body,"body_digest":hashlib.sha256(body.encode()).hexdigest(),"stored_at":now,
+                "edition_seq":sequence}),
             {"Update":{"TableName":self.table,"Key":self._key("QUOTA"),
-                "UpdateExpression":"SET #n = if_not_exists(#n, :zero) + :one",
-                "ConditionExpression":"attribute_not_exists(#n) OR #n < :max",
+                "UpdateExpression":"SET #n = :next",
+                "ConditionExpression":("attribute_not_exists(#n)" if quota is None else "#n = :prior"),
                 "ExpressionAttributeNames":{"#n":"accepted"},
-                "ExpressionAttributeValues":_encode({":zero":0,":one":1,":max":self.limit})}},*checks]
+                "ExpressionAttributeValues":_encode({":next":sequence, **({":prior":prior} if quota is not None else {})})}},*checks]
         if self._txn(actions):return self._edition_receipt(item,digest,"accepted")
         existing=self._get(key)
         if existing:return self._edition_receipt(existing,digest,"duplicate")

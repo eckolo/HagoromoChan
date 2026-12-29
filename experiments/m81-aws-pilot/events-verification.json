@@ -1,0 +1,55 @@
+{
+  "parent": "1068dbf98ad86e05ded529a203604bc354f899c9",
+  "local_tests": {
+    "passed": 57,
+    "failed": 0,
+    "full_run": 56,
+    "additional_real_handler": 1,
+    "transport": 21,
+    "ddb_ledger": 8,
+    "signing": 1,
+    "iac": 17,
+    "ddb_events": 7,
+    "local_https": 3
+  },
+  "ddb_local": "3.3.2",
+  "cfn_lint": {
+    "version": "1.64.0",
+    "region": "ap-northeast-1",
+    "exit": 0,
+    "warnings": 0
+  },
+  "package": {
+    "sha256": "0a77ffcf569025764fd052a68aa3d4079b6d43085be6a35094e50eca0caa3bd4",
+    "bytes": 18558739,
+    "identical_builds": 2,
+    "uploaded": false
+  },
+  "sha256": {
+    "receiver.py": "b1687d3b0c439a6bf18f6dea7917ff9704a0df57de67917eb1a3a137fec88bb9",
+    "ledger.py": "f17aefe6dd53526300a344b6226aaa33b7af1574125dc42a70d52e17fc2e122b",
+    "event_store.py": "8d0c6dc704ea2c6b8ab91f121e2bd282529f95badc8d08da966f47395db1751c",
+    "events.py": "b9562f65c972159248d54614f5bb53ac1686ce968da7d7422f9d861af2c3457d",
+    "safe_webhook.py": "277d40094e0a28c82194f09d542b5ba07efc262284da3e6445a5eede282cb98b",
+    "signing.py": "c2a0e5168b9c8c7c918517b468871dad92de697afce1e518c6b289e21695dd4d",
+    "test_receiver.py": "bfbb8f65fba7be439afdcac9bfbe7fcfd598420ada28d2d408df4d04322e074f",
+    "test_ledger.py": "0298bdff5824ee08c4a7fb989f223c71fe13cae96276445930509819ea1dfc69",
+    "test_template.py": "a5d273e68f9aee12fd7df3c5287e4646a5aff10b2f5bafb4e6606d70f749d4a2",
+    "test_events.py": "0492774f1a1b054b46829a63f41289e207d25ef04ba52fffaaa34166d325a7a6",
+    "test_safe_webhook.py": "54bdf017012591329991cedb132bb836e1990236350126b8ecc9c39a4b9031a0",
+    "test_signing.py": "8760c2ede4bb1ec3c7c27c0d589acb51bd6ee6960768e343ae3b72a42eb9f1aa",
+    "template.json": "8c34bf4fc5771baceac5b82f93e3a976b2db9cd9cd4ee1a5c1b7e074e9edaaec",
+    "package_candidate.py": "02f87d6001b73d00cb2795a32b9fab6e444b0e8ca57060c179b07aa245f3816c",
+    "requirements.txt": "8b6336487ae099894b5bc16f0d253c818708edbd85f5f73de21a860a97b597b6",
+    "requirements-test.txt": "fe6602c94058575b4ff3c08d7daccdede41af5a9fb590227a0f09624de294624"
+  },
+  "default_events": "NO",
+  "default_schedule": "NO",
+  "unverified": [
+    "managed AWS/IAM/KMS",
+    "real OAuth discovery/JWT/early revoke",
+    "actual callback domain/official Events subscription and Dot wake",
+    "real Grok and SSP integration"
+  ],
+  "scope": "synthetic local test only; zero AWS resources, external callbacks, registrations, purchase or billing"
+}
