@@ -1,0 +1,1040 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "M81 synthetic pilot only. No callbacks, schedules, SSP modification or automatic deployment.",
+  "Parameters": {
+    "PilotApproved": {
+      "Type": "String",
+      "Description": "YES only after separate account, spending, OAuth, duration and retention approval.",
+      "AllowedValues": [
+        "NO",
+        "YES"
+      ],
+      "Default": "NO"
+    },
+    "IngressEnabled": {
+      "Type": "String",
+      "Description": "NO closes dedicated API. YES enables authenticated POST tools and GET refusal routes.",
+      "AllowedValues": [
+        "NO",
+        "YES"
+      ],
+      "Default": "NO"
+    },
+    "PilotFeed": {
+      "Type": "String",
+      "Description": "Dedicated synthetic feed only.",
+      "AllowedPattern": "^m81-synthetic(?:-[a-z0-9-]+)?$",
+      "MinLength": 13,
+      "MaxLength": 64
+    },
+    "PilotStartEpoch": {
+      "Type": "Number",
+      "MinValue": 1,
+      "MaxValue": 2147483647,
+      "Description": "UTC integer epoch seconds; <=7 days checked in handler."
+    },
+    "PilotEndEpoch": {
+      "Type": "Number",
+      "MinValue": 1,
+      "MaxValue": 2147483647,
+      "Description": "UTC integer epoch seconds; function cutoff is not physical API removal."
+    },
+    "AllowedEditionDigests": {
+      "Type": "String",
+      "Description": "Exactly 1-16 comma-delimited lowercase canonical SHA256 digests of preapproved synthetic fixture editions.",
+      "AllowedPattern": "^[0-9a-f]{64}(?:,[0-9a-f]{64}){0,15}$",
+      "MinLength": 64,
+      "MaxLength": 1040
+    },
+    "ArtifactBucket": {
+      "Type": "String",
+      "Description": "Approved Tokyo versioned artifact bucket, not created here.",
+      "AllowedPattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+      "MinLength": 3,
+      "MaxLength": 63
+    },
+    "ArtifactKey": {
+      "Type": "String",
+      "Description": "Dedicated content-addressed pilot ZIP object.",
+      "AllowedPattern": "^m81-pilot/[0-9a-f]{64}\\.zip$",
+      "MinLength": 78,
+      "MaxLength": 78
+    },
+    "ArtifactVersion": {
+      "Type": "String",
+      "Description": "Exact non-null S3 object VersionId.",
+      "AllowedPattern": "^(?!null$)[A-Za-z0-9_+./=-]+$",
+      "MinLength": 1,
+      "MaxLength": 1024
+    },
+    "PublisherIssuer": {
+      "Type": "String",
+      "Description": "Exact authorized publisher access token issuer; not a secret.",
+      "AllowedPattern": "^https://[^\\s?#]+$",
+      "MinLength": 9,
+      "MaxLength": 512
+    },
+    "PublisherAudience": {
+      "Type": "String",
+      "Description": "Exact authorized publisher access token audience; not a secret.",
+      "AllowedPattern": "^[^\\s,]+$",
+      "MinLength": 1,
+      "MaxLength": 512
+    },
+    "PublisherSubject": {
+      "Type": "String",
+      "Description": "Exact authorized publisher access token subject; not a secret.",
+      "AllowedPattern": "^[^\\s,]+$",
+      "MinLength": 1,
+      "MaxLength": 512,
+      "NoEcho": true
+    },
+    "PublisherScope": {
+      "Type": "String",
+      "Description": "Exact authorized publisher access token scope; not a secret.",
+      "AllowedPattern": "^[A-Za-z0-9_:/.~-]+$",
+      "MinLength": 1,
+      "MaxLength": 128
+    },
+    "AnalystIssuer": {
+      "Type": "String",
+      "Description": "Exact authorized analyst access token issuer; not a secret.",
+      "AllowedPattern": "^https://[^\\s?#]+$",
+      "MinLength": 9,
+      "MaxLength": 512
+    },
+    "AnalystAudience": {
+      "Type": "String",
+      "Description": "Exact authorized analyst access token audience; not a secret.",
+      "AllowedPattern": "^[^\\s,]+$",
+      "MinLength": 1,
+      "MaxLength": 512
+    },
+    "AnalystSubject": {
+      "Type": "String",
+      "Description": "Exact authorized analyst access token subject; not a secret.",
+      "AllowedPattern": "^[^\\s,]+$",
+      "MinLength": 1,
+      "MaxLength": 512,
+      "NoEcho": true
+    },
+    "AnalystScope": {
+      "Type": "String",
+      "Description": "Exact authorized analyst access token scope; not a secret.",
+      "AllowedPattern": "^[A-Za-z0-9_:/.~-]+$",
+      "MinLength": 1,
+      "MaxLength": 128
+    }
+  },
+  "Rules": {
+    "ApprovalRequired": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "PilotApproved"
+              },
+              "YES"
+            ]
+          },
+          "AssertDescription": "No deployment until separately approved; this default intentionally fails."
+        }
+      ]
+    },
+    "DistinctCallerContracts": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "PublisherAudience"
+                  },
+                  {
+                    "Ref": "AnalystAudience"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Publisher and analyst audience must differ."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "PublisherSubject"
+                  },
+                  {
+                    "Ref": "AnalystSubject"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Publisher and analyst subject must differ."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "PublisherScope"
+                  },
+                  {
+                    "Ref": "AnalystScope"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Publisher and analyst scope must differ."
+        }
+      ]
+    }
+  },
+  "Conditions": {
+    "PilotResourcesEnabled": {
+      "Fn::And": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "PilotApproved"
+            },
+            "YES"
+          ]
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "AWS::Region"
+            },
+            "ap-northeast-1"
+          ]
+        }
+      ]
+    },
+    "PilotIngressEnabled": {
+      "Fn::And": [
+        {
+          "Condition": "PilotResourcesEnabled"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "IngressEnabled"
+            },
+            "YES"
+          ]
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "Ledger": {
+      "Type": "AWS::DynamoDB::Table",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "BillingMode": "PAY_PER_REQUEST",
+        "TableClass": "STANDARD",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "pk",
+            "AttributeType": "S"
+          },
+          {
+            "AttributeName": "sk",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "pk",
+            "KeyType": "HASH"
+          },
+          {
+            "AttributeName": "sk",
+            "KeyType": "RANGE"
+          }
+        ],
+        "DeletionProtectionEnabled": false,
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "Api": {
+      "Type": "AWS::ApiGatewayV2::Api",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-m81-synthetic"
+        },
+        "ProtocolType": "HTTP",
+        "Tags": {
+          "Purpose": "M81-synthetic-pilot",
+          "Feed": {
+            "Ref": "PilotFeed"
+          }
+        },
+        "Description": "Dedicated synthetic pilot: authenticated POST tools, GET refusal."
+      }
+    },
+    "ApiStage": {
+      "Type": "AWS::ApiGatewayV2::Stage",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "StageName": "pilot",
+        "AutoDeploy": true,
+        "DefaultRouteSettings": {
+          "DetailedMetricsEnabled": false,
+          "ThrottlingRateLimit": 1,
+          "ThrottlingBurstLimit": 2
+        },
+        "Tags": {
+          "Purpose": "M81-synthetic-pilot",
+          "Feed": {
+            "Ref": "PilotFeed"
+          }
+        }
+      },
+      "DependsOn": [
+        "PublisherRoute",
+        "PublisherGetRoute",
+        "PublisherInvoke",
+        "PublisherGetInvoke",
+        "AnalystRoute",
+        "AnalystGetRoute",
+        "AnalystInvoke",
+        "AnalystGetInvoke"
+      ]
+    },
+    "PublisherLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 7,
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "PublisherRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "DedicatedFeedAccess",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "FeedOnly",
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:ConditionCheckItem"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Ledger",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "ForAllValues:StringEquals": {
+                      "dynamodb:LeadingKeys": [
+                        {
+                          "Fn::Sub": "FEED#${PilotFeed}"
+                        }
+                      ]
+                    },
+                    "Null": {
+                      "dynamodb:LeadingKeys": "false"
+                    }
+                  }
+                },
+                {
+                  "Sid": "DedicatedLogStreams",
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${PublisherLogs}:log-stream:*"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "PublisherFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Runtime": "python3.12",
+        "Architectures": [
+          "arm64"
+        ],
+        "MemorySize": 128,
+        "Timeout": 10,
+        "ReservedConcurrentExecutions": 1,
+        "Handler": "receiver.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "PublisherRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          },
+          "S3ObjectVersion": {
+            "Ref": "ArtifactVersion"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "TABLE_NAME": {
+              "Ref": "Ledger"
+            },
+            "PILOT_ROLE": "publisher",
+            "PILOT_FEED": {
+              "Ref": "PilotFeed"
+            },
+            "PILOT_START_EPOCH": {
+              "Ref": "PilotStartEpoch"
+            },
+            "PILOT_END_EPOCH": {
+              "Ref": "PilotEndEpoch"
+            },
+            "JWT_ISSUER": {
+              "Ref": "PublisherIssuer"
+            },
+            "JWT_AUDIENCE": {
+              "Ref": "PublisherAudience"
+            },
+            "JWT_SUBJECT": {
+              "Ref": "PublisherSubject"
+            },
+            "JWT_SCOPE": {
+              "Ref": "PublisherScope"
+            },
+            "PILOT_MAX_EDITIONS": "100",
+            "PILOT_ALLOWED_DIGESTS": {
+              "Ref": "AllowedEditionDigests"
+            }
+          }
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "ApplicationLogLevel": "ERROR",
+          "SystemLogLevel": "INFO",
+          "LogGroup": {
+            "Ref": "PublisherLogs"
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "PublisherAuthorizer": {
+      "Type": "AWS::ApiGatewayV2::Authorizer",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "Name": "PublisherJwt",
+        "AuthorizerType": "JWT",
+        "IdentitySource": [
+          "$request.header.Authorization"
+        ],
+        "JwtConfiguration": {
+          "Audience": [
+            {
+              "Ref": "PublisherAudience"
+            }
+          ],
+          "Issuer": {
+            "Ref": "PublisherIssuer"
+          }
+        }
+      }
+    },
+    "PublisherIntegration": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationMethod": "POST",
+        "PayloadFormatVersion": "2.0",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "PublisherFunction",
+            "Arn"
+          ]
+        },
+        "TimeoutInMillis": 12000
+      }
+    },
+    "PublisherRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "POST /mcp/publisher",
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PublisherAuthorizer"
+        },
+        "AuthorizationScopes": [
+          {
+            "Ref": "PublisherScope"
+          }
+        ],
+        "Target": {
+          "Fn::Sub": "integrations/${PublisherIntegration}"
+        }
+      }
+    },
+    "PublisherInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PublisherFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/pilot/POST/mcp/publisher"
+        }
+      }
+    },
+    "PublisherGetRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "GET /mcp/publisher",
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PublisherAuthorizer"
+        },
+        "AuthorizationScopes": [
+          {
+            "Ref": "PublisherScope"
+          }
+        ],
+        "Target": {
+          "Fn::Sub": "integrations/${PublisherIntegration}"
+        }
+      }
+    },
+    "PublisherGetInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PublisherFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/pilot/GET/mcp/publisher"
+        }
+      }
+    },
+    "AnalystLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 7,
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "AnalystRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "DedicatedFeedAccess",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "FeedOnly",
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:Query",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:PutItem"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Ledger",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "ForAllValues:StringEquals": {
+                      "dynamodb:LeadingKeys": [
+                        {
+                          "Fn::Sub": "FEED#${PilotFeed}"
+                        }
+                      ]
+                    },
+                    "Null": {
+                      "dynamodb:LeadingKeys": "false"
+                    }
+                  }
+                },
+                {
+                  "Sid": "DedicatedLogStreams",
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AnalystLogs}:log-stream:*"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "AnalystFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Runtime": "python3.12",
+        "Architectures": [
+          "arm64"
+        ],
+        "MemorySize": 128,
+        "Timeout": 10,
+        "ReservedConcurrentExecutions": 1,
+        "Handler": "receiver.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "AnalystRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          },
+          "S3ObjectVersion": {
+            "Ref": "ArtifactVersion"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "TABLE_NAME": {
+              "Ref": "Ledger"
+            },
+            "PILOT_ROLE": "analyst",
+            "PILOT_FEED": {
+              "Ref": "PilotFeed"
+            },
+            "PILOT_START_EPOCH": {
+              "Ref": "PilotStartEpoch"
+            },
+            "PILOT_END_EPOCH": {
+              "Ref": "PilotEndEpoch"
+            },
+            "JWT_ISSUER": {
+              "Ref": "AnalystIssuer"
+            },
+            "JWT_AUDIENCE": {
+              "Ref": "AnalystAudience"
+            },
+            "JWT_SUBJECT": {
+              "Ref": "AnalystSubject"
+            },
+            "JWT_SCOPE": {
+              "Ref": "AnalystScope"
+            },
+            "PILOT_MAX_EDITIONS": "100",
+            "PILOT_ALLOWED_DIGESTS": {
+              "Ref": "AllowedEditionDigests"
+            }
+          }
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "ApplicationLogLevel": "ERROR",
+          "SystemLogLevel": "INFO",
+          "LogGroup": {
+            "Ref": "AnalystLogs"
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-synthetic-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "PilotFeed"
+            }
+          }
+        ]
+      }
+    },
+    "AnalystAuthorizer": {
+      "Type": "AWS::ApiGatewayV2::Authorizer",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "Name": "AnalystJwt",
+        "AuthorizerType": "JWT",
+        "IdentitySource": [
+          "$request.header.Authorization"
+        ],
+        "JwtConfiguration": {
+          "Audience": [
+            {
+              "Ref": "AnalystAudience"
+            }
+          ],
+          "Issuer": {
+            "Ref": "AnalystIssuer"
+          }
+        }
+      }
+    },
+    "AnalystIntegration": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationMethod": "POST",
+        "PayloadFormatVersion": "2.0",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "AnalystFunction",
+            "Arn"
+          ]
+        },
+        "TimeoutInMillis": 12000
+      }
+    },
+    "AnalystRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "POST /mcp/analyst",
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "AnalystAuthorizer"
+        },
+        "AuthorizationScopes": [
+          {
+            "Ref": "AnalystScope"
+          }
+        ],
+        "Target": {
+          "Fn::Sub": "integrations/${AnalystIntegration}"
+        }
+      }
+    },
+    "AnalystInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "AnalystFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/pilot/POST/mcp/analyst"
+        }
+      }
+    },
+    "AnalystGetRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "GET /mcp/analyst",
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "AnalystAuthorizer"
+        },
+        "AuthorizationScopes": [
+          {
+            "Ref": "AnalystScope"
+          }
+        ],
+        "Target": {
+          "Fn::Sub": "integrations/${AnalystIntegration}"
+        }
+      }
+    },
+    "AnalystGetInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "AnalystFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/pilot/GET/mcp/analyst"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "LedgerName": {
+      "Value": {
+        "Ref": "Ledger"
+      },
+      "Condition": "PilotResourcesEnabled"
+    },
+    "ApiId": {
+      "Value": {
+        "Ref": "Api"
+      },
+      "Condition": "PilotIngressEnabled"
+    },
+    "PublisherUrl": {
+      "Value": {
+        "Fn::Sub": "${Api.ApiEndpoint}/pilot/mcp/publisher"
+      },
+      "Condition": "PilotIngressEnabled"
+    },
+    "PublisherFunction": {
+      "Value": {
+        "Ref": "PublisherFunction"
+      },
+      "Condition": "PilotResourcesEnabled"
+    },
+    "PublisherLogGroup": {
+      "Value": {
+        "Ref": "PublisherLogs"
+      },
+      "Condition": "PilotResourcesEnabled"
+    },
+    "AnalystUrl": {
+      "Value": {
+        "Fn::Sub": "${Api.ApiEndpoint}/pilot/mcp/analyst"
+      },
+      "Condition": "PilotIngressEnabled"
+    },
+    "AnalystFunction": {
+      "Value": {
+        "Ref": "AnalystFunction"
+      },
+      "Condition": "PilotResourcesEnabled"
+    },
+    "AnalystLogGroup": {
+      "Value": {
+        "Ref": "AnalystLogs"
+      },
+      "Condition": "PilotResourcesEnabled"
+    }
+  }
+}

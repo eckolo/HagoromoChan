@@ -1,0 +1,60 @@
+{
+  "core_commit_base": "de9a5f77010e16fdf2c7286ecc4e2d1f40776fb1",
+  "main_observed": "b0a5c571b8ca10e14235f5cc425de303cef08dd7",
+  "runtime": {
+    "python": "3.12.16",
+    "java": "21.0.13.1",
+    "dynamodb_local": "3.3.2",
+    "official_archive_sha256": "7a94eb65f81aee270738751a4e5e3e6a7ad02a5d25194f55b83e08ec2ba6342b"
+  },
+  "tests": {
+    "total": 35,
+    "passed": 35,
+    "transport": 14,
+    "real_local_dynamodb": 8,
+    "actual_hmac": 1,
+    "template_packaging": 12,
+    "cfn_lint_ap_northeast_1": {
+      "version": "1.64.0",
+      "exit": 0,
+      "warnings": 0
+    },
+    "fixed_fixture": {
+      "manual": 1,
+      "daily": 7,
+      "unique_sha256": 8
+    }
+  },
+  "local_package": {
+    "size_bytes": 18544234,
+    "sha256": "f73647dde788ff9b0b7d9e5ea527c859ffc3ef6e3b392893aa4561b90e442b23",
+    "repeated_exact": true,
+    "git_binary_or_upload": false
+  },
+  "local_only": true,
+  "external_unverified": [
+    "AWS IAM/API Gateway/JWT managed verification",
+    "OAuth discovery and live authentication",
+    "Grok unattended scheduled publication",
+    "OpenAI verified subscription/dispatch and actual Dot wake",
+    "SSP delivery",
+    "account-specific charges"
+  ],
+  "file_sha256": {
+    "IAC-OPERATIONS.md": "debb82b0fd38fb1e4348b46aae01047bd11db01a0100a4c934cadb4f4138381f",
+    "test_receiver.py": "f262b82725d30ad518dc27a07022e8905770cd1542ceee574d3dbba625669042",
+    "make_fixture.py": "976503d02e4a4e413a372757499d47e3da3b142f2292ed0a6eb5549c62d1a81f",
+    "package_candidate.py": "c2a18dee535c91313b4fe001e60934f523af6d26282930ecdd846f0fdfb5024a",
+    "README.md": "27d5ddcc825c77b790832b3dfdc21fc32de6d0ad2f317f9f6b35c1ac068445ed",
+    "test_ledger.py": "0298bdff5824ee08c4a7fb989f223c71fe13cae96276445930509819ea1dfc69",
+    "test_signing.py": "8760c2ede4bb1ec3c7c27c0d589acb51bd6ee6960768e343ae3b72a42eb9f1aa",
+    "estimate_cost.py": "dda7112cb7f5f60e6dc6cacf8a0c7abef7f70ccedb7f5dbb336fc4f3b9d29520",
+    "ledger.py": "31212e12d5d6ce997513ca1467b87eedff221f64cc0779a13f49b3f920e1d7f6",
+    "template.json": "cf6b5cb87f57619094b96d657fa64b6ddec4bc4551580f0199b00dec4e826e79",
+    "receiver.py": "f965941f29cc5d4c10f499c50f74e28391e493141db6fe663ea6a441f5cdfbfe",
+    "requirements.txt": "8b6336487ae099894b5bc16f0d253c818708edbd85f5f73de21a860a97b597b6",
+    "signing.py": "c2a0e5168b9c8c7c918517b468871dad92de697afce1e518c6b289e21695dd4d",
+    "pricing.json": "8aa6900612f6db6f510c60d3d025a09c281a344204b21276f96b0e99166a1eaf",
+    "test_template.py": "5d79f36bb6432cd51cf29a4b8008811ebea8d697db55444b58b757eee3cff7c4"
+  }
+}

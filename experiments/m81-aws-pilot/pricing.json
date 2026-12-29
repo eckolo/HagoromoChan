@@ -1,0 +1,62 @@
+{
+  "checked_at_jst": "2026-12-29T20:24:00+09:00",
+  "region": "ap-northeast-1",
+  "currency": "USD",
+  "free_tier_applied": false,
+  "tax_exchange_account_specific_credits_included": false,
+  "unit_prices": {
+    "http_api_per_million": 1.29,
+    "lambda_request_per_million": 0.2,
+    "lambda_arm_gb_second": 1.33334e-05,
+    "lambda_x86_gb_second": 1.66667e-05,
+    "dynamodb_write_per_million": 0.715,
+    "dynamodb_read_per_million": 0.1425,
+    "dynamodb_storage_gb_month": 0.285,
+    "cloudwatch_log_ingest_gb": 0.76,
+    "cloudwatch_log_archive_gb_month": 0.033,
+    "internet_egress_gb": 0.114,
+    "standard_alarm_month": 0.1,
+    "scheduler_per_million": 1.25,
+    "optional_pitr_gb_month": 0.228,
+    "s3_standard_gb_month": 0.025,
+    "s3_put_per_request": 4.7e-06,
+    "s3_get_per_request": 3.7e-07
+  },
+  "quantities": {
+    "days": 7,
+    "approved_fixture_editions": 8,
+    "accepted_edition_hard_row_limit": 100,
+    "analysis_planning_limit": 100,
+    "http_api_requests": 5000,
+    "lambda_requests": 5000,
+    "lambda_memory_gb": 0.125,
+    "lambda_seconds_per_request": 1,
+    "dynamodb_write_units": 60000,
+    "dynamodb_read_units": 100000,
+    "dynamodb_storage_gb_month": 0.1,
+    "log_ingest_gb": 0.05,
+    "log_archive_gb_month": 0.05,
+    "internet_egress_gb": 1,
+    "optional_alarm_months": 1,
+    "s3_staging_gb_month": 0.02,
+    "s3_put_requests": 10,
+    "s3_get_requests": 20
+  },
+  "notes": [
+    "Planning scenario only, not a spend ceiling or account quote. Seven-day storage/log/archive budgeted as a full month.",
+    "DDB transaction read/write units double; 60000 WRU covers 200*129*2=51600 plus 8400 metadata allowance; 100000 RRU assumes bounded strong-consistent query and normal claim retries, not 5000 maximum-size full reads.",
+    "HTTP API bodies capped at 128 KiB, below 512 KB charging increment; retry and failed-request volume costs separately.",
+    "AWS S3 staging package, IdP, tax, FX, Grok/ChatGPT use separate; no Scheduler/PITR/CMK/Secrets Manager in initial candidate.",
+    "S3 staging estimate added 20:42 JST: actual fixed package 18,544,234 bytes; reserve 0.02 GB-month, 10 PUT/LIST, 20 GET/other API calls. Internet transfer included conservatively in existing 1 GB plan. S3 Standard no replication/backup; delete exact version after trial."
+  ],
+  "regional_price_files": {
+    "http_api": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonApiGateway/current/ap-northeast-1/index.json",
+    "lambda": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSLambda/current/ap-northeast-1/index.json",
+    "dynamodb": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonDynamoDB/current/ap-northeast-1/index.json",
+    "cloudwatch": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/ap-northeast-1/index.json",
+    "data_transfer": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/ap-northeast-1/index.json",
+    "scheduler": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSEvents/current/ap-northeast-1/index.json",
+    "s3": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/ap-northeast-1/index.json"
+  },
+  "s3_price_publication": "2026-12-14T23:07:27Z"
+}
