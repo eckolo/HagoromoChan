@@ -1079,6 +1079,100 @@ internal static class Program
             Invoke("CloseThread");
             Layout();
 
+            // Equivalent visible history, independent of entry route. Exercise
+            // the actual grouped-card tracker and the same owned wheel / arrow
+            // routes used by physical input. Report every outcome before the
+            // aggregate assertion so the unchanged product can establish cause.
+            const string terminalThread = "visible-terminal-thread";
+            var terminalRows = Enumerable.Range(1, 3).Select(i =>
+                new ChatMessage(400 + i, $"visible-terminal-{i}", "assistant", $"短文 {i}", null,
+                    DateTimeOffset.UnixEpoch.AddSeconds(400 + i))
+                { Thread = new ThreadMembership(terminalThread, i), ThreadTitle = "末端" }).ToArray();
+            var terminalIds = terminalRows.Select(row => row.Id).ToArray();
+            var terminalLatest = terminalRows[^1];
+            var terminalFailures = new List<string>();
+            long terminalClock = 100000;
+            long terminalGesture = 1000;
+            var terminalCases = new (string Name, bool Specified, bool Marked, bool Unread)[]
+            {
+                ("summary", false, false, false),
+                ("unread", true, false, true),
+                ("bookmark", true, true, false),
+                ("both", true, true, true)
+            };
+            foreach (var fixture in terminalCases)
+            foreach (var input in new[] { "wheel", "arrow" })
+            {
+                Invoke("CloseThread");
+                panels.CloseComposer();
+                panels.SetBookmarks(fixture.Marked ? new[] { terminalLatest.Id } : Array.Empty<string>());
+                panels.UpdateHistory(terminalRows, fixture.Unread ? new[] { terminalLatest.Id } : Array.Empty<string>());
+                if (fixture.Specified)
+                {
+                    panels.RevealMessage(terminalLatest.Id);
+                    Layout();
+                    var target = Target(terminalLatest.Id);
+                    Require(target.IsOffered() && target.GroupedThread() == terminalThread,
+                        "Terminal fixture requires a real grouped individual preview: " + fixture.Name);
+                    GestureClick(target, Metadata(terminalLatest.Id, target), 1);
+                    tracker.FlushSingle();
+                }
+                else Invoke("OpenThread", terminalThread, true, null!);
+                Layout();
+                panels.CloseComposer();
+                Layout();
+                panels.ResetWheelJourney();
+                var beforeIds = Offered();
+                var mode = EndAnchor();
+                var precondition = panels.HistoryOpen && !panels.ComposerOpen &&
+                    Equals(opened.GetValue(panels), terminalThread) &&
+                    panels.DraftDestination.ThreadId == terminalThread &&
+                    beforeIds.SequenceEqual(terminalIds) &&
+                    ((HistoryRow[])Field("_history")!).Select(row => row.Id).SequenceEqual(terminalIds) &&
+                    (fixture.Specified ? Equals(mode, terminalLatest.Id) : mode is null);
+                Console.WriteLine($"INFORMATION history terminal route={fixture.Name}, input={input}, " +
+                    $"before=[{string.Join(",", beforeIds)}], detail={mode ?? "-"}, valid={precondition}");
+                if (!precondition)
+                {
+                    terminalFailures.Add(fixture.Name + "/" + input + ": fixture does not have the same three offered rows");
+                    continue;
+                }
+                for (var step = 1; step <= terminalIds.Length; step++)
+                {
+                    var previousOffered = Offered();
+                    var inspected = Invoke("InspectVertical", 1, input == "wheel");
+                    if (input == "wheel")
+                        panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, -120,
+                            new(terminalClock += 1000, ++terminalGesture));
+                    else if (nextButton.IsEnabled)
+                    {
+                        nextButton.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                            { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+                        nextButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, nextButton));
+                    }
+                    Layout();
+                    var actual = Offered();
+                    var expected = terminalIds.Skip(step).ToArray();
+                    var expectedHistory = expected.Length != 0;
+                    var passed = panels.HistoryOpen == expectedHistory &&
+                        panels.ComposerOpen == !expectedHistory &&
+                        actual.SequenceEqual(expected) &&
+                        panels.DraftDestination.ThreadId == terminalThread;
+                    Console.WriteLine($"INFORMATION history terminal route={fixture.Name}, input={input}, step={step}, " +
+                        $"inspected={inspected}, before=[{string.Join(",", previousOffered)}], after=[{string.Join(",", actual)}], " +
+                        $"expected=[{string.Join(",", expected)}], history={panels.HistoryOpen}, composer={panels.ComposerOpen}, passed={passed}");
+                    if (!passed)
+                        terminalFailures.Add($"{fixture.Name}/{input}/{step}: expected {string.Join(",", expected)}, actual {string.Join(",", actual)}, inspected={inspected}");
+                    if (!panels.HistoryOpen) break;
+                }
+                Invoke("CloseThread");
+                panels.CloseComposer();
+                Layout();
+            }
+            Require(terminalFailures.Count == 0,
+                "Equivalent actual visible history must shrink one card per Down before a window change: " +
+                string.Join("; ", terminalFailures));
+
             // An old long message is offered, with its text scroll preserved.
             var longGroup = grouped with { Text = string.Join("\n", Enumerable.Repeat("長い履歴の本文が続きます。", 100)) };
             panels.SetBookmarks([longGroup.Id]);
