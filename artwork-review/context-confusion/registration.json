@@ -1,0 +1,303 @@
+{
+  "neutral": "src/HagoromoChan.Desktop/Assets/MascotReactions.png cell [0,0,288,368]",
+  "neutral_blob": "7d19bc5be95ea1f796d057370ae47c362b62ead9",
+  "head_crop_full_xywh": [
+    7,
+    0,
+    275,
+    215
+  ],
+  "generated_size": [
+    1419,
+    1109
+  ],
+  "registered_head_size": [
+    275,
+    215
+  ],
+  "retained_face_crop_xywh_in_head": [
+    65,
+    90,
+    147,
+    110
+  ],
+  "destination_xywh_in_cell": [
+    72,
+    90,
+    147,
+    110
+  ],
+  "cell": {
+    "width": 288,
+    "height": 368,
+    "anchor": [
+      144,
+      360
+    ],
+    "sequence": [
+      {
+        "index": 0,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "index": 1,
+        "duration_ms": 480,
+        "can_yield": true
+      },
+      {
+        "index": 2,
+        "duration_ms": 140,
+        "can_yield": false
+      }
+    ]
+  },
+  "source_regions_crop_coordinates": {
+    "left_brow": [
+      [
+        53,
+        19
+      ],
+      [
+        54,
+        19
+      ],
+      [
+        54,
+        28
+      ],
+      [
+        47,
+        29
+      ],
+      [
+        46,
+        28
+      ],
+      [
+        49,
+        24
+      ],
+      [
+        52,
+        20
+      ]
+    ],
+    "right_brow": [
+      [
+        96,
+        15
+      ],
+      [
+        99,
+        15
+      ],
+      [
+        103,
+        21
+      ],
+      [
+        107,
+        27
+      ],
+      [
+        106,
+        29
+      ],
+      [
+        96,
+        29
+      ],
+      [
+        94,
+        25
+      ],
+      [
+        94,
+        20
+      ]
+    ],
+    "left_eye": [
+      [
+        31,
+        52
+      ],
+      [
+        34,
+        46
+      ],
+      [
+        40,
+        43
+      ],
+      [
+        52,
+        43
+      ],
+      [
+        57,
+        46
+      ],
+      [
+        60,
+        52
+      ],
+      [
+        61,
+        64
+      ],
+      [
+        57,
+        70
+      ],
+      [
+        50,
+        72
+      ],
+      [
+        39,
+        71
+      ],
+      [
+        33,
+        65
+      ],
+      [
+        31,
+        59
+      ]
+    ],
+    "right_eye": [
+      [
+        89,
+        51
+      ],
+      [
+        93,
+        45
+      ],
+      [
+        100,
+        43
+      ],
+      [
+        111,
+        43
+      ],
+      [
+        117,
+        46
+      ],
+      [
+        120,
+        53
+      ],
+      [
+        120,
+        64
+      ],
+      [
+        115,
+        70
+      ],
+      [
+        107,
+        72
+      ],
+      [
+        98,
+        71
+      ],
+      [
+        92,
+        67
+      ],
+      [
+        89,
+        59
+      ]
+    ],
+    "mouth": [
+      [
+        63,
+        73
+      ],
+      [
+        84,
+        73
+      ],
+      [
+        86,
+        86
+      ],
+      [
+        62,
+        86
+      ]
+    ]
+  },
+  "feature_registration": {
+    "note": "Coordinates are of the retained face crop. For eyes transform tuple = source center x/y, destination center x/y, uniform scale; other features are integer source→destination translations.",
+    "transition": {
+      "left_brow": [
+        2,
+        7
+      ],
+      "right_brow": [
+        1,
+        4
+      ],
+      "left_eye": [
+        47.1,
+        47.0,
+        47.4,
+        56.0,
+        1.15
+      ],
+      "right_eye": [
+        97.1,
+        47.0,
+        99.6,
+        56.0,
+        1.15
+      ],
+      "mouth": [
+        1,
+        6
+      ]
+    },
+    "hold": {
+      "left_brow": [
+        2,
+        0
+      ],
+      "right_brow": [
+        3,
+        0
+      ],
+      "left_eye": [
+        45.3,
+        48.8,
+        47.7,
+        55.9,
+        1.15
+      ],
+      "right_eye": [
+        95.4,
+        47.6,
+        99.8,
+        55.8,
+        1.15
+      ],
+      "mouth": [
+        2,
+        5
+      ]
+    }
+  },
+  "method": "Built-in imagegen edit, uniform downsample, local feature registration within independent polygons (1.1px internal feather), eye hair/lash exclusion, original alpha copied exactly; layer patches preserve same RGBA. No full-head replacement or runtime warp. Fully transparent RGB normalized.",
+  "prompts": {
+    "hold": "Input is the exact registered head crop of our original anime chibi mascot. Edit only the drawing of both eyebrows, eye interiors/upper eyelid expressions and tiny mouth, as a subtle puzzled expression. Preserve the original crop, face orientation, positions of eyes/eye corners/nose/mouth in the face, green irises and pupils' original sizes, hairline, hairstyle, brow occlusion behind hair, facial outline, skin and hair boundary, nose and blush, hair ornament, outfit and transparency. Mild questioning expression: tiny lifted inner brows, eyelids very slightly narrowed with curious raised gaze, a small soft parted mouth (not a surprised circle, no sadness, anger, sweat mark or symbols). It should retain the original detailed watercolor-like anime line art, not simplify any new parts. No head tilt, keep the face perfectly front-facing. The result will be used as expression cells in a subtle game sprite animation, so preserve registration and do not enlarge the eyes. One image, genuinely transparent.",
+    "transition": "Use case: identity-preserve local sprite expression. This is the precise head crop of a chibi mascot. Create a subtle transition keyframe immediately before a tiny perplexed expression: almost the same neutral expression, only the eyebrows lift slightly and asymmetrically (still relaxed, no worried downturn), eyes look one tiny step upward together, small smile relaxes into a tiny level or just barely parted mouth. Much less expressive than a cartoon surprised or sad face. No enlarged eyes, no head tilt, no sweat drops. Exact original design, front-facing head, original eyebrow positions, original pupil and iris dimensions, hair outline and existing skin/hair boundary, nose and blush, hair ornament, outfit, background and crop. Change the absolute minimum — only facial features. Preserve the delicate, softly shaded detailed anime line art and palette. One transparent PNG."
+  }
+}

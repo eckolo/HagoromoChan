@@ -77,6 +77,14 @@ internal static class MotionPreviewChecks
         if (breeze.Artwork != LocalMotionCells.Breeze || breeze.Timeline.Cell(199) != 0 ||
             breeze.Timeline.Cell(200) != 1 || breeze.Timeline.Cell(720) != 2 || breeze.DurationMs != 980)
             throw new InvalidOperationException("The breeze must lead with the hair, then react and settle.");
+        var confusion = motion["confusion"];
+        if (confusion.Artwork != LocalMotionCells.Confusion || confusion.DurationMs != 740 ||
+            confusion.Timeline.Cell(119) != 0 || confusion.Timeline.Cell(120) != 1 ||
+            confusion.Timeline.Cell(599) != 1 || confusion.Timeline.Cell(600) != 2 ||
+            confusion.Timeline.Cell(739) != 2 || confusion.Timeline.Cell(740) != -1 ||
+            confusion.Timeline.CanYieldAt(119) || !confusion.Timeline.CanYieldAt(120) ||
+            !confusion.Timeline.CanYieldAt(599) || confusion.Timeline.CanYieldAt(600))
+            throw new InvalidOperationException("The contextual gesture must use drawn entry, interruptible short hold and return.");
         foreach (var (key, definition) in motion)
         {
             if (!MotionPreviewSpec.TryParse(["--preview-motion", key], out var spec) ||

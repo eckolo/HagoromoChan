@@ -42,18 +42,18 @@ internal sealed partial class DesktopPanels
             return direction < 0 && external ? CanRequestOlderCloudPage ? VerticalStep.CloudOlder : VerticalStep.None
                 : direction < 0 ? ComposerOpen ? VerticalStep.None : VerticalStep.OpenComposerOnly
                                  : ComposerOpen ? VerticalStep.CloseBoth : VerticalStep.None;
-        var detailEnd = DetailEndIndex();
-        var index = detailEnd >= 0 ? detailEnd : HistoryNavigationPosition();
-        if (index == _history.Length && _historyIdle.Stage == HistoryIdleStage.Hidden)
+        var viewport = CaptureHistoryViewport();
+        var index = HistoryNavigationOrigin(viewport);
+        if (!viewport.HasRows && index == _history.Length && _historyIdle.Stage == HistoryIdleStage.Hidden)
             return direction < 0 && _historyMaximum > 0 ? VerticalStep.History : VerticalStep.None;
-        if (_historyMaximum <= 0 || index < 0 || index >= _history.Length || !IsOfferedHistoryRow(_history[index].Id))
+        if (_historyMaximum <= 0 || !viewport.HasRows || index < 0 || index >= _history.Length)
             return VerticalStep.None;
         // Read-only external detail must be able to reach its provider
         // cursor without opening the composer first. Ordinary SSP retains
         // the existing input-stage priority.
         if (direction < 0 && !ComposerOpen && !external && !historyFirst)
             return CanRestoreShortcutHistory() ? VerticalStep.OpenComposer : VerticalStep.None;
-        if (SoleScrollableHistoryCard() is { } card)
+        if (SoleScrollableHistoryCard(viewport) is { } card)
         {
             var offset = card.Body.VerticalOffset;
             var maximum = card.Body.ExtentHeight - card.Body.ViewportHeight;
@@ -233,6 +233,7 @@ internal sealed partial class DesktopPanels
         _changedStageInWheelBurst = false;
         _previousWheelSurface = null;
         _historyWheelJourney.Reset();
+        ResetHistoryMovementEvidence();
     }
 
     private bool HandleVerticalWheel(WheelSurface surface, int delta, ScrollGestureInput? physical = null)
@@ -244,9 +245,12 @@ internal sealed partial class DesktopPanels
         var now = input.Time;
         var sameGesture = _historyWheelJourney.Observe(input);
         var historySurface = surface == WheelSurface.History;
+        if (!historySurface) ResetHistoryMovementEvidence();
         var sameDirection = direction == _previousWheelDirection;
         var sameSurface = surface == _previousWheelSurface;
         var sameBurst = sameDirection && _previousWheelSurface is not null && sameGesture && now >= _previousWheelMs && now - _previousWheelMs < StageWheelQuietMs;
+        if (historySurface && (!sameDirection || !sameSurface))
+            ResetHistoryMovementEvidence();
         if (!sameDirection || !sameSurface || !(historySurface ? sameGesture : sameBurst))
             _wheelRemainder = 0;
         if (!sameBurst)
@@ -255,8 +259,8 @@ internal sealed partial class DesktopPanels
         _previousWheelMs = now;
         _previousWheelSurface = surface;
         var initial = InspectVertical(direction, historySurface);
-        if (historySurface && HistoryOpen && (!_historyStack.IsArrangeValid || !_historyStack.IsMeasureValid || _historyMaximum <= 0 ||
-            !_history.Any(row => IsOfferedHistoryRow(row.Id)) || initial == VerticalStep.None))
+        if (historySurface && HistoryOpen && (_historyMaximum <= 0 ||
+            !CaptureHistoryViewport().HasRows || initial == VerticalStep.None))
         {
             _historyWheelJourney.ConsumeHistory();
             _wheelRemainder = 0;
@@ -271,7 +275,7 @@ internal sealed partial class DesktopPanels
         }
         RecordConversationInput();
         if (initial == VerticalStep.History && SoleScrollableHistoryCard() is { } entry &&
-            ScrollBody(entry.Body, delta))
+            (historySurface ? ScrollObservedHistoryBody(entry, delta, input) : ScrollBody(entry.Body, delta)))
         {
             _historyWheelJourney.ConsumeBody();
             _wheelRemainder = 0;
@@ -316,13 +320,13 @@ internal sealed partial class DesktopPanels
             // A multi-notch card navigation can reveal an oversized body.
             // Recheck the actual viewport before another discrete step.
             if (historySurface && SoleScrollableHistoryCard() is { } nextBody &&
-                ScrollBody(nextBody.Body, -direction * WheelUnit))
+                ScrollObservedHistoryBody(nextBody, -direction * WheelUnit, input))
             {
                 _historyWheelJourney.ConsumeBody();
                 _wheelRemainder = 0;
                 break;
             }
-            NavigateHistory(direction, recordInput: false);
+            NavigateHistory(direction, recordInput: false, motionInput: historySurface ? input : null);
             _historyWheelJourney.ConsumeHistory();
             movedHistory = true;
             if (Math.Abs(_wheelRemainder) >= WheelUnit)
