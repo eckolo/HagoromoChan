@@ -37,3 +37,7 @@
 ## 高速履歴操作や複数回答待ちで軽く困惑する仕草
 
 [専用アトラス](LocalActions/context-confusion.png) は288×368を横3セル、各セルのアンカー (144,360)。正面の輪郭・頭・身体・髪と肌の位置を固定し、眼・眉・口の小さな反応だけを生成素材で新たに描き分けた。120ms移行／480msの中断可能な保持／140ms復帰、復帰は移行セルと同一。通常待機抽選には含めず、確認済み状況から共通再生へ渡す。[編集元、局所登録、実時系列レビュー](../../../artwork-review/context-confusion/README.md)。
+
+### 作業状況の共有巻物（M108候補）
+
+`WorkActivity/{takeout,reading,onehand,writing,magic}.png` は[固定作画レビュー](../../../artwork-review/m108-work-activity/README.md)の五つのatlasと同一データ。通常セルを加えた論理キー `work-activity` の全28セル、元の288×368/足144,360を使う。取り出し・展開・片手共有・読む・書く・術式・収納の方向付き経路、筆接触／術式形成の保護位相は `WorkActivityPlayback.cs`。素材や期限が不明なら専用姿勢を開始しない。書く・術式は通常運用での状態根拠未提供のため単発確認に限定する。

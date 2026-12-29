@@ -1,0 +1,1142 @@
+{
+  "source_commit": "f7f8f1c4f1258d9b46954dcd4332b74030280165",
+  "source_tree": "35152f95eeb5afc0ed61b466ed0bb1888270725c",
+  "neutral_atlas_blob": "7d19bc5be95ea1f796d057370ae47c362b62ead9",
+  "fixed_source_blobs": {
+    "frames.json": "af2b421fe77a4dac64e9f86d03bde8c5521f2cfc",
+    "qa.json": "2c654ed34d359a97a79883e871e3b205a1000f7c",
+    "layers.png": "c9ec9b3b1cf4370f159e97e3fc8748bfa7bb88ee",
+    "magic.png": "94c3f906aef43815b3accfeea48515dec5cf8925",
+    "onehand.png": "2f50eae5e9457e42e09adad7d8d208dcd8764efd",
+    "reading.png": "563fdf50760ac1ad71301d09d315187f8530b754",
+    "takeout.png": "a4694d731a5b2206ee25322da74b09138f287ca3",
+    "writing.png": "feb3c7d96608cf4cd38fafc94202f350a545142b"
+  },
+  "frames": [
+    {
+      "frame": "idle",
+      "sha256_rgba": "ab8c455515b37cf40959761a413b6cf32ebe1ac37240b207f5b1015060fdf0e7",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "reach_start",
+      "sha256_rgba": "2e96ad4ff2e03c4c7e296f5e7014901fbbbe6b487fd0e01bde48fff10c641ac0",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "reach_sleeve",
+      "sha256_rgba": "6e5081c2302357528872a60563d66051d0c6fcab8f6d2bbf3c67b9b159f75faf",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "extract",
+      "sha256_rgba": "9e32409bf46f93331a72cf6415c31f14fbad23c5c44975e9954278d5c27d73a2",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "lift_scroll",
+      "sha256_rgba": "264fcbef142f8467af0b5340f856a252be577e4c64b0a123b499e3414c45efa9",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "closed_scroll",
+      "sha256_rgba": "dbc1c42521ba67da11ec2ef1e5c547ace21fbef699cb52dbb14d603b85a37f16",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "half_open",
+      "sha256_rgba": "139619ec149fb69be050526ebbd4a4283395bac800801fc33720e0c8a0963842",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "open_scroll",
+      "sha256_rgba": "11eba543ffe4dc127495deadbc4626399c4562e400de80fcf860b7a5191daf22",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "read_down",
+      "sha256_rgba": "7a3456ff1f942f88a8aa421d915c3038ba97e9cb9b08ca3eb8f5961c15200de3",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "gaze_left",
+      "sha256_rgba": "1159e462c1fea632b57673501ad64a23dc6198626abc344f617b6dbc62e9ade5",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "gaze_right",
+      "sha256_rgba": "f9fd2e638bc67103a3a32c116255faf23c4904b9b041ae22d4b5df4b81900a93",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "gaze_up",
+      "sha256_rgba": "6506aaca47976cd9981706c6267c2955887a1fdd1c4d6b1f6402b10180dfcf34",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "blink",
+      "sha256_rgba": "27f968229aa701ee4f020d5e88eea6467d1f846756384323622d6f8db2757c57",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 6
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "release_start",
+      "sha256_rgba": "72c144af275c53f6ba5d0ff13ec90f389241823eac4b0cfd673d943c3fed98a5",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "release_extend",
+      "sha256_rgba": "9cf79632809cd4a581b86511a66ffac940358dfe3207aa3c55686932322aa13c",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "point",
+      "sha256_rgba": "26599aea3495fcfaf11ae5f7de1b9ea386af52abc975a7d3da79173041f74d39",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "think_entry",
+      "sha256_rgba": "24445a3f966234f26a7c55e07d34b231fd029001b1f11371a22e373a866e4ca4",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 16114
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "think_apex",
+      "sha256_rgba": "68ffedfbb43dc958a4bb3a1319cd6d5750d76b4a8c9b4fa01c1061341c47896f",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 16739
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "think_return",
+      "sha256_rgba": "043a077da142bc30cc36649de4017d8e4b8b699129fa713c1f9257f4942c2a0b",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 15937
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "brush_reach",
+      "sha256_rgba": "66b70aad1f945d58792db3c56191c242497591224dcd4092306a9892aac4c4c7",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "brush_lift",
+      "sha256_rgba": "8b334db99f285f76f1fb2c3a55c6c9b90cc686394712c917f04e42a022d62dcf",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "brush_ready",
+      "sha256_rgba": "6756d501eda24266e3794d1a1f6eafcf3aabf6de511b0775d3921f593a25b938",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "brush_touch",
+      "sha256_rgba": "a5ea29611d9e83eeed83b136f44478d43ef23491effb6b7211b9765ac04946d7",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "brush_stroke",
+      "sha256_rgba": "7f33e25bfd9c4943423defe03d3d6bddd8e9db77f348b1d6cdab726e10359c2e",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "spell_hand",
+      "sha256_rgba": "bae8dfea7a34f7fa966376f00a7a69aa508d1914495f9dcae2f007dc4a716262",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "spell_form",
+      "sha256_rgba": "17e0f56e2bccc9b123994b5d70d1b768f83b4b1353d3bb570bdf7742267d9fbe",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "spell_hold",
+      "sha256_rgba": "c5e4c05739c042bd1002231ded6aa1340369ab28b94fd20db3bd21bd7226b238",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "spell_disperse",
+      "sha256_rgba": "f6177fb9021bd8cdfb2780039b23bd0229b28f7120a4585d404a94672f22a91b",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    }
+  ],
+  "atlas_group_sizes": {
+    "takeout": [
+      2016,
+      368
+    ],
+    "reading": [
+      1440,
+      368
+    ],
+    "onehand": [
+      1728,
+      368
+    ],
+    "writing": [
+      1440,
+      368
+    ],
+    "magic": [
+      1152,
+      368
+    ]
+  },
+  "layers": 19,
+  "layer_nonempty_distinct_rectangles": 19,
+  "fixed_pixels_negative_control": true,
+  "border_alpha_negative_control": true,
+  "additional_directions": [
+    {
+      "source": "read_down",
+      "destination": "open_scroll",
+      "changed_pixels": 1080,
+      "inclusive_bbox_xyxy": [
+        107,
+        134,
+        184,
+        159
+      ],
+      "max_alpha_delta": 2
+    },
+    {
+      "source": "open_scroll",
+      "destination": "gaze_up",
+      "changed_pixels": 1079,
+      "inclusive_bbox_xyxy": [
+        107,
+        134,
+        184,
+        159
+      ],
+      "max_alpha_delta": 2
+    }
+  ],
+  "paths": {
+    "01_read_write_read": [
+      [
+        "read_down",
+        550
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "release_start",
+        120
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_ready",
+        180
+      ],
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        500
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "read_down",
+        550
+      ]
+    ],
+    "02_magic_read": [
+      [
+        "spell_form",
+        200
+      ],
+      [
+        "spell_hold",
+        550
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "read_down",
+        550
+      ]
+    ],
+    "03_write_magic": [
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        450
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "spell_hand",
+        160
+      ],
+      [
+        "spell_form",
+        200
+      ],
+      [
+        "spell_hold",
+        550
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ]
+    ],
+    "04_magic_write": [
+      [
+        "spell_hand",
+        160
+      ],
+      [
+        "spell_form",
+        200
+      ],
+      [
+        "spell_hold",
+        550
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_ready",
+        180
+      ],
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        500
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ]
+    ],
+    "05_arrival_brush_contact": [
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        180
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "gaze_up",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "06_arrival_spell_form": [
+      [
+        "spell_form",
+        200
+      ],
+      [
+        "spell_hold",
+        120
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "gaze_up",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "07_read_stow_and_start": [
+      [
+        "idle",
+        500
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "open_scroll",
+        160
+      ],
+      [
+        "read_down",
+        850
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "gaze_up",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "08_write_stow": [
+      [
+        "brush_ready",
+        180
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "09_magic_stow": [
+      [
+        "spell_hold",
+        550
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "10_point_think_stow": [
+      [
+        "open_scroll",
+        200
+      ],
+      [
+        "release_start",
+        120
+      ],
+      [
+        "release_extend",
+        120
+      ],
+      [
+        "point",
+        380
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "think_entry",
+        120
+      ],
+      [
+        "think_apex",
+        260
+      ],
+      [
+        "think_return",
+        140
+      ],
+      [
+        "release_start",
+        300
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ]
+  },
+  "apng": {
+    "01_read_write_read": {
+      "frames": 14,
+      "duration_ms": 3300,
+      "decoded_frames_and_durations_exact": true
+    },
+    "02_magic_read": {
+      "frames": 7,
+      "duration_ms": 2050,
+      "decoded_frames_and_durations_exact": true
+    },
+    "03_write_magic": {
+      "frames": 12,
+      "duration_ms": 2720,
+      "decoded_frames_and_durations_exact": true
+    },
+    "04_magic_write": {
+      "frames": 15,
+      "duration_ms": 3200,
+      "decoded_frames_and_durations_exact": true
+    },
+    "05_arrival_brush_contact": {
+      "frames": 16,
+      "duration_ms": 3120,
+      "decoded_frames_and_durations_exact": true
+    },
+    "06_arrival_spell_form": {
+      "frames": 15,
+      "duration_ms": 3040,
+      "decoded_frames_and_durations_exact": true
+    },
+    "07_read_stow_and_start": {
+      "frames": 19,
+      "duration_ms": 4430,
+      "decoded_frames_and_durations_exact": true
+    },
+    "08_write_stow": {
+      "frames": 12,
+      "duration_ms": 2400,
+      "decoded_frames_and_durations_exact": true
+    },
+    "09_magic_stow": {
+      "frames": 12,
+      "duration_ms": 2870,
+      "decoded_frames_and_durations_exact": true
+    },
+    "10_point_think_stow": {
+      "frames": 17,
+      "duration_ms": 3610,
+      "decoded_frames_and_durations_exact": true
+    }
+  },
+  "total_preview_frames": 139,
+  "note": "Independent actual-cell visual review paths, not measured runtime nor final safety-boundary implementation."
+}

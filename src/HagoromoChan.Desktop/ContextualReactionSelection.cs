@@ -2,7 +2,7 @@ namespace HagoromoChan.Desktop;
 
 // Evidence is local and ephemeral. It contains no message text, thread ID,
 // window name, or external-provider work classification.
-internal enum ContextualReactionKind { Confusion }
+internal enum ContextualReactionKind { Confusion, ReaderResearch }
 
 internal sealed class ContextualReactionSelection
 {
@@ -17,6 +17,9 @@ internal sealed class ContextualReactionSelection
     private bool _movementConsumed, _awaitingConsumed;
     private long? _awaitingSince, _awaitingRequestedAt, _lastAwaitingObservation, _awaitingInvalidatedAt;
     private long _version;
+    private string? _readerOperation;
+    private long _readerSince, _readerUntil;
+    internal const long ReaderDwellMs = 1000;
     private long? _lastEnd;
     private ContextualReactionKind? _playing;
     private readonly Dictionary<ContextualReactionKind, long> _lastEndByKind = [];
@@ -87,6 +90,51 @@ internal sealed class ContextualReactionSelection
         ResetAwaiting();
     }
 
+    // Only Desktop-validated absolute monotonic leases; no queue or work-kind guess.
+    public void ObserveReaderActivity(string? operation, long validUntil, long now)
+    {
+        if (operation is null || now < 0 || validUntil <= now || validUntil - now > 15000)
+        {
+            if (_readerOperation is null) return;
+            _readerOperation = null;
+            ++_version;
+            return;
+        }
+        if (!string.Equals(_readerOperation, operation, StringComparison.Ordinal) || now >= _readerUntil)
+        {
+            _readerSince = now;
+            _readerOperation = operation;
+            ++_version;
+        }
+        if (_readerUntil != validUntil) ++_version;
+        _readerUntil = validUntil;
+    }
+
+    public bool IsReaderCurrent(long now) => _readerOperation is not null && now < _readerUntil &&
+        now >= _readerSince + ReaderDwellMs;
+
+    public Offer? ProposeReader(long now, bool safeContext, bool sharedReady, bool available)
+    {
+        var kind = ContextualReactionKind.ReaderResearch;
+        if (!safeContext || !sharedReady || !available || _playing.HasValue || !IsReaderCurrent(now) ||
+            _lastEnd is long end && now - end < SharedCooldownMs ||
+            _lastEndByKind.TryGetValue(kind, out var prior) && now - prior < IndividualCooldownMs)
+            return null;
+        return new(kind, _version, _readerSince + ReaderDwellMs, _readerUntil);
+    }
+
+    public bool TryStartReader(Offer offer, long now)
+    {
+        if (offer.Kind != ContextualReactionKind.ReaderResearch || _playing.HasValue ||
+            offer.Version != _version || now < offer.EligibleAt || now >= offer.ValidUntil ||
+            !IsReaderCurrent(now) || _lastEnd is long end && now - end < SharedCooldownMs ||
+            _lastEndByKind.TryGetValue(offer.Kind, out var prior) && now - prior < IndividualCooldownMs)
+            return false;
+        _playing = offer.Kind;
+        ++_version;
+        return true;
+    }
+
     private void ResetAwaiting()
     {
         _awaitingRequestedAt = _awaitingSince = null;
@@ -101,6 +149,7 @@ internal sealed class ContextualReactionSelection
         _lastAwaitingObservation = null;
         _awaitingInvalidatedAt = null;
         _playing = null;
+        _readerOperation = null;
     }
 
     private (long EligibleAt, long Until)? Movement(long now)

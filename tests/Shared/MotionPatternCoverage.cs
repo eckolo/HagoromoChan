@@ -20,13 +20,13 @@ internal static class MotionPatternCoverage
         "unread-right", "unread-up", "unread-down", "look-left", "look-right",
         "look-up", "look-down", "wave", "farewell", "review", "failed", "jump",
         "startup-bow", "head-tilt", "head-tilt-left", "peek-right", "peek-left",
-        "conversation-close", "blink", "glance-left", "glance-right", "double-blink", "breeze", "confusion"
+        "conversation-close", "blink", "glance-left", "glance-right", "double-blink", "breeze", "confusion", "work-research", "work-transitions"
     ];
     private static readonly string[] PoseNames =
     [
         "Still", "Idle", "Unread", "Thinking", "Look", "Farewell", "Wave", "Review",
         "Failed", "Jump", "Shutdown", "StartupBow", "MenuPeek", "ConversationOpen",
-        "ConversationClose", "EyeBlink", "EyeGlance", "EyeBlinkDouble", "Breeze", "Confusion"
+        "ConversationClose", "EyeBlink", "EyeGlance", "EyeBlinkDouble", "Breeze", "Confusion", "WorkActivity"
     ];
 
     internal static bool CoversExactly(IEnumerable<string> actual, IEnumerable<string> expected)

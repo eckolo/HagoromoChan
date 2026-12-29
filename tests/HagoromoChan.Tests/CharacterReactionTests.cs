@@ -6,7 +6,7 @@ internal static class CharacterReactionTests
     public static void ContextualSelection()
     {
         // Explicit independent expected kind set. New kinds require review.
-        Check(Enum.GetNames<ContextualReactionKind>().SequenceEqual(new[] { "Confusion" }), "context kind coverage");
+        Check(Enum.GetNames<ContextualReactionKind>().SequenceEqual(new[] { "Confusion", "ReaderResearch" }), "context kind coverage");
         ContextualReactionSelection.Offer? Offer(ContextualReactionSelection selector, long at,
             bool gate = true, bool shared = true, bool available = true) =>
             selector.Propose(at, gate, shared, _ => available);
