@@ -1215,25 +1215,51 @@ internal sealed partial class DesktopPanels
         return _historyIdle.Stage == HistoryIdleStage.Hidden ? Math.Max(normal, _historyProtectedStart) : normal;
     }
 
-    private int HistoryNavigationPosition()
+    private readonly record struct HistoryViewport(int First, int Last, int Count)
     {
-        for (var i = 0; i < _historyStack.Children.Count && i < _renderedRows.Length; i++)
-        {
-            var position = _renderedHistoryStart + i;
-            if (_historyStack.Offers(_historyStack.Children[i]) && position < _history.Length &&
-                _history[position].Id == _renderedRows[i].Id)
-                return position;
-        }
-        return AnchorPosition();
+        public bool HasRows => Count > 0;
     }
 
-    private HistoryCard? SoleScrollableHistoryCard()
+    // Only the committed stack slots are navigation inputs. The original
+    // detail target and candidate slice can differ from the actual viewport.
+    private HistoryViewport CaptureHistoryViewport()
     {
-        // The bottom-priority layout may offer a different single card
-        // from the leading navigation anchor.
-        var offered = _historyStack.Children.Cast<UIElement>().Where(_historyStack.Offers).Take(2).ToArray();
-        if (offered.Length != 1) return null;
-        return _liveHistory.Values.FirstOrDefault(card => ReferenceEquals(card.Card, offered[0]) && !card.Collapsed);
+        if (!_historyStack.IsMeasureValid || !_historyStack.IsArrangeValid)
+            return default;
+        var first = -1;
+        var last = -1;
+        var count = 0;
+        for (var i = 0; i < _historyStack.Children.Count; i++)
+        {
+            if (!_historyStack.Offers(_historyStack.Children[i])) continue;
+            var position = _renderedHistoryStart + i;
+            if (i >= _renderedRows.Length || position < 0 || position >= _history.Length ||
+                _history[position].Id != _renderedRows[i].Id ||
+                (count > 0 && position != last + 1))
+                return default; // layout/projection no longer agree
+            if (count == 0) first = position;
+            last = position;
+            count++;
+        }
+        return new(first, last, count);
+    }
+
+    private int HistoryNavigationOrigin(HistoryViewport viewport)
+    {
+        if (viewport.HasRows) return viewport.First;
+        // Hidden history has an explicit virtual end for restoration. It is
+        // not an offered card or a reason to close a visible history window.
+        return _historyIdle.Stage == HistoryIdleStage.Hidden && AnchorPosition() == _history.Length
+            ? _history.Length : -1;
+    }
+
+    private HistoryCard? SoleScrollableHistoryCard() => SoleScrollableHistoryCard(CaptureHistoryViewport());
+
+    private HistoryCard? SoleScrollableHistoryCard(HistoryViewport viewport)
+    {
+        if (viewport.Count != 1 || viewport.First != viewport.Last) return null;
+        var id = _history[viewport.First].Id;
+        return _liveHistory.TryGetValue(id, out var card) && !card.Collapsed ? card : null;
     }
 
     private void ScrollHistoryWheel(int delta)
@@ -1261,10 +1287,11 @@ internal sealed partial class DesktopPanels
     private void NavigateHistory(int direction, bool recordInput)
     {
         if (_composing || _history.Length == 0 || !HistoryOpen || _historyMaximum <= 0) return;
-        var end = DetailEndIndex();
-        var current = end >= 0 ? end : HistoryNavigationPosition();
+        var viewport = CaptureHistoryViewport();
+        var current = HistoryNavigationOrigin(viewport);
+        if (current < 0) return;
         if (recordInput) RecordConversationInput();
-        if (SoleScrollableHistoryCard() is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
+        if (SoleScrollableHistoryCard(viewport) is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
         if (target < 0)
         {
@@ -1276,8 +1303,10 @@ internal sealed partial class DesktopPanels
         _historyIdle.Restart();
         var selected = _anchorId = _history[target].Id;
         _expandedHistoryCard = null;
-        _detailEndAnchor = end >= 0 ? selected : null;
-        _pinnedHistoryAnchor = end >= 0 ? null : selected;
+        // The clicked-end anchor only determines the initial presentation.
+        // Every subsequent card move starts at the actual displayed leading row.
+        _detailEndAnchor = null;
+        _pinnedHistoryAnchor = selected;
         _historyProtectionDirty = true;
         Arrange();
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>

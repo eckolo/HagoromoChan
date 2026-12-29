@@ -1033,8 +1033,9 @@ internal static class Program
                 Require(Equals(Field("_anchorId"), beforeAnchor), "Returning must restore the original list position.");
             }
 
-            // The selected end is a display cursor, not a truncated history.
-            // The usual next/previous entry points walk one row at a time.
+            // Initial clicked-end positioning remains separate from subsequent
+            // ordinary navigation. The actual offered first row is the common
+            // progression origin, regardless of which entry opened the detail.
             panels.SetBookmarks([grouped.Id]);
             panels.UpdateHistory(all, []);
             panels.RevealMessage(grouped.Id);
@@ -1045,33 +1046,53 @@ internal static class Program
             Layout();
             panels.OpenBoth();
             Layout();
+            var canonicalDetail = new[] { groupEarlier.Id, grouped.Id, groupLatest.Id };
             Require(Offered().LastOrDefault() == grouped.Id &&
-                ((HistoryRow[])Field("_history")!).Select(row => row.Id).SequenceEqual([groupEarlier.Id, grouped.Id, groupLatest.Id]),
+                ((HistoryRow[])Field("_history")!).Select(row => row.Id).SequenceEqual(canonicalDetail),
                 "The old clicked end retains both canonical neighbors.");
             panels.SetDraftText("詳細位置を移動しても保持する下書き");
             var savedDestination = panels.DraftDestination;
             var nextButton = (RepeatButton)Field("_newer")!;
             var previousButton = (RepeatButton)Field("_older")!;
-            Require(nextButton.IsEnabled, "A later real message must be reachable on the very first down step.");
-            nextButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, nextButton));
-            Layout();
-            Require(Offered().LastOrDefault() == groupLatest.Id && Equals(EndAnchor(), groupLatest.Id),
-                "First down moves the end to the immediate successor.");
-            previousButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, previousButton));
-            Layout();
-            Require(Offered().LastOrDefault() == grouped.Id, "First up returns to the clicked message.");
-            previousButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, previousButton));
-            Layout();
-            Require(Offered().LastOrDefault() == groupEarlier.Id &&
-                panels.DraftDestination == savedDestination && panels.DraftText == "詳細位置を移動しても保持する下書き",
-                "Second up reaches the preceding row without changing draft identity or content.");
             var bookmarkNav = (Button)Field("_bookmarkMode")!;
+            var initialOffered = Offered();
             Click(bookmarkNav);
             Layout();
             Click(bookmarkNav);
             Layout();
-            Require(Equals(EndAnchor(), groupEarlier.Id) && Offered().LastOrDefault() == groupEarlier.Id,
-                "Independent bookmark filter return restores the detail end cursor.");
+            Require(Equals(EndAnchor(), grouped.Id) && Offered().SequenceEqual(initialOffered),
+                "Independent bookmark filter return restores initial clicked detail view before navigation.");
+            int LeadingIndex() => Array.IndexOf(canonicalDetail, Offered().FirstOrDefault());
+            int initialLeading = LeadingIndex();
+            Require(initialLeading >= 0 && initialLeading < canonicalDetail.Length - 1 && nextButton.IsEnabled,
+                "A later real message must be reachable from the actual leading row.");
+            for (var i = initialLeading; i < canonicalDetail.Length - 1; i++)
+            {
+                nextButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, nextButton));
+                Layout();
+                Require(panels.HistoryOpen && LeadingIndex() == i + 1 && EndAnchor() is null &&
+                    Offered().All(id => canonicalDetail.Contains(id)),
+                    "Down advances precisely one leading row without retaining a route-dependent end cursor.");
+            }
+            Require(Offered().SequenceEqual([groupLatest.Id]),
+                "Repeated Down reaches the actual latest single row before closing.");
+            for (var i = canonicalDetail.Length - 1; i > 0; i--)
+            {
+                previousButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, previousButton));
+                Layout();
+                Require(panels.HistoryOpen && LeadingIndex() == i - 1 && EndAnchor() is null,
+                    "Up reaches each preceding real row using the same visible origin.");
+            }
+            Require(Offered().FirstOrDefault() == groupEarlier.Id &&
+                panels.DraftDestination == savedDestination && panels.DraftText == "詳細位置を移動しても保持する下書き",
+                "The earliest row is reachable without changing draft identity or content.");
+            var scrolledOffered = Offered();
+            Click(bookmarkNav);
+            Layout();
+            Click(bookmarkNav);
+            Layout();
+            Require(EndAnchor() is null && Offered().SequenceEqual(scrolledOffered),
+                "Independent bookmark filter return restores the scrolled detail view.");
             panels.SelectLatest();
             Layout();
             Require(EndAnchor() is null && Offered().LastOrDefault() == groupLatest.Id,
@@ -2271,7 +2292,7 @@ internal static class Program
             Wheel(120, 1351, 1);
             Require(Offered(giant.Id) && body.VerticalOffset <= 1, "Returning to the same edge does not release ownership.");
             Wheel(120, 1601, 2);
-            Require(Offered(past[^1].Id) && DetailEnd() == past[^1].Id && !Offered(giant.Id) && !bar.IsVisible,
+            Require(Offered(past[^1].Id) && DetailEnd() is null && !Offered(giant.Id) && !bar.IsVisible,
                 "The exact quiet boundary permits the adjacent short card; its actual content fits and hides the bar.");
             ShowGiant();
             body = Body(giant.Id);
@@ -2287,7 +2308,7 @@ internal static class Program
             // changing any viewport/neighbor; that permits the old transition.
             panels.ResetWheelJourney();
             Wheel(-120, 2250, 3);
-            Require(Offered(after.Id) && DetailEnd() == after.Id && !bar.IsVisible,
+            Require(Offered(after.Id) && DetailEnd() is null && !Offered(giant.Id) && !bar.IsVisible,
                 "Negative control: without the retained body lease, the same endpoint selects the successor. " + Diagnostics());
             ShowGiant();
             body = Body(giant.Id);
@@ -2297,7 +2318,7 @@ internal static class Program
             Wheel(-120, 2849, 4);
             Require(Offered(giant.Id), "Positive repeat holds the lower endpoint.");
             Wheel(-120, 3099, 5);
-            Require(Offered(after.Id) && DetailEnd() == after.Id && !bar.IsVisible && panels.HistoryOpen,
+            Require(Offered(after.Id) && DetailEnd() is null && !Offered(giant.Id) && !bar.IsVisible && panels.HistoryOpen,
                 "New lower-edge lease selects the successor, not a window-stage transition. " + Diagnostics());
         }
         finally
