@@ -112,6 +112,87 @@ internal static class CharacterReactionTests
         }
     }
 
+    private sealed class InferenceDouble(Func<ContextualInferenceSnapshot, ContextualInferenceDecision> decide) : IContextualInference
+    {
+        public ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot) => new(decide(snapshot));
+    }
+
+    public static void ContextualInferenceContract()
+    {
+        var candidate = new ContextualReactionSelection.Offer(ContextualReactionKind.Confusion, 3, 1000, 2000,
+            ContextualFeature.RapidVisibleHistory);
+        Check(new ContextualInferenceBoundary().Select(1000, candidate) == candidate, "default unchanged");
+        Check(new ContextualInferenceBoundary().Select(2000, candidate) is null &&
+              new ContextualInferenceBoundary().Select(1000, candidate, candidate) is null, "expired and duplicate candidates cannot enter inference");
+        ContextualReactionSelection.Offer? Evaluate(Func<ContextualInferenceSnapshot, ContextualInferenceDecision> decide)
+        {
+            var gate = new ContextualInferenceBoundary(new InferenceDouble(decide));
+            Check(gate.Select(1000, candidate) is null, "optional inference is not synchronous");
+            // Wait only in the test harness, never on the playback thread.
+            Check(SpinWait.SpinUntil(() => gate.HasCompletedInference, 5000), "test inference finished");
+            return gate.Select(1050, candidate);
+        }
+        Check(Evaluate(s => new(s.RequestId, s.Version, null)) is null, "replace inference only to abstain");
+        Check(Evaluate(s => new(s.RequestId, s.Version, (ContextualReactionKind)999)) == candidate, "unknown candidate fallback");
+        Check(Evaluate(s => new(s.RequestId, s.Version - 1, null)) == candidate, "stale version fallback");
+        Check(Evaluate(s => new(s.RequestId - 1, s.Version, null)) == candidate, "old request fallback");
+        Check(Evaluate(_ => throw new InvalidOperationException()) == candidate, "fault fallback");
+        using var release = new ManualResetEventSlim();
+        var slow = new ContextualInferenceBoundary(new InferenceDouble(s => { release.Wait(); return new(s.RequestId,s.Version,null); }));
+        Check(slow.Select(1000, candidate) is null, "blocked worker does not block caller");
+        Check(slow.Select(1100, candidate) == candidate, "absolute decision deadline fallback");
+        var updated = candidate with { Version = 4 };
+        Check(slow.Select(1101, updated) == updated && slow.Select(1102) is null, "new evidence and losing safety gate cannot wait for stale work");
+        release.Set();
+        var playback = new CharacterReactionState(false, (a,b) => a, _ => true, new InferenceDouble(s => new(s.RequestId,s.Version,null)));
+        playback.ObserveStartup(true,true,0);
+        playback.ObserveAwaitingReplies(2,0,100);
+        playback.Sample(2100);
+        Thread.Sleep(100);
+        Check(playback.Sample(2150).Pose != ReactionPose.Confusion && playback.Sample(2200).Pose != ReactionPose.Confusion, "actual playback uses durable replaceable abstention beyond deadline");
+        playback.Receive([Row(1,"arrived")],2201);
+        Check(playback.Sample(2201).Pose == ReactionPose.Jump, "arrival never waits on inference");
+    }
+
+    public static void ReaderInferenceContract()
+    {
+        var confusion = new ContextualReactionSelection.Offer(ContextualReactionKind.Confusion, 7, 1000, 5000, ContextualFeature.MultipleConfirmedReplies);
+        var research = new ContextualReactionSelection.Offer(ContextualReactionKind.ReaderResearch, 7, 1000, 5000, ContextualFeature.ConfirmedReaderResearch);
+        Check(new ContextualInferenceBoundary().Select(1000, confusion, research) == confusion,
+            "deterministic default selects first of two eligible same-priority candidates");
+        var chooseSecond = new ContextualInferenceBoundary(new InferenceDouble(s => new(s.RequestId,s.Version,ContextualReactionKind.ReaderResearch)));
+        Check(chooseSecond.Select(1000, confusion, research) is null, "two-kind alternate inference pending without blocking");
+        Check(SpinWait.SpinUntil(() => chooseSecond.HasCompletedInference, 5000), "two-kind inference completion");
+        Check(chooseSecond.Select(1050, confusion, research) == research, "alternative can select legal second kind using unchanged contract");
+        CharacterReactionState New(IContextualInference alternative)
+        {
+            var state = new CharacterReactionState(false,(a,b)=>a,_=>true,alternative);
+            state.ObserveStartup(true,true,0);state.Sample(1020);
+            state.ObserveAwaitingReplies(2,0,100);
+            state.ObserveReaderActivity("private-operation",4000,1100);
+            return state;
+        }
+        var seen = new TaskCompletionSource<ContextualInferenceSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var state = New(new InferenceDouble(s => {seen.TrySetResult(s);return new(s.RequestId,s.Version,ContextualReactionKind.Confusion);}));
+        Check(state.Sample(2100).Pose != ReactionPose.WorkActivity, "optional reader inference pending");
+        Check(seen.Task.Wait(5000), "actual reader supplier called");
+        Check(seen.Task.Result.Candidates.Count == 1 && seen.Task.Result.Candidates[0].Kind == ContextualReactionKind.ReaderResearch &&
+              seen.Task.Result.Candidates[0].Features == ContextualFeature.ConfirmedReaderResearch,
+              "reader's fixed priority excludes confusion despite simultaneous valid evidence, exposes only semantic feature");
+        Check(state.Sample(2200).Pose == ReactionPose.WorkActivity, "prohibited lower candidate or deadline falls back to reader");
+        state.Receive([Row(1,"arrival")],2210);
+        Check(state.Sample(3500).Pose != ReactionPose.WorkActivity, "arrival and safe stowing remain independent of inference");
+        var abstain = New(new InferenceDouble(s => new(s.RequestId,s.Version,null)));
+        abstain.Sample(2100);Thread.Sleep(100);
+        Check(abstain.Sample(2150).Pose is not (ReactionPose.Confusion or ReactionPose.WorkActivity) &&
+              abstain.Sample(2200).Pose is not (ReactionPose.Confusion or ReactionPose.WorkActivity), "reader abstention never falls through to lower confusion");
+        using var release = new ManualResetEventSlim();
+        var waiting = New(new InferenceDouble(s => {release.Wait();return new(s.RequestId,s.Version,ContextualReactionKind.ReaderResearch);}));
+        waiting.Sample(2100);waiting.ObserveReaderActivity(null,0,2110);waiting.Receive([Row(1,"arrival")],2120);
+        Check(waiting.Sample(2120).Pose == ReactionPose.Jump, "unresolved inference cannot delay arrival after source stops");
+        release.Set();
+    }
+
     public static void ContextualPlayback()
     {
         CharacterReactionState New() => new(false, (min, max) => min, _ => true);

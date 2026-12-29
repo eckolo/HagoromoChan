@@ -164,7 +164,8 @@ internal sealed class ReactionTimeline
 // All times come from the same monotonic UI clock. Input/data bookkeeping
 // never wait on an animation deadline.
 internal sealed class CharacterReactionState(bool customArtwork = false,
-    Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null)
+    Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null,
+    IContextualInference? contextualInference = null)
 {
     private const int QueueLifetimeMs = 3000;
     private const int MaxPending = 4;
@@ -362,6 +363,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     // The selector owns frequencies and recent selections, not artwork or playback.
     private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next);
     private readonly ContextualReactionSelection _contextSelection = new();
+    private readonly ContextualInferenceBoundary _contextInference = new(contextualInference);
     private ContextualReactionKind? _playingContext;
     private readonly WorkActivityPlayback _workPlayback = new();
     private bool _directCursor;
@@ -418,8 +420,16 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private bool _panelInputHeld;
     private ReactionPose? _idleContext;
 
-    public void ObservePanelInput(long nowMs) => _panelInputUntil = nowMs + PanelInputGraceMs;
-    public void ObservePanelInputHeld(bool active) => _panelInputHeld = active;
+    public void ObservePanelInput(long nowMs)
+    {
+        _panelInputUntil = nowMs + PanelInputGraceMs;
+        _contextInference.Discard();
+    }
+    public void ObservePanelInputHeld(bool active)
+    {
+        _panelInputHeld = active;
+        if (active) _contextInference.Discard();
+    }
 
     private void EndIdleGesture(long nowMs)
     {
@@ -554,6 +564,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         if (_stopped || IsClosing) return;
         var next = !suspended ? Suspension.None : dragging ? Suspension.Drag : Suspension.Hold;
         if (_suspension == next) return;
+        _contextInference.Discard();
         if (_suspension == Suspension.None)
         {
             _idleSelection.Leave();
@@ -603,6 +614,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     {
         if (IsClosing || _stopped) return;
         _closingAt = nowMs;
+        _contextInference.Discard();
         _contextSelection.ResetMovement();
         EndWork(nowMs);
         EndContextual(nowMs);
@@ -633,6 +645,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
     private void ClearVisuals(long? nowMs = null)
     {
+        _contextInference.Discard();
         _idleSelection.Leave();
         if (nowMs is long time)
         {
@@ -759,6 +772,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private void Request(ReactionPose pose, long nowMs, bool faceLeft = false)
     {
         if (!_enabled || _stopped || IsClosing) return;
+        _contextInference.Discard();
         Prune(nowMs);
         var spec = Motions[pose];
         if (spec.Coalesce && _pending.Any(item => item.Definition.Pose == pose)) return;
@@ -827,10 +841,19 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         var readerQuiet = quiet && demand != ReactionPose.Unread &&
             (demand != ReactionPose.Look || !_directCursor && !WaitingForReply);
         bool ReaderArtworkReady() => readerQuiet && _contextSelection.IsReaderCurrent(nowMs) && WorkArtworkAvailable();
-        var readerOffer = _contextSelection.ProposeReader(nowMs, readerQuiet, _idleSelection.SharedReady(nowMs), ReaderArtworkReady());
-        var offer = _contextSelection.Propose(nowMs, quiet && readerOffer is null && demand is not (ReactionPose.Look or ReactionPose.Unread),
-            _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
-        var idleEligible = quiet && readerOffer is null && offer is null && demand is ReactionPose.Idle or ReactionPose.Unread;
+        bool readerPriority = false;
+        ContextualReactionSelection.Offer? ChooseContext()
+        {
+            var reader = _contextSelection.ProposeReader(nowMs, readerQuiet, _idleSelection.SharedReady(nowMs), ReaderArtworkReady());
+            readerPriority = reader.HasValue;
+            // Priority is a local authority boundary, not a model preference.
+            // Reader abstention cannot admit a lower-priority confusion offer.
+            var candidate = reader ?? _contextSelection.Propose(nowMs, quiet && demand is not (ReactionPose.Look or ReactionPose.Unread),
+                _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
+            return _contextInference.Select(nowMs, candidate is { } value ? [value] : []);
+        }
+        var offer = ChooseContext();
+        var idleEligible = quiet && !readerPriority && offer is null && demand is ReactionPose.Idle or ReactionPose.Unread;
         if (!idleEligible || _idleContext != demand)
         {
             _idleSelection.Leave();
@@ -843,9 +866,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 (_idleYieldRequestedAt is not long requested || !gesture.CanYieldBetween(requested, nowMs)))
                 return;
             EndIdleGesture(nowMs);
-            readerOffer = _contextSelection.ProposeReader(nowMs, readerQuiet, _idleSelection.SharedReady(nowMs), ReaderArtworkReady());
-            offer = _contextSelection.Propose(nowMs, quiet && readerOffer is null && demand is not (ReactionPose.Look or ReactionPose.Unread),
-                _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
+            offer = ChooseContext();
         }
 
         if (eligible >= 0)
@@ -856,14 +877,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _finite = Start(leading.Definition, nowMs, leading.FaceLeft);
             _background = null;
         }
-        else if (readerOffer is { } research && CanLeaveBackground(research.EligibleAt, nowMs) &&
+        else if (offer is { Kind: ContextualReactionKind.ReaderResearch } research && CanLeaveBackground(research.EligibleAt, nowMs) &&
+            ReaderArtworkReady() &&
             _contextSelection.TryStartReader(research, nowMs))
         {
             _playingContext = research.Kind;
             _workPlayback.Start(nowMs);
             _background = null;
         }
-        else if (offer is { } proposal &&
+        else if (offer is { Kind: ContextualReactionKind.Confusion } proposal &&
             CanLeaveBackground(proposal.EligibleAt, nowMs) &&
             ResolveContextualMotion(proposal.Kind) is { } motion &&
             _contextSelection.TryStart(proposal, nowMs))

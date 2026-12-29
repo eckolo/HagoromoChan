@@ -105,6 +105,8 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.WorkActivity.Paths", "Shared prop directed paths, exposure, held poses and safety boundaries", WorkActivityChecks.Paths),
     ("Core.WorkActivity.Playback", "Live reader evidence only, priority, expiry, interruption and fallback", WorkActivityChecks.Playback),
     ("Core.CharacterReactionTests.ContextualSelection", "Confirmed local context, safe offers, expiry, cooldown and unavailable artwork", CharacterReactionTests.ContextualSelection),
+    ("Core.CharacterReactionTests.ContextualInferenceContract", "Replaceable contextual inference and local authority fallback", CharacterReactionTests.ContextualInferenceContract),
+    ("Core.CharacterReactionTests.ReaderInferenceContract", "Shared inference contract, reader authority and independent two-candidate choice", CharacterReactionTests.ReaderInferenceContract),
     ("Core.CharacterReactionTests.ContextualPlayback", "Registered contextual motion, safe playback and reply-fenced awaiting evidence", CharacterReactionTests.ContextualPlayback),
     ("Core.CharacterReactionTests.Inbox", "Initial history, partial reads and duplicate replies do not replay reactions", CharacterReactionTests.Inbox),
     ("Core.CharacterReactionTests.Playback", "Character reactions preserve priority, interaction suspension and expiration", CharacterReactionTests.Playback),
