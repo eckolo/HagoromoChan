@@ -164,7 +164,8 @@ internal sealed class ReactionTimeline
 // All times come from the same monotonic UI clock. Input/data bookkeeping
 // never wait on an animation deadline.
 internal sealed class CharacterReactionState(bool customArtwork = false,
-    Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null)
+    Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null,
+    IContextualInference? contextualInference = null)
 {
     private const int QueueLifetimeMs = 3000;
     private const int MaxPending = 4;
@@ -356,6 +357,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     // The selector owns frequencies and recent selections, not artwork or playback.
     private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next);
     private readonly ContextualReactionSelection _contextSelection = new();
+    private readonly ContextualInferenceBoundary _contextInference = new(contextualInference);
     private ContextualReactionKind? _playingContext;
     private long? _contextYieldRequestedAt;
 
@@ -399,8 +401,16 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private bool _panelInputHeld;
     private ReactionPose? _idleContext;
 
-    public void ObservePanelInput(long nowMs) => _panelInputUntil = nowMs + PanelInputGraceMs;
-    public void ObservePanelInputHeld(bool active) => _panelInputHeld = active;
+    public void ObservePanelInput(long nowMs)
+    {
+        _panelInputUntil = nowMs + PanelInputGraceMs;
+        _contextInference.Discard();
+    }
+    public void ObservePanelInputHeld(bool active)
+    {
+        _panelInputHeld = active;
+        if (active) _contextInference.Discard();
+    }
 
     private void EndIdleGesture(long nowMs)
     {
@@ -535,6 +545,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         if (_stopped || IsClosing) return;
         var next = !suspended ? Suspension.None : dragging ? Suspension.Drag : Suspension.Hold;
         if (_suspension == next) return;
+        _contextInference.Discard();
         if (_suspension == Suspension.None)
         {
             _idleSelection.Leave();
@@ -575,6 +586,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     {
         if (IsClosing || _stopped) return;
         _closingAt = nowMs;
+        _contextInference.Discard();
         _contextSelection.ResetMovement();
         EndContextual(nowMs);
         _idleSelection.Leave();
@@ -604,6 +616,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
     private void ClearVisuals(long? nowMs = null)
     {
+        _contextInference.Discard();
         _idleSelection.Leave();
         if (nowMs is long time)
         {
@@ -725,6 +738,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private void Request(ReactionPose pose, long nowMs, bool faceLeft = false)
     {
         if (!_enabled || _stopped || IsClosing) return;
+        _contextInference.Discard();
         Prune(nowMs);
         var spec = Motions[pose];
         if (spec.Coalesce && _pending.Any(item => item.Definition.Pose == pose)) return;
@@ -780,8 +794,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         // leaves the old idle lottery and its cadence unchanged.
         var quiet = allowIdle && !customArtwork && _startupObserved
             && eligible < 0 && !_menuOpen && !_panelInputHeld && nowMs >= _panelInputUntil;
-        var offer = _contextSelection.Propose(nowMs, quiet && demand is not (ReactionPose.Look or ReactionPose.Unread),
-            _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
+        ContextualReactionSelection.Offer? ChooseContext()
+        {
+            var candidate = _contextSelection.Propose(nowMs, quiet && demand is not (ReactionPose.Look or ReactionPose.Unread),
+                _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
+            return _contextInference.Select(nowMs, candidate is { } value ? [value] : []);
+        }
+        var offer = ChooseContext();
         var idleEligible = quiet && offer is null && demand is ReactionPose.Idle or ReactionPose.Unread;
         if (!idleEligible || _idleContext != demand)
         {
@@ -795,8 +814,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 (_idleYieldRequestedAt is not long requested || !gesture.CanYieldBetween(requested, nowMs)))
                 return;
             EndIdleGesture(nowMs);
-            offer = _contextSelection.Propose(nowMs, quiet && demand is not (ReactionPose.Look or ReactionPose.Unread),
-                _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
+            offer = ChooseContext();
         }
 
         if (eligible >= 0)

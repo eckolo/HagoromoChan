@@ -3,6 +3,8 @@ namespace HagoromoChan.Desktop;
 // Evidence is local and ephemeral. It contains no message text, thread ID,
 // window name, or external-provider work classification.
 internal enum ContextualReactionKind { Confusion }
+[Flags]
+internal enum ContextualFeature { None = 0, RapidVisibleHistory = 1, MultipleConfirmedReplies = 2 }
 
 internal sealed class ContextualReactionSelection
 {
@@ -10,7 +12,7 @@ internal sealed class ContextualReactionSelection
         AwaitingDwellMs = 2000, AwaitingExpiryMs = 5000,
         SharedCooldownMs = 10000, IndividualCooldownMs = 30000;
     internal const double MovementThreshold = 6, BodyUnitDip = 48;
-    internal readonly record struct Offer(ContextualReactionKind Kind, long Version, long EligibleAt, long ValidUntil);
+    internal readonly record struct Offer(ContextualReactionKind Kind, long Version, long EligibleAt, long ValidUntil, ContextualFeature Features = ContextualFeature.None);
     private readonly Queue<(long At, double Units)> _moves = new();
     private long? _lastMove;
     private int _direction;
@@ -132,7 +134,9 @@ internal sealed class ContextualReactionSelection
         if (movement is null && waiting is null || !available(kind)) return null;
         var eligibleAt = Math.Min(movement?.EligibleAt ?? long.MaxValue, waiting?.EligibleAt ?? long.MaxValue);
         var until = Math.Max(movement?.Until ?? long.MinValue, waiting?.Until ?? long.MinValue);
-        return new(kind, _version, eligibleAt, until);
+        return new(kind, _version, eligibleAt, until,
+            (movement is not null ? ContextualFeature.RapidVisibleHistory : ContextualFeature.None) |
+            (waiting is not null ? ContextualFeature.MultipleConfirmedReplies : ContextualFeature.None));
     }
 
     // Recheck version and time, as two conditions may converge into one
@@ -183,4 +187,90 @@ internal static class HistoryMotionConfirmation
     public static double CardUnits(int before, int requested, int actual, bool actuallyPresented) =>
         actuallyPresented && before >= 0 && actual >= 0 && requested == actual &&
         Math.Abs((long)requested - before) == 1 ? actual - before : 0;
+}
+
+// The inference contract contains only bounded meaning-level features and local
+// candidate identities. No message, thread, operation or window identifiers,
+// UI components, raw evidence, artwork or action execution are exposed.
+internal readonly record struct ContextualInferenceSnapshot(long RequestId, long Version,
+    long Deadline, IReadOnlyList<ContextualReactionSelection.Offer> Candidates);
+internal readonly record struct ContextualInferenceDecision(long RequestId, long Version,
+    ContextualReactionKind? Choice);
+internal interface IContextualInference
+{
+    ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot);
+}
+
+// The local default is synchronous, deterministic, and follows the already
+// gated priority order. Alternative inference is isolated from the UI thread;
+// at most one unresolved call is retained and no work queue is created.
+internal sealed class ContextualInferenceBoundary(IContextualInference? alternative = null)
+{
+    internal const long BudgetMs = 100;
+    private Task<ContextualInferenceDecision>? _flight;
+    private ContextualInferenceSnapshot? _snapshot;
+    private long _requestId;
+    private bool _resolved;
+    private ContextualReactionKind? _choice;
+    internal bool HasCompletedInference => _flight?.IsCompleted == true;
+
+    public ContextualReactionSelection.Offer? Select(long now, params ContextualReactionSelection.Offer[] candidates)
+    {
+        if (candidates.Length == 0 || candidates.Any(c => now < c.EligibleAt || now >= c.ValidUntil || c.Version != candidates[0].Version) ||
+            candidates.Select(c => c.Kind).Distinct().Count() != candidates.Length)
+        { _snapshot = null; _resolved = false; ObserveCompleted(); return null; }
+        var fallback = candidates[0];
+        if (alternative is null) return fallback;
+        if (_snapshot is not { } old || !old.Candidates.SequenceEqual(candidates))
+        {
+            _snapshot = null;
+            _resolved = false;
+            // Old unfinished work may hang forever. Never queue a second call,
+            // never use its result for different evidence, and fall back now.
+            if (_flight is { IsCompleted: false }) return fallback;
+            ObserveCompleted();
+            var deadline = Math.Min(now + BudgetMs, candidates.Min(c => c.ValidUntil));
+            if (deadline <= now) return fallback;
+            var snapshot = new ContextualInferenceSnapshot(++_requestId, fallback.Version, deadline,
+                Array.AsReadOnly(candidates.ToArray()));
+            _snapshot = snapshot;
+            _flight = Task.Run(async () => await alternative.InferAsync(snapshot).ConfigureAwait(false));
+            return null;
+        }
+        if (!_resolved)
+        {
+            // Expiry wins even if a late answer arrived just before this tick.
+            if (now >= old.Deadline)
+            { _choice = fallback.Kind; _resolved = true; ObserveCompleted(); }
+            else if (_flight is { IsCompleted: true } completed)
+            {
+                _choice = fallback.Kind;
+                if (completed.IsCompletedSuccessfully)
+                {
+                    var decision = completed.Result;
+                    if (decision.RequestId == old.RequestId && decision.Version == old.Version &&
+                        (decision.Choice is null || candidates.Any(c => c.Kind == decision.Choice)))
+                        _choice = decision.Choice;
+                }
+                _resolved = true;
+                ObserveCompleted();
+            }
+            else return null;
+        }
+        return _choice is { } kind ? candidates.Single(c => c.Kind == kind) : null;
+    }
+
+    public void Discard()
+    {
+        _snapshot = null;
+        _resolved = false;
+        ObserveCompleted();
+    }
+
+    private void ObserveCompleted()
+    {
+        if (_flight is not { IsCompleted: true } completed) return;
+        _ = completed.Exception; // observe fault without leaking provider text
+        _flight = null;
+    }
 }

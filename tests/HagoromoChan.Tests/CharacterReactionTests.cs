@@ -112,6 +112,48 @@ internal static class CharacterReactionTests
         }
     }
 
+    private sealed class InferenceDouble(Func<ContextualInferenceSnapshot, ContextualInferenceDecision> decide) : IContextualInference
+    {
+        public ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot) => new(decide(snapshot));
+    }
+
+    public static void ContextualInferenceContract()
+    {
+        var candidate = new ContextualReactionSelection.Offer(ContextualReactionKind.Confusion, 3, 1000, 2000,
+            ContextualFeature.RapidVisibleHistory);
+        Check(new ContextualInferenceBoundary().Select(1000, candidate) == candidate, "default unchanged");
+        Check(new ContextualInferenceBoundary().Select(2000, candidate) is null &&
+              new ContextualInferenceBoundary().Select(1000, candidate, candidate) is null, "expired and duplicate candidates cannot enter inference");
+        ContextualReactionSelection.Offer? Evaluate(Func<ContextualInferenceSnapshot, ContextualInferenceDecision> decide)
+        {
+            var gate = new ContextualInferenceBoundary(new InferenceDouble(decide));
+            Check(gate.Select(1000, candidate) is null, "optional inference is not synchronous");
+            // Wait only in the test harness, never on the playback thread.
+            Check(SpinWait.SpinUntil(() => gate.HasCompletedInference, 5000), "test inference finished");
+            return gate.Select(1050, candidate);
+        }
+        Check(Evaluate(s => new(s.RequestId, s.Version, null)) is null, "replace inference only to abstain");
+        Check(Evaluate(s => new(s.RequestId, s.Version, (ContextualReactionKind)999)) == candidate, "unknown candidate fallback");
+        Check(Evaluate(s => new(s.RequestId, s.Version - 1, null)) == candidate, "stale version fallback");
+        Check(Evaluate(s => new(s.RequestId - 1, s.Version, null)) == candidate, "old request fallback");
+        Check(Evaluate(_ => throw new InvalidOperationException()) == candidate, "fault fallback");
+        using var release = new ManualResetEventSlim();
+        var slow = new ContextualInferenceBoundary(new InferenceDouble(s => { release.Wait(); return new(s.RequestId,s.Version,null); }));
+        Check(slow.Select(1000, candidate) is null, "blocked worker does not block caller");
+        Check(slow.Select(1100, candidate) == candidate, "absolute decision deadline fallback");
+        var updated = candidate with { Version = 4 };
+        Check(slow.Select(1101, updated) == updated && slow.Select(1102) is null, "new evidence and losing safety gate cannot wait for stale work");
+        release.Set();
+        var playback = new CharacterReactionState(false, (a,b) => a, _ => true, new InferenceDouble(s => new(s.RequestId,s.Version,null)));
+        playback.ObserveStartup(true,true,0);
+        playback.ObserveAwaitingReplies(2,0,100);
+        playback.Sample(2100);
+        Thread.Sleep(100);
+        Check(playback.Sample(2150).Pose != ReactionPose.Confusion && playback.Sample(2200).Pose != ReactionPose.Confusion, "actual playback uses durable replaceable abstention beyond deadline");
+        playback.Receive([Row(1,"arrived")],2201);
+        Check(playback.Sample(2201).Pose == ReactionPose.Jump, "arrival never waits on inference");
+    }
+
     public static void ContextualPlayback()
     {
         CharacterReactionState New() => new(false, (min, max) => min, _ => true);
