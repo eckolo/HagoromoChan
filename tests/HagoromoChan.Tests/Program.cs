@@ -102,6 +102,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.MotionPreview.Catalog", "Documented preview commands match their definitions", MotionPreviewChecks.Catalog),
     ("Core.CharacterReactionTests.ContextualSelection", "Confirmed local context, safe offers, expiry, cooldown and unavailable artwork", CharacterReactionTests.ContextualSelection),
     ("Core.CharacterReactionTests.ContextualInferenceContract", "Replaceable contextual inference and local authority fallback", CharacterReactionTests.ContextualInferenceContract),
+    ("Core.CharacterReactionTests.ContextualInferenceBudget", "Bounded optional inference budget, cancellation and evidence deadline", CharacterReactionTests.ContextualInferenceBudget),
     ("Core.CharacterReactionTests.ContextualPlayback", "Registered contextual motion, safe playback and reply-fenced awaiting evidence", CharacterReactionTests.ContextualPlayback),
     ("Core.CharacterReactionTests.Inbox", "Initial history, partial reads and duplicate replies do not replay reactions", CharacterReactionTests.Inbox),
     ("Core.CharacterReactionTests.Playback", "Character reactions preserve priority, interaction suspension and expiration", CharacterReactionTests.Playback),
