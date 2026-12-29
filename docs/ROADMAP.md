@@ -125,6 +125,8 @@
 | M117 | 履歴スクロールと窓切替の分離・スクロールバー表示 | 優先度は着手時に確認 | M101・M104・M47・M83・M89・M79、M05外部履歴・M113との回帰 | `milestone/M117-history-scroll-boundary-and-overlay` | [M117](milestones/M117.md) |
 | MGMT-118 | M117の登録 | 管理 | M101・M104と履歴表示規定・採番照合 | `milestone/MGMT-118-register-history-scroll-usability` | [MGMT-118](milestones/MGMT-118.md) |
 | MGMT-119 | M117の履歴窓全体スクロールバー範囲の明確化 | 管理 | M117、M47・M79・M05既存履歴 | `milestone/MGMT-119-clarify-history-scrollbar-scope` | [MGMT-119](milestones/MGMT-119.md) |
+| M120 | 指定発言から開いた履歴の下スクロール誤閉鎖修正 | 高（利用者報告、優先度高め） | M32・M47・M58・M101・M104・M113・M117、M79表示計画・M05外部履歴の回帰 | `milestone/M120-anchored-history-scroll` | [M120](milestones/M120.md) |
+| MGMT-121 | M120の登録 | 管理 | M113・M117の範囲・採番照合 | `milestone/MGMT-121-register-anchored-history-scroll` | [MGMT-121](milestones/MGMT-121.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
