@@ -114,7 +114,69 @@ internal static class CharacterReactionTests
 
     private sealed class InferenceDouble(Func<ContextualInferenceSnapshot, ContextualInferenceDecision> decide) : IContextualInference
     {
-        public ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot) => new(decide(snapshot));
+        public ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken) => new(decide(snapshot));
+    }
+
+    private sealed class ControlledInference : IContextualInference
+    {
+        public readonly TaskCompletionSource<ContextualInferenceSnapshot> Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<ContextualInferenceDecision> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Calls;
+        public async ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Calls);
+            using var registration = cancellationToken.Register(() => Cancelled.TrySetResult());
+            Started.TrySetResult(snapshot);
+            return await Result.Task.ConfigureAwait(false);
+        }
+        public ContextualInferenceSnapshot WaitStarted()
+        {
+            Check(Started.Task.Wait(5000), "inference started signal");
+            return Started.Task.Result;
+        }
+        public void Complete(ContextualReactionKind? choice)
+        {
+            var s = WaitStarted(); Result.TrySetResult(new(s.RequestId,s.Version,choice));
+        }
+    }
+
+    public static void ContextualInferenceBudget()
+    {
+        var candidate = new ContextualReactionSelection.Offer(ContextualReactionKind.Confusion, 7, 1000, 4000, ContextualFeature.MultipleConfirmedReplies);
+        var extended = new ControlledInference();
+        var gate = new ContextualInferenceBoundary(extended, 1500);
+        Check(gate.Select(1000,candidate) is null && extended.WaitStarted().Deadline == 2500, "configuration extends only optional inference budget");
+        Check(gate.Select(1300,candidate) is null, "300ms is within configured budget");
+        extended.Complete(null);
+        Check(SpinWait.SpinUntil(() => gate.HasCompletedInference,5000), "controlled optional completion");
+        Check(gate.Select(1400,candidate) is null && gate.Select(2500,candidate) is null, "valid later result accepted and retained");
+        var slow = new ControlledInference();
+        var capped = new ContextualInferenceBoundary(slow,2000);
+        var shortLived = candidate with {ValidUntil = 1400};
+        Check(capped.Select(1000,shortLived) is null && slow.WaitStarted().Deadline == 1400, "absolute evidence expires before configured budget");
+        Check(capped.Select(1400,shortLived) is null && slow.Cancelled.Task.Wait(5000), "expired evidence cancelled and never reused");
+        Check(capped.Select(1401,candidate with {Version=8}) is not null && slow.Calls==1, "uncooperative cancellation does not permit a second call");
+        slow.Complete(ContextualReactionKind.Confusion);
+        Check(SpinWait.SpinUntil(() => capped.HasCompletedInference,5000), "old call completes");
+        var timeout = new ControlledInference();
+        var defaultGate = new ContextualInferenceBoundary(timeout);
+        Check(defaultGate.Select(1000,candidate) is null && timeout.WaitStarted().Deadline==1100, "default budget remains 100ms");
+        Check(defaultGate.Select(1100,candidate)==candidate && timeout.Cancelled.Task.Wait(5000), "timeout cancels and returns current local default");
+        timeout.Complete(null);
+        var playbackAdapter = new ControlledInference();
+        var state = new CharacterReactionState(false,(a,b)=>a,_=>true,playbackAdapter,1500);
+        state.ObserveStartup(true,true,0);state.ObserveAwaitingReplies(2,0,100);state.Sample(2100);
+        Check(playbackAdapter.WaitStarted().Deadline == 3600, "actual player accepts budget through configuration only");
+        Check(state.Sample(2400).Pose != ReactionPose.Confusion, "optional inference still pending beyond old default");
+        state.Receive([Row(1,"arrival")],2401);
+        Check(state.Sample(2401).Pose == ReactionPose.Jump && playbackAdapter.Cancelled.Task.Wait(5000), "arrival is immediate and cancels extended inference");
+        playbackAdapter.Complete(ContextualReactionKind.Confusion);
+        foreach(var invalid in new[]{0,2001})
+        {
+            bool rejected=false;try { _=new ContextualInferenceBoundary(null,invalid); }catch(ArgumentOutOfRangeException){rejected=true;}
+            Check(rejected,"unbounded budget rejected");
+        }
     }
 
     public static void ContextualInferenceContract()
@@ -137,18 +199,19 @@ internal static class CharacterReactionTests
         Check(Evaluate(s => new(s.RequestId, s.Version - 1, null)) == candidate, "stale version fallback");
         Check(Evaluate(s => new(s.RequestId - 1, s.Version, null)) == candidate, "old request fallback");
         Check(Evaluate(_ => throw new InvalidOperationException()) == candidate, "fault fallback");
-        using var release = new ManualResetEventSlim();
-        var slow = new ContextualInferenceBoundary(new InferenceDouble(s => { release.Wait(); return new(s.RequestId,s.Version,null); }));
+        var controlledSlow = new ControlledInference();
+        var slow = new ContextualInferenceBoundary(controlledSlow);
         Check(slow.Select(1000, candidate) is null, "blocked worker does not block caller");
+        controlledSlow.WaitStarted();
         Check(slow.Select(1100, candidate) == candidate, "absolute decision deadline fallback");
         var updated = candidate with { Version = 4 };
         Check(slow.Select(1101, updated) == updated && slow.Select(1102) is null, "new evidence and losing safety gate cannot wait for stale work");
-        release.Set();
+        controlledSlow.Complete(null);
         var playback = new CharacterReactionState(false, (a,b) => a, _ => true, new InferenceDouble(s => new(s.RequestId,s.Version,null)));
         playback.ObserveStartup(true,true,0);
         playback.ObserveAwaitingReplies(2,0,100);
         playback.Sample(2100);
-        Thread.Sleep(100);
+        Check(SpinWait.SpinUntil(() => playback.ContextualInferenceCompleted, 5000), "actual playback inference completed");
         Check(playback.Sample(2150).Pose != ReactionPose.Confusion && playback.Sample(2200).Pose != ReactionPose.Confusion, "actual playback uses durable replaceable abstention beyond deadline");
         playback.Receive([Row(1,"arrived")],2201);
         Check(playback.Sample(2201).Pose == ReactionPose.Jump, "arrival never waits on inference");
@@ -164,9 +227,9 @@ internal static class CharacterReactionTests
         Check(chooseSecond.Select(1000, confusion, research) is null, "two-kind alternate inference pending without blocking");
         Check(SpinWait.SpinUntil(() => chooseSecond.HasCompletedInference, 5000), "two-kind inference completion");
         Check(chooseSecond.Select(1050, confusion, research) == research, "alternative can select legal second kind using unchanged contract");
-        CharacterReactionState New(IContextualInference alternative)
+        CharacterReactionState New(IContextualInference alternative, int budgetMs=100)
         {
-            var state = new CharacterReactionState(false,(a,b)=>a,_=>true,alternative);
+            var state = new CharacterReactionState(false,(a,b)=>a,_=>true,alternative,budgetMs);
             state.ObserveStartup(true,true,0);state.Sample(1020);
             state.ObserveAwaitingReplies(2,0,100);
             state.ObserveReaderActivity("private-operation",4000,1100);
@@ -183,14 +246,23 @@ internal static class CharacterReactionTests
         state.Receive([Row(1,"arrival")],2210);
         Check(state.Sample(3500).Pose != ReactionPose.WorkActivity, "arrival and safe stowing remain independent of inference");
         var abstain = New(new InferenceDouble(s => new(s.RequestId,s.Version,null)));
-        abstain.Sample(2100);Thread.Sleep(100);
+        abstain.Sample(2100);
+        Check(SpinWait.SpinUntil(() => abstain.ContextualInferenceCompleted,5000), "reader abstention completed signal");
         Check(abstain.Sample(2150).Pose is not (ReactionPose.Confusion or ReactionPose.WorkActivity) &&
               abstain.Sample(2200).Pose is not (ReactionPose.Confusion or ReactionPose.WorkActivity), "reader abstention never falls through to lower confusion");
-        using var release = new ManualResetEventSlim();
-        var waiting = New(new InferenceDouble(s => {release.Wait();return new(s.RequestId,s.Version,ContextualReactionKind.ReaderResearch);}));
-        waiting.Sample(2100);waiting.ObserveReaderActivity(null,0,2110);waiting.Receive([Row(1,"arrival")],2120);
-        Check(waiting.Sample(2120).Pose == ReactionPose.Jump, "unresolved inference cannot delay arrival after source stops");
-        release.Set();
+        var delayed = new ControlledInference();
+        var waiting = New(delayed,1500);
+        waiting.Sample(2100);Check(delayed.WaitStarted().Deadline==3600,"Reader optional budget uses same configured contract");
+        waiting.ObserveReaderActivity(null,0,2110);waiting.Receive([Row(1,"arrival")],2120);
+        Check(waiting.Sample(2120).Pose == ReactionPose.Jump && delayed.Cancelled.Task.Wait(5000), "unresolved inference cannot delay arrival after source stops; cancellation notified");
+        delayed.Complete(ContextualReactionKind.ReaderResearch);
+        var extended = new ControlledInference();
+        var lateReader = New(extended,1500);
+        lateReader.Sample(2100);extended.WaitStarted();
+        Check(lateReader.Sample(2400).Pose != ReactionPose.WorkActivity, "Reader can wait 300ms without blocking operations");
+        extended.Complete(ContextualReactionKind.ReaderResearch);
+        Check(SpinWait.SpinUntil(() => lateReader.ContextualInferenceCompleted,5000), "later Reader inference completed signal");
+        Check(lateReader.Sample(2450).Pose == ReactionPose.WorkActivity, "Reader selection accepted within configured budget");
     }
 
     public static void ContextualPlayback()

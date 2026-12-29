@@ -247,16 +247,20 @@ internal readonly record struct ContextualInferenceDecision(long RequestId, long
     ContextualReactionKind? Choice);
 internal interface IContextualInference
 {
-    ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot);
+    ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken);
 }
 
 // The local default is synchronous, deterministic, and follows the already
 // gated priority order. Alternative inference is isolated from the UI thread;
 // at most one unresolved call is retained and no work queue is created.
-internal sealed class ContextualInferenceBoundary(IContextualInference? alternative = null)
+internal sealed class ContextualInferenceBoundary(IContextualInference? alternative = null, int budgetMs = ContextualInferenceBoundary.DefaultBudgetMs)
 {
-    internal const long BudgetMs = 100;
+    internal const int DefaultBudgetMs = 100, MaximumBudgetMs = 2000;
+    private readonly int _budgetMs = budgetMs is >= 1 and <= MaximumBudgetMs ? budgetMs :
+        throw new ArgumentOutOfRangeException(nameof(budgetMs));
     private Task<ContextualInferenceDecision>? _flight;
+    private CancellationTokenSource? _cancellation;
+    private Task? _cancelling;
     private ContextualInferenceSnapshot? _snapshot;
     private long _requestId;
     private bool _resolved;
@@ -267,30 +271,35 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
     {
         if (candidates.Length == 0 || candidates.Any(c => now < c.EligibleAt || now >= c.ValidUntil || c.Version != candidates[0].Version) ||
             candidates.Select(c => c.Kind).Distinct().Count() != candidates.Length)
-        { _snapshot = null; _resolved = false; ObserveCompleted(); return null; }
+        { Discard(); return null; }
         var fallback = candidates[0];
         if (alternative is null) return fallback;
         if (_snapshot is not { } old || !old.Candidates.SequenceEqual(candidates))
         {
-            _snapshot = null;
-            _resolved = false;
+            Discard();
             // Old unfinished work may hang forever. Never queue a second call,
             // never use its result for different evidence, and fall back now.
-            if (_flight is { IsCompleted: false }) return fallback;
+            if (_flight is not null) return fallback;
             ObserveCompleted();
-            var deadline = Math.Min(now + BudgetMs, candidates.Min(c => c.ValidUntil));
+            var deadline = now + Math.Min((long)_budgetMs, candidates.Min(c => c.ValidUntil) - now);
             if (deadline <= now) return fallback;
             var snapshot = new ContextualInferenceSnapshot(++_requestId, fallback.Version, deadline,
                 Array.AsReadOnly(candidates.ToArray()));
             _snapshot = snapshot;
-            _flight = Task.Run(async () => await alternative.InferAsync(snapshot).ConfigureAwait(false));
+            _cancellation = new();
+            var token = _cancellation.Token;
+            _flight = Task.Run(async () =>
+            {
+                token.ThrowIfCancellationRequested();
+                return await alternative.InferAsync(snapshot, token).ConfigureAwait(false);
+            });
             return null;
         }
         if (!_resolved)
         {
             // Expiry wins even if a late answer arrived just before this tick.
             if (now >= old.Deadline)
-            { _choice = fallback.Kind; _resolved = true; ObserveCompleted(); }
+            { _choice = fallback.Kind; _resolved = true; CancelPending(); ObserveCompleted(); }
             else if (_flight is { IsCompleted: true } completed)
             {
                 _choice = fallback.Kind;
@@ -313,13 +322,26 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
     {
         _snapshot = null;
         _resolved = false;
+        CancelPending();
         ObserveCompleted();
+    }
+
+    // Cancellation callbacks supplied by an adapter must never execute on the
+    // UI thread. Retain the one-flight fence even if cancellation is ignored.
+    private void CancelPending()
+    {
+        if (_flight is { IsCompleted: false } && _cancellation is not null && _cancelling is null)
+            _cancelling = _cancellation.CancelAsync();
     }
 
     private void ObserveCompleted()
     {
-        if (_flight is not { IsCompleted: true } completed) return;
+        if (_flight is not { IsCompleted: true } completed || _cancelling is { IsCompleted: false }) return;
         _ = completed.Exception; // observe fault without leaking provider text
+        _ = _cancelling?.Exception;
+        _cancellation?.Dispose();
         _flight = null;
+        _cancellation = null;
+        _cancelling = null;
     }
 }

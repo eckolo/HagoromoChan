@@ -165,7 +165,8 @@ internal sealed class ReactionTimeline
 // never wait on an animation deadline.
 internal sealed class CharacterReactionState(bool customArtwork = false,
     Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null,
-    IContextualInference? contextualInference = null)
+    IContextualInference? contextualInference = null,
+    int contextualInferenceBudgetMs = ContextualInferenceBoundary.DefaultBudgetMs)
 {
     private const int QueueLifetimeMs = 3000;
     private const int MaxPending = 4;
@@ -363,7 +364,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     // The selector owns frequencies and recent selections, not artwork or playback.
     private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next);
     private readonly ContextualReactionSelection _contextSelection = new();
-    private readonly ContextualInferenceBoundary _contextInference = new(contextualInference);
+    private readonly ContextualInferenceBoundary _contextInference = new(contextualInference, contextualInferenceBudgetMs);
+    internal bool ContextualInferenceCompleted => _contextInference.HasCompletedInference;
     private ContextualReactionKind? _playingContext;
     private readonly WorkActivityPlayback _workPlayback = new();
     private bool _directCursor;
