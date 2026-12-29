@@ -2,7 +2,7 @@ using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Desktop;
 
-internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose, EyeBlink, EyeGlance, EyeBlinkDouble, Breeze }
+internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose, EyeBlink, EyeGlance, EyeBlinkDouble, Breeze, Confusion }
 
 internal readonly record struct ReactionFrame(ReactionPose Pose, long ElapsedMs, int DurationMs,
     double GazeX = 0, double GazeY = 0, bool AllowsGaze = false, double ArtworkProgress = 0,
@@ -19,9 +19,9 @@ internal static class LocalMotionCells
     public const int Width = 288, Height = 368, Count = 3, FootX = 144, FootY = 360;
     public const string Startup = "startup-bow", PeekLeft = "peek-left", PeekRight = "peek-right",
         TiltLeft = "head-tilt-left", TiltRight = "head-tilt-right", Close = "conversation-close";
-    public const string GlanceLeft = "idle-glance-left", GlanceRight = "idle-glance-right", Breeze = "idle-breeze";
+    public const string GlanceLeft = "idle-glance-left", GlanceRight = "idle-glance-right", Breeze = "idle-breeze", Confusion = "context-confusion";
     public static IReadOnlyList<string> Keys { get; } = Array.AsReadOnly(new[] {
-        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze
+        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze, Confusion
     });
     // Existing custom packs can continue providing cells under the old keys.
     public static IReadOnlyDictionary<string, string> LegacyPackKeys { get; } =
@@ -228,6 +228,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         new(85, false, 0, 0, 1), new(65, false, 0, 0, 0));
     private static readonly ReactionTimeline BreezeTimeline = new(false,
         new(200, false, 0, 0, 0), new(520, true, 0, 0, 1), new(260, false, 0, 0, 2));
+    private static readonly ReactionTimeline ConfusionTimeline = new(false,
+        new(120, false, 0, 0, 0), new(480, true, 0, 0, 1), new(140, false, 0, 0, 2));
     private static readonly ReactionTimeline RestingTimeline = new(true, new ReactionTimeline.Part(1000, true, 0, 0));
 
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
@@ -300,7 +302,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             new(ReactionPose.EyeBlinkDouble, EyeBlinkArtwork, DoubleBlinkTimeline,
                 Preview: [new("double-blink", "二度瞬き", "通常待機でときどき、開眼を挟んで二度瞬く")], PreferredIntervalMs: 30),
             new(ReactionPose.Breeze, LocalMotionCells.Breeze, BreezeTimeline,
-                Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")])
+                Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")]),
+            new(ReactionPose.Confusion, LocalMotionCells.Confusion, ConfusionTimeline,
+                Context: ContextualReactionKind.Confusion, PreferredIntervalMs: 30,
+                Preview: [new("confusion", "軽く困惑する", "実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき")])
         }.ToDictionary(motion => motion.Pose);
 
     internal static readonly IReadOnlyDictionary<string, PreviewMotion> PreviewMotions = BuildPreviewCatalog();
@@ -382,8 +387,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
     private MotionDefinition? ResolveContextualMotion(ContextualReactionKind kind)
     {
-        // No confusion drawing is registered yet. Missing/unsupported artwork
-        // is a no-op, never a substituted pose or a consumed cooldown.
+        // Missing/unsupported artwork remains a no-op, never a substituted
+        // pose or a consumed cooldown.
         var motion = Motions.Values.SingleOrDefault(definition => definition.Context == kind);
         return motion is not null && !customArtwork && LocalMotionCells.Contains(motion.Artwork) &&
             idleArtworkAvailable?.Invoke(motion.Artwork) == true ? motion : null;
@@ -500,9 +505,16 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     public void Receive(IReadOnlyList<ChatMessage> newAssistantRows, long nowMs)
     {
         if (_stopped || newAssistantRows.Count == 0) return;
+        var answered = false;
         foreach (var row in newAssistantRows)
             if (row.InReplyTo is not null)
+            {
                 _awaitingReplies.Remove(row.InReplyTo);
+                answered = true;
+            }
+        // This entry receives newly confirmed local relay rows, not a cloud
+        // polling guess. A proactive arrival (no InReplyTo) is unrelated.
+        if (answered) _contextSelection.InvalidateAwaitingAfterReply(nowMs);
         Request(ReactionPose.Jump, nowMs);
     }
 

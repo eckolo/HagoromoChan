@@ -90,11 +90,12 @@ internal static class CharacterReactionTests
         var ended = Offer(source, 32400)!.Value;
         Check(!source.TryStart(ended, 37300), "deferred expired offer cannot replay");
 
-        // Actual product registry has no confusion drawing; require the
-        // real state to preserve idle, waiting, gaze, arrivals, OFF and custom.
+        // Require the actual state to preserve idle, waiting, gaze,
+        // arrivals, OFF and custom if the new art is unavailable.
         foreach (var custom in new[] { false, true })
         {
-            var state = new CharacterReactionState(custom, (min, max) => min, _ => true);
+            var state = new CharacterReactionState(custom, (min, max) => min,
+                artwork => custom || artwork != LocalMotionCells.Confusion);
             state.ObserveStartup(true, true, 0);
             state.Sample(1000);
             state.ObserveAwaitingReplies(2, 1100, 1110);
@@ -109,6 +110,79 @@ internal static class CharacterReactionTests
             state.SetEnabled(false, 3600);
             Check(state.Sample(3601).Pose == ReactionPose.Still, "OFF remains authoritative");
         }
+    }
+
+    public static void ContextualPlayback()
+    {
+        CharacterReactionState New() => new(false, (min, max) => min, _ => true);
+        void StartUp(CharacterReactionState state)
+        {
+            state.ObserveStartup(true, true, 0);
+            Check(state.Sample(0).Pose == ReactionPose.StartupBow, "startup is the existing finite opener");
+        }
+        void EndArrival(CharacterReactionState state)
+        {
+            Check(state.Sample(1020).Pose == ReactionPose.Jump, "new arrival waits only for existing startup boundary");
+            Check(state.Sample(1670).Pose == ReactionPose.Idle, "arrival completes, legacy waiting state stays intact");
+        }
+
+        // A confirmed reply can arrive between a status response and the
+        // next poll. The old count is not known to remain >=2.
+        var state = New();
+        StartUp(state);
+        state.ObserveAwaitingReplies(2, 0, 100);
+        state.Receive([Row(1, "reply", "request")], 700);
+        EndArrival(state);
+        state.ObserveAwaitingReplies(2, 500, 1800); // requested before reply
+        state.ObserveAwaitingReplies(2, 700, 1900); // same-tick uncertain ordering
+        Check(state.Sample(2100).Pose != ReactionPose.Confusion &&
+            state.Sample(2400).Pose != ReactionPose.Confusion,
+            "confirmed reply invalidates the old count until a fresh observation");
+        state.ObserveAwaitingReplies(2, 2401, 2500);
+        Check(state.Sample(4499).Pose != ReactionPose.Confusion &&
+            state.Sample(4500) is { Pose: ReactionPose.Confusion, Artwork: LocalMotionCells.Confusion, ArtworkCell: 0 },
+            "a newly confirmed count of two restarts dwell and can render the gesture");
+        Check(state.Sample(4619).ArtworkCell == 0 && state.Sample(4620).ArtworkCell == 1 &&
+            state.Sample(5099).ArtworkCell == 1 && state.Sample(5100).ArtworkCell == 2 &&
+            state.Sample(5239).ArtworkCell == 2 && state.Sample(5240).Pose == ReactionPose.Idle,
+            "registered begin, hold, return and normal pose use actual shared playback");
+        Check(state.Sample(5300).Pose == ReactionPose.Idle, "same waiting episode is consumed only once");
+
+        var unrelated = New();
+        StartUp(unrelated);
+        unrelated.ObserveAwaitingReplies(2, 0, 100);
+        unrelated.Receive([Row(1, "proactive")], 700);
+        EndArrival(unrelated);
+        Check(unrelated.Sample(2100).Pose == ReactionPose.Confusion,
+            "unrelated proactive arrival does not invalidate confirmed count");
+        unrelated.Receive([Row(2, "urgent")], 2150);
+        Check(unrelated.Sample(2219).Pose == ReactionPose.Confusion &&
+              unrelated.Sample(2220).Pose == ReactionPose.Jump, "arrival yields at the first safe hold boundary");
+
+        var scroll = New();
+        StartUp(scroll);
+        scroll.Sample(1020);
+        for (int i = 0; i < 6; i++) scroll.ObserveHistoryMovement(1500 + i * 70, 1501 + i * 70, 1);
+        scroll.ObservePanelInput(1900);
+        Check(scroll.Sample(2249).Pose == ReactionPose.Idle &&
+            scroll.Sample(2250).Pose == ReactionPose.Confusion, "actual scroll evidence waits for operation grace");
+        scroll.ObservePanelInput(2260);
+        Check(scroll.Sample(2369).Pose == ReactionPose.Confusion &&
+              scroll.Sample(2370).Pose == ReactionPose.Idle, "panel operation releases the contextual action at a safe boundary");
+        // Start an independent new movement episode within the end-based
+        // cooldown: neither visual effect nor a second idle-selection timer starts.
+        for (int i = 0; i < 6; i++) scroll.ObserveHistoryMovement(2600 + i * 70, 2601 + i * 70, 1);
+        Check(scroll.Sample(3300).Pose != ReactionPose.Confusion, "interruption starts real cooldown");
+
+        var ended = New();
+        StartUp(ended);
+        ended.Sample(1020);
+        ended.ObserveAwaitingReplies(2, 1100, 1100);
+        Check(ended.Sample(3100).Pose == ReactionPose.Confusion, "valid fresh waiting episode");
+        ended.SetEnabled(false, 3110);
+        Check(ended.Sample(3110).Pose == ReactionPose.Still, "OFF cancels contextual display immediately");
+        ended.SetEnabled(true, 3120);
+        Check(ended.Sample(3120).Pose == ReactionPose.Idle, "OFF/ON cannot revive old contextual action");
     }
 
     public static void MotionPreferences()

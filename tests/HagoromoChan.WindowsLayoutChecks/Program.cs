@@ -5081,6 +5081,75 @@ internal static class Program
         }
     }
 
+    private static bool ConfusionExpressionRegion(int x, int y) =>
+        (x >= 112 && x < 132 && y >= 103 && y < 123) ||
+        (x >= 160 && x < 184 && y >= 103 && y < 125) ||
+        (x >= 95 && x < 140 && y >= 125 && y < 167) ||
+        (x >= 151 && x < 201 && y >= 125 && y < 167) ||
+        (x >= 130 && x < 161 && y >= 159 && y < 183);
+
+    private static (int Fixed, int Alpha, int Expression) ConfusionDifferences(byte[] baseline, byte[] frame)
+    {
+        const int width = 288, height = 368;
+        Require(baseline.Length == width * height * 4 && frame.Length == baseline.Length,
+            "Confusion fixed-pose grid must be exactly 288x368 BGRA.");
+        int fixedPixels = 0, alphaPixels = 0, expressionPixels = 0;
+        for (int pixel = 0; pixel < width * height; pixel++)
+        {
+            var i = pixel * 4;
+            if (baseline[i + 3] != frame[i + 3]) alphaPixels++;
+            if (baseline.AsSpan(i, 4).SequenceEqual(frame.AsSpan(i, 4))) continue;
+            if (ConfusionExpressionRegion(pixel % width, pixel / width)) expressionPixels++;
+            else fixedPixels++;
+        }
+        return (fixedPixels, alphaPixels, expressionPixels);
+    }
+
+    private static void CheckConfusionPoseAnchors(BitmapSource neutral)
+    {
+        var full = new Int32Rect(0, 0, 288, 368);
+        var baseline = PoseRegionPixels(neutral, full);
+        // Independent negative controls: a fixed hair color and alpha change
+        // within an allowed face patch must be rejected, not learned from art.
+        var changed = (byte[])baseline.Clone();
+        changed[(75 * 288 + 144) * 4] ^= 1;
+        Require(ConfusionDifferences(baseline, changed) == (1, 0, 0),
+            "Confusion fixed-hair negative control failed.");
+        changed = (byte[])baseline.Clone();
+        changed[(148 * 288 + 117) * 4 + 3] ^= 1;
+        Require(ConfusionDifferences(baseline, changed) == (0, 1, 1),
+            "Confusion expression-alpha negative control failed.");
+        var atlas = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap("LocalActions/context-confusion.png"),
+            PixelFormats.Pbgra32, null, 0);
+        Require(atlas.PixelWidth == 864 && atlas.PixelHeight == 368,
+            "Confusion atlas must contain exactly three registered cells.");
+        byte[]? entry = null, hold = null;
+        foreach (var cell in new[] { 0, 1, 2 })
+        {
+            var frame = new CroppedBitmap(atlas, new Int32Rect(cell * 288, 0, 288, 368));
+            var actual = PoseRegionPixels(frame, full);
+            var difference = ConfusionDifferences(baseline, actual);
+            var leftBrow = PoseRegionDifferences(neutral, frame, new Int32Rect(112, 103, 20, 20));
+            var rightBrow = PoseRegionDifferences(neutral, frame, new Int32Rect(160, 103, 24, 22));
+            var leftEye = PoseRegionDifferences(neutral, frame, new Int32Rect(95, 125, 45, 34));
+            var rightEye = PoseRegionDifferences(neutral, frame, new Int32Rect(151, 125, 50, 34));
+            var mouth = PoseRegionDifferences(neutral, frame, new Int32Rect(130, 164, 31, 19));
+            Require(difference.Fixed == 0 && difference.Alpha == 0 && difference.Expression > 0 &&
+                leftBrow > 0 && rightBrow > 0 && leftEye > 0 && rightEye > 0 && mouth > 0,
+                $"Confusion fixed silhouette, all five face regions, or alpha lost: cell {cell}; {difference}; " +
+                $"brows={leftBrow}/{rightBrow}; eyes={leftEye}/{rightEye}; mouth={mouth}.");
+            if (cell == 0) entry = actual;
+            else if (cell == 1)
+            {
+                hold = actual;
+                Require(!entry!.AsSpan().SequenceEqual(hold), "Confusion hold must differ from the entry.");
+            }
+            else Require(entry!.AsSpan().SequenceEqual(actual), "Confusion return must retrace the entry drawing.");
+            Console.WriteLine($"INFORMATION confusion cell {cell}: fixed={difference.Fixed}, alpha={difference.Alpha}, " +
+                $"expression={difference.Expression}, brows={leftBrow}/{rightBrow}, eyes={leftEye}/{rightEye}, mouth={mouth}");
+        }
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
@@ -5092,6 +5161,7 @@ internal static class Program
         var neutralBody = PoseRegionPixels(neutral, body);
         var neutralCrown = PoseRegionPixels(neutral, crown);
         CheckBreezeCrownControls(neutralCrown);
+        CheckConfusionPoseAnchors(neutral);
         // These eye, mouth and side-hair regions are independently placed
         // from the neutral pose and the fixed face-registration review.
         var leftEye = new Int32Rect(90, 125, 50, 38);

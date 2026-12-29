@@ -15,7 +15,7 @@ internal sealed class ContextualReactionSelection
     private long? _lastMove;
     private int _direction;
     private bool _movementConsumed, _awaitingConsumed;
-    private long? _awaitingSince, _awaitingRequestedAt, _lastAwaitingObservation;
+    private long? _awaitingSince, _awaitingRequestedAt, _lastAwaitingObservation, _awaitingInvalidatedAt;
     private long _version;
     private long? _lastEnd;
     private ContextualReactionKind? _playing;
@@ -57,7 +57,8 @@ internal sealed class ContextualReactionSelection
     public void ObserveAwaiting(int? confirmedCount, long requestedAt, long receivedAt)
     {
         if (requestedAt < 0 || receivedAt < requestedAt ||
-            _lastAwaitingObservation is long latest && requestedAt < latest)
+            _lastAwaitingObservation is long latest && requestedAt < latest ||
+            _awaitingInvalidatedAt is long invalidated && requestedAt <= invalidated)
             return;
         _lastAwaitingObservation = requestedAt;
         if (confirmedCount is null or < 2 || receivedAt - requestedAt >= AwaitingExpiryMs)
@@ -76,6 +77,16 @@ internal sealed class ContextualReactionSelection
         ++_version;
     }
 
+    // A newly confirmed reply makes the previous authoritative count
+    // insufficient, even if it was still within the freshness TTL. A later
+    // request must observe the count again; never infer a decremented value.
+    public void InvalidateAwaitingAfterReply(long now)
+    {
+        if (now < 0 || _awaitingInvalidatedAt is long previous && now < previous) return;
+        _awaitingInvalidatedAt = now;
+        ResetAwaiting();
+    }
+
     private void ResetAwaiting()
     {
         _awaitingRequestedAt = _awaitingSince = null;
@@ -88,6 +99,7 @@ internal sealed class ContextualReactionSelection
         ResetMovement();
         ResetAwaiting();
         _lastAwaitingObservation = null;
+        _awaitingInvalidatedAt = null;
         _playing = null;
     }
 
