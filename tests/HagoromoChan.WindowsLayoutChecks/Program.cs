@@ -4760,6 +4760,24 @@ internal static class Program
         Require(cell==28,"work cell inventory exact");
         for(int i=7;i<28;i++)
             Require(PoseRegionDifferences(images[7],images[i],grip)==0,$"shared scroll grip {i}");
+        // The back of the opened scroll faces the viewer. Every action keeps the
+        // paper in front of the moving right hand/brush, while the left grip stays.
+        var outsidePaper = new Int32Rect(120,213,58,24);
+        var freeRollerRegion = new Int32Rect(82,231,37,23);
+        for (int i = 7; i < 28; i++)
+        {
+            Require(PoseRegionDifferences(images[7],images[i],outsidePaper)==0,
+                $"work outward paper occludes moving hand/tool {i}");
+            var pixels = PoseRegionPixels(images[i], freeRollerRegion);
+            int supportPixels=0;
+            for(int k=0;k<pixels.Length;k+=4)
+            {
+                var b=pixels[k];var g=pixels[k+1];var r=pixels[k+2];
+                if(r<185 && g>185 && b>200 && g-r>40) supportPixels++;
+            }
+            Require(i>=13 ? supportPixels>=24 : supportPixels==0,
+                $"work free roller magical support {i}/{supportPixels}");
+        }
         // Directly verify both missing directions in actual rendered artwork.
         Require(!painted[8].AsSpan().SequenceEqual(painted[7]) &&
             !painted[7].AsSpan().SequenceEqual(painted[11]),"read/hold/up are distinct");

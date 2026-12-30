@@ -715,6 +715,141 @@
         288,
         368
       ]
+    },
+    "release_start-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        1152,
+        1104,
+        288,
+        368
+      ]
+    },
+    "release_extend-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        1472,
+        288,
+        368
+      ]
+    },
+    "point-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        1472,
+        288,
+        368
+      ]
+    },
+    "think_entry-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        1472,
+        288,
+        368
+      ]
+    },
+    "think_apex-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        1472,
+        288,
+        368
+      ]
+    },
+    "think_return-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        1152,
+        1472,
+        288,
+        368
+      ]
+    },
+    "brush_lift-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        1840,
+        288,
+        368
+      ]
+    },
+    "brush_ready-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        1840,
+        288,
+        368
+      ]
+    },
+    "brush_touch-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        1840,
+        288,
+        368
+      ]
+    },
+    "brush_stroke-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        1840,
+        288,
+        368
+      ]
+    },
+    "spell_hand-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        1152,
+        1840,
+        288,
+        368
+      ]
+    },
+    "spell_form-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        2208,
+        288,
+        368
+      ]
+    },
+    "spell_hold-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        2208,
+        288,
+        368
+      ]
+    },
+    "spell_disperse-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        2208,
+        288,
+        368
+      ]
+    },
+    "free-roller-support": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        2208,
+        288,
+        368
+      ]
     }
   }
 }

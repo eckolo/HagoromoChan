@@ -240,7 +240,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "05c7cefd1a1f4462daeca21858c7102c9a0b425a13f7634f8c6a52d048cdcd2d"
+      "sha256": "1fcb26f07e8bd88c9af9c09597362c686cd489d80b8a8f15be190fe22b4098b8"
     },
     {
       "frame": "release_extend",
@@ -255,7 +255,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "1a007ce376079cdfdcfc484a3257825a7b0baa6b29911b306873f020579e4f2d"
+      "sha256": "f25e28a355a9c72da097d57076132a68e250c608f68113b74d3b048d3238b1ae"
     },
     {
       "frame": "point",
@@ -270,7 +270,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "788bc9cb2afbbfaa1810d5ef59564dbb455a8627b2d7e476734e1b884898ba64"
+      "sha256": "bc9463c00ae024ef4677517f387a5c22ae3cbe921e51938dae79b17414677380"
     },
     {
       "frame": "think_entry",
@@ -285,7 +285,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "cae0b3f40ecf5dd44febb14521af3aac7f5ab7eeb29a8321f018c068ce0c3fdd"
+      "sha256": "b4765afea5fedeb766032b7bf17a1e1fc727d5be94c1226a7927804450816bb1"
     },
     {
       "frame": "think_apex",
@@ -300,7 +300,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "4c358b2cb9173b145568552de2a0b9a117a6da41690a0d3a1d373e285680cdc9"
+      "sha256": "12def10f42a158e768908fd810e21bea10b79fa42e71edccbffe76aead2ce3ba"
     },
     {
       "frame": "think_return",
@@ -315,7 +315,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "fc80096874edfa15cbc899d7e62660d7f062a281442fd380987a52130d785649"
+      "sha256": "09324808c3f755922c7323d3e50c12de580e6b116d1602288f8c1f906d1a9bb1"
     },
     {
       "frame": "brush_reach",
@@ -330,7 +330,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "aa93f392f7eb277984d8320b851f073224984355af038046d16e4903e0fa47d7"
+      "sha256": "d673b5bdee8c69ef9eff127e5345696570f5a1e028d1052947bfdd3a2958f661"
     },
     {
       "frame": "brush_lift",
@@ -345,7 +345,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "13f3e851d9382eade87e01a651f359e2eb84643f81f590aaf4b6cfbb2adf0352"
+      "sha256": "9f5f1b46aac58fa1dc71345412fcd602170fa35e5ddc91c4b29835e415ed50d8"
     },
     {
       "frame": "brush_ready",
@@ -360,7 +360,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "e694536ae636dd0bb0e643291e9b385c584dc911ebe08229df7221316abe3eee"
+      "sha256": "d2adb59b736e0fa563d5ab024dcd3a10d710fd45abab94905aba9cc1d65335b2"
     },
     {
       "frame": "brush_touch",
@@ -375,7 +375,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "9510ff0c3ec627054b606c3a7cae87ce02e2c6f4d58ba8962c9cfdaff5c4bf95"
+      "sha256": "070d02b24e2b237b40122f9655fdde059a582a98c368d6bef3287724d8df1816"
     },
     {
       "frame": "brush_stroke",
@@ -390,7 +390,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "c8e9d12dc2d6b25d93a0732078ce7228645c5aa5c39562882a4586b301b9ee15"
+      "sha256": "707e117d887bd207e43b530c542afa7d8fb83600aa51060e0dae5c75f8404d42"
     },
     {
       "frame": "spell_hand",
@@ -405,7 +405,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "75118df4dfe30064919f6b847de20783a0b521ecc4d5f7a1da7f952b046cdc37"
+      "sha256": "b5896fef52b1a77e4f192a34399273c5fd61209e917c5c003acd37180167f4e4"
     },
     {
       "frame": "spell_form",
@@ -420,7 +420,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "d6c3a782a5a7bcabbbbb18a9def106ac1d9afc65fd66bdd29cc8ed3915812350"
+      "sha256": "4aa764a0213bc327a1f30ce69b32a370a0ac62cae9964c1888246b1ce0280af0"
     },
     {
       "frame": "spell_hold",
@@ -435,7 +435,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "440b6461c4bb8cf4724183c651c7ee2aa3ea70df22dc5bdeea8c3c7037cd3059"
+      "sha256": "43be4aab3d8db09a1d34b4d616d472f077dcb01c13cf67d84d8b4b18cc3b99fd"
     },
     {
       "frame": "spell_disperse",
@@ -450,7 +450,7 @@
       "opaque_bottom_y": 359,
       "nontransparent_border": 0,
       "zero_alpha_nonzero_RGB": 0,
-      "sha256": "92f917c00b7b84226fad92802f27be635d6968ee4e3d09e859291f4ec8548fc4"
+      "sha256": "7dbd49c22aa13b6d176520d20abba9f84404a0428b92aa5a0adabaa49dc292cd"
     }
   ],
   "common_prop_and_left_arm": [
@@ -541,5 +541,243 @@
   ],
   "foot_anchor": "original cell retained; opaque last row 359",
   "transparent_cleanup": "Only RGB values at alpha=0 normalized in both baseline and candidates",
-  "intentional_changes": "Think frames use prior approved head art; blink & gaze change eye pixels; scroll and effects can occlude hair/collar. No nonuniform scaling or mesh deformation."
+  "intentional_changes": "Think frames use prior approved head art; blink & gaze change eye pixels; scroll and effects can occlude hair/collar. No nonuniform scaling or mesh deformation.",
+  "occlusion_review": {
+    "release_start": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2589,
+      "raised_hand": [
+        "point",
+        8,
+        -3
+      ]
+    },
+    "release_extend": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2828,
+      "raised_hand": [
+        "point",
+        3,
+        -1
+      ]
+    },
+    "point": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2550,
+      "raised_hand": [
+        "point",
+        0,
+        0
+      ]
+    },
+    "think_entry": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2890,
+      "raised_hand": [
+        "gesture",
+        5,
+        -2
+      ]
+    },
+    "think_apex": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2945,
+      "raised_hand": [
+        "chin",
+        0,
+        -2
+      ]
+    },
+    "think_return": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2888,
+      "raised_hand": [
+        "gesture",
+        5,
+        -2
+      ]
+    },
+    "brush_reach": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 1513,
+      "raised_hand": null
+    },
+    "brush_lift": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2540,
+      "raised_hand": [
+        "brush-angled",
+        10,
+        0
+      ]
+    },
+    "brush_ready": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2469,
+      "raised_hand": [
+        "brush-upright",
+        3,
+        0
+      ]
+    },
+    "brush_touch": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2675,
+      "raised_hand": [
+        "brush-angled",
+        0,
+        0
+      ]
+    },
+    "brush_stroke": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2595,
+      "raised_hand": [
+        "brush-stroke",
+        2,
+        5
+      ]
+    },
+    "spell_hand": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2558,
+      "raised_hand": [
+        "palm",
+        8,
+        0
+      ]
+    },
+    "spell_form": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2789,
+      "raised_hand": [
+        "palm",
+        4,
+        0
+      ]
+    },
+    "spell_hold": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2973,
+      "raised_hand": [
+        "palm",
+        4,
+        0
+      ]
+    },
+    "spell_disperse": {
+      "paper_opaque_pixels": 184,
+      "shared_grip_exact": true,
+      "support_bbox": [
+        82,
+        231,
+        119,
+        253
+      ],
+      "changed_pixels": 2643,
+      "raised_hand": [
+        "palm",
+        7,
+        0
+      ]
+    }
+  }
 }

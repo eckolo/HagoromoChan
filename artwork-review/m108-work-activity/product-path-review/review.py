@@ -9,14 +9,14 @@ from PIL import Image, ImageDraw, ImageFont
 pa=argparse.ArgumentParser();pa.add_argument('--source',type=Path,default=Path(__file__).resolve().parent.parent);pa.add_argument('--out',type=Path,default=Path(__file__).parent);pa.add_argument('--neutral',type=Path,default=Path(__file__).resolve().parents[3]/'src/HagoromoChan.Desktop/Assets/MascotReactions.png');pa.add_argument('--apng',action='store_true');args=pa.parse_args()
 src,out=args.source,args.out;out.mkdir(exist_ok=True,parents=True)
 fixed={
- 'frames.json':'af2b421fe77a4dac64e9f86d03bde8c5521f2cfc',
- 'qa.json':'2c654ed34d359a97a79883e871e3b205a1000f7c',
- 'layers.png':'c9ec9b3b1cf4370f159e97e3fc8748bfa7bb88ee',
- 'magic.png':'94c3f906aef43815b3accfeea48515dec5cf8925',
- 'onehand.png':'2f50eae5e9457e42e09adad7d8d208dcd8764efd',
+ 'frames.json':'8a52fd034a85b76c6689825e936219ab8f6ab9df',
+ 'qa.json':'cd172ecc79c484f8c1f2d316a64e306294feaa5f',
+ 'layers.png':'cb3eee3dece2292080861f7b96110f775fe2e248',
+ 'magic.png':'a55f7dde889025b74054a61fe72f6f0cc2f1d170',
+ 'onehand.png':'e304690c3ab7b80cac5a588a38f7a3b0b506b313',
  'reading.png':'563fdf50760ac1ad71301d09d315187f8530b754',
  'takeout.png':'a4694d731a5b2206ee25322da74b09138f287ca3',
- 'writing.png':'feb3c7d96608cf4cd38fafc94202f350a545142b'}
+ 'writing.png':'1c1356daa731de250182d771991f232d7fa3dc6f'}
 for k,v in fixed.items():
  b=(src/k).read_bytes();assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()==v,k
 F=json.loads((src/'frames.json').read_text());Q=json.loads((src/'qa.json').read_text())
@@ -31,11 +31,11 @@ for k,v in F['atlas'].items():
  x,y,w,h=v['rect'];frames[k]=A[v['file']].crop((x,y,x+w,y+h))
 assert len(frames)==28
 for k,g in F['groups'].items():assert A[k+'.png'].size==(288*len(g),368)
-assert len(F['layers'])==19 and A['layers.png'].size==(1440,1472)
+assert len(F['layers'])==34 and A['layers.png'].size==(1440,2576)
 layer_cells=[]
 for k,v in F['layers'].items():
  x,y,w,h=v['rect'];arr=np.array(A['layers.png'].crop((x,y,x+w,y+h)));assert arr[:,:,3].any() and arr.shape==(368,288,4);layer_cells.append((x,y))
-assert len(set(layer_cells))==19
+assert len(set(layer_cells))==34
 def metric(im,base,bbox):
  x0,y0,x1,y1=bbox;a=np.array(im)[y0:y1,x0:x1];b=np.array(base)[y0:y1,x0:x1]
  return int((a!=b).any(-1).sum())
@@ -51,6 +51,23 @@ for k,im in frames.items():
  if k in set(x['frame'] for x in Q['common_prop_and_left_arm']):
   row['fixed_left_grip_and_sleeve_diff']=metric(im,frames['open_scroll'],(181,217,220,282));assert row['fixed_left_grip_and_sleeve_diff']==0
  rows.append(row)
+ # Verify every released cell against independently visible, opaque central paper.
+ # Check that the persistent cyan support is visible in an expected spatial region.
+ if k in set(F['groups']['onehand'] + F['groups']['writing'] + F['groups']['magic']):
+  assert metric(im,frames['open_scroll'],(120,213,178,237))==0,(k,'outward paper must hide action')
+  support=a[231:254,82:119];cyan=(support[:,:,0]<185)&(support[:,:,1]>185)&(support[:,:,2]>200)&(support[:,:,1].astype(int)-support[:,:,0].astype(int)>40)
+  assert int(cyan.sum())>=24,(k,'free roller support')
+  row['paper_occlusion_exact']=True;row['support_visible_pixels']=int(cyan.sum())
+  if k!='brush_reach':
+   layername=k+'-raised-hand';v=F['layers'][layername];x,y,w,h=v['rect'];hand=np.array(A['layers.png'].crop((x,y,x+w,y+h)))
+   assert (hand[:205,:,3]>127).sum()>=20,(k,'visible raised hand asset')
+ # Every bimanual reading frame has no cyan support.
+ elif k in set(F['groups']['reading']+['open_scroll']):
+  support=a[231:254,82:119]
+  assert not ((support[:,:,0]<185)&(support[:,:,1]>185)&(support[:,:,2]>200)&(support[:,:,1].astype(int)-support[:,:,0].astype(int)>40)).any()
+# Independent negative controls for paper and magic support.
+mut=np.array(frames['point']);mut[223,132,0]^=1;assert metric(Image.fromarray(mut),frames['open_scroll'],(120,213,178,237))==1
+mut=np.array(frames['point']);mut[231:254,82:119]=np.array(frames['open_scroll'])[231:254,82:119];assert not ((mut[231:254,82:119,0]<185)&(mut[231:254,82:119,1]>185)&(mut[231:254,82:119,2]>200)&(mut[231:254,82:119,1].astype(int)-mut[231:254,82:119,0].astype(int)>40)).any()
 mut=np.array(base);mut[300,145,0]^=1;assert metric(Image.fromarray(mut),base,Q['fixed_rectangles']['lower_crane_front'])==1
 mut=np.array(base);mut[0,0,3]=255;assert np.count_nonzero(mut[0,:,3])==1
 take=[('idle',500),('reach_start',105),('reach_sleeve',115),('extract',140),('lift_scroll',130),('closed_scroll',140),('half_open',140),('open_scroll',160),('read_down',850)]
@@ -109,7 +126,7 @@ for key,items in paths.items():
   reopened.seek(i);assert reopened.info['duration']==ms and np.array_equal(np.array(reopened.convert('RGB')),np.array(pic))
  if args.apng:(out/(key+'.png')).write_bytes(target.getvalue())
  apngstats[key]={'frames':len(items),'duration_ms':sum(times),'decoded_frames_and_durations_exact':True}
-results={'source_commit':'f7f8f1c4f1258d9b46954dcd4332b74030280165','source_tree':'35152f95eeb5afc0ed61b466ed0bb1888270725c','neutral_atlas_blob':'7d19bc5be95ea1f796d057370ae47c362b62ead9','fixed_source_blobs':fixed,'frames':rows,'atlas_group_sizes':{k:list(A[k+'.png'].size)for k in F['groups']},'layers':19,'layer_nonempty_distinct_rectangles':19,'fixed_pixels_negative_control':True,'border_alpha_negative_control':True,'additional_directions':diffs,'paths':paths,'apng':apngstats,'total_preview_frames':sum(v['frames']for v in apngstats.values()),'note':'Independent actual-cell visual review paths, not measured runtime nor final safety-boundary implementation.'}
+results={'recomposition_base_commit':'2e9caf9a44c3a338b8e960cf24d37cb71a26c3ee','recomposition_base_tree':'7acd7cbb5b5158d73b07bbe6f51ba57def800002','neutral_atlas_blob':'7d19bc5be95ea1f796d057370ae47c362b62ead9','fixed_source_blobs':fixed,'frames':rows,'atlas_group_sizes':{k:list(A[k+'.png'].size)for k in F['groups']},'layers':34,'layer_nonempty_distinct_rectangles':34,'fixed_pixels_negative_control':True,'border_alpha_negative_control':True,'additional_directions':diffs,'paths':paths,'apng':apngstats,'total_preview_frames':sum(v['frames']for v in apngstats.values()),'note':'Independent actual-cell visual review paths, not measured runtime nor final safety-boundary implementation.'}
 (out/'path-review.json').write_text(json.dumps(results,indent=2)+'\n')
 print('PASS',len(frames),'cells; shared left grip',sum('fixed_left_grip_and_sleeve_diff'in x for x in rows),'cells; layers',len(F['layers']),'preview frames',results['total_preview_frames'])
 for k,v in apngstats.items():print(k,v)
