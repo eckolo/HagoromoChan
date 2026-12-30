@@ -46,5 +46,21 @@
         "rgba_sha256": "a9f7371cd998be6953ccc190b5a350a828fc3d5a5bf13a9e719484659539bc60"
       }
     ]
+  },
+  "atlas_sha256": {
+    "left": "db0e6747ebf5725fbf859ab56bf211626c68e20f73200198112f0067e3fb3231",
+    "right": "93cd32b22e29dc35aa31c15a1fe743f10a6e80a14ae2d23e204cc94b884f396b"
+  },
+  "source_sha256": {
+    "src/HagoromoChan.Desktop/Assets/MascotReactions.png": "7060ed617f0292eb33c90713082550cd0e13c01e66a9670320c158bcd7c95c0a",
+    "src/HagoromoChan.Desktop/Assets/MascotThinkingHead.png": "736534a832d9a48e2c5941c15016a8a9c7dde127ad84437ca9966956c16a7a56",
+    "src/HagoromoChan.Desktop/Assets/MascotThinkingBody.png": "94d588293a5acc16583981cc2c065ddc33c12434309ba5e92bde8676245a7056",
+    "src/HagoromoChan.Desktop/Assets/MascotUnreadEyes.png": "5df1a72f1b1ec090075756730f8e7da89f8badca0f6efa4c6fdae7b3f8ee0f17",
+    "src/HagoromoChan.Desktop/Assets/MascotUnread.png": "afe656be259807957819bd40557d9f7bb8ffc6f41a38f07a5eaca21e95f9ad40",
+    "artwork-review/conversation-open-curiosity/mouth-layers.png": "46833de2cd4d71d292983ad18ac7df7fd4db72d535436c07652b2affa7b2d612"
+  },
+  "old_atlas_rgba_sha256": {
+    "left": "63f4456c43eb96461252d762ecbc73987f7f653b4df1a8da56190dade2f2eb04",
+    "right": "6ee8619bb87d9ea84951dd53054b0eb0577c83fc0e4602d546f1ac274ca1c5b5"
   }
 }

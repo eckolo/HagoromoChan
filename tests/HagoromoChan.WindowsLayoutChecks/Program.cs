@@ -4622,6 +4622,7 @@ internal static class Program
             var standing = (BitmapSource)restingBody.ImageSource;
             var standingWaist = ReadWaistPixels(standing);
             var standingEyeX = IrisCenterX(standing);
+            var standingHead = CuriosityHeadGeometry(standing);
             foreach (var key in keys)
             for (var cell = 0; cell < 3; cell++)
             {
@@ -4642,6 +4643,16 @@ internal static class Program
                         $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
                 if (curiosity)
                 {
+                    // M124's short in-plane tilt preserves the model. Width,
+                    // head-region alpha area and the distance between green-eye
+                    // landmarks do not demand a fixed crown or body pixels.
+                    // Position is separately constrained by the existing gaze/
+                    // head-center/foot-anchor checks.
+                    var model = CuriosityHeadGeometry(crop);
+                    Require(Math.Abs(model.Width / standingHead.Width - 1) <= .035 &&
+                        Math.Abs(model.Area / standingHead.Area - 1) <= .035 &&
+                        Math.Abs(model.IrisSeparation / standingHead.IrisSeparation - 1) <= .06,
+                        $"curiosity head model size {key}/{cell}: {model}");
                     var shift = IrisCenterX(crop) - standingEyeX;
                     var headShift = HeadCenterX(crop) - HeadCenterX(standing);
                     var towardsWindow = key == "peek-left" ? -shift : shift;
@@ -4686,6 +4697,14 @@ internal static class Program
                     Require(expectedAnchor.AsSpan().SequenceEqual(RenderMascotPixels(gesture, original, height, dpiScale,
                         lowerBodyOnly: !curiosityHold, footOnly: curiosityHold)),
                         $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
+                    if(height==260 && dpiScale==1 && key is ("peek-left" or "peek-right"))
+                    {
+                        var restModel=CuriosityRenderedHead(RenderMascotPixels(neutral,original,height,dpiScale),(int)widthPixels);
+                        var drawModel=CuriosityRenderedHead(RenderMascotPixels(gesture,original,height,dpiScale),(int)widthPixels);
+                        Require(Math.Abs(drawModel.Width/restModel.Width-1)<=.05 &&
+                            Math.Abs(drawModel.Area/restModel.Area-1)<=.05,
+                            $"curiosity actual 260-height rendered head scale {key}/{cell}");
+                    }
                 }
             }
         }
@@ -4719,6 +4738,40 @@ internal static class Program
                     PixelsAt(1315).AsSpan().SequenceEqual(downPixels),
                 "the nearby cursor turns the character from front to down after the neutral rest");
         }
+    }
+
+    private static (double Width,double Area) CuriosityRenderedHead(byte[] pixels,int width)
+    {
+        // 530:780 viewport, 176x260 at standard size, width-limited 288x368
+        // cell. The native y<180 head band ends near output row 145.
+        int xmin=width,xmax=-1,count=0;
+        for(int y=0;y<145;y++)for(int x=0;x<width;x++)
+            if(pixels[(y*width+x)*4+3]>=128){count++;xmin=Math.Min(xmin,x);xmax=Math.Max(xmax,x);}
+        Require(count>1000,"curiosity rendered head is visible");
+        return (xmax-xmin+1,count);
+    }
+
+    private static (double Width, double Area, double IrisSeparation) CuriosityHeadGeometry(BitmapSource source)
+    {
+        var pixels = PoseRegionPixels(new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0),
+            new Int32Rect(0, 0, 288, 180));
+        // The source is converted to BGRA32 above. Silhouette uses alpha;
+        // green iris landmarks are selected from nearly opaque face pixels.
+        int x0=288, x1=-1, count=0, nl=0, nr=0;
+        long lx=0, ly=0, rx=0, ry=0;
+        for (int y=0;y<180;y++) for(int x=0;x<288;x++)
+        {
+            int i=(y*288+x)*4; byte a=pixels[i+3];
+            if(a>=128){count++;x0=Math.Min(x0,x);x1=Math.Max(x1,x);}
+            var b=pixels[i];var g=pixels[i+1];var r=pixels[i+2];
+            if(y<103||y>=172||x<40||x>=251||a<=210||
+                g<=1.04*r||g<=1.2*b||g<=58||r<=40) continue;
+            if(x<146){nl++;lx+=x;ly+=y;}else{nr++;rx+=x;ry+=y;}
+        }
+        Require(count>10000 && nl>=40 && nr>=40,"curiosity head and both irises visible");
+        var dx=(double)rx/nr-(double)lx/nl;
+        var dy=(double)ry/nr-(double)ly/nl;
+        return (x1-x0+1,count,Math.Sqrt(dx*dx+dy*dy));
     }
 
     private static double IrisCenterX(BitmapSource source)

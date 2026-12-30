@@ -108,7 +108,10 @@ def build(side,phase):
 if __name__=='__main__':
     out=OUT/'candidate';out.mkdir(exist_ok=True)
     canonical.save(out/'canonical-head.png');body0.save(out/'normal-body.png')
-    frames={};qa={'base':BASE,'head_uniform_scale':1,'neck_pivot':[145,188],'phases_ms':[115,400,120,500],'sides':{}}
+    frames={};qa={'base':BASE,'head_uniform_scale':1,'neck_pivot':[145,188],'phases_ms':[115,400,120,500],'sides':{},'atlas_sha256':{}}
+    inputs=[A/n for n in ('MascotReactions.png','MascotThinkingHead.png','MascotThinkingBody.png','MascotUnreadEyes.png','MascotUnread.png')]+[ROOT/'artwork-review/conversation-open-curiosity/mouth-layers.png']
+    qa['source_sha256']={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
+    qa['old_atlas_rgba_sha256']={s:hashlib.sha256(read_old(s).tobytes()).hexdigest() for s in ('left','right')}
     for side in ('left','right'):
         sheet=Image.new('RGBA',(W*3,H));frames[side]=[neutral];qa['sides'][side]=[]
         for i in range(3):
@@ -116,6 +119,7 @@ if __name__=='__main__':
             f.save(out/f'{side}-{i}.png');h.save(out/f'{side}-{i}-head.png');b.save(out/f'{side}-{i}-body.png')
             qa['sides'][side].append({'angle':deg,'head_rgba_sha256':hashlib.sha256(h.tobytes()).hexdigest(),'rgba_sha256':hashlib.sha256(f.tobytes()).hexdigest()})
         frames[side].append(neutral);sheet.save(out/f'peek-{side}.png',optimize=True)
+        qa['atlas_sha256'][side]=hashlib.sha256((out/f'peek-{side}.png').read_bytes()).hexdigest()
     for bg in ('#20242a','#eef0f3'):
         name='dark' if bg=='#20242a' else 'light'
         board=Image.new('RGB',(W*5,H*2),bg)
