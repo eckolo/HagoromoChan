@@ -263,7 +263,9 @@ def validate_window(header, previous_evaluation_at):
             "window")
     else:
         req(previous_evaluation_at is not None, "previous_evaluation_missing")
-        req(start == utc(previous_evaluation_at), "previous_evaluation_mismatch")
+        prior = utc(previous_evaluation_at)
+        req(prior < end and end.astimezone(JST).date() == today
+            and start == max(prior, midnight), "previous_evaluation_mismatch")
     return start, end
 
 
