@@ -208,13 +208,21 @@ class IntakeTests(unittest.TestCase):
     def test_16_sent_readback_and_unknown(self):
         v=validate(); d=decision(v)
         c=n.make_claim(v,d,RID,ATTEMPT,"2026-12-30T22:41:00Z")
-        sent=n.make_sent(v,d,RID,c,"2026-12-30T22:42:00Z","synthetic-relay-id")
+        sent=n.make_sent(v,d,RID,c,"2026-12-30T22:42:00Z")
         # Simulate reset with persisted rows only; no live ownership restored.
         self.assertEqual(n.intake_decision(v,decision=d,item_id=RID,
                          claim=copy.deepcopy(c),sent=copy.deepcopy(sent)),"already_sent")
         self.assertEqual(n.intake_decision(v,decision=d,item_id=RID,claim=c),"observe_only")
         forged=dict(sent,claim_sha256="0"*64)
         self.failcode("receipt_conflict",n.intake_decision,v,decision=d,item_id=RID,claim=c,sent=forged)
+
+    def test_23_no_ssp_evidence_in_shared_receipt(self):
+        v=validate(); d=decision(v)
+        c=n.make_claim(v,d,RID,ATTEMPT,"2026-12-30T22:41:00Z")
+        sent=n.make_sent(v,d,RID,c,"2026-12-30T22:42:00Z")
+        self.assertNotIn("evidence_id",sent)
+        self.assertIn("notification_id",sent)
+        self.failcode("invalid_fields",n.verify_sent,v,d,RID,c,dict(sent,evidence_id=ATTEMPT))
 
     def test_17_revision_or_identity_conflict(self):
         e=fixture(); v=validate(e); d=decision(v)
