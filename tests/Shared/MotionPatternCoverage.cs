@@ -12,7 +12,7 @@ internal static class MotionPatternCoverage
     private static readonly string[] LocalKeys =
     [
         "startup-bow", "head-tilt-left", "head-tilt-right", "peek-left", "peek-right",
-        "conversation-close", "idle-glance-left", "idle-glance-right", "idle-breeze"
+        "conversation-close", "idle-glance-left", "idle-glance-right", "idle-breeze", "context-confusion"
     ];
     private static readonly string[] PreviewKeys =
     [
@@ -20,13 +20,13 @@ internal static class MotionPatternCoverage
         "unread-right", "unread-up", "unread-down", "look-left", "look-right",
         "look-up", "look-down", "wave", "farewell", "review", "failed", "jump",
         "startup-bow", "head-tilt", "head-tilt-left", "peek-right", "peek-left",
-        "conversation-close", "blink", "glance-left", "glance-right", "double-blink", "breeze"
+        "conversation-close", "blink", "glance-left", "glance-right", "double-blink", "breeze", "confusion", "work-research", "work-transitions"
     ];
     private static readonly string[] PoseNames =
     [
         "Still", "Idle", "Unread", "Thinking", "Look", "Farewell", "Wave", "Review",
         "Failed", "Jump", "Shutdown", "StartupBow", "MenuPeek", "ConversationOpen",
-        "ConversationClose", "EyeBlink", "EyeGlance", "EyeBlinkDouble", "Breeze"
+        "ConversationClose", "EyeBlink", "EyeGlance", "EyeBlinkDouble", "Breeze", "Confusion", "WorkActivity"
     ];
 
     internal static bool CoversExactly(IEnumerable<string> actual, IEnumerable<string> expected)

@@ -81,6 +81,7 @@ internal static class Program
         var sections = new (string Name, Action Check)[]
         {
             ("LocalMotionResources", CheckLocalMotionResources),
+            ("WorkActivityResources", CheckWorkActivityResources),
             ("StandardIdleBlink", CheckStandardIdleBlink),
             ("MotionPreviewCatalog", CheckMotionPreviewCatalog),
             ("PreviewStartsUnrevealed", CheckPreviewStartsUnrevealed),
@@ -1400,7 +1401,7 @@ internal static class Program
                 DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1, true, true));
             panels.SetBookmarks([remoteMark]);
             var requests = new List<(string Thread, string? Before)>();
-            panels.CloudHistoryRequested += (thread, before) => requests.Add((thread, before));
+            panels.CloudHistoryRequested += (thread, before, _) => requests.Add((thread, before));
             panels.UpdateCloudHistoryWithBookmarks(1, "chatgpt", "mark-owner", [cloud], [], [], [], [], [cached], []);
             Invoke("OpenThread", "mark-single-thread", true, null!);
             Layout();
@@ -2392,6 +2393,58 @@ internal static class Program
             var travel = track.ActualHeight - track.Thumb.ActualHeight;
             Require(thumbBottom - thumbTop >= travel - 3 && travel > 20 && Math.Abs(bar.Value - max) < .01,
                 $"Surrounding rows must not compress giant-body thumb progress; top={thumbTop}, bottom={thumbBottom}, travel={travel}.");
+            var observed = new List<double>();
+            panels.HistoryMovementCommitted += (_, _, units) => observed.Add(units);
+            body.ScrollToHome();
+            Layout();
+            body.ScrollToVerticalOffset(20);
+            Layout();
+            Require(observed.Count == 0, "Programmatic offset changes are not local movement evidence.");
+            var actualBefore = body.VerticalOffset;
+            Require(actualBefore > .01 && actualBefore <= 48.01, "Fixture must begin within one real wheel step of the edge.");
+            var inputAt = Environment.TickCount64;
+            Wheel(120, inputAt, 100);
+            Require(body.VerticalOffset <= .01 && observed.Count == 1 &&
+                Math.Abs(observed[0] + actualBefore / 48) < .02,
+                "Actual clamped body offset, not wheel delta, supplies one correlated observation.");
+            Wheel(120, inputAt + 1, 100);
+            Require(observed.Count == 1, "An additional same-lease endpoint notch provides no movement evidence.");
+            panels.ResetWheelJourney();
+            Wheel(120, Environment.TickCount64, 101);
+            Require(Offered(past[^1].Id) && observed.Count == 2 && observed[1] == -1,
+                "Only a committed visible adjacent row contributes a discrete observation.");
+            ShowGiant();
+            body = Body(giant.Id);
+            max = body.ExtentHeight - body.ViewportHeight;
+            // Real WPF wheel movement drives the same selection state, with
+            // a persistent gaze and no need to move the cursor away. Use a
+            // virtual playback clock only after the actual event confirmed
+            // the physical offset; layout timing must not make this test flaky.
+            Require(max >= 288, "Fixture must fit six real body units.");
+            body.ScrollToHome();
+            Layout();
+            panels.ResetWheelJourney();
+            var movementCount = observed.Count;
+            Wheel(-720, Environment.TickCount64, 102);
+            Require(observed.Count == movementCount + 1 && observed[^1] >= 6 &&
+                Math.Abs(body.VerticalOffset / 48 - observed[^1]) < .02,
+                "Actual rapid multi-notch wheel changes visible history by six confirmed units.");
+            var reaction = new CharacterReactionState(false, (min, _) => min, _ => true);
+            reaction.ObserveStartup(true, true, 0);
+            reaction.Sample(1020);
+            reaction.ObserveCursor((1, 0));
+            Require(reaction.Sample(1500).Pose == ReactionPose.Look, "Fixture has active ordinary gaze.");
+            reaction.ObserveHistoryMovement(1800, 1801, observed[^1]);
+            reaction.ObservePanelInput(1800);
+            Require(reaction.Sample(2149).Pose == ReactionPose.Look &&
+                reaction.Sample(2150).Pose == ReactionPose.Confusion &&
+                reaction.Sample(2370).Pose == ReactionPose.Confusion,
+                "Confirmed WPF movement activates the complete confusion pose despite ordinary gaze.");
+            Require(reaction.Sample(2890).Pose == ReactionPose.Look,
+                "Neutral return restores the ordinary gaze.");
+            ShowGiant();
+            body = Body(giant.Id);
+            max = body.ExtentHeight - body.ViewportHeight;
             // Real body movement reaches the upper endpoint; a further same
             // physical lease previously selected the preceding card instead.
             body.ScrollToVerticalOffset(20);
@@ -2584,7 +2637,7 @@ internal static class Program
             var latest = new CloudCachedMessage("cloud-scroll-latest", cloudId, new("remote-scroll", "assistant",
                 string.Join("\n", Enumerable.Range(1, 300).Select(i => $"外部履歴 {i} これは長い履歴です。")), DateTimeOffset.UnixEpoch.AddMinutes(3), DateTimeOffset.UnixEpoch.AddMinutes(3), 1, true, true));
             var requests = new List<(string ThreadId, string? Before)>();
-            Action<string, string?> observer = (threadId, before) => requests.Add((threadId, before));
+            Action<string, string?, bool> observer = (threadId, before, _) => requests.Add((threadId, before));
             type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [observer]);
             void Publish(CloudThreadHistoryState state)
             {
@@ -4456,7 +4509,7 @@ internal static class Program
                 DateTimeOffset.UnixEpoch.AddMinutes(3), "最新の抜粋");
             var external = new CloudConversationThread(cloudId, cloudMetadata);
             var requests = new List<(string ThreadId, string? Before)>();
-            Action<string, string?> requestObserver = (threadId, before) => requests.Add((threadId, before));
+            Action<string, string?, bool> requestObserver = (threadId, before, _) => requests.Add((threadId, before));
             type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [requestObserver]);
             var provisionalExternal = external with { Metadata = cloudMetadata with { LatestExcerpt = null } };
             Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { provisionalExternal },
@@ -4789,6 +4842,122 @@ internal static class Program
         }
         finally { cleanDirectory.Delete(true); }
         Console.WriteLine("PASS local-action exact WPF resource, crop and anchor for every drawn cell");
+    }
+
+    private static void CheckWorkActivityResources()
+    {
+        // Independent expected group sizes and authored geometry.
+        var expectedGroups = new (string Key, int Count)[]
+        {
+            ("takeout", 7), ("reading", 5), ("onehand", 6), ("writing", 5), ("magic", 4)
+        };
+        using (var resource = typeof(App).Assembly.GetManifestResourceStream("HagoromoChan.Desktop.g.resources"))
+        {
+            Require(resource is not null, "work activity resource stream");
+            using var reader = new System.Resources.ResourceReader(resource!);
+            var names = reader.Cast<System.Collections.DictionaryEntry>().Select(e => e.Key).OfType<string>()
+                .Where(k => k.StartsWith("assets/workactivity/") && k.EndsWith(".png")).Select(k => k[20..^4]);
+            Require(MotionPatternCoverage.CoversExactly(names, expectedGroups.Select(g => g.Key)), "exact five work atlases");
+        }
+        var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var neutral = new FormatConvertedBitmap(new CroppedBitmap(BundledReactionDrawing.LoadBitmap("MascotReactions.png"),
+            new Int32Rect(0,0,288,368)), PixelFormats.Pbgra32, null, 0);
+        var artwork = new BundledReactionDrawing(original);
+        artwork.SetDisplayScale(260d / original.PixelHeight);
+        var fixedAreas = new Int32Rect[] { new(72,216,11,10), new(209,216,11,10),
+            new(0,320,288,48), new(117,285,55,35) };
+        var grip = new Int32Rect(181,217,39,65);
+        var images = new List<BitmapSource> { neutral };
+        var painted = new List<byte[]> { RenderMascotPixels(artwork.RestingImage, original, 260, 1) };
+        var cell = 1;
+        foreach (var (key, count) in expectedGroups)
+        {
+            var atlas = BundledReactionDrawing.LoadBitmap($"WorkActivity/{key}.png");
+            Require(atlas.PixelWidth == count * 288 && atlas.PixelHeight == 368, "work atlas dimensions");
+            for (var column = 0; column < count; column++, cell++)
+            {
+                var drawing = (DrawingImage)artwork.Frame("work-activity", 0, 0, 0, cell);
+                var body = (ImageDrawing)((DrawingGroup)drawing.Drawing).Children[1];
+                var crop = (CroppedBitmap)body.ImageSource;
+                Require(crop.SourceRect == new Int32Rect(column * 288,0,288,368), $"work cell mapping {cell}");
+                var native = new FormatConvertedBitmap(crop, PixelFormats.Pbgra32, null, 0);
+                images.Add(native);
+                foreach (var area in fixedAreas)
+                    Require(PoseRegionDifferences(neutral, native, area) == 0, $"work clothing/foot {cell}/{area}");
+                var rgba = PoseRegionPixels(native, new Int32Rect(0,0,288,368));
+                int bottom = -1;
+                for (int y=0; y<368; y++) for (int x=0; x<288; x++)
+                {
+                    var alpha = rgba[(y*288+x)*4+3];
+                    if (alpha>=128) bottom=y;
+                    if (x==0 || y==0 || x==287 || y==367) Require(alpha==0,$"work transparent border {cell}");
+                }
+                Require(bottom==359, $"work fixed foot {cell}");
+                var scale = body.Rect.Width/288;
+                Require(Math.Abs(body.Rect.X+144*scale-original.PixelWidth/2d)<.001 &&
+                    Math.Abs(body.Rect.Y+360*scale-(original.PixelHeight-8*scale))<.001,
+                    $"work shared drawing anchor {cell}");
+                var pixels = RenderMascotPixels(drawing,original,260,1);
+                Require(pixels.Any(b=>b!=0),"work rendered output nonblank");
+                painted.Add(pixels);
+            }
+        }
+        Require(cell==28,"work cell inventory exact");
+        for(int i=7;i<28;i++)
+            Require(PoseRegionDifferences(images[7],images[i],grip)==0,$"shared scroll grip {i}");
+        // The back of the opened scroll faces the viewer. Every action keeps the
+        // paper in front of the moving right hand/brush, while the left grip stays.
+        var outsidePaper = new Int32Rect(120,213,58,24);
+        var freeRollerRegion = new Int32Rect(82,231,37,23);
+        for (int i = 7; i < 28; i++)
+        {
+            Require(PoseRegionDifferences(images[7],images[i],outsidePaper)==0,
+                $"work outward paper occludes moving hand/tool {i}");
+            var pixels = PoseRegionPixels(images[i], freeRollerRegion);
+            int supportPixels=0;
+            for(int k=0;k<pixels.Length;k+=4)
+            {
+                var b=pixels[k];var g=pixels[k+1];var r=pixels[k+2];
+                if(r<185 && g>185 && b>200 && g-r>40) supportPixels++;
+            }
+            Require(i>=13 ? supportPixels>=24 : supportPixels==0,
+                $"work free roller magical support {i}/{supportPixels}");
+        }
+        // Directly verify both missing directions in actual rendered artwork.
+        Require(!painted[8].AsSpan().SequenceEqual(painted[7]) &&
+            !painted[7].AsSpan().SequenceEqual(painted[11]),"read/hold/up are distinct");
+        var observedEye = new Int32Rect(107,134,78,26);
+        foreach(var (a,b) in new[]{(8,7),(7,11)})
+        {
+            var before=PoseRegionPixels(images[a],new(0,0,288,368));
+            var after=PoseRegionPixels(images[b],new(0,0,288,368));
+            int changed=0;
+            for(int i=0;i<before.Length;i+=4)
+            {
+                if(before.AsSpan(i,4).SequenceEqual(after.AsSpan(i,4)))continue;
+                var x=(i/4)%288;var y=(i/4)/288;
+                Require(x>=observedEye.X&&x<observedEye.X+observedEye.Width&&y>=observedEye.Y&&y<observedEye.Y+observedEye.Height,
+                    "read/hold/up retain outline and scroll");
+                changed++;
+            }
+            Require(changed>0,"read/hold/up actual eye change");
+        }
+        // Every approved direction uses the same real drawable frame mapping.
+        foreach(var key in new[]{"work-research","work-transitions"})
+        {
+            var motion=CharacterReactionState.PreviewMotions[key];
+            int previous=-2;
+            for(long time=0;time<motion.Timeline.Duration;time++)
+            {
+                var index=motion.Timeline.Cell(time);
+                if(index==previous)continue;
+                previous=index;
+                if(motion.Timeline.ShowsResting(time))continue;
+                var rendered=RenderMascotPixels(artwork.Frame(motion.Artwork,motion.Timeline.Progress(time),0,0,index),original,260,1);
+                Require(rendered.AsSpan().SequenceEqual(painted[index]),$"work preview maps real cell {key}/{index}");
+            }
+        }
+        Console.WriteLine("PASS work activity atlas mapping, fixed body/grip, directed transitions and 260-height preview frames");
     }
 
     private static void CheckConversationRestFrames(CharacterReactionArtwork artwork, DrawingImage resting, BitmapSource original)
@@ -5174,6 +5343,99 @@ internal static class Program
         }
     }
 
+    private static bool ConfusionExpressionRegion(int x, int y) =>
+        (x >= 112 && x < 132 && y >= 103 && y < 123) ||
+        (x >= 160 && x < 184 && y >= 103 && y < 125) ||
+        (x >= 95 && x < 140 && y >= 125 && y < 167) ||
+        (x >= 151 && x < 201 && y >= 125 && y < 167) ||
+        (x >= 130 && x < 161 && y >= 159 && y < 183);
+
+    // Independently declared movable side regions. The crown/face outline,
+    // central torso/obi/skirt and feet are not permitted to follow arm art.
+    private static bool ConfusionArmRegion(int x, int y) =>
+        y >= 170 && y < 335 && (x < 125 || x >= 163);
+
+    private static (int Fixed, int ForbiddenAlpha, int Expression, int Arms) ConfusionDifferences(byte[] baseline, byte[] frame)
+    {
+        const int width = 288, height = 368;
+        Require(baseline.Length == width * height * 4 && frame.Length == baseline.Length,
+            "Confusion registered grid must be exactly 288x368 BGRA.");
+        int fixedPixels = 0, alphaPixels = 0, expressionPixels = 0, armPixels = 0;
+        for (int pixel = 0; pixel < width * height; pixel++)
+        {
+            var i = pixel * 4;
+            var arm = ConfusionArmRegion(pixel % width, pixel / width);
+            if (!arm && baseline[i + 3] != frame[i + 3]) alphaPixels++;
+            if (baseline.AsSpan(i, 4).SequenceEqual(frame.AsSpan(i, 4))) continue;
+            if (ConfusionExpressionRegion(pixel % width, pixel / width)) expressionPixels++;
+            else if (arm) armPixels++;
+            else fixedPixels++;
+        }
+        return (fixedPixels, alphaPixels, expressionPixels, armPixels);
+    }
+
+    // Hand skin in the independently specified left/right arm regions,
+    // excluding hair by the red/green/blue relationship. The robust median
+    // tolerates antialiasing and gold trim, but each step must visibly rise.
+    private static int ConfusionHandMedian(byte[] frame, int x0, int x1)
+    {
+        var ys = new List<int>();
+        for (var y = 176; y < 270; y++)
+            for (var x = x0; x < x1; x++)
+            {
+                var i = (y * 288 + x) * 4;
+                int b = frame[i], g = frame[i + 1], r = frame[i + 2], a = frame[i + 3];
+                if (a > 200 && r > 205 && g > 145 && b > 112 && r - g > 15 &&
+                    r - b > 20 && g - b < 65)
+                    ys.Add(y);
+            }
+        Require(ys.Count >= 120, "Confusion hand skin missing from an independent side region.");
+        return ys[ys.Count / 2];
+    }
+
+    private static void CheckConfusionPoseAnchors(BitmapSource neutral)
+    {
+        var full = new Int32Rect(0, 0, 288, 368);
+        var baseline = PoseRegionPixels(neutral, full);
+        var changed = (byte[])baseline.Clone();
+        changed[(75 * 288 + 144) * 4] ^= 1;
+        Require(ConfusionDifferences(baseline, changed) == (1, 0, 0, 0),
+            "Confusion fixed-hair negative control failed.");
+        changed = (byte[])baseline.Clone();
+        changed[(148 * 288 + 117) * 4 + 3] ^= 1;
+        Require(ConfusionDifferences(baseline, changed) == (0, 1, 1, 0),
+            "Confusion expression-alpha negative control failed.");
+        changed = (byte[])baseline.Clone();
+        changed[(265 * 288 + 144) * 4] ^= 1;
+        Require(ConfusionDifferences(baseline, changed) == (1, 0, 0, 0),
+            "Confusion torso negative control failed.");
+        var atlas = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap("LocalActions/context-confusion.png"),
+            PixelFormats.Pbgra32, null, 0);
+        Require(atlas.PixelWidth == 864 && atlas.PixelHeight == 368,
+            "Confusion atlas must contain exactly three registered cells.");
+        byte[]? prior = null;
+        int priorLeft = 270, priorRight = 270;
+        foreach (var cell in new[] { 0, 1, 2 })
+        {
+            var frame = new CroppedBitmap(atlas, new Int32Rect(cell * 288, 0, 288, 368));
+            var actual = PoseRegionPixels(frame, full);
+            var difference = ConfusionDifferences(baseline, actual);
+            var left = ConfusionHandMedian(actual, 53, 115);
+            var right = ConfusionHandMedian(actual, 175, 245);
+            Require(difference.Fixed == 0 && difference.ForbiddenAlpha == 0 &&
+                difference.Expression > 0 && difference.Arms > 4000,
+                $"Confusion fixed registration or moving arm/face lost: cell {cell}; {difference}.");
+            Require(priorLeft - left >= 8 && priorRight - right >= 8 &&
+                (prior is null || !prior.AsSpan().SequenceEqual(actual)),
+                $"Confusion staged hands must rise together: cell {cell}; left={left}, right={right}.");
+            prior = actual;
+            priorLeft = left; priorRight = right;
+            Console.WriteLine($"INFORMATION confusion cell {cell}: fixed={difference.Fixed}, " +
+                $"forbiddenAlpha={difference.ForbiddenAlpha}, arms={difference.Arms}, " +
+                $"expression={difference.Expression}, hands={left}/{right}");
+        }
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
@@ -5185,6 +5447,7 @@ internal static class Program
         var neutralBody = PoseRegionPixels(neutral, body);
         var neutralCrown = PoseRegionPixels(neutral, crown);
         CheckBreezeCrownControls(neutralCrown);
+        CheckConfusionPoseAnchors(neutral);
         // These eye, mouth and side-hair regions are independently placed
         // from the neutral pose and the fixed face-registration review.
         var leftEye = new Int32Rect(90, 125, 50, 38);
