@@ -1,0 +1,12 @@
+{
+  "work-research": {
+    "frames": 32,
+    "duration_ms": 9960,
+    "decoded_pixel_and_duration_exact": true
+  },
+  "work-transitions": {
+    "frames": 74,
+    "duration_ms": 16000,
+    "decoded_pixel_and_duration_exact": true
+  }
+}

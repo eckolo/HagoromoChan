@@ -98,6 +98,20 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
         return result.History!;
     }
 
+    // Coordinator-only receipts. The exact local request ID and expiry are
+    // returned only after the already-established mailbox outcome validation.
+    internal Task<CloudReaderOutcome> ReadInitialCatalogWithReceiptAsync(string? cursor,
+        CancellationToken cancellationToken) => RequestAsync("catalog", null, cursor, cancellationToken);
+
+    internal Task<CloudReaderOutcome> ReadExplicitHistoryWithReceiptAsync(CloudConversationIdentity identity,
+        string? cursor, CancellationToken cancellationToken)
+    {
+        if (identity is null || identity.Provider != Provider || identity.AccountScope != AccountScope ||
+            string.IsNullOrWhiteSpace(identity.ConversationId))
+            throw new ValidationException("History request is outside the verified reader scope.");
+        return RequestAsync("history", identity, cursor, cancellationToken);
+    }
+
     private async Task<CloudReaderOutcome> RequestAsync(string kind, CloudConversationIdentity? identity,
         string? cursor, CancellationToken cancellationToken)
     {

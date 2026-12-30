@@ -2168,6 +2168,13 @@ internal static class CloudConversationChecks
             var empty = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
             Require(empty?.SessionId is null && empty?.Catalog.Length == 0,
                 "Local HTTP cannot activate authorization or expose persisted records.");
+            var emptyActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
+            Require(emptyActivity is { SessionId: null, Running.Length: 0 } && sync.Activity.BeginCount == 0,
+                "Activity GET cannot create reader authority or work.");
+            using var deniedActivity = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/activity",
+                new { operationId = Guid.NewGuid(), kind = "research" });
+            Require(deniedActivity.StatusCode == HttpStatusCode.MethodNotAllowed,
+                "The local activity endpoint is read-only and cannot register an operation.");
             using var denied = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/history",
                 new CloudReadHistoryRequest(Guid.NewGuid(), "invented-thread", null));
             Require(denied.StatusCode == HttpStatusCode.Forbidden, "Fake session cannot request history.");
@@ -2181,6 +2188,33 @@ internal static class CloudConversationChecks
             var catalog = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
             Require(catalog?.SessionId == id && catalog.Catalog.Length == 1 && catalog.History.Length == 0,
                 "Authorized catalog has metadata only on the local entry point.");
+            // The HTTP fixture composes the real read-only route. Its fake
+            // authority/execution scope is not evidence of live provider work;
+            // the actual mailbox/coordinator path is tested independently.
+            var grantValid = true;
+            var expiry = DateTimeOffset.UtcNow.AddMinutes(1);
+            sync.Activity.Authorize(id, "fixture-owner", expiry, () => grantValid);
+            var operation = new CloudReaderOperation(Guid.NewGuid(), "chatgpt", "fixture-owner", "catalog",
+                null, null, expiry.AddSeconds(-2));
+            CloudReaderActivitySnapshot? runningActivity;
+            using (sync.Activity.Begin(id, operation, null))
+            {
+                runningActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
+                Require(runningActivity?.SessionId == id &&
+                    runningActivity.Actor == CloudReaderActivitySnapshot.LocalActor &&
+                    runningActivity.Version == CloudReaderActivitySnapshot.ProtocolVersion &&
+                    runningActivity.Running.Single().OperationId == operation.RequestId &&
+                    runningActivity.Running.Single().OperationExpiresAt == operation.ExpiresAt,
+                    "Exact running scope is exposed by the real local GET endpoint.");
+            }
+            var endedActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
+            Require(endedActivity?.SessionId == id && endedActivity.Running.Length == 0 &&
+                endedActivity.Sequence > runningActivity!.Sequence && sync.Activity.BeginCount == 1,
+                "Ended scope is empty and GET did not start or prolong work.");
+            grantValid = false;
+            var revokedActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
+            Require(revokedActivity is { SessionId: null, Running.Length: 0 },
+                "An unverified authority never exposes prior activity.");
             using var accepted = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/history",
                 new CloudReadHistoryRequest(id, catalog!.Catalog.Single().ThreadId, null));
             Require(accepted.StatusCode == HttpStatusCode.NoContent, "History read through the local entry point.");
@@ -2212,6 +2246,10 @@ internal static class CloudConversationChecks
             var detached = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
             Require(detached?.SessionId is null && detached?.History.Length == 0,
                 "Detached local view contains no old conversation bodies.");
+            grantValid = true;
+            var detachedActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
+            Require(detachedActivity is { SessionId: null, Running.Length: 0 },
+                "Detached generation cannot reappear after a grant is restored.");
         }
         finally { await app.StopAsync(); }
     }

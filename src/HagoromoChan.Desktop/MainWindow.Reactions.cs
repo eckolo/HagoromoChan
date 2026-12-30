@@ -132,7 +132,11 @@ public partial class MainWindow
             else ResetWindowGaze();
 
             // Observations are demand, never an override of the selected frame.
-            _reactions.ObserveCursor(cursorDirection ?? (waiting ? null : target));
+            _reactions.ObserveCursor(cursorDirection ?? (waiting ? null : target), cursorDirection.HasValue);
+            var evidence = GetVerifiedReaderActivity(now);
+            var readerIdentity = evidence is null ? null :
+                $"{evidence.SessionId:D}:{evidence.OperationId}:{evidence.ThreadId}";
+            _reactions.ObserveReaderActivity(readerIdentity, evidence?.ExpiresAt ?? 0, now);
             if (waiting)
                 _reactions.ObserveWindow(target?.X ?? 0, target?.Y ?? 0, now);
 

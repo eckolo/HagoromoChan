@@ -1,0 +1,1172 @@
+{
+  "recomposition_base_commit": "ea885e2c6664aaf1b18937d588a3e67850d35317",
+  "recomposition_base_tree": "bab9fadd61f1077f5b206ab925af1c5b4634641b",
+  "neutral_atlas_blob": "7d19bc5be95ea1f796d057370ae47c362b62ead9",
+  "fixed_source_blobs": {
+    "frames.json": "7e83cac759bfd3935258f38a39ced4243fb3e914",
+    "qa.json": "f2b6cc3b8aa808f19702e38fc4cd3b1ca0d23bcc",
+    "layers.png": "cb3eee3dece2292080861f7b96110f775fe2e248",
+    "magic.png": "a55f7dde889025b74054a61fe72f6f0cc2f1d170",
+    "onehand.png": "b91cd8e54effa31e77a98f758e59f12251abff8d",
+    "reading.png": "62e6ad26124aa0cb5826df60adeab453f7a0d01f",
+    "takeout.png": "a4694d731a5b2206ee25322da74b09138f287ca3",
+    "writing.png": "1c1356daa731de250182d771991f232d7fa3dc6f"
+  },
+  "frames": [
+    {
+      "frame": "idle",
+      "sha256_rgba": "ab8c455515b37cf40959761a413b6cf32ebe1ac37240b207f5b1015060fdf0e7",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "reach_start",
+      "sha256_rgba": "2e96ad4ff2e03c4c7e296f5e7014901fbbbe6b487fd0e01bde48fff10c641ac0",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "reach_sleeve",
+      "sha256_rgba": "6e5081c2302357528872a60563d66051d0c6fcab8f6d2bbf3c67b9b159f75faf",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "extract",
+      "sha256_rgba": "9e32409bf46f93331a72cf6415c31f14fbad23c5c44975e9954278d5c27d73a2",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "lift_scroll",
+      "sha256_rgba": "264fcbef142f8467af0b5340f856a252be577e4c64b0a123b499e3414c45efa9",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "closed_scroll",
+      "sha256_rgba": "dbc1c42521ba67da11ec2ef1e5c547ace21fbef699cb52dbb14d603b85a37f16",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "half_open",
+      "sha256_rgba": "139619ec149fb69be050526ebbd4a4283395bac800801fc33720e0c8a0963842",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0
+    },
+    {
+      "frame": "open_scroll",
+      "sha256_rgba": "11eba543ffe4dc127495deadbc4626399c4562e400de80fcf860b7a5191daf22",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "read_down",
+      "sha256_rgba": "7a3456ff1f942f88a8aa421d915c3038ba97e9cb9b08ca3eb8f5961c15200de3",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "gaze_left",
+      "sha256_rgba": "1159e462c1fea632b57673501ad64a23dc6198626abc344f617b6dbc62e9ade5",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "gaze_right",
+      "sha256_rgba": "f9fd2e638bc67103a3a32c116255faf23c4904b9b041ae22d4b5df4b81900a93",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "gaze_up",
+      "sha256_rgba": "6506aaca47976cd9981706c6267c2955887a1fdd1c4d6b1f6402b10180dfcf34",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "blink",
+      "sha256_rgba": "44465896af0921beb5f033df83f3864a66f2d509031eaafcc373794eee75e4ed",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0
+    },
+    {
+      "frame": "release_start",
+      "sha256_rgba": "1fcb26f07e8bd88c9af9c09597362c686cd489d80b8a8f15be190fe22b4098b8",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "release_extend",
+      "sha256_rgba": "f25e28a355a9c72da097d57076132a68e250c608f68113b74d3b048d3238b1ae",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "point",
+      "sha256_rgba": "bc9463c00ae024ef4677517f387a5c22ae3cbe921e51938dae79b17414677380",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "think_entry",
+      "sha256_rgba": "1b5d9a0ef426ac63b01a03e1f5216afee613cf7d2408e556cdf3a71f884b7716",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "think_apex",
+      "sha256_rgba": "c2f7758f8858588b273fd92919a1cf0cd80e31df91198e08d0e6dcad15d253d6",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "think_return",
+      "sha256_rgba": "c392992cb5c3eba7a97491df24df64b010f68d6555e5361333622e684f8eea88",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "brush_reach",
+      "sha256_rgba": "d673b5bdee8c69ef9eff127e5345696570f5a1e028d1052947bfdd3a2958f661",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 29
+    },
+    {
+      "frame": "brush_lift",
+      "sha256_rgba": "9f5f1b46aac58fa1dc71345412fcd602170fa35e5ddc91c4b29835e415ed50d8",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "brush_ready",
+      "sha256_rgba": "d2adb59b736e0fa563d5ab024dcd3a10d710fd45abab94905aba9cc1d65335b2",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "brush_touch",
+      "sha256_rgba": "070d02b24e2b237b40122f9655fdde059a582a98c368d6bef3287724d8df1816",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "brush_stroke",
+      "sha256_rgba": "707e117d887bd207e43b530c542afa7d8fb83600aa51060e0dae5c75f8404d42",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "spell_hand",
+      "sha256_rgba": "b5896fef52b1a77e4f192a34399273c5fd61209e917c5c003acd37180167f4e4",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "spell_form",
+      "sha256_rgba": "4aa764a0213bc327a1f30ce69b32a370a0ac62cae9964c1888246b1ce0280af0",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "spell_hold",
+      "sha256_rgba": "43be4aab3d8db09a1d34b4d616d472f077dcb01c13cf67d84d8b4b18cc3b99fd",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    },
+    {
+      "frame": "spell_disperse",
+      "sha256_rgba": "7dbd49c22aa13b6d176520d20abba9f84404a0428b92aa5a0adabaa49dc292cd",
+      "anchor_differences": {
+        "shoulder_view_left": 0,
+        "shoulder_view_right": 0,
+        "feet_and_hem": 0,
+        "lower_crane_front": 0,
+        "head_top": 0
+      },
+      "opaque_bottom_y": 359,
+      "nonzero_alpha_bottom_y": 362,
+      "nontransparent_border": 0,
+      "zero_alpha_nonzero_RGB": 0,
+      "fixed_left_grip_and_sleeve_diff": 0,
+      "paper_occlusion_exact": true,
+      "support_visible_pixels": 30
+    }
+  ],
+  "atlas_group_sizes": {
+    "takeout": [
+      2016,
+      368
+    ],
+    "reading": [
+      1440,
+      368
+    ],
+    "onehand": [
+      1728,
+      368
+    ],
+    "writing": [
+      1440,
+      368
+    ],
+    "magic": [
+      1152,
+      368
+    ]
+  },
+  "layers": 34,
+  "layer_nonempty_distinct_rectangles": 34,
+  "fixed_pixels_negative_control": true,
+  "border_alpha_negative_control": true,
+  "additional_directions": [
+    {
+      "source": "read_down",
+      "destination": "open_scroll",
+      "changed_pixels": 1080,
+      "inclusive_bbox_xyxy": [
+        107,
+        134,
+        184,
+        159
+      ],
+      "max_alpha_delta": 2
+    },
+    {
+      "source": "open_scroll",
+      "destination": "gaze_up",
+      "changed_pixels": 1079,
+      "inclusive_bbox_xyxy": [
+        107,
+        134,
+        184,
+        159
+      ],
+      "max_alpha_delta": 2
+    }
+  ],
+  "paths": {
+    "01_read_write_read": [
+      [
+        "read_down",
+        550
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "release_start",
+        120
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_ready",
+        180
+      ],
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        500
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "read_down",
+        550
+      ]
+    ],
+    "02_magic_read": [
+      [
+        "spell_form",
+        200
+      ],
+      [
+        "spell_hold",
+        550
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "read_down",
+        550
+      ]
+    ],
+    "03_write_magic": [
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        450
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "spell_hand",
+        160
+      ],
+      [
+        "spell_form",
+        200
+      ],
+      [
+        "spell_hold",
+        550
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ]
+    ],
+    "04_magic_write": [
+      [
+        "spell_hand",
+        160
+      ],
+      [
+        "spell_form",
+        200
+      ],
+      [
+        "spell_hold",
+        550
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_ready",
+        180
+      ],
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        500
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ]
+    ],
+    "05_arrival_brush_contact": [
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        180
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "gaze_up",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "06_arrival_spell_form": [
+      [
+        "spell_form",
+        200
+      ],
+      [
+        "spell_hold",
+        120
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "gaze_up",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "07_read_stow_and_start": [
+      [
+        "idle",
+        500
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "open_scroll",
+        160
+      ],
+      [
+        "read_down",
+        850
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "gaze_up",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "08_write_stow": [
+      [
+        "brush_ready",
+        180
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "09_magic_stow": [
+      [
+        "spell_hold",
+        550
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ],
+    "10_point_think_stow": [
+      [
+        "open_scroll",
+        200
+      ],
+      [
+        "release_start",
+        120
+      ],
+      [
+        "release_extend",
+        120
+      ],
+      [
+        "point",
+        380
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "think_entry",
+        120
+      ],
+      [
+        "think_apex",
+        260
+      ],
+      [
+        "think_return",
+        140
+      ],
+      [
+        "release_start",
+        300
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ]
+  },
+  "apng": {
+    "01_read_write_read": {
+      "frames": 14,
+      "duration_ms": 3300,
+      "decoded_frames_and_durations_exact": true
+    },
+    "02_magic_read": {
+      "frames": 7,
+      "duration_ms": 2050,
+      "decoded_frames_and_durations_exact": true
+    },
+    "03_write_magic": {
+      "frames": 12,
+      "duration_ms": 2720,
+      "decoded_frames_and_durations_exact": true
+    },
+    "04_magic_write": {
+      "frames": 15,
+      "duration_ms": 3200,
+      "decoded_frames_and_durations_exact": true
+    },
+    "05_arrival_brush_contact": {
+      "frames": 16,
+      "duration_ms": 3120,
+      "decoded_frames_and_durations_exact": true
+    },
+    "06_arrival_spell_form": {
+      "frames": 15,
+      "duration_ms": 3040,
+      "decoded_frames_and_durations_exact": true
+    },
+    "07_read_stow_and_start": {
+      "frames": 19,
+      "duration_ms": 4430,
+      "decoded_frames_and_durations_exact": true
+    },
+    "08_write_stow": {
+      "frames": 12,
+      "duration_ms": 2400,
+      "decoded_frames_and_durations_exact": true
+    },
+    "09_magic_stow": {
+      "frames": 12,
+      "duration_ms": 2870,
+      "decoded_frames_and_durations_exact": true
+    },
+    "10_point_think_stow": {
+      "frames": 17,
+      "duration_ms": 3610,
+      "decoded_frames_and_durations_exact": true
+    }
+  },
+  "total_preview_frames": 139,
+  "note": "Independent actual-cell visual review paths, not measured runtime nor final safety-boundary implementation."
+}

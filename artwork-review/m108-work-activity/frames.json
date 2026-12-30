@@ -1,0 +1,855 @@
+{
+  "schema": 1,
+  "base_revision": "a087346da8a476a918155b0673d1aaf482b71163",
+  "cell": [
+    288,
+    368
+  ],
+  "foot_anchor": [
+    144,
+    360
+  ],
+  "neck_anchor": [
+    145,
+    188
+  ],
+  "waist_anchor": [
+    146,
+    258
+  ],
+  "groups": {
+    "takeout": [
+      "reach_start",
+      "reach_sleeve",
+      "extract",
+      "lift_scroll",
+      "closed_scroll",
+      "half_open",
+      "open_scroll"
+    ],
+    "reading": [
+      "read_down",
+      "gaze_left",
+      "gaze_right",
+      "gaze_up",
+      "blink"
+    ],
+    "onehand": [
+      "release_start",
+      "release_extend",
+      "point",
+      "think_entry",
+      "think_apex",
+      "think_return"
+    ],
+    "writing": [
+      "brush_reach",
+      "brush_lift",
+      "brush_ready",
+      "brush_touch",
+      "brush_stroke"
+    ],
+    "magic": [
+      "spell_hand",
+      "spell_form",
+      "spell_hold",
+      "spell_disperse"
+    ]
+  },
+  "atlas": {
+    "reach_start": {
+      "file": "takeout.png",
+      "rect": [
+        0,
+        0,
+        288,
+        368
+      ]
+    },
+    "reach_sleeve": {
+      "file": "takeout.png",
+      "rect": [
+        288,
+        0,
+        288,
+        368
+      ]
+    },
+    "extract": {
+      "file": "takeout.png",
+      "rect": [
+        576,
+        0,
+        288,
+        368
+      ]
+    },
+    "lift_scroll": {
+      "file": "takeout.png",
+      "rect": [
+        864,
+        0,
+        288,
+        368
+      ]
+    },
+    "closed_scroll": {
+      "file": "takeout.png",
+      "rect": [
+        1152,
+        0,
+        288,
+        368
+      ]
+    },
+    "half_open": {
+      "file": "takeout.png",
+      "rect": [
+        1440,
+        0,
+        288,
+        368
+      ]
+    },
+    "open_scroll": {
+      "file": "takeout.png",
+      "rect": [
+        1728,
+        0,
+        288,
+        368
+      ]
+    },
+    "read_down": {
+      "file": "reading.png",
+      "rect": [
+        0,
+        0,
+        288,
+        368
+      ]
+    },
+    "gaze_left": {
+      "file": "reading.png",
+      "rect": [
+        288,
+        0,
+        288,
+        368
+      ]
+    },
+    "gaze_right": {
+      "file": "reading.png",
+      "rect": [
+        576,
+        0,
+        288,
+        368
+      ]
+    },
+    "gaze_up": {
+      "file": "reading.png",
+      "rect": [
+        864,
+        0,
+        288,
+        368
+      ]
+    },
+    "blink": {
+      "file": "reading.png",
+      "rect": [
+        1152,
+        0,
+        288,
+        368
+      ]
+    },
+    "release_start": {
+      "file": "onehand.png",
+      "rect": [
+        0,
+        0,
+        288,
+        368
+      ]
+    },
+    "release_extend": {
+      "file": "onehand.png",
+      "rect": [
+        288,
+        0,
+        288,
+        368
+      ]
+    },
+    "point": {
+      "file": "onehand.png",
+      "rect": [
+        576,
+        0,
+        288,
+        368
+      ]
+    },
+    "think_entry": {
+      "file": "onehand.png",
+      "rect": [
+        864,
+        0,
+        288,
+        368
+      ]
+    },
+    "think_apex": {
+      "file": "onehand.png",
+      "rect": [
+        1152,
+        0,
+        288,
+        368
+      ]
+    },
+    "think_return": {
+      "file": "onehand.png",
+      "rect": [
+        1440,
+        0,
+        288,
+        368
+      ]
+    },
+    "brush_reach": {
+      "file": "writing.png",
+      "rect": [
+        0,
+        0,
+        288,
+        368
+      ]
+    },
+    "brush_lift": {
+      "file": "writing.png",
+      "rect": [
+        288,
+        0,
+        288,
+        368
+      ]
+    },
+    "brush_ready": {
+      "file": "writing.png",
+      "rect": [
+        576,
+        0,
+        288,
+        368
+      ]
+    },
+    "brush_touch": {
+      "file": "writing.png",
+      "rect": [
+        864,
+        0,
+        288,
+        368
+      ]
+    },
+    "brush_stroke": {
+      "file": "writing.png",
+      "rect": [
+        1152,
+        0,
+        288,
+        368
+      ]
+    },
+    "spell_hand": {
+      "file": "magic.png",
+      "rect": [
+        0,
+        0,
+        288,
+        368
+      ]
+    },
+    "spell_form": {
+      "file": "magic.png",
+      "rect": [
+        288,
+        0,
+        288,
+        368
+      ]
+    },
+    "spell_hold": {
+      "file": "magic.png",
+      "rect": [
+        576,
+        0,
+        288,
+        368
+      ]
+    },
+    "spell_disperse": {
+      "file": "magic.png",
+      "rect": [
+        864,
+        0,
+        288,
+        368
+      ]
+    }
+  },
+  "sequence_ms": {
+    "start": [
+      [
+        "idle",
+        500
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "open_scroll",
+        160
+      ],
+      [
+        "read_down",
+        850
+      ]
+    ],
+    "reading": [
+      [
+        "read_down",
+        1000
+      ],
+      [
+        "gaze_left",
+        220
+      ],
+      [
+        "read_down",
+        550
+      ],
+      [
+        "blink",
+        120
+      ],
+      [
+        "read_down",
+        500
+      ],
+      [
+        "gaze_right",
+        200
+      ],
+      [
+        "read_down",
+        700
+      ],
+      [
+        "gaze_up",
+        220
+      ],
+      [
+        "open_scroll",
+        350
+      ]
+    ],
+    "onehand": [
+      [
+        "open_scroll",
+        200
+      ],
+      [
+        "release_start",
+        120
+      ],
+      [
+        "release_extend",
+        120
+      ],
+      [
+        "point",
+        380
+      ],
+      [
+        "release_start",
+        220
+      ],
+      [
+        "think_entry",
+        120
+      ],
+      [
+        "think_apex",
+        260
+      ],
+      [
+        "think_return",
+        140
+      ],
+      [
+        "release_start",
+        300
+      ]
+    ],
+    "write": [
+      [
+        "release_start",
+        200
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_ready",
+        180
+      ],
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        500
+      ],
+      [
+        "brush_touch",
+        140
+      ],
+      [
+        "brush_stroke",
+        180
+      ],
+      [
+        "brush_ready",
+        450
+      ],
+      [
+        "brush_lift",
+        130
+      ],
+      [
+        "brush_reach",
+        120
+      ],
+      [
+        "release_start",
+        220
+      ]
+    ],
+    "magic": [
+      [
+        "release_start",
+        150
+      ],
+      [
+        "spell_hand",
+        160
+      ],
+      [
+        "spell_form",
+        200
+      ],
+      [
+        "spell_hold",
+        550
+      ],
+      [
+        "spell_disperse",
+        200
+      ],
+      [
+        "spell_hand",
+        150
+      ],
+      [
+        "release_start",
+        220
+      ]
+    ],
+    "stow": [
+      [
+        "release_extend",
+        115
+      ],
+      [
+        "release_start",
+        115
+      ],
+      [
+        "open_scroll",
+        180
+      ],
+      [
+        "half_open",
+        140
+      ],
+      [
+        "closed_scroll",
+        140
+      ],
+      [
+        "lift_scroll",
+        130
+      ],
+      [
+        "extract",
+        140
+      ],
+      [
+        "reach_sleeve",
+        115
+      ],
+      [
+        "reach_start",
+        105
+      ],
+      [
+        "idle",
+        800
+      ]
+    ]
+  },
+  "notes": "Existing runtime rules unchanged. Think frames reuse the fixed neutral head/neck and independent authored hand and eye layers; blink uses two feathered eye regions. All cells retain one head and foot scale.",
+  "layers": {
+    "brush-0-layer": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        0,
+        288,
+        368
+      ]
+    },
+    "brush-1-layer": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        0,
+        288,
+        368
+      ]
+    },
+    "brush-2-layer": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        0,
+        288,
+        368
+      ]
+    },
+    "brush-lift-layer": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        0,
+        288,
+        368
+      ]
+    },
+    "brush-reach-layer": {
+      "file": "layers.png",
+      "rect": [
+        1152,
+        0,
+        288,
+        368
+      ]
+    },
+    "gaze-down-layer": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        368,
+        288,
+        368
+      ]
+    },
+    "gaze-left-layer": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        368,
+        288,
+        368
+      ]
+    },
+    "gaze-right-layer": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        368,
+        288,
+        368
+      ]
+    },
+    "gaze-up-layer": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        368,
+        288,
+        368
+      ]
+    },
+    "isolated-arm-0": {
+      "file": "layers.png",
+      "rect": [
+        1152,
+        368,
+        288,
+        368
+      ]
+    },
+    "isolated-arm-2": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        736,
+        288,
+        368
+      ]
+    },
+    "left-grip": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        736,
+        288,
+        368
+      ]
+    },
+    "prop-layer": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        736,
+        288,
+        368
+      ]
+    },
+    "release-0-layer": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        736,
+        288,
+        368
+      ]
+    },
+    "release-1-layer": {
+      "file": "layers.png",
+      "rect": [
+        1152,
+        736,
+        288,
+        368
+      ]
+    },
+    "right-grip": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        1104,
+        288,
+        368
+      ]
+    },
+    "spell-0-layer": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        1104,
+        288,
+        368
+      ]
+    },
+    "spell-1-layer": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        1104,
+        288,
+        368
+      ]
+    },
+    "spell-2-layer": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        1104,
+        288,
+        368
+      ]
+    },
+    "release_start-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        1152,
+        1104,
+        288,
+        368
+      ]
+    },
+    "release_extend-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        1472,
+        288,
+        368
+      ]
+    },
+    "point-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        1472,
+        288,
+        368
+      ]
+    },
+    "think_entry-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        1472,
+        288,
+        368
+      ]
+    },
+    "think_apex-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        1472,
+        288,
+        368
+      ]
+    },
+    "think_return-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        1152,
+        1472,
+        288,
+        368
+      ]
+    },
+    "brush_lift-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        1840,
+        288,
+        368
+      ]
+    },
+    "brush_ready-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        1840,
+        288,
+        368
+      ]
+    },
+    "brush_touch-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        1840,
+        288,
+        368
+      ]
+    },
+    "brush_stroke-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        1840,
+        288,
+        368
+      ]
+    },
+    "spell_hand-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        1152,
+        1840,
+        288,
+        368
+      ]
+    },
+    "spell_form-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        0,
+        2208,
+        288,
+        368
+      ]
+    },
+    "spell_hold-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        288,
+        2208,
+        288,
+        368
+      ]
+    },
+    "spell_disperse-raised-hand": {
+      "file": "layers.png",
+      "rect": [
+        576,
+        2208,
+        288,
+        368
+      ]
+    },
+    "free-roller-support": {
+      "file": "layers.png",
+      "rect": [
+        864,
+        2208,
+        288,
+        368
+      ]
+    }
+  }
+}

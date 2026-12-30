@@ -6,7 +6,7 @@ internal static class CharacterReactionTests
     public static void ContextualSelection()
     {
         // Explicit independent expected kind set. New kinds require review.
-        Check(Enum.GetNames<ContextualReactionKind>().SequenceEqual(new[] { "Confusion" }), "context kind coverage");
+        Check(Enum.GetNames<ContextualReactionKind>().SequenceEqual(new[] { "Confusion", "ReaderResearch" }), "context kind coverage");
         ContextualReactionSelection.Offer? Offer(ContextualReactionSelection selector, long at,
             bool gate = true, bool shared = true, bool available = true) =>
             selector.Propose(at, gate, shared, _ => available);
@@ -242,6 +242,81 @@ internal static class CharacterReactionTests
         Check(playback.Sample(2150).Pose != ReactionPose.Confusion && playback.Sample(2200).Pose != ReactionPose.Confusion, "actual playback uses durable replaceable abstention beyond deadline");
         playback.Receive([Row(1,"arrived")],2201);
         Check(playback.Sample(2201).Pose == ReactionPose.Jump, "arrival never waits on inference");
+    }
+
+    public static void ReaderInferenceContract()
+    {
+        var confusion = new ContextualReactionSelection.Offer(ContextualReactionKind.Confusion, 7, 1000, 5000, ContextualFeature.MultipleConfirmedReplies);
+        var research = new ContextualReactionSelection.Offer(ContextualReactionKind.ReaderResearch, 7, 1000, 5000, ContextualFeature.ConfirmedReaderResearch);
+        Check(new ContextualInferenceBoundary().Select(1000, confusion, research) == confusion,
+            "deterministic default selects first of two eligible same-priority candidates");
+        var chooseSecond = new ContextualInferenceBoundary(new InferenceDouble(s => new(s.RequestId,s.Version,ContextualReactionKind.ReaderResearch)));
+        Check(chooseSecond.Select(1000, confusion, research) is null, "two-kind alternate inference pending without blocking");
+        Check(SpinWait.SpinUntil(() => chooseSecond.HasCompletedInference, 5000), "two-kind inference completion");
+        Check(chooseSecond.Select(1050, confusion, research) == research, "alternative can select legal second kind using unchanged contract");
+        CharacterReactionState New(IContextualInference alternative, int budgetMs=100)
+        {
+            var state = new CharacterReactionState(false,(a,b)=>a,_=>true,alternative,budgetMs);
+            state.ObserveStartup(true,true,0);state.Sample(1020);
+            state.ObserveAwaitingReplies(2,0,100);
+            state.ObserveReaderActivity("private-operation",4000,1100);
+            return state;
+        }
+        var seen = new TaskCompletionSource<ContextualInferenceSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var state = New(new InferenceDouble(s => {seen.TrySetResult(s);return new(s.RequestId,s.Version,ContextualReactionKind.Confusion);}));
+        Check(state.Sample(2100).Pose != ReactionPose.WorkActivity, "optional reader inference pending");
+        Check(seen.Task.Wait(5000), "actual reader supplier called");
+        Check(seen.Task.Result.Candidates.Count == 1 && seen.Task.Result.Candidates[0].Kind == ContextualReactionKind.ReaderResearch &&
+              seen.Task.Result.Candidates[0].Features == ContextualFeature.ConfirmedReaderResearch,
+              "reader's fixed priority excludes confusion despite simultaneous valid evidence, exposes only semantic feature");
+        Check(state.Sample(2200).Pose == ReactionPose.WorkActivity, "prohibited lower candidate or deadline falls back to reader");
+        state.Receive([Row(1,"arrival")],2210);
+        Check(state.Sample(3500).Pose != ReactionPose.WorkActivity, "arrival and safe stowing remain independent of inference");
+        var abstain = New(new InferenceDouble(s => new(s.RequestId,s.Version,null)));
+        abstain.Sample(2100);
+        Check(SpinWait.SpinUntil(() => abstain.ContextualInferenceCompleted,5000), "reader abstention completed signal");
+        Check(abstain.Sample(2150).Pose is not (ReactionPose.Confusion or ReactionPose.WorkActivity) &&
+              abstain.Sample(2200).Pose is not (ReactionPose.Confusion or ReactionPose.WorkActivity), "reader abstention never falls through to lower confusion");
+        var delayed = new ControlledInference();
+        var waiting = New(delayed,1500);
+        waiting.Sample(2100);Check(delayed.WaitStarted().Deadline==3600,"Reader optional budget uses same configured contract");
+        waiting.ObserveReaderActivity(null,0,2110);waiting.Receive([Row(1,"arrival")],2120);
+        Check(waiting.Sample(2120).Pose == ReactionPose.Jump && delayed.Cancelled.Task.Wait(5000), "unresolved inference cannot delay arrival after source stops; cancellation notified");
+        delayed.Complete(ContextualReactionKind.ReaderResearch);
+        var extended = new ControlledInference();
+        var lateReader = New(extended,1500);
+        lateReader.Sample(2100);extended.WaitStarted();
+        Check(lateReader.Sample(2400).Pose != ReactionPose.WorkActivity, "Reader can wait 300ms without blocking operations");
+        extended.Complete(ContextualReactionKind.ReaderResearch);
+        Check(SpinWait.SpinUntil(() => lateReader.ContextualInferenceCompleted,5000), "later Reader inference completed signal");
+        Check(lateReader.Sample(2450).Pose == ReactionPose.WorkActivity, "Reader selection accepted within configured budget");
+
+        // Shared priority is checked against the confirmed movement/grace
+        // and explicit unread gates, not raw wheel input.
+        CharacterReactionState ReadyDuringTravel(bool direct, bool unread)
+        {
+            var both = new CharacterReactionState(false,(a,b)=>a,_=>true);
+            both.ObserveStartup(true,true,0); both.Sample(1020);
+            both.ObserveReaderActivity("local-reader",5000,1100);
+            both.ObserveCursor((0,-1), direct);
+            if (unread) both.SetUnread(true,1400);
+            for (int i=0;i<6;i++) both.ObserveHistoryMovement(1500+i*70,1501+i*70,1);
+            return both;
+        }
+        var passiveReader = ReadyDuringTravel(direct:false, unread:false);
+        Check(passiveReader.Sample(2100).Pose == ReactionPose.Still &&
+              passiveReader.Sample(2199).Pose == ReactionPose.Still,
+              "confirmed rapid travel neutralizes passive gaze without starting Reader during its active interval");
+        Check(passiveReader.Sample(2200).Pose == ReactionPose.WorkActivity,
+              "after the exact travel quiet boundary valid Reader retains shared priority despite a passive cursor");
+        var directReader = ReadyDuringTravel(direct:true, unread:false);
+        Check(directReader.Sample(2100).Pose == ReactionPose.Still &&
+              directReader.Sample(2200).Pose == ReactionPose.Confusion,
+              "actual direct cursor blocks Reader, but confirmed rapid-history confusion may follow the quiet boundary");
+        var unreadReader = ReadyDuringTravel(direct:false, unread:true);
+        Check(unreadReader.Sample(2100).Pose == ReactionPose.Unread &&
+              unreadReader.Sample(2200).Pose is not (ReactionPose.Confusion or ReactionPose.WorkActivity),
+              "actual unread priority excludes both contextual offers even when a passive cursor remains");
     }
 
     public static void ContextualPlayback()
