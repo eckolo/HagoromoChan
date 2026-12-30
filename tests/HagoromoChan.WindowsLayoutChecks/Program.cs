@@ -1057,28 +1057,115 @@ internal static class Program
 
             // Match the actual initial detail projection and subsequent
             // navigation for both list origins, including same-prior-thread.
+            panels.CloseComposer();
             panels.RevealMessage(grouped.Id);
             Layout();
             var ordinary = Target(grouped.Id);
             GestureClick(ordinary, Metadata(grouped.Id, ordinary), 1);
             tracker.FlushSingle();
             Layout();
+            Require(panels.HistoryOpen && !panels.ComposerOpen && Equals(EndAnchor(), grouped.Id),
+                "Ordinary entry first establishes a history-only clicked-end window.");
+            var expectedHistoryOnlyWindow = Offered();
+            var expectedHistoryOnlyPosition = NativePosition();
+            // The Up arrow otherwise opens the composer first (M101), not
+            // the preceding history row. Establish the same both-open stage
+            // for both entry routes before comparing the actual row movement.
+            panels.OpenBoth();
+            Layout();
             string[] DetailRows() => ((HistoryRow[])Field("_history")!).Select(row => row.Id).ToArray();
             var expectedDetail = DetailRows();
             var expectedWindow = Offered();
+            Require(panels.HistoryOpen && panels.ComposerOpen && Equals(EndAnchor(), grouped.Id) &&
+                expectedDetail.SequenceEqual([groupEarlier.Id, grouped.Id, groupLatest.Id]) &&
+                expectedWindow.LastOrDefault() == grouped.Id, "Ordinary arrow baseline must begin in the actual clicked-end detail, with both panels open.");
             var next = (RepeatButton)Field("_newer")!;
             var previous = (RepeatButton)Field("_older")!;
-            void ScrollButton(RepeatButton button)
+            (string? Id, TextBoxBase? Body, double Offset, double Extent, double Viewport) NativePosition()
             {
-                Require(button.IsEnabled, "The anchored fixture must have a neighboring row.");
-                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
-                Layout();
+                var ids = Offered();
+                if (ids.Length != 1) return default;
+                var card = ((System.Collections.IDictionary)Field("_liveHistory")!)[ids[0]];
+                if (card is null || (bool)card.GetType().GetProperty("Collapsed")!.GetValue(card)!)
+                    return (ids[0], null, 0, 0, 0);
+                var native = (TextBoxBase)card.GetType().GetProperty("Body")!.GetValue(card)!;
+                return (ids[0], native, native.VerticalOffset, native.ExtentHeight, native.ViewportHeight);
             }
-            ScrollButton(next);
+            bool SamePosition((string? Id, TextBoxBase? Body, double Offset, double Extent, double Viewport) a,
+                (string? Id, TextBoxBase? Body, double Offset, double Extent, double Viewport) b) =>
+                a.Id == b.Id && Math.Abs(a.Offset - b.Offset) <= 1 && Math.Abs(a.Extent - b.Extent) <= 1 &&
+                Math.Abs(a.Viewport - b.Viewport) <= 1;
+            string ArrowDiagnostic()
+            {
+                var native = NativePosition();
+                return $"offered=[{string.Join(",", Offered())}], anchor={type.GetField("_anchorId", Flags)!.GetValue(panels) ?? "-"}, detail={EndAnchor() ?? "-"}, " +
+                    $"body={native.Id ?? "-"}/{native.Offset:F2}/{native.Extent:F2}/{native.Viewport:F2}, " +
+                    $"history={panels.HistoryOpen}, composer={panels.ComposerOpen}, up={previous.IsEnabled}, down={next.IsEnabled}, " +
+                    $"gesture={Field("_verticalButtonStageGesture")}";
+            }
+            var expectedInitialPosition = NativePosition();
+            int ScrollButton(RepeatButton button, int direction)
+            {
+                Require(panels.HistoryOpen && panels.ComposerOpen && DetailRows().SequenceEqual(expectedDetail),
+                    "Equivalent entry fixture must retain both panels and the canonical detail. " + ArrowDiagnostic());
+                var start = Offered();
+                var from = Array.IndexOf(expectedDetail, start.FirstOrDefault());
+                var target = from + direction;
+                Require(from >= 0 && target >= 0 && target < expectedDetail.Length,
+                    "The fixture must have a real preceding or following row. " + ArrowDiagnostic());
+                // A real overflowing sole native body owns the arrow until
+                // its edge. Validate each bounded body movement before the
+                // independent arrow which advances exactly one actual row.
+                // Never reuse the same physical press across independent
+                // actions: WireVerticalArrow intentionally latches a stage
+                // change until its next PreviewMouseLeftButtonDown/Space.
+                for (var attempt = 1; attempt <= 32; attempt++)
+                {
+                    Require(button.IsEnabled, "Real adjacent history remains reachable. " + ArrowDiagnostic());
+                    var before = ArrowDiagnostic();
+                    var native = NativePosition();
+                    var end = EndAnchor();
+                    var maximum = native.Extent - native.Viewport;
+                    var expectedOffset = double.IsFinite(maximum) && maximum > .01
+                        ? Math.Clamp(native.Offset + direction * 48d, 0, maximum) : native.Offset;
+                    var movesBody = native.Body is not null && Math.Abs(expectedOffset - native.Offset) > .01;
+                    var generation = (long)Field("_verticalButtonStageGesture")!;
+                    button.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+                    Require((long)Field("_verticalButtonStageGesture")! == generation + 1,
+                        "Each independent press must advance the actual production gesture generation. " + before);
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+                    button.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+                    Layout();
+                    var after = ArrowDiagnostic();
+                    Require(panels.HistoryOpen && panels.ComposerOpen,
+                        "An adjacent row or native body scroll must not perform a window-stage change. " + before + " -> " + after);
+                    if (movesBody)
+                    {
+                        var moved = NativePosition();
+                        Require(Offered().SequenceEqual(start) && Equals(EndAnchor(), end) &&
+                            moved.Id == native.Id && ReferenceEquals(moved.Body, native.Body) &&
+                            Math.Abs(moved.Offset - expectedOffset) <= 1 && Math.Abs(moved.Offset - native.Offset) > .01,
+                            "The native body must consume its real scroll distance before a row move. " + before + " -> " + after);
+                        continue;
+                    }
+                    var offered = Offered();
+                    Require(offered.Length > 0 && offered.First() == expectedDetail[target] && EndAnchor() is null &&
+                        offered.SequenceEqual(expectedDetail.Skip(target).Take(offered.Length)),
+                        "Independent arrow must advance exactly one actual leading row in the complete detail. " + before + " -> " + after);
+                    return attempt;
+                }
+                throw new LayoutCheckFailure("Native-body edge was not reached within the bounded fixture. " + ArrowDiagnostic());
+            }
+            var expectedDownPresses = ScrollButton(next, 1);
             var expectedDown = Offered();
-            ScrollButton(previous);
+            var expectedDownPosition = NativePosition();
+            var expectedUpPresses = ScrollButton(previous, -1);
             var expectedUp = Offered();
+            var expectedUpPosition = NativePosition();
             Invoke("CloseThread");
+            panels.CloseComposer();
             Layout();
             foreach (var prior in new string?[] { null, "mark-single-thread", "mark-group" })
             foreach (var surface in new[] { "title", "metadata", "header", "paper", "body" })
@@ -1124,13 +1211,27 @@ internal static class Program
                 Layout();
                 Require(!FilterOpen() && Equals(opened.GetValue(panels), "mark-group") &&
                     panels.DraftDestination.ThreadId == "mark-group" && Equals(EndAnchor(), grouped.Id) &&
-                    DetailRows().SequenceEqual(expectedDetail) && Offered().SequenceEqual(expectedWindow),
-                    "Bookmark and ordinary entry must produce the same actual rows and anchor: " + prior + "/" + surface);
-                ScrollButton(next);
-                Require(Offered().SequenceEqual(expectedDown) && EndAnchor() is null, "Down uses actual offered rows regardless of entry origin.");
-                ScrollButton(previous);
-                Require(Offered().SequenceEqual(expectedUp) && EndAnchor() is null, "Up uses the same ordinary navigation.");
+                    panels.HistoryOpen && !panels.ComposerOpen && DetailRows().SequenceEqual(expectedDetail) &&
+                    Offered().LastOrDefault() == grouped.Id && Offered().SequenceEqual(expectedHistoryOnlyWindow) &&
+                    SamePosition(NativePosition(), expectedHistoryOnlyPosition),
+                    "Bookmark entry must open the same actual history-only clicked-end detail before arrow testing: " + prior + "/" + surface +
+                    ": " + ArrowDiagnostic());
+                panels.OpenBoth();
+                Layout();
+                Require(panels.HistoryOpen && panels.ComposerOpen && Equals(EndAnchor(), grouped.Id) &&
+                    Offered().SequenceEqual(expectedWindow) && SamePosition(NativePosition(), expectedInitialPosition),
+                    "Bookmark and ordinary entry must produce the same offered window and native body position in the both-open stage: " +
+                    prior + "/" + surface + ": " + ArrowDiagnostic());
+                var downPresses = ScrollButton(next, 1);
+                Require(downPresses == expectedDownPresses && Offered().SequenceEqual(expectedDown) && EndAnchor() is null &&
+                    SamePosition(NativePosition(), expectedDownPosition),
+                    "Down uses the same independently verified body/row movement regardless of entry origin. " + ArrowDiagnostic());
+                var upPresses = ScrollButton(previous, -1);
+                Require(upPresses == expectedUpPresses && Offered().SequenceEqual(expectedUp) && EndAnchor() is null &&
+                    SamePosition(NativePosition(), expectedUpPosition),
+                    "Up uses the same independently verified ordinary navigation. " + ArrowDiagnostic());
                 Invoke("CloseThread");
+                panels.CloseComposer();
                 Layout();
             }
             panels.SetBookmarks([grouped.Id]);
@@ -1191,10 +1292,11 @@ internal static class Program
                 "Repeated Down reaches the actual latest single row before closing.");
             for (var i = canonicalDetail.Length - 1; i > 0; i--)
             {
+                var beforeUp = ArrowDiagnostic();
                 previousButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, previousButton));
                 Layout();
                 Require(panels.HistoryOpen && LeadingIndex() == i - 1 && EndAnchor() is null,
-                    "Up reaches each preceding real row using the same visible origin.");
+                    "Up reaches each preceding real row using the same visible origin. " + beforeUp + " -> " + ArrowDiagnostic());
             }
             Require(Offered().FirstOrDefault() == groupEarlier.Id &&
                 panels.DraftDestination == savedDestination && panels.DraftText == "詳細位置を移動しても保持する下書き",
