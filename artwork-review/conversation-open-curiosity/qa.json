@@ -1,0 +1,138 @@
+{
+  "left": [
+    {
+      "cell": 0,
+      "changed_pixels": 140,
+      "changed_bbox": [
+        130,
+        158,
+        147,
+        167
+      ],
+      "source_crop": [
+        272,
+        310,
+        312,
+        326
+      ],
+      "source_scale": 0.43,
+      "anchor": [
+        138,
+        162
+      ],
+      "sha256": "53f3f917aa704558a0c5d31f019b1187e1282fc2bec5cc431f899ec9931255d4"
+    },
+    {
+      "cell": 1,
+      "changed_pixels": 209,
+      "changed_bbox": [
+        109,
+        169,
+        129,
+        185
+      ],
+      "source_crop": [
+        842,
+        300,
+        897,
+        343
+      ],
+      "source_scale": 0.37,
+      "anchor": [
+        119,
+        177
+      ],
+      "sha256": "0afafe958229ad5ed6c2a2985eb4f05ccda20ec0104e4ef170fc2de33959bce9"
+    },
+    {
+      "cell": 2,
+      "changed_pixels": 139,
+      "changed_bbox": [
+        128,
+        162,
+        145,
+        171
+      ],
+      "source_crop": [
+        1417,
+        310,
+        1452,
+        330
+      ],
+      "source_scale": 0.45,
+      "anchor": [
+        136,
+        165
+      ],
+      "sha256": "3d39ceccbfa31b16db2ae758d21d5bce2693338e2d4ec1486b08e8231cda6a9d"
+    }
+  ],
+  "right": [
+    {
+      "cell": 0,
+      "changed_pixels": 132,
+      "changed_bbox": [
+        150,
+        157,
+        168,
+        166
+      ],
+      "source_crop": [
+        346,
+        748,
+        385,
+        764
+      ],
+      "source_scale": 0.43,
+      "anchor": [
+        159,
+        161
+      ],
+      "sha256": "67a9cb6bda73ee9451d8104c61423bb3f003222fbb82211ba5b94e49a26c7b6c"
+    },
+    {
+      "cell": 1,
+      "changed_pixels": 191,
+      "changed_bbox": [
+        166,
+        168,
+        186,
+        183
+      ],
+      "source_crop": [
+        892,
+        750,
+        945,
+        791
+      ],
+      "source_scale": 0.37,
+      "anchor": [
+        176,
+        175
+      ],
+      "sha256": "a068ecf04272868c5e0a32aaad43b94ed3f28d5ac166d07fe8cc83627feae748"
+    },
+    {
+      "cell": 2,
+      "changed_pixels": 138,
+      "changed_bbox": [
+        157,
+        160,
+        175,
+        169
+      ],
+      "source_crop": [
+        1473,
+        744,
+        1514,
+        766
+      ],
+      "source_scale": 0.44,
+      "anchor": [
+        166,
+        164
+      ],
+      "sha256": "2f53ecccacb8326a85ae59f7c84c894bd637beea9cd7e2b4df129a4674323dea"
+    }
+  ]
+}
