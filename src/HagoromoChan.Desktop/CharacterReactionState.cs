@@ -308,7 +308,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")]),
             new(ReactionPose.Confusion, LocalMotionCells.Confusion, ConfusionTimeline,
                 Context: ContextualReactionKind.Confusion, PreferredIntervalMs: 30,
-                Preview: [new("confusion", "両手を上げて困惑する", "実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき")]),
+                Preview: [new("confusion", "慌てて目を回す", "実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき")]),
             new(ReactionPose.WorkActivity, WorkActivityCells.Artwork, WorkActivityCells.ResearchPreview(),
                 Preview: [new("work-research", "巻物で調査する", "確認済みの初回一覧や明示履歴の実照合が一定時間続くとき")], PreferredIntervalMs: 30)
         }.ToDictionary(motion => motion.Pose);
