@@ -167,6 +167,7 @@ internal sealed partial class DesktopPanels
         if (_openedThread is not null || BookmarkViewOpen) return false;
         var selected = composer ? ComposerShortcutThread() : ExistingShortcutThread(hoveredThread);
         if (selected is null) return false;
+        using var observation = BeginUserPresentationChange();
         OpenThread(selected, showHistory: true);
         return _openedThread == selected;
     }

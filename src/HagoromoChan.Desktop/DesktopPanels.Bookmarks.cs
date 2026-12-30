@@ -86,6 +86,7 @@ internal sealed partial class DesktopPanels
 
     private void ToggleBookmarkView()
     {
+        using var observation = BeginUserPresentationChange();
         if (_composing || !HistoryOpen) return;
         if (BookmarkViewOpen) ReturnFromBookmarks();
         else if (_bookmarks.Count != 0) OpenBookmarks(null);

@@ -36,7 +36,16 @@ public partial class MainWindow
         if (e is KeyEventArgs { Key: Key.Return } key && key.KeyboardDevice.Modifiers == ModifierKeys.Control
             && MessageInput.IsKeyboardFocusWithin && !_imeComposing && !_compositionJustEnded)
             return;
-        ObservePanelCursorActivity();
+        // History control presses/drags/clicks are interaction demand, not
+        // evidence. Their semantic navigation/body commit is counted separately.
+        var source = e.OriginalSource as DependencyObject;
+        var navigation = _panels.IsHistoryNavigationControl(source) &&
+            e is not TextCompositionEventArgs && (e is not KeyEventArgs keyInput || keyInput.Key is Key.Space or Key.Enter);
+        if (e is MouseButtonEventArgs button && button.ChangedButton is MouseButton.Left or MouseButton.XButton1 or MouseButton.XButton2 &&
+            Keyboard.Modifiers == ModifierKeys.None)
+            navigation |= _panels.IsHistoryPointerCandidate(source);
+        if (e is KeyEventArgs shortcut) navigation |= _panels.IsHistoryBrowserKey(shortcut);
+        ObservePanelCursorActivity(navigation);
     }
 
     private void OnPanelDrag(object sender, MouseEventArgs e)

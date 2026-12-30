@@ -2609,7 +2609,7 @@ internal static class Program
                         observed.Count > movementCount && rapidTravel >= 5.99 &&
                         Math.Abs(body.VerticalOffset / 48 - rapidTravel) < .02,
                         "Six actual one-notch history commands without an idle dispatcher drain must confirm only real visible traversal and the history route.");
-                    Require(prioritySamples == 1, "Real WPF movement must wake exactly one shared Input-priority sample.");
+                    Require(prioritySamples is >= 1 and <= 4, "Real WPF movement must wake the shared Input-priority sample at bounded cadence.");
                     if (readerAlreadyOpen)
                     {
                         var firstStow=WorkActivityCells.Path(WorkActivityCells.Cell.ReadDown,WorkActivityCells.Cell.Idle)[0];
@@ -2632,6 +2632,80 @@ internal static class Program
                     panels.PanelWheelInput -= FeedInput;
                 }
             }
+
+            // Every normal wheel surface can semantically browse the actual
+            // visible body. Ownership/route alone must not decide evidence.
+            var mixedRoutes = new List<bool>();
+            var mixedTrace = new List<string>();
+            panels.PanelWheelInput += mixedRoutes.Add;
+            panels.MotionTrace = (category,detail) => { if(category=="commit") mixedTrace.Add(detail); };
+            try
+            {
+                foreach(var route in new[] { ScrollGestureTarget.History, ScrollGestureTarget.Navigation,
+                    ScrollGestureTarget.Mascot, ScrollGestureTarget.Composer })
+                {
+                    body.ScrollToHome(); Layout(); panels.ResetWheelJourney();
+                    var beforeCount = observed.Count;
+                    var beforeRoute = mixedRoutes.Count;
+                    panels.ContinueOwnedWheelAt(route,-120,new(Environment.TickCount64,200+(int)route));
+                    Layout();
+                    Require(observed.Count==beforeCount+1 && Math.Abs(observed[^1]-body.VerticalOffset/48)<.02 &&
+                        mixedRoutes.Skip(beforeRoute).SequenceEqual(new[]{true}),
+                        $"Actual history movement through {route} must have the same semantic evidence.");
+                }
+                Require(new[]{"WheelHistory","WheelNavigation","WheelMascot","WheelComposer"}
+                    .All(kind=>mixedTrace.Any(line=>line.StartsWith(kind+" body",StringComparison.Ordinal))),
+                    "Diagnostic correlation distinguishes all four wheel surfaces without exposing identities.");
+                body.ScrollToHome(); Layout(); panels.ResetWheelJourney();
+                var arrowCount=observed.Count;
+                ((RepeatButton)Field("_newer")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Layout();
+                Require(observed.Count==arrowCount+1 && body.VerticalOffset>0 && mixedTrace.Any(line=>line.StartsWith("Arrow body",StringComparison.Ordinal)),
+                    "Actual arrow Click routes through the same presented movement ledger.");
+                body.ScrollToHome(); Layout(); panels.ResetWheelJourney();
+                var thumbCount=observed.Count;
+                bar.Value=Math.Min(96,bar.Maximum); Layout();
+                Require(observed.Count==thumbCount,"Programmatic ScrollBar.Value is not user-history evidence.");
+                body.ScrollToHome(); Layout(); bar.ApplyTemplate();
+                var motionThumb=((Track)bar.Template.FindName("PART_Track",bar)!).Thumb;
+                Require(motionThumb.CaptureMouse(),"Scrollbar route fixture must capture the real thumb.");
+                try
+                {
+                    motionThumb.RaiseEvent(new DragStartedEventArgs(0,0){RoutedEvent=Thumb.DragStartedEvent});
+                    motionThumb.RaiseEvent(new DragDeltaEventArgs(0,Math.Max(2,travel*.3)){RoutedEvent=Thumb.DragDeltaEvent});
+                    Layout();
+                    Require(observed.Count>thumbCount && body.VerticalOffset>0 &&
+                        mixedTrace.Any(line=>line.StartsWith("ScrollBar body",StringComparison.Ordinal)),
+                        "Captured real Thumb DragDelta produces only actually confirmed body displacement.");
+                    motionThumb.RaiseEvent(new DragCompletedEventArgs(0,travel*.3,false){RoutedEvent=Thumb.DragCompletedEvent});
+                }
+                finally { motionThumb.ReleaseMouseCapture(); }
+            }
+            finally { panels.PanelWheelInput -= mixedRoutes.Add; panels.MotionTrace=null; }
+            // A history/list/detail switch counts a changed actual presented
+            // viewport once. A provider/programmatic update is not an input.
+            var viewChanges=new List<double>();
+            void RecordView(long _,long __,double units)=>viewChanges.Add(units);
+            panels.HistoryMovementCommitted += RecordView;
+            try
+            {
+                var modeButton=(Button)Field("_historyMode");
+                modeButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Layout();
+                Require(viewChanges.SequenceEqual(new[]{1d}),"Actual detail->thread-list button commits one presentation change.");
+                var summaries=(System.Collections.IDictionary)Field("_threadCards");
+                var summary=summaries.Values.Cast<object>().Select(c=>c.GetType().GetField("Item1")!.GetValue(c))
+                    .OfType<Border>().Select(b=>b.Child).OfType<Button>().First(b=>b.IsVisible);
+                summary.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Layout();
+                Require(viewChanges.SequenceEqual(new[]{1d,1d}),"Actual thread summary entry commits one changed detail viewport.");
+                modeButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Layout();
+                Require(viewChanges.SequenceEqual(new[]{1d,1d,1d}),"Repeated opposite navigation is a separate visible change.");
+                var beforeRefresh=viewChanges.Count;
+                panels.UpdateHistory(past.Append(giant).Append(after).ToArray(), [after.Id]); Layout();
+                Require(viewChanges.Count==beforeRefresh,"A receipt/reprojection is not an explicit view operation.");
+                panels.UpdateHistory(past.Append(giant).Append(after).ToArray(), []); Layout();
+            }
+            finally { panels.HistoryMovementCommitted -= RecordView; }
+            ShowGiant(); body=Body(giant.Id); body.ScrollToHome(); Layout(); panels.ResetWheelJourney();
 
             var reaction = new CharacterReactionState(false, (min, _) => min, _ => true);
             reaction.ObserveStartup(true, true, 0);

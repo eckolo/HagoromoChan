@@ -13,12 +13,12 @@ namespace HagoromoChan.Desktop;
 internal sealed class HistoryCardClickTracker
 {
     internal sealed record Target(DockPanel Bubble, DockPanel Header, Button Title, Func<string?> GroupedThread, Func<bool> IsOffered, Func<bool> CanBookmark,
-        Func<object?, bool> OrdinaryExcluded, Action Activate, Action Bookmark);
+        Func<object?, bool> OrdinaryExcluded, Action<long> Activate, Action Bookmark);
 
     internal enum Region { Excluded, Ordinary, BookmarkOnly, BookmarkAndOrdinary, BookmarkText }
 
     private sealed record Pressed(Target Target, Region Region, Point Start, long Started, bool Second, string? Thread);
-    private sealed record Pending(Target Target, Region Region, long Started, string? Thread);
+    private sealed record Pending(Target Target, Region Region, long Started, string? Thread, long InputAt);
     private Pressed? _pressed;
     private Pending? _pending;
     private readonly DispatcherTimer _timer;
@@ -151,7 +151,7 @@ internal sealed class HistoryCardClickTracker
             // Original click activation remains immediate; an ordinary text
             // selection or control never owns a bookmark click lease.
             if (press.Thread is not null ? Classify(target, source, position) != Region.Excluded : !target.OrdinaryExcluded(source))
-                target.Activate();
+                target.Activate(Environment.TickCount64);
             return;
         }
         if (modifiers != ModifierKeys.None || Classify(target, source, position) != press.Region) return;
@@ -160,7 +160,7 @@ internal sealed class HistoryCardClickTracker
             target.Bookmark();
             return;
         }
-        _pending = new(target, press.Region, press.Started, press.Thread);
+        _pending = new(target, press.Region, press.Started, press.Thread, Environment.TickCount64);
         var remaining = NativeDesktop.DoubleClickInterval - TimeProvider.System.GetElapsedTime(press.Started);
         if (remaining <= TimeSpan.Zero)
         {
@@ -177,7 +177,7 @@ internal sealed class HistoryCardClickTracker
         var pending = _pending;
         _pending = null;
         if (pending is { Region: Region.BookmarkAndOrdinary or Region.BookmarkText } && pending.Target.IsOffered() && pending.Thread == pending.Target.GroupedThread())
-            pending.Target.Activate();
+            pending.Target.Activate(pending.InputAt);
     }
 
     internal void Cancel()
