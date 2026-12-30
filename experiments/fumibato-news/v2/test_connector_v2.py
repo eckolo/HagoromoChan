@@ -11,6 +11,19 @@ def e(name=NAME,role="hagoromo",box="inbox",fid="id:fixture"):
     return {"name":name,"path":"ns:12//"+name,"object_type":"file","file_id":fid,"path_display":c.folder(role,box)+"/"+name}
 class Connector(unittest.TestCase):
     def test_read(self):self.assertEqual(c.capture(snap(),"hagoromo")[0],"合成のみ".encode())
+    def test_only_one_extracted_markdown_lf_removed(self):
+        for original in ("末尾なし","元の改行あり\n"):
+            s=snap(raw=original);s["fetch"]["text"]=original+"\n"
+            self.assertEqual(c.capture(s,"hagoromo")[0],original.encode())
+            s["fetch"]["text"]=original
+            self.assertEqual(c.capture(s,"hagoromo")[0],original.encode())
+    def test_other_size_mismatches_rejected(self):
+        for added in ("\n\n","\r\n","\r"," ","x"):
+            s=snap(raw="合成");s["fetch"]["text"]+=added
+            with self.assertRaises(c.BoundaryError):c.capture(s,"hagoromo")
+        s=snap(box="receipts",name=RNAME,raw='{"fixture":true}')
+        s["fetch"]["text"]+="\n"
+        with self.assertRaises(c.BoundaryError):c.capture(s,"hagoromo","receipts")
     def test_wrong_role(self):
         with self.assertRaises(c.BoundaryError):c.capture(snap(),"fumibato")
     def test_moved(self):

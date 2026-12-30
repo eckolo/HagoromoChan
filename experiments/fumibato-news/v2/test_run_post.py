@@ -1,4 +1,4 @@
-import unittest,subprocess,sys,json
+import unittest,subprocess,sys,json,hashlib
 import post_core as p
 import test_post_core as t
 import connector_v2 as c
@@ -39,6 +39,31 @@ class Entry(unittest.TestCase):
         self.assertEqual(0,rc,r);self.assertEqual("prepare_decision",r["result"]["state"])
         rc,r=self.cli("assess",post=rs)
         self.assertEqual(2,rc);self.assertEqual("reply_missing",r["error"])
+    def test_observed_markdown_fetch_329_to_330(self):
+        # Actual initial synthetic test letter shape and metadata; no live I/O.
+        h={"schema_version":2,"post_id":"3174af8f-1889-4c6b-ad6a-40bc05826463","revision":1,
+           "supersedes":None,"kind":"letter","sender":"hagoromo","recipient":"fumibato",
+           "created_at":"2026-12-30T16:30:28Z","window":None,"reply_to":None,"news":None}
+        body="新聞ポスト受領確認。返信試験です。"
+        raw=p.MARKER+"\n```json\n"+json.dumps(h,ensure_ascii=False,separators=(",",":"))+"\n```\n\n"+body
+        self.assertEqual(329,len(raw.encode()))
+        self.assertEqual("c53fe015103a0475dd2b45dc28898e98e1a31dbabd1ee913e1796e5950678d41",hashlib.sha256(raw.encode()).hexdigest())
+        s=b.snap("fumibato","inbox",p.inbox_path("fumibato","letter",h["post_id"],1).split("/")[-1],raw,"id:VsVuJOM-0QMAAAAAAA68ng")
+        s["before"]["file"].update(rev="663dc6d69b43712d78594",server_modified="2026-12-30T16:30:39Z")
+        s["fetch"]["text"]=raw+"\n"
+        self.assertEqual(330,len(s["fetch"]["text"].encode()))
+        rc,r=self.cli("validate",role="fumibato",now="2026-12-30T16:31:00Z",post=s)
+        self.assertEqual(0,rc,r)
+        self.assertEqual(body,r["result"]["body"])
+        self.assertEqual("e8eec96f210fc309da538953e9ab906336405995d332b6c99df6595ef7e760f3",r["result"]["content_sha256"])
+        s["fetch"]["text"]=raw
+        rc,r2=self.cli("validate",role="fumibato",now="2026-12-30T16:31:00Z",post=s)
+        self.assertEqual(0,rc,r2);self.assertEqual(r,r2)
+        # A same-byte-size body mutation is not proof of authenticity: it
+        # yields a different digest; the known original digest must match.
+        s["fetch"]["text"]=raw.replace("確認","確証")+"\n"
+        rc,r3=self.cli("validate",role="fumibato",now="2026-12-30T16:31:00Z",post=s)
+        self.assertEqual(0,rc,r3);self.assertNotEqual(r["result"]["content_sha256"],r3["result"]["content_sha256"])
     def test_stale_and_wrong_role(self):
         rc,r=self.cli("assess",now="2027-01-01T23:00:00Z",historical=True)
         self.assertEqual((0,{"ok":True,"result":{"state":"observe_only"}}),(rc,r))

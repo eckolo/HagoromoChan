@@ -55,3 +55,7 @@ JSON exact fields（余分なキー禁止）：
 ## 5. 報告・停止
 
 登録状況・ルーティン名/実際の識別ID・日付/時刻・予定日の重複無し、Twitter参照可否/取得範囲の状態のみをまず回答。実行後、朝刊と手紙の各exact path・file_id/rev/server_modified・post_id/revision・サイズ・受領/返書/receipt相関・一般/関心coverageと件数・成否・実行ID（実測のみ）を報告、初回ルーティン停止を確認。成否不明、承認、権限、期限、費用問題は勝手に再試行せず必要な本人操作を返答してください。正式日次は別指示後。新聞と手紙を固定スレッドへ自動転送する必要はありません。
+
+## 初回実測の補足（登録を変更しない）
+
+指定手紙 `3174af8f-1889-4c6b-ad6a-40bc05826463` r01 は既に羽衣側から投函済みです。正規メタデータのサイズは329 UTF-8 bytes、末尾LFなし。公式Dropbox fetchは末尾LFを1個追加して330 bytesにすることが実測されました。metadata前後のexact ID/rev/path/時刻/サイズが一致し、Markdown抽出サイズがmetadata.size+1、末尾がLF（CRLFではない）の場合に限り最後のLF1個だけを除いてから本文・canonical parsed digestを算出してください。ぴったりのサイズなら何も除かないでください。指定の本文・canonical parsed digest `e8eec96f210fc309da538953e9ab906336405995d332b6c99df6595ef7e760f3` と照合してください。その他の差異や不明な結果は停止。JSON receiptへの同じ補正は未実測のため行わず、元ファイルの上書き・再投函・試験ID変更やルーティン追加はしないでください。

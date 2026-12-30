@@ -55,3 +55,7 @@ python -m unittest discover -v
 ```
 
 合成31/31 PASS（core21、connector7、CLI subprocess3）。実入口で正規受領/判断/claim/ack、既存claimのobserve-only、手紙往復の役割と親相関、stale拒否。V1の実装・42/42検証は旧履歴。参照：[文鳩用指示](PUBLISHER-HANDOFF.md)、[羽衣受信契約](DOT-INTAKE-AUTOMATION.md)、[設計](../../../docs/design/fumibato-post-v2.md)。
+
+## 実コネクタのMarkdown末尾LF（初回実測追補）
+
+初回指定合成手紙（329 UTF-8 bytes、末尾LF無し）が公式Dropbox fetchで末尾LF1個追加された330 bytesとして抽出され、metadata前後不変・他の文字一致を実測。inbox Markdownのみ、抽出byte数=metadata.size+1かつ末尾単一LF（CRLFではない）なら検証前に最後のLF1個だけ除く。正確なサイズなら何も変更せず、不一致・欠損・他の末尾文字・複数バイト差・JSON receiptは従来通り拒否。これは抽出テキストの既知境界補正であり、同サイズの任意改変まで検出する原本ハッシュ証明ではない。既知の期待本文や既存receiptのcanonical digestを必ず別に照合する。実合成fixtureでraw SHA256 `c53fe015103a0475dd2b45dc28898e98e1a31dbabd1ee913e1796e5950678d41`、canonical parsed digest `e8eec96f210fc309da538953e9ab906336405995d332b6c99df6595ef7e760f3` 一致。ローカル回帰34/34 PASS（core21, connector9, CLI4）。元ファイル変更・再投函・JSON実挙動検証は行わない。

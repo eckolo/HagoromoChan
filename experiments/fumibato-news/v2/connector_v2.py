@@ -70,6 +70,13 @@ def capture(snapshot,role,box="inbox"):
         require("server_modified" not in m or time(m["server_modified"])==time(a["server_modified"]),"fetch_time")
     try: raw=f["text"].encode("utf-8","strict")
     except UnicodeError: raise BoundaryError("utf8") from None
+    # Observed official Markdown fetch appends one trailing LF to a 329-byte
+    # file, returning 330 UTF-8 bytes while metadata is unchanged. Reverse
+    # only that single-byte boundary transformation for inbox Markdown.
+    # This is a canonical extracted-text proof, not a raw Dropbox hash.
+    # Do not trim whitespace broadly or infer any JSON receipt behavior.
+    if box=="inbox" and len(raw)==a["size"]+1 and raw.endswith(b"\n") and not raw.endswith(b"\r\n"):
+        raw=raw[:-1]
     require(len(raw)==a["size"],"extraction_size")
     a.pop("size")
     return raw,a,dict(a)
