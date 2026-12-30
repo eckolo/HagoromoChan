@@ -1,0 +1,66 @@
+{
+  "base": "9578cb507790a86b5441283f4b66d29e095f67da",
+  "head_uniform_scale": 1,
+  "neck_pivot": [
+    145,
+    188
+  ],
+  "phases_ms": [
+    115,
+    400,
+    120,
+    500
+  ],
+  "sides": {
+    "left": [
+      {
+        "angle": 0,
+        "head_rgba_sha256": "7216705520fd02e937ac75847a219f7e76339a7e868f127b263aee9dd6ad9694",
+        "rgba_sha256": "ce85b33480afd890b2e3241d9d823f9c58c0d712af3b6721c8193b2d2a93ecfd"
+      },
+      {
+        "angle": 4.5,
+        "head_rgba_sha256": "78e569e380714ee71162621535442fe5ebb0ad944f15e4c966e33352ec5cffe8",
+        "rgba_sha256": "fe497aefc7778c7d9eb34923509093c9877ade47b8d36f19db051d042b259665"
+      },
+      {
+        "angle": 1.3,
+        "head_rgba_sha256": "52bc14676bc6bee8c15b0e1dbd4759002bee6b67da943987fda531d57391ec53",
+        "rgba_sha256": "e72302f6233b3422dbba0b07dd07a8712c9ac33de96fc3def6e6ce11d50d6f62"
+      }
+    ],
+    "right": [
+      {
+        "angle": 0,
+        "head_rgba_sha256": "d47b6c5419830f59db3e4477ca66d885211d9ba5ca18807f90cbbbb8ee66b045",
+        "rgba_sha256": "897f0ff68b3d2df7a2e349913449b63bbdcfd99baae2c2d4e96b9e8874a9e1bc"
+      },
+      {
+        "angle": -4.5,
+        "head_rgba_sha256": "011abf4470972c954680c03373b1841bdf9dde6c9c610c58f8dc15d8924f7c2c",
+        "rgba_sha256": "834643ca812817de2b8f75475657b40c9e25c6b3690ba077d848545f085afe51"
+      },
+      {
+        "angle": -1.3,
+        "head_rgba_sha256": "46c2d7eb3544d7776dfa0b4897645c88ab506046c99cd3d8f80c2f6b7712a001",
+        "rgba_sha256": "a9f7371cd998be6953ccc190b5a350a828fc3d5a5bf13a9e719484659539bc60"
+      }
+    ]
+  },
+  "atlas_sha256": {
+    "left": "db0e6747ebf5725fbf859ab56bf211626c68e20f73200198112f0067e3fb3231",
+    "right": "93cd32b22e29dc35aa31c15a1fe743f10a6e80a14ae2d23e204cc94b884f396b"
+  },
+  "source_sha256": {
+    "src/HagoromoChan.Desktop/Assets/MascotReactions.png": "7060ed617f0292eb33c90713082550cd0e13c01e66a9670320c158bcd7c95c0a",
+    "src/HagoromoChan.Desktop/Assets/MascotThinkingHead.png": "736534a832d9a48e2c5941c15016a8a9c7dde127ad84437ca9966956c16a7a56",
+    "src/HagoromoChan.Desktop/Assets/MascotThinkingBody.png": "94d588293a5acc16583981cc2c065ddc33c12434309ba5e92bde8676245a7056",
+    "src/HagoromoChan.Desktop/Assets/MascotUnreadEyes.png": "5df1a72f1b1ec090075756730f8e7da89f8badca0f6efa4c6fdae7b3f8ee0f17",
+    "src/HagoromoChan.Desktop/Assets/MascotUnread.png": "afe656be259807957819bd40557d9f7bb8ffc6f41a38f07a5eaca21e95f9ad40",
+    "artwork-review/conversation-open-curiosity/mouth-layers.png": "46833de2cd4d71d292983ad18ac7df7fd4db72d535436c07652b2affa7b2d612"
+  },
+  "old_atlas_rgba_sha256": {
+    "left": "63f4456c43eb96461252d762ecbc73987f7f653b4df1a8da56190dade2f2eb04",
+    "right": "6ee8619bb87d9ea84951dd53054b0eb0577c83fc0e4602d546f1ac274ca1c5b5"
+  }
+}
