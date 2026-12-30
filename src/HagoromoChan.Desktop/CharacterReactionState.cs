@@ -231,7 +231,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private static readonly ReactionTimeline BreezeTimeline = new(false,
         new(200, false, 0, 0, 0), new(520, true, 0, 0, 1), new(260, false, 0, 0, 2));
     private static readonly ReactionTimeline ConfusionTimeline = new(false,
-        new(120, false, 0, 0, 0), new(480, true, 0, 0, 1), new(140, false, 0, 0, 2));
+        new(120, false, 0, 0, 0), new(100, false, 0, 0, 1), new(260, false, 0, 0, 2),
+        new(100, false, 0, 0, 1), new(100, false, 0, 0, 0), new(60, true, 0, 0, ShowResting: true));
     private static readonly ReactionTimeline RestingTimeline = new(true, new ReactionTimeline.Part(1000, true, 0, 0));
 
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
@@ -307,7 +308,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")]),
             new(ReactionPose.Confusion, LocalMotionCells.Confusion, ConfusionTimeline,
                 Context: ContextualReactionKind.Confusion, PreferredIntervalMs: 30,
-                Preview: [new("confusion", "軽く困惑する", "実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき")]),
+                Preview: [new("confusion", "両手を上げて困惑する", "実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき")]),
             new(ReactionPose.WorkActivity, WorkActivityCells.Artwork, WorkActivityCells.ResearchPreview(),
                 Preview: [new("work-research", "巻物で調査する", "確認済みの初回一覧や明示履歴の実照合が一定時間続くとき")], PreferredIntervalMs: 30)
         }.ToDictionary(motion => motion.Pose);
@@ -380,6 +381,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         _workPlayback.Cancel();
         EndContextual(now);
     }
+    private ContextualFeature _playingContextFeatures;
     private long? _contextYieldRequestedAt;
 
     // Only these short-lived observations enter the selector. The ordinary
@@ -405,6 +407,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         _contextSelection.End(context, ended);
         _idleSelection.NoteSharedEnd(ended);
         _playingContext = null;
+        _playingContextFeatures = ContextualFeature.None;
         _contextYieldRequestedAt = null;
     }
 
@@ -638,6 +641,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         _stopped = true;
         _contextSelection.Reset();
         _playingContext = null;
+        _playingContextFeatures = ContextualFeature.None;
         ClearVisuals();
         _awaitingReplies.Clear();
         _accepted.Clear();
@@ -818,7 +822,12 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             var yieldForEvent = eligible >= 0 && current.CanYieldBetween(_pending[eligible].At, nowMs);
             if (_playingContext.HasValue)
             {
-                if (_menuOpen || _panelInputHeld || nowMs < _panelInputUntil || _cursor.HasValue || eligible >= 0)
+                // An ordinary gaze is passive demand, not an input event. A
+                // confirmed rapid-history gesture owns that passive gaze until
+                // its natural end or an actual protected input/arrival.
+                var gazeYields = _cursor.HasValue &&
+                    !_playingContextFeatures.HasFlag(ContextualFeature.RapidVisibleHistory);
+                if (_menuOpen || _panelInputHeld || nowMs < _panelInputUntil || gazeYields || eligible >= 0)
                     _contextYieldRequestedAt ??= nowMs;
                 var yieldForContext = _contextYieldRequestedAt is long requestedAt &&
                     current.CanYieldBetween(requestedAt, nowMs);
@@ -836,7 +845,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _wantedSince = nowMs;
         }
         // A proposal is evaluated at the existing priority/boundary, never
-        // enqueued. Arrival/operation/gaze win, and an unavailable candidate
+        // enqueued. Arrival/operation win, and an unavailable candidate
         // leaves the old idle lottery and its cadence unchanged.
         var quiet = allowIdle && !customArtwork && _startupObserved
             && eligible < 0 && !_menuOpen && !_panelInputHeld && nowMs >= _panelInputUntil;
@@ -850,8 +859,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             readerPriority = reader.HasValue;
             // Priority is a local authority boundary, not a model preference.
             // Reader abstention cannot admit a lower-priority confusion offer.
-            var candidate = reader ?? _contextSelection.Propose(nowMs, quiet && demand is not (ReactionPose.Look or ReactionPose.Unread),
+            var candidate = reader ?? _contextSelection.Propose(nowMs, quiet && demand != ReactionPose.Unread,
                 _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
+            // History navigation normally leaves the cursor over the history
+            // panel. Do not require moving the cursor away after the gesture.
+            // Other contextual evidence retains its existing gaze priority.
+            if (!readerPriority && demand == ReactionPose.Look && candidate is { } gazeCandidate &&
+                !gazeCandidate.Features.HasFlag(ContextualFeature.RapidVisibleHistory))
+                candidate = null;
             return _contextInference.Select(nowMs, candidate is { } value ? [value] : []);
         }
         var offer = ChooseContext();
@@ -893,6 +908,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _contextSelection.TryStart(proposal, nowMs))
         {
             _playingContext = proposal.Kind;
+            _playingContextFeatures = proposal.Features;
             _contextYieldRequestedAt = null;
             _finite = Start(motion, nowMs);
             _background = null;

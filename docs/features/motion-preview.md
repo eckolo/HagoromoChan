@@ -46,7 +46,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Preview-Motion.ps1
 | `glance-right` | 右へちらり | 通常待機で右に注意が向き、一拍見てから戻る |
 | `double-blink` | 二度瞬き | 通常待機でときどき、開眼を挟んで二度瞬く |
 | `breeze` | そよ風に気づく | 通常待機で毛先の揺れに気づき、風上を見る |
-| `confusion` | 軽く困惑する | 実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき |
+| `confusion` | 両手を上げて困惑する | 実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき |
 | `work-research` | 巻物で調査する | 確認済みの初回一覧や明示履歴の実照合が一定時間続くとき |
 | `work-transitions` | 巻物を共有する作業姿勢 | 読む・筆・術式の連続遷移（作成・術式は実状態源未提供のため通常再生しない） |
 
