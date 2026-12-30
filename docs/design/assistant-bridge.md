@@ -128,3 +128,5 @@ Webhook 200 は受付の観測に限る。接続 timeout、切断等で結果不
 ### 本人Windowsローカル自己検査の追加（正式接続前）
 
 本人の固定bbdd293d build/status成功、両port未使用報告を受領。clipboard全体設定変更を行わないという本人方針に従い、ローカル確認のためだけのキー入力を取り消し。新しい `self-test` は実DBのACL/active grant/role lock/portを検査し、固定実DBにgrantを作らず、別のACL private trialに内部生成75秒の合成grant（外部公開しない）を用意する。実Bot listenerのみ起動して401/認証SDKdiscovery/list、役割境界、get→submit→同一DB/outboxを自己照合しfinallyで試験grant失効、listener停止、今回のtrialのみ削除。強制終了時はOSがlistenerを閉じる。通常CLIから到達しない一時DBにのみ短命状態が残る可能性、再起動/再試行なし。正式Grokの実credentialは別gate、password managerの直接入力/auto-typeを優先、Windows対応のclipboard項目単位除外も将来非機密dummyで確認後の候補（全体設定変更無し、第三者監視は保証せず）。コードの最終復旧検証前。
+
+20時台 JST：自己検査候補の固定ソース fb61e2a6a3423efccaefe2b8990d7f4bf1f17965 をGit原本から再復元。SDK10.0.405公式SHA512照合、locked restore/Release(0/0)、B33/33およびC21/21（既存16＋自己検査5）全件合格。強制killでは実DB不変、listener閉鎖、孤立短命trialの新規自己検査からの非再利用を実測。timeoutは試験grant失効・一時DB除去。ユーザーWindowsの本自己検査は次の確認、正式Grok登録は別。資格やclipboardを扱わずOS全体設定を変更しない。

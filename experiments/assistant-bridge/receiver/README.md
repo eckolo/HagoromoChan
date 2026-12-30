@@ -51,6 +51,24 @@ Python 3 / OpenSSL（模擬TLS証明書作成のみ）が検証側に必要。Wi
 2. 一時Bot listener が正確に127.0.0.1:48733のみ起動、Dot port48734は未使用。実HTTP（ループバック固定、proxy/redirectなし）により無認証401、認証付きmodern discovery/list（正確な2 tools/readOnly注釈）、Dot専用tool403、get→submit→同じrequest/result/digest、物理DB/outboxの3項目を自己照合する。秘密・照合トークン・実データを出力・引数・clipboard・外部へ送らない。結果JSONは成否、HTTP code、tool数、cleanupの真偽のみ。
 3. 全体45秒の試験時間上限、通信5秒、停止/破棄は各5秒制限。正常時/失敗時/timeout は finally で両trial grant を失効・listener停止・今回の一時DB削除を確認。強制プロセス終了ではOSがlistenerを閉じる。残り得るのは孤立した専用一時trial（75秒短命、通常CLIから再利用不可）だけ。実DBに有効状態を残さず、再始動・自動再試行なし。既存の孤立trialを勝手に読み/削除しない。成功以外はエラーを報告する。
 
-親側Windowsの `dotnet <dll> self-test` だけが今回の操作。取得鍵・入力操作・公開・外部接続・clipboard設定変更は一切不要。実Grok接続の資格と公開操作は別承認。試験用keyをGrokに渡さない。
+利用者Windowsでは `dotnet <dll> self-test` だけが今回の追加操作。取得鍵・入力操作・公開・外部接続・clipboard設定変更は一切不要。実Grok接続の資格と公開操作は別承認。試験用keyをGrokに渡さない。
 
-自己検査候補の追加後のB/Cローカル回帰はまだ再実行前、Git固定版から検証する。既存Cの16件合格は以前の固定版の結果であり、この追加版の合格を意味しない。
+Git固定ソース `fb61e2a6a3423efccaefe2b8990d7f4bf1f17965` を初期化後の羽衣ちゃんのコンピュータで復元。公式SDK10.0.405のSHA512照合、locked restore、Release build 0警告/0エラー、B 33/33（1.321秒）とC 21/21（38.207秒、既存16＋自己検査5）全合格。復元・検査後20 blobがGit一致、残存検査プロセス無し。自己検査5件は成功/秘密非出力/実DB変更なし、両role既存grant拒否、両port使用拒否、timeout cleanup、強制kill後の短命trial非再利用を独立に検証した。固定Windows実機での自己検査は本人の実行待ちであり、正式外部接続は未着手。管理/両roleの固定lock marker（空ファイル）が新規作成される場合があるが、有効な実grantや listener を残さない。
+
+
+固定ソースを使用する際の手順例（リポジトリルート、既存の未保存変更がないことを確認してから）：
+
+```sh
+git fetch origin
+git switch --detach fb61e2a6a3423efccaefe2b8990d7f4bf1f17965
+```
+
+```powershell
+$proj = '.\experiments\assistant-bridge\receiver\PartnerBridge.csproj'
+dotnet restore $proj --locked-mode
+if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+dotnet build $proj -c Release --no-restore
+if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+dotnet '.\experiments\assistant-bridge\receiver\bin\Release\net10.0\PartnerBridge.dll' self-test
+if ($LASTEXITCODE -ne 0) { throw 'Self-test failed' }
+```
