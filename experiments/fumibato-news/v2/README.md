@@ -39,7 +39,7 @@ newsの場合、reply_to=null、news={coverage,items}:
 - `make_decision(v,action,reason,verification,decided_at,*,selected_item_ids=None)`。report=independent_verification confirmed＋選別した公開item UUID非空、reason new_relevant/material_update/correction。skip=already_reported/outside_interest/minor_change/no_news/unavailable/insufficient_evidence。letter_received=received、hold=insufficient_evidence/previous_missing/reply_missing/requires_user_decision。選別対象はヘッダー記事の部分集合、全記事を丸転送しない。
 - `make_claim(v,d,attempt_id,claimed_at)`：reportのみ、live 24h以内、同一decision digest＋匿名attempt。書込はcreate-only条件付きで、正規connectorの同一実行者・初回作成＋正本読戻しを実際に証明した場合に限る。unknownや既存claimは観測のみ。別IDで回避しない。
 - `make_ack(v,d,claim,acknowledged_at)`：reportはclaimと私的台帳による送達確認後（result reported）、skip/letter_receivedはclaimなし・received_no_send。holdはack不可。公開receiptに実配信証跡を持たせない。
-- `intake_decision(...,fresh_claim_verified=False,local_attempt_id=None)` は純粋判定。外部adapterはlive claim ownershipを送信前に消費、reset後・失敗不明時に復元しない。既存claim/ackを読めないなら送信しない。ackが無いことは未送信の証明でない。送達不明は私的台帳の同じ実ID/bodyで観測だけ。bounded 24h経過後は新規処理せず既存receiptのみ観測。
+- `intake_decision(...,fresh_claim_verified=False,local_attempt_id=None)` は純粋判定。外部adapterはlive claim ownershipを送信前に消費、reset後・失敗不明時に復元しない。独立通知では既存claim/ackを読めないなら送信しない（既存日次朝刊統合は下記の独立台帳契約）。ackが無いことは未送信の証明でない。送達不明は私的台帳の同じ実ID/bodyで観測だけ。bounded 24h経過後は新規処理せず既存receiptのみ観測。
 - `duplicate_hits(v,history)` は以前acked/selected itemのitem_id/source再一致候補のみ、意味的同一や訂正要否は羽衣が判断。受領成功・検証・通知・ackを別の状態として記録。
 
 ## 検証
@@ -59,3 +59,9 @@ python -m unittest discover -v
 ## 実コネクタのMarkdown末尾LF（初回実測追補）
 
 初回指定合成手紙（329 UTF-8 bytes、末尾LF無し）が公式Dropbox fetchで末尾LF1個追加された330 bytesとして抽出され、metadata前後不変・他の文字一致を実測。inbox Markdownのみ、抽出byte数=metadata.size+1かつ末尾単一LF（CRLFではない）なら検証前に最後のLF1個だけ除く。正確なサイズなら何も変更せず、不一致・欠損・他の末尾文字・複数バイト差・JSON receiptは従来通り拒否。これは抽出テキストの既知境界補正であり、同サイズの任意改変まで検出する原本ハッシュ証明ではない。既知の期待本文や既存receiptのcanonical digestを必ず別に照合する。実合成fixtureでraw SHA256 `c53fe015103a0475dd2b45dc28898e98e1a31dbabd1ee913e1796e5950678d41`、canonical parsed digest `e8eec96f210fc309da538953e9ab906336405995d332b6c99df6595ef7e760f3` 一致。ローカル回帰34/34 PASS（core21, connector9, CLI4）。元ファイル変更・再投函・JSON実挙動検証は行わない。
+
+## 朝刊の既存日次統合
+
+本人最新指示で08:30既存日次を朝刊へ発展。受領と送信を分離し、当日朝刊の正規schema/独立出典確認が完了したものを既存日次へ要点＋原本参照として追加。未着・検証未完・遅着は定例を止めず区別して記載。号外や合成手紙は別。原本は既存権限の参照を優先し、検証済み抽出添付とは区別。新規共有は行わない。既存の送達UUID・本文・private ledgerが正本で、受領側はreport claimを先に持たない。別のreceipt確認失敗は日次送信を止めない。事後ackは確認済みvariant/claim/ledgerの相関のみで、捏造・再送は禁止。
+
+daily_bridge.py と run_post.py のop=daily_ready/daily_statusは、当日朝刊のprivate ready記録、時刻/日付、役割、source/digest、選別項目、およびreceipt不明でも日次待機を要求しない境界を検査する。ready記録やCLIは送信権限を持たず、真の出典独立確認や同日版競合の識別を自動化したものではない。実際の配信は既存日次の台帳で行う。合成40/40 PASS（従来34＋日次6、実CLI含む）。詳しくは設計と羽衣受信契約。

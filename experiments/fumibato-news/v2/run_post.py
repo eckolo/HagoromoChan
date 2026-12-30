@@ -5,6 +5,7 @@ No input flag can confer live claim ownership or cause a send.
 import sys,json,datetime
 import connector_v2 as c
 import post_core as p
+import daily_bridge as daily
 
 def validated(snapshot,role,now,previous_evaluation_at=None,historical=False):
     raw,b,a=c.capture(snapshot,role)
@@ -20,8 +21,12 @@ def run(q):
     op=q["op"];role=q["role"]
     if op=="list":return c.scan_pages(q["pages"],role,q.get("box","inbox"))
     now=c.time(q["now"])
+    if op=="daily_status":return daily.daily_status(q.get("ready_record"),day=q["edition_date"],now=now,source_observation=q["source_observation"])
     v=validated(q["post"],role,now,q.get("previous_evaluation_at"),q.get("historical",False))
     if op=="validate":return v
+    if op=="daily_ready":
+        previous=validated(q["previous"],role,now,historical=True) if q.get("previous") is not None else None
+        return daily.ready_record(v,day=q["edition_date"],completed_at=q["completed_at"],validator_ref=q["validator_ref"],selected_item_ids=q["selected_item_ids"],receipt_health=q["receipt_health"],previous=previous)
     h=v["header"]
     def path(s):return p.receipt_path(role,h["kind"],h["post_id"],h["revision"],s)
     previous=validated(q["previous"],role,now,q.get("previous_post_evaluation_at"),True) if q.get("previous") is not None else None
