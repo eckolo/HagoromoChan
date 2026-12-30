@@ -362,6 +362,17 @@ internal sealed record CloudSyncStatus(string Phase, string Summary, string Deta
 // A summary has a view-only key and never participates in message receipts.
 internal static class ConversationHistory
 {
+    // Bookmark filtering changes the offered rows, not their navigation
+    // semantics. Never use the hidden previous thread or a title as authority.
+    internal static bool IsThreadCardList(bool bookmarks, bool chronological, string? openedThread) =>
+        bookmarks || !chronological && openedThread is null;
+
+    internal static string? ThreadCardTarget(IReadOnlyList<HistoryRow> rows, string messageId,
+        bool bookmarks, bool chronological, string? openedThread, Func<string, bool> containsThread) =>
+        IsThreadCardList(bookmarks, chronological, openedThread) &&
+        rows.FirstOrDefault(row => row.Id == messageId)?.ThreadId is { } id && containsThread(id)
+            ? id : null;
+
     public static HistoryRow[] Project(IReadOnlyList<HagoromoChan.Contracts.ChatMessage> source,
         IReadOnlySet<string> unread, bool chronological, string? openedThread,
         IReadOnlyList<CloudConversationThread>? cloudThreads = null,

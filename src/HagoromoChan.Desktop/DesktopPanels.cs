@@ -902,8 +902,12 @@ internal sealed partial class DesktopPanels
     private void OpenThread(string id, bool showHistory = false, string? detailEnd = null)
     {
         if (_composing) return;
-        if (BookmarkViewOpen) ReturnFromBookmarks();
-        if (_openedThread == id) return;
+        // An explicit entry from bookmarks is not the return operation.
+        // Restore the underlying projection without publishing it or queuing
+        // its old scroll offsets. Even the same thread must honor detailEnd.
+        var fromBookmarks = BookmarkViewOpen;
+        if (fromBookmarks) RestoreBookmarkReturn();
+        if (_openedThread == id && !fromBookmarks) return;
         RecordConversationInput(restart: true);
         EnterThread(id, _openedThread is null ? _anchorId : _returnAnchor);
         // An optional display target is valid only in the current normal
@@ -2130,8 +2134,8 @@ internal sealed partial class DesktopPanels
             ? card.Header.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : card.Header.Text;
         card.HeaderAction.Visibility = row.ShowsThreadTitle ? Visibility.Visible : Visibility.Collapsed;
         if (row.ShowsThreadTitle)
-            DescribeButton(card.HeaderAction, BookmarkViewOpen ? "元の履歴へ戻る" :
-                card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
+            DescribeButton(card.HeaderAction, card.Header.Text +
+                (InHistoryThreadList || _openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
         if (card.CloudSubtitle is { } subtitle && row.CloudThread is not null)
         {
             subtitle.Text = CloudConversationLabels.HistorySubtitle(row);
@@ -2357,20 +2361,21 @@ internal sealed partial class DesktopPanels
     // Scope is determined from the current projected row, never the incoming
     // message title or a saved bookmark body. The normal thread entry retains
     // the authorized cloud catalog, history request and destination contracts.
-    private bool InGroupedList => !BookmarkViewOpen && !_chronological && _openedThread is null;
+    private bool InHistoryThreadList =>
+        ConversationHistory.IsThreadCardList(BookmarkViewOpen, _chronological, _openedThread);
     private string? GroupedCardThread(string messageId) =>
-        InGroupedList && _history.FirstOrDefault(row => row.Id == messageId)?.ThreadId is { } id &&
-        ContainsThread(id) ? id : null;
+        ConversationHistory.ThreadCardTarget(_history, messageId, BookmarkViewOpen, _chronological,
+            _openedThread, ContainsThread);
 
     private void OpenGroupedThread(string? threadId, string? messageId = null)
     {
-        if (!_closing && !_composing && InGroupedList && threadId is not null && ContainsThread(threadId))
+        if (!_closing && !_composing && InHistoryThreadList && threadId is not null && ContainsThread(threadId))
             OpenThread(threadId, detailEnd: messageId);
     }
 
     private void ActivateHistoryTitle(string messageId)
     {
-        if (InGroupedList) OpenGroupedThread(GroupedCardThread(messageId), messageId);
+        if (InHistoryThreadList) OpenGroupedThread(GroupedCardThread(messageId), messageId);
         else NavigateThreadTitle(_historyById.GetValueOrDefault(messageId)?.Thread?.ThreadId);
     }
 
