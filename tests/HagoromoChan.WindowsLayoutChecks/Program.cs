@@ -5111,16 +5111,17 @@ internal static class Program
     }
 
     private static bool ConfusionExpressionRegion(int x, int y) =>
-        (x >= 112 && x < 132 && y >= 103 && y < 123) ||
-        (x >= 160 && x < 184 && y >= 103 && y < 125) ||
-        (x >= 95 && x < 140 && y >= 125 && y < 167) ||
+        (x >= 109 && x < 135 && y >= 101 && y < 125) ||
+        (x >= 157 && x < 187 && y >= 101 && y < 125) ||
+        (x >= 95 && x < 141 && y >= 125 && y < 167) ||
         (x >= 151 && x < 201 && y >= 125 && y < 167) ||
         (x >= 130 && x < 161 && y >= 159 && y < 183);
 
-    // Independently declared movable side regions. The crown/face outline,
-    // central torso/obi/skirt and feet are not permitted to follow arm art.
+    // Hands may occlude the side hair at the temple. Crown, central face,
+    // original head alpha, central torso/obi/skirt and feet stay registered.
     private static bool ConfusionArmRegion(int x, int y) =>
-        y >= 170 && y < 335 && (x < 125 || x >= 163);
+        (y >= 106 && y < 180 && (x >= 63 && x < 118 || x >= 182 && x < 234)) ||
+        (y >= 170 && y < 335 && (x < 136 || x >= 152));
 
     private static (int Fixed, int ForbiddenAlpha, int Expression, int Arms) ConfusionDifferences(byte[] baseline, byte[] frame)
     {
@@ -5132,7 +5133,7 @@ internal static class Program
         {
             var i = pixel * 4;
             var arm = ConfusionArmRegion(pixel % width, pixel / width);
-            if (!arm && baseline[i + 3] != frame[i + 3]) alphaPixels++;
+            if ((!arm || pixel / width < 170) && baseline[i + 3] != frame[i + 3]) alphaPixels++;
             if (baseline.AsSpan(i, 4).SequenceEqual(frame.AsSpan(i, 4))) continue;
             if (ConfusionExpressionRegion(pixel % width, pixel / width)) expressionPixels++;
             else if (arm) armPixels++;
@@ -5141,18 +5142,18 @@ internal static class Program
         return (fixedPixels, alphaPixels, expressionPixels, armPixels);
     }
 
-    // Hand skin in the independently specified left/right arm regions,
-    // excluding hair by the red/green/blue relationship. The robust median
-    // tolerates antialiasing and gold trim, but each step must visibly rise.
-    private static int ConfusionHandMedian(byte[] frame, int x0, int x1)
+    // Changed skin pixels in side regions exclude unchanged face/hair. The
+    // asymmetric middle frame reaches the left temple first; peak reaches both.
+    private static int ConfusionHandMedian(byte[] baseline, byte[] frame, int x0, int x1)
     {
         var ys = new List<int>();
-        for (var y = 176; y < 270; y++)
+        for (var y = 108; y < 246; y++)
             for (var x = x0; x < x1; x++)
             {
                 var i = (y * 288 + x) * 4;
                 int b = frame[i], g = frame[i + 1], r = frame[i + 2], a = frame[i + 3];
-                if (a > 200 && r > 205 && g > 145 && b > 112 && r - g > 15 &&
+                if (!baseline.AsSpan(i,4).SequenceEqual(frame.AsSpan(i,4)) &&
+                    a > 200 && r > 205 && g > 145 && b > 112 && r - g > 15 &&
                     r - b > 20 && g - b < 65)
                     ys.Add(y);
             }
@@ -5175,28 +5176,31 @@ internal static class Program
         changed = (byte[])baseline.Clone();
         changed[(265 * 288 + 144) * 4] ^= 1;
         Require(ConfusionDifferences(baseline, changed) == (1, 0, 0, 0),
-            "Confusion torso negative control failed.");
+            "Confusion central torso negative control failed.");
         var atlas = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap("LocalActions/context-confusion.png"),
             PixelFormats.Pbgra32, null, 0);
         Require(atlas.PixelWidth == 864 && atlas.PixelHeight == 368,
             "Confusion atlas must contain exactly three registered cells.");
         byte[]? prior = null;
-        int priorLeft = 270, priorRight = 270;
+        var handBounds = new[] { (LeftMin:180, LeftMax:240, RightMin:180, RightMax:240),
+            (LeftMin:125, LeftMax:175, RightMin:178, RightMax:230),
+            (LeftMin:125, LeftMax:179, RightMin:125, RightMax:179) };
         foreach (var cell in new[] { 0, 1, 2 })
         {
             var frame = new CroppedBitmap(atlas, new Int32Rect(cell * 288, 0, 288, 368));
             var actual = PoseRegionPixels(frame, full);
             var difference = ConfusionDifferences(baseline, actual);
-            var left = ConfusionHandMedian(actual, 53, 115);
-            var right = ConfusionHandMedian(actual, 175, 245);
+            var left = ConfusionHandMedian(baseline, actual, 75, 113);
+            var right = ConfusionHandMedian(baseline, actual, 183, 224);
+            var expected = handBounds[cell];
             Require(difference.Fixed == 0 && difference.ForbiddenAlpha == 0 &&
                 difference.Expression > 0 && difference.Arms > 4000,
                 $"Confusion fixed registration or moving arm/face lost: cell {cell}; {difference}.");
-            Require(priorLeft - left >= 8 && priorRight - right >= 8 &&
+            Require(left >= expected.LeftMin && left <= expected.LeftMax &&
+                right >= expected.RightMin && right <= expected.RightMax &&
                 (prior is null || !prior.AsSpan().SequenceEqual(actual)),
-                $"Confusion staged hands must rise together: cell {cell}; left={left}, right={right}.");
+                $"Confusion hands must rise asymmetrically then steady both temples: cell {cell}; left={left}, right={right}.");
             prior = actual;
-            priorLeft = left; priorRight = right;
             Console.WriteLine($"INFORMATION confusion cell {cell}: fixed={difference.Fixed}, " +
                 $"forbiddenAlpha={difference.ForbiddenAlpha}, arms={difference.Arms}, " +
                 $"expression={difference.Expression}, hands={left}/{right}");
