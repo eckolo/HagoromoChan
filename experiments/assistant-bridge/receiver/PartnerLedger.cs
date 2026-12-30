@@ -13,7 +13,7 @@ internal sealed record Entry(string RequestId,string Partner,string Kind,string 
 internal sealed class PartnerLedger
 {
     public const string Partner="fumibato-probe",Kind="bridge_probe",Event="assistant.result.created",Channel="hagoromo-partner-result";
-    public const int GrantLifetime=7200,RequestLifetime=1800,Limit=128;
+    public const int GrantLifetime=7200,RequestLifetime=1800,Limit=128,TrialGrantLifetime=75;
     readonly PrivateStorage storage;readonly Func<long> clock;
     internal PartnerLedger(PrivateStorage s,Func<long>? clock=null){
         storage=s;this.clock=clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -59,18 +59,24 @@ internal sealed class PartnerLedger
     }
     static bool Same(Grant? current,Grant expected,long now)=>current is not null&&current.Enabled&&now<current.Expires&&current.Generation==expected.Generation&&CryptographicOperations.FixedTimeEquals(current.Hash,expected.Hash);
     internal void Rotate(string role,byte[] hash){
-        Role(role);Need(hash.Length==32,"invalid_hash");
+        Role(role);Need(hash.Length==32&&!storage.IsTrial,"invalid_hash");
         using var c=Connect();using var t=c.BeginTransaction(deferred:false);
-        RotateInTxn(c,t,role,hash);
+        RotateInTxn(c,t,role,hash,GrantLifetime);
         t.Commit();
     }
-    void RotateInTxn(SqliteConnection c,SqliteTransaction t,string role,byte[] hash){
+    internal void RotateTrial(string role,byte[] hash){
+        Role(role);Need(storage.IsTrial&&hash.Length==32,"not_trial");
+        using var c=Connect();using var t=c.BeginTransaction(deferred:false);
+        RotateInTxn(c,t,role,hash,TrialGrantLifetime);t.Commit();
+    }
+    void RotateInTxn(SqliteConnection c,SqliteTransaction t,string role,byte[] hash,int lifetime){
         Need(Scalar(c,t,"SELECT 1 FROM grant_history WHERE hash=$p0",hash)is null,"grant_reuse");
         Need(Count(c,t,"SELECT count(*) FROM grant_history")<256,"grant_history_full");
         var prev=ReadGrant(c,t,role);Run(c,t,"INSERT INTO grant_history VALUES($p0)",hash);
-        Run(c,t,"INSERT INTO grants VALUES($p0,$p1,$p2,$p3,1) ON CONFLICT(role) DO UPDATE SET hash=excluded.hash,generation=excluded.generation,expires=excluded.expires,enabled=1",role,hash,(prev?.Generation??0)+1,clock()+GrantLifetime);
+        Run(c,t,"INSERT INTO grants VALUES($p0,$p1,$p2,$p3,1) ON CONFLICT(role) DO UPDATE SET hash=excluded.hash,generation=excluded.generation,expires=excluded.expires,enabled=1",role,hash,(prev?.Generation??0)+1,clock()+lifetime);
     }
     internal void Revoke(string role){Role(role);using var c=Connect();using var t=c.BeginTransaction(deferred:false);Run(c,t,"UPDATE grants SET enabled=0 WHERE role=$p0",role);t.Commit();}
+    internal bool HasActiveGrant(){using var c=Connect();long now=clock();return new[]{ReadGrant(c,null,"bot"),ReadGrant(c,null,"dot")}.Any(g=>g is not null&&g.Enabled&&now<g.Expires);}
     internal object RoleStatus(string role){
         Role(role);using var c=Connect();var g=ReadGrant(c,null,role);
         return new{role,enabled=g is not null&&g.Enabled&&clock()<g.Expires,expires_at=g is null?null:DateTimeOffset.FromUnixTimeSeconds(g.Expires).ToString("O")};
@@ -149,7 +155,7 @@ internal sealed class PartnerLedger
         using(var c=Connect())using(var t=c.BeginTransaction(deferred:false)){
             var prior=ReadGrant(c,t,"dot");
             if(prior is not null&&Same(prior,prior,clock()))grant=prior;
-            else{RotateInTxn(c,t,"dot",RandomNumberGenerator.GetBytes(32));grant=ReadGrant(c,t,"dot")!;}
+            else{Need(!storage.IsTrial,"not_owner_storage");RotateInTxn(c,t,"dot",RandomNumberGenerator.GetBytes(32),GrantLifetime);grant=ReadGrant(c,t,"dot")!;}
             t.Commit();
         }
         string id=Guid.NewGuid().ToString("D"),query="PING:"+Convert.ToHexString(RandomNumberGenerator.GetBytes(16));

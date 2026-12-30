@@ -35,10 +35,22 @@ Python 3 / OpenSSL（模擬TLS証明書作成のみ）が検証側に必要。Wi
 
 ## 正式 C 試験に進む場合（未実施、手順案）
 
-1. **先に本人Windows内のループバック検査**。固定Git版を使用し、`dotnet restore experiments/assistant-bridge/receiver/PartnerBridge.csproj --locked-mode`、`dotnet build experiments/assistant-bridge/receiver/PartnerBridge.csproj -c Release --no-restore`、専用ディレクトリの所有者/継承/ACL と未知ポートが無いことを確認する。必要操作だけ一回案内する。ローカルの `status bot` 成功は所有者/ACL/DB検査の通過を表す。さらにBotを起動した場合は `Get-NetTCPConnection -State Listen -LocalPort 48733` で LocalAddress が127.0.0.1だけであること、無AuthorizationのPOSTは401となることを確認し、公開は別承認まで行わない。以下の例の dll は `experiments/assistant-bridge/receiver/bin/Release/net10.0/PartnerBridge.dll`。
-2. 初回だけ Bot 用のランダム64小文字hex secret をローカルの信頼済みパスワード管理ツール等で生成し、`dotnet <dll> rotate bot` のマスク入力に入れる（秘密をコマンド引数やチャットに貼らない）。Grok の Secure な connector header 入力に同じ値を使用する。クリップボード経由は履歴/同期を無効にしてから、貼付後に現在の内容も消す。秘密値の平文表示やログ化を避ける。Dot 側の正式キーは C では登録しない。
+1. **先に本人Windows内のループバック自己検査（鍵の入力・clipboard操作不要）**。固定Git版を使用し、`dotnet restore experiments/assistant-bridge/receiver/PartnerBridge.csproj --locked-mode`、`dotnet build experiments/assistant-bridge/receiver/PartnerBridge.csproj -c Release --no-restore`、専用ディレクトリの所有者/継承/ACL と未知ポートが無いことを確認する。必要操作だけ一回案内する。ローカルの `status bot` 成功は所有者/ACL/DB検査の通過を表す。既存 `status bot` が成功し構成済みであれば `dotnet <dll> self-test` の一回で以下の自動自己検査を行う。正常終了時 listener は停止し、実grantを構成しない。公開は別承認まで行わない。以下の例の dll は `experiments/assistant-bridge/receiver/bin/Release/net10.0/PartnerBridge.dll`。
+2. 初回だけ Bot 用のランダム64小文字hex secret をローカルの信頼済みパスワード管理ツール等で生成し、`dotnet <dll> rotate bot` のマスク入力に入れる（秘密をコマンド引数やチャットに貼らない）。Grok の Secure な connector header 入力に同じ値を使用する。履歴・同期のグローバル設定は変更しない。実鍵の安全入力方法は [HTTPS境界案](./https-boundary.md) の別gateで選ぶ（今回のローカル自己検査は入力もclipboardも不要）。秘密値の平文表示やログ化を避ける。Dot 側の正式キーは C では登録しない。
 3. `dotnet <dll> serve-local-probe bot` のみ起動。本体はローカルで待つ。C 一件の既知合成要求は `dotnet <dll> probe-prepare dot` により本人のローカル owner 管理から用意できる。Dot grant が現在ない場合は外部から使えないランダムdigestの有限grantを明示準備し、有効grantを上書きしない。Botへ渡すのは新規 request_id のみ（応答トークン/input_digestを先に教えず get の証拠にする）。期限後は再送・重複登録しない。
 4. [外部HTTPS境界案](./https-boundary.md) の全gate（既存の使用可能なHTTPS、または ngrok Free の本人確認、機密ログ無効、Botのみ固定、費用なしの範囲）を満たしてから一回限り正式接続を検討する。実際の公開/登録は現在未実施。
 5. Grok Bot のカスタム connector（Remote HTTPS, 固定URL `https://<assigned-host>/mcp`, Authorization: Bearer の値を secure headerから）を一回だけ追加。正規 connector の認証/initialize・discover/list を観測。Bot からは get と submit のみを使い、事前作成 request_id から get した実内容に基づく pong を一回保存する。承認要求を回避せず、実run_id/開始終了/承認の有無を記録。ルーティンでの write 挙動は別確認。
 6. `dotnet <dll> probe-read dot <request_id>` で本人ローカルから結果・outbox ID/digest の独立読戻しを行う。ローカルの結果は合成のため必要時のみ報告可（秘密不要）。HTTP acceptance/SDK response/Bot run/DB結果/Dot イベントは別判定。
 7. `dotnet <dll> stop bot` と外部プロキシ停止、既存試験 connector の停止/失効を確認。必要なら local の `stop dot` も実行。本人は毎依頼でURL/keyを設定し直さない構成を目標とする。D の正式な OpenAI 側入口、専用イベント・same SSP thread、外向きwebhook、長期運用・Launcher連携は別gate。今回のC候補を使ってAWSや既存Relayを変更しない。
+
+## 一回限りの Windows ローカル自己検査
+
+本人Windowsの初回 `build/status bot` 成功・48733/48734未使用の報告を受け、これ以降の確認のための正式鍵/clipboard手入力を取り消す。新しい `self-test` は既存 private root/DB の所有者・ACL、実grant未有効、管理・両role lock、両固定ポート未使用を前提とする。既存有効grantまたは使用中ポートなら何も上書きせず停止。自己検査中に実DBのgrant・request/result/outbox を変更せず、実DB fingerprint が前後で一致したことを確認する。
+
+1. 毎回 private root 内に UUID で新規専用一時trialディレクトリを作成（Windows現在SID/LocalSystemのみ）。本体の通常実行経路は固定された実DBパスだけなので一時trial DBから再起動しない。実用キーと無関係な内部CSPRNGの短命Bot grant（75秒、ハッシュのみDB）と外部bearerの無い短命Dot digestを生成し、一時DBのsynthetic要求一件を登録する。
+2. 一時Bot listener が正確に127.0.0.1:48733のみ起動、Dot port48734は未使用。実HTTP（ループバック固定、proxy/redirectなし）により無認証401、認証付きmodern discovery/list（正確な2 tools/readOnly注釈）、Dot専用tool403、get→submit→同じrequest/result/digest、物理DB/outboxの3項目を自己照合する。秘密・照合トークン・実データを出力・引数・clipboard・外部へ送らない。結果JSONは成否、HTTP code、tool数、cleanupの真偽のみ。
+3. 全体45秒の試験時間上限、通信5秒、停止/破棄は各5秒制限。正常時/失敗時/timeout は finally で両trial grant を失効・listener停止・今回の一時DB削除を確認。強制プロセス終了ではOSがlistenerを閉じる。残り得るのは孤立した専用一時trial（75秒短命、通常CLIから再利用不可）だけ。実DBに有効状態を残さず、再始動・自動再試行なし。既存の孤立trialを勝手に読み/削除しない。成功以外はエラーを報告する。
+
+親側Windowsの `dotnet <dll> self-test` だけが今回の操作。取得鍵・入力操作・公開・外部接続・clipboard設定変更は一切不要。実Grok接続の資格と公開操作は別承認。試験用keyをGrokに渡さない。
+
+自己検査候補の追加後のB/Cローカル回帰はまだ再実行前、Git固定版から検証する。既存Cの16件合格は以前の固定版の結果であり、この追加版の合格を意味しない。

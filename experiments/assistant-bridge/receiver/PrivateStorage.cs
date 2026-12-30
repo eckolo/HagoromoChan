@@ -5,8 +5,10 @@ namespace PartnerBridge;
 internal sealed class PrivateStorage
 {
     readonly string root;
+    readonly string? trialParent;
     public string DatabasePath => Path.Combine(root,"partner.sqlite");
-    PrivateStorage(string path)=>root=path;
+    internal bool IsTrial=>trialParent is not null;
+    PrivateStorage(string path,string? parent=null){root=path;trialParent=parent;}
     [SupportedOSPlatform("windows")]
     public static PrivateStorage OpenWindows()
     {
@@ -15,13 +17,17 @@ internal sealed class PrivateStorage
         CheckKind(parent,true);
         var path=Path.Combine(parent,"HagoromoChanPartnerBridge");
         if(!Directory.Exists(path)){
-            var owner=WindowsIdentity.GetCurrent().User??throw new InvalidDataException("owner unavailable");
-            var acl=new DirectorySecurity();acl.SetOwner(owner);acl.SetAccessRuleProtection(true,false);
-            foreach(var sid in new[]{owner,new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null)})
-                acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
-            new DirectoryInfo(path).Create(acl);
+            CreateWindowsDirectory(path);
         }
         var storage=new PrivateStorage(path);storage.CheckRoot();return storage;
+    }
+    [SupportedOSPlatform("windows")]
+    static void CreateWindowsDirectory(string path){
+        var owner=WindowsIdentity.GetCurrent().User??throw new InvalidDataException("owner unavailable");
+        var acl=new DirectorySecurity();acl.SetOwner(owner);acl.SetAccessRuleProtection(true,false);
+        foreach(var sid in new[]{owner,new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null)})
+            acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
+        new DirectoryInfo(path).Create(acl);
     }
     // Only the separately built check executable invokes this path, never Program.
     internal static PrivateStorage OpenFixture(string path){
@@ -66,9 +72,32 @@ internal sealed class PrivateStorage
     }
     // Validate the private root and main DB again before every connection; never recreate at runtime.
     public void ValidateDatabase(){CheckRoot();CheckFile(DatabasePath);}
+    internal PrivateStorage CreateTrial(){
+        if(IsTrial)throw new InvalidDataException("nested trial");
+        CheckRoot();
+        string child=Path.Combine(root,"self-test-"+Guid.NewGuid().ToString("N"));
+        if(File.Exists(child)||Directory.Exists(child))throw new InvalidDataException("trial path exists");
+        if(OperatingSystem.IsWindows())CreateWindowsDirectory(child);
+        else Directory.CreateDirectory(child,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        var result=new PrivateStorage(child,root);result.CheckRoot();return result;
+    }
+    internal void RemoveTrial(){
+        if(trialParent is null||Path.GetDirectoryName(root)!=trialParent||!Path.GetFileName(root).StartsWith("self-test-",StringComparison.Ordinal))throw new InvalidDataException("not a trial");
+        CheckRoot();
+        // This process created only this directory. Never walk or delete arbitrary subtrees.
+        string[] allowed=["partner.sqlite","partner.sqlite-journal","partner.sqlite-wal","partner.sqlite-shm"];
+        var entries=Directory.EnumerateFileSystemEntries(root).ToArray();
+        foreach(var entry in entries){if(!allowed.Contains(Path.GetFileName(entry),StringComparer.Ordinal))throw new InvalidDataException("unexpected trial entry");CheckFile(entry);}
+        foreach(var entry in entries)File.Delete(entry);
+        Directory.Delete(root,recursive:false);
+    }
+    internal FileStream LockManagement()=>LockName("management");
     public FileStream LockRole(string role){
         if(role is not("bot" or "dot"))throw new InvalidDataException("role");
-        var path=Path.Combine(root,role+".lock");
+        return LockName(role);
+    }
+    FileStream LockName(string name){
+        CheckRoot();var path=Path.Combine(root,name+".lock");
         if(!File.Exists(path)){try{using var stream=NewFile(path,FileShare.None);}catch(IOException) when(File.Exists(path)){}}
         CheckFile(path);return new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None);
     }

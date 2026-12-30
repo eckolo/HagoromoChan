@@ -9,16 +9,19 @@ if (!OperatingSystem.IsWindows())
     Console.Error.WriteLine("Windows-only runtime. Use the separate local test harness for synthetic verification.");
     return 2;
 }
-if (args is not [("rotate" or "stop" or "status" or "serve-local-probe"),("bot" or "dot")] and not ["probe-prepare","dot"] and not ["probe-read","dot",_])
+if (args is not [("rotate" or "stop" or "status" or "serve-local-probe"),("bot" or "dot")] and not ["probe-prepare","dot"] and not ["probe-read","dot",_] and not ["self-test"])
 {
-    Console.Error.WriteLine("Usage: PartnerBridge {rotate|stop|status|serve-local-probe} {bot|dot}; probe-prepare dot; probe-read dot UUID");
+    Console.Error.WriteLine("Usage: PartnerBridge {rotate|stop|status|serve-local-probe} {bot|dot}; probe-prepare dot; probe-read dot UUID; self-test");
     return 2;
 }
 try
 {
-    string role=args[1];
     var storage=PrivateStorage.OpenWindows();
+    if(args is ["self-test"]){Console.WriteLine(JsonSerializer.Serialize(await LocalSelfTest.RunAsync(storage,48733,48734)));return 0;}
+    string role=args[1];
     var ledger=new PartnerLedger(storage);
+    // Serialize local state-changing commands with the one-shot self-test.
+    using var management=args[0] is "rotate" or "stop" or "probe-prepare"?storage.LockManagement():null;
     switch(args[0]){
         case "rotate":
             if(Console.IsInputRedirected||Console.IsOutputRedirected)

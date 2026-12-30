@@ -399,5 +399,122 @@ class TestReceiver(unittest.TestCase):
         self.assertIn("role=bot method=tools/call",content)
 
 
+class TestOneShotSelfTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.port=free_port()
+        self.dot=free_port()
+        while self.dot==self.port:self.dot=free_port()
+        self.run_cmd("status","bot",check=True)
+        self.db=self.root/"partner.sqlite"
+        self.before=self.db.read_bytes()
+
+    def run_cmd(self,verb,role,*args,inp=None,check=False):
+        return subprocess.run([DOTNET,str(DLL),verb,role,str(self.root),*map(str,args)],
+            input=inp,text=True,capture_output=True,timeout=20,check=check)
+
+    def invoke(self,verb="self-test",check=False):
+        return self.run_cmd(verb,"bot",self.port,self.dot,check=check)
+
+    def assert_closed(self):
+        for port in (self.port,self.dot):
+            with self.assertRaises(OSError):
+                with socket.create_connection(("127.0.0.1",port),.15):
+                    self.fail("listener left running")
+
+    def assert_no_trial(self):
+        self.assertEqual(list(self.root.glob("self-test-*")),[])
+        self.assert_closed()
+
+    def test_one_shot_own_internal_grants_and_no_secret_output(self):
+        r=self.invoke(check=True)
+        output=json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(output,{"status":"passed","bot_port":self.port,"dot_port":self.dot,
+            "private_storage_verified":True,"only_bot_listener":True,"unauthorized_http":401,
+            "authorized_discovery":200,"authorized_tools":2,"cross_role_denied":True,
+            "result_matched":True,"outbox_matched":True,"trial_grants_revoked":True,
+            "listeners_stopped":True,"trial_files_removed":True,"production_database_unchanged":True})
+        self.assertNotRegex(r.stdout+r.stderr,r"(?i)\b(?:bearer |PING:|PONG:|[a-f0-9]{64}\b)")
+        self.assertEqual(self.db.read_bytes(),self.before)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM grants").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM requests").fetchone()[0],0)
+        self.assert_no_trial()
+
+    def test_refuse_preexisting_valid_grants_both_roles(self):
+        for role in EXPECT:
+            value=secrets.token_hex(32)
+            self.run_cmd("rotate",role,inp=value+"\n",check=True)
+            before=self.db.read_bytes()
+            r=self.invoke()
+            self.assertEqual(r.returncode,1)
+            self.assertIn("active_grant",r.stderr)
+            self.assertNotIn(value,r.stdout+r.stderr)
+            self.assertEqual(self.db.read_bytes(),before)
+            self.assert_no_trial()
+            self.run_cmd("stop",role,check=True)
+
+    def test_refuse_occupied_port_without_side_effect(self):
+        for portname in ("port","dot"):
+            with socket.socket() as busy:
+                busy.bind(("127.0.0.1",0));busy.listen()
+                prior=getattr(self,portname);setattr(self,portname,busy.getsockname()[1])
+                try:
+                    r=self.invoke()
+                    self.assertEqual(r.returncode,1)
+                    self.assertIn("probe_port_in_use",r.stderr)
+                    self.assertEqual(self.db.read_bytes(),self.before)
+                    self.assertEqual(list(self.root.glob("self-test-*")),[])
+                finally:setattr(self,portname,prior)
+        self.assert_closed()
+
+    def test_timeout_revokes_and_removes_trial_no_real_grant(self):
+        r=self.invoke("self-test-timeout")
+        self.assertEqual(r.returncode,1)
+        self.assertIn("self_test_timeout",r.stderr)
+        self.assertEqual(self.db.read_bytes(),self.before)
+        self.assert_no_trial()
+
+    def test_forced_exit_only_private_short_trial_no_restart(self):
+        p=subprocess.Popen([DOTNET,str(DLL),"self-test-pause","bot",str(self.root),str(self.port),str(self.dot)],
+                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        try:
+            deadline=time.monotonic()+8
+            while True:
+                if p.poll() is not None: self.fail("self-test died before forced exit")
+                try:
+                    with socket.create_connection(("127.0.0.1",self.port),.1):
+                        break
+                except OSError:
+                    if time.monotonic()>=deadline:self.fail("test listener did not start")
+                    time.sleep(.04)
+            p.kill()
+            stdout,stderr=p.communicate(timeout=5)
+            self.assertIsNotNone(p.returncode)
+            self.assertNotRegex(stdout+stderr,r"(?i)\b(?:bearer |PING:|PONG:|[a-f0-9]{64}\b)")
+        finally:
+            if p.poll() is None:p.kill();p.communicate(timeout=5)
+        self.assert_closed()
+        self.assertEqual(self.db.read_bytes(),self.before)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM grants").fetchone()[0],0)
+        leftovers=list(self.root.glob("self-test-*"))
+        self.assertEqual(len(leftovers),1)
+        dead=leftovers[0]/"partner.sqlite"
+        stale=dead.read_bytes()
+        with sqlite3.connect(dead) as db:
+            grants=db.execute("SELECT role,hash,expires FROM grants").fetchall()
+        self.assertEqual({x[0] for x in grants},{"bot","dot"})
+        self.assertTrue(all(len(x[1])==32 and 0<x[2]-int(time.time())<=75 for x in grants))
+        # A new invocation creates a brand-new trial and does not revive or alter old DB.
+        retry=self.invoke(check=True)
+        self.assertEqual(json.loads(retry.stdout.strip().splitlines()[-1])["status"],"passed")
+        self.assertEqual(list(self.root.glob("self-test-*")),leftovers)
+        self.assertEqual(dead.read_bytes(),stale)
+        self.assertEqual(self.db.read_bytes(),self.before)
+        self.assert_closed()
+
+
 if __name__=="__main__":unittest.main(verbosity=2)
 

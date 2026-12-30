@@ -34,3 +34,10 @@ Grok MCP公式資料は readOnlyHint=true の read はクリックなし、write
 2. Bot専用MCP を read-only get のみの構成に変更して（submit tool は登録しない）、すでにAで一回のWebhook→既存公式Dropboxプラグインの合成書込が独立照合できた正規経路を結果返送に使う。同じ request_id/result_id/input_digest/期限を持つ専用フォルダの一件新規結果を受領・原子的に取り込む別検証が必要。既存の許可されたコネクタの動作を使うのであって、承認を偽装しない。実際に同一routine内で read MCP→公式Dropbox write の組合せが承認なく可能か未確認。本体MCPの自動writeと二重で実行しない。Dropbox結果を D の専用イベント受領に接続する場合も別の正式実装・照合が必要。
 
 Cの正式接続承認までは、専用アプリ/仮想TLSのローカル検証、文書と固定Gitだけ。新規登録、URL発行、本人PC操作、既存正常稼働SSPやTunnel設定変更、購入、アカウント登録は行わない。
+
+## 正式なconnector資格の安全な初回設定（自己検査とは無関係、未実施）
+
+Windows全体のclipboard履歴・同期を変更する手順は採用しない。今回の `self-test` では実鍵生成・表示・入力・clipboard操作を一切必要としない。正式Grok接続時に別の短命grantを一度だけ設定する方法を本人と選択する。
+
+- clipboardを使わない候補を優先する。信頼済みpassword managerが対応していれば CSPRNG 32 bytesを小文字hex64桁で生成し、本人の操作でマスクされたローカル入力とGrok secure header/secure secret cardに直接入力（自動入力機能/手入力）。**[Grok Vaultとsecure sign-in](https://docs.grok.com/grok-bot/vault)** と **[MCP static Bearer/custom headers](https://docs.grok.com/grok-bot/mcp)** を参照し、普通のチャット・Shell command・ログ・ファイルに秘密を貼らない。実クライアントで当該秘密欄が安全入力になっていることを見てから進める。
+- Microsoft公式の [Win32 Cloud Clipboard and Clipboard History Formats](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats) は、同一clipboard itemへ `ExcludeClipboardContentFromMonitorProcessing` または両方の `CanIncludeInClipboardHistory=DWORD(0)` / `CanUploadToCloudClipboard=DWORD(0)` を指定してOSの履歴・同期から除外できると説明している。[WinRT ClipboardContentOptions](https://learn.microsoft.com/en-us/uwp/api/windows.applicationmodel.datatransfer.clipboardcontentoptions) と [SetContentWithOptions](https://learn.microsoft.com/en-us/uwp/api/windows.applicationmodel.datatransfer.clipboard.setcontentwithoptions) でも Windows 10 1809以降、`IsAllowedInHistory=false` / `IsRoamable=false` を項目別指定できる。これらは全体設定を変更しない。将来この方法を選ぶ場合はWindowsで**非機密のダミー item**により設定の成立と貼付後の選択的clear・履歴/同期の非混入を検証してから、専用最小UIで明示的に一項目だけ扱う。クリップボードが使用中など設定失敗時は秘密を載せない。第三者clipboard監視、OS以外の履歴ツールの捕捉までは保証しない。今回実装・実行しておらず、実秘密には使用しない。
