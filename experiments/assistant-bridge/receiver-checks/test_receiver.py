@@ -516,5 +516,52 @@ class TestOneShotSelfTest(unittest.TestCase):
         self.assert_closed()
 
 
+
+class TestConnectorCredentialPolicy(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+    def command(self,verb,role,*args,inp=None,check=False):
+        return subprocess.run([DOTNET,str(DLL),verb,role,str(self.root),*map(str,args)],
+                              input=inp,text=True,capture_output=True,timeout=10,check=check)
+
+    def test_clipboard_policy_mock_only(self):
+        r=self.command("clipboard-policy","bot",check=True)
+        self.assertEqual(json.loads(r.stdout),{"status":"passed","dummy_only":True,
+            "marker_before_text":True,"owner_and_sequence_fence":True,
+            "failures_no_activation":True,"timeout_and_exception_cleanup":True,
+            "confirmed_clear_gate":True,"native_clipboard_used":False})
+        self.assertNotIn("public-synthetic-dummy",r.stdout+r.stderr)
+
+    def test_formal_synthetic_grant_short_lifetime_inactive_only(self):
+        # Check harness only: fake input, no native clipboard nor real connector.
+        self.command("status","bot",check=True)
+        secret=secrets.token_hex(32)
+        before=int(time.time())
+        r=self.command("grant-connector","bot",inp=secret+"\n",check=True)
+        self.assertNotIn(secret,r.stdout+r.stderr)
+        path=self.root/"partner.sqlite"
+        with sqlite3.connect(path) as db:
+            role,digest,generation,expires,enabled=db.execute("SELECT * FROM grants").fetchone()
+        self.assertEqual((role,len(digest),enabled),("bot",32,1))
+        self.assertTrue(before+1800<=expires<=int(time.time())+1800)
+        self.assertNotIn(secret.encode(),path.read_bytes())
+        state=path.read_bytes()
+        alternate=secrets.token_hex(32)
+        refusal=self.command("grant-connector","bot",inp=alternate+"\n")
+        self.assertEqual(refusal.returncode,1)
+        self.assertIn("active_bot_grant",refusal.stderr)
+        self.assertEqual(path.read_bytes(),state)
+        self.command("stop","bot",check=True)
+        self.assertFalse(json.loads(self.command("status","bot",check=True).stdout)["enabled"])
+        # Existing manual rotate path remains the independent 2h API.
+        self.command("rotate","bot",inp=alternate+"\n",check=True)
+        with sqlite3.connect(path) as db:
+            role,expiry,enable=db.execute("SELECT role,expires,enabled FROM grants").fetchone()
+        self.assertEqual((role,enable),("bot",1))
+        self.assertGreaterEqual(expiry,int(time.time())+7198)
+        self.command("stop","bot",check=True)
+
+
 if __name__=="__main__":unittest.main(verbosity=2)
 

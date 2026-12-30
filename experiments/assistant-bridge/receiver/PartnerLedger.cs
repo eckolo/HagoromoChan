@@ -13,7 +13,7 @@ internal sealed record Entry(string RequestId,string Partner,string Kind,string 
 internal sealed class PartnerLedger
 {
     public const string Partner="fumibato-probe",Kind="bridge_probe",Event="assistant.result.created",Channel="hagoromo-partner-result";
-    public const int GrantLifetime=7200,RequestLifetime=1800,Limit=128,TrialGrantLifetime=75;
+    public const int GrantLifetime=7200,RequestLifetime=1800,Limit=128,TrialGrantLifetime=75,ConnectorGrantLifetime=1800;
     readonly PrivateStorage storage;readonly Func<long> clock;
     internal PartnerLedger(PrivateStorage s,Func<long>? clock=null){
         storage=s;this.clock=clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -76,6 +76,13 @@ internal sealed class PartnerLedger
         Run(c,t,"INSERT INTO grants VALUES($p0,$p1,$p2,$p3,1) ON CONFLICT(role) DO UPDATE SET hash=excluded.hash,generation=excluded.generation,expires=excluded.expires,enabled=1",role,hash,(prev?.Generation??0)+1,clock()+lifetime);
     }
     internal void Revoke(string role){Role(role);using var c=Connect();using var t=c.BeginTransaction(deferred:false);Run(c,t,"UPDATE grants SET enabled=0 WHERE role=$p0",role);t.Commit();}
+    internal void RequireInactiveBot(){using var c=Connect();var g=ReadGrant(c,null,"bot");Need(g is null||!g.Enabled||clock()>=g.Expires,"active_bot_grant");}
+    internal void IssueConnectorBot(byte[] hash){
+        Need(!storage.IsTrial&&hash.Length==32,"invalid_hash");
+        using var c=Connect();using var t=c.BeginTransaction(deferred:false);
+        var g=ReadGrant(c,t,"bot");Need(g is null||!g.Enabled||clock()>=g.Expires,"active_bot_grant");
+        RotateInTxn(c,t,"bot",hash,ConnectorGrantLifetime);t.Commit();
+    }
     internal bool HasActiveGrant(){using var c=Connect();long now=clock();return new[]{ReadGrant(c,null,"bot"),ReadGrant(c,null,"dot")}.Any(g=>g is not null&&g.Enabled&&now<g.Expires);}
     internal object RoleStatus(string role){
         Role(role);using var c=Connect();var g=ReadGrant(c,null,role);

@@ -130,3 +130,7 @@ Webhook 200 は受付の観測に限る。接続 timeout、切断等で結果不
 本人の固定bbdd293d build/status成功、両port未使用報告を受領。clipboard全体設定変更を行わないという本人方針に従い、ローカル確認のためだけのキー入力を取り消し。新しい `self-test` は実DBのACL/active grant/role lock/portを検査し、固定実DBにgrantを作らず、別のACL private trialに内部生成75秒の合成grant（外部公開しない）を用意する。実Bot listenerのみ起動して401/認証SDKdiscovery/list、役割境界、get→submit→同一DB/outboxを自己照合しfinallyで試験grant失効、listener停止、今回のtrialのみ削除。強制終了時はOSがlistenerを閉じる。通常CLIから到達しない一時DBにのみ短命状態が残る可能性、再起動/再試行なし。正式Grokの実credentialは別gate、password managerの直接入力/auto-typeを優先、Windows対応のclipboard項目単位除外も将来非機密dummyで確認後の候補（全体設定変更無し、第三者監視は保証せず）。コードの最終復旧検証前。
 
 20時台 JST：自己検査候補の固定ソース fb61e2a6a3423efccaefe2b8990d7f4bf1f17965 をGit原本から再復元。SDK10.0.405公式SHA512照合、locked restore/Release(0/0)、B33/33およびC21/21（既存16＋自己検査5）全件合格。強制killでは実DB不変、listener閉鎖、孤立短命trialの新規自己検査からの非再利用を実測。timeoutは試験grant失効・一時DB除去。ユーザーWindowsの本自己検査は次の確認、正式Grok登録は別。資格やclipboardを扱わずOS全体設定を変更しない。
+
+### Windows本人self-test成立・正式C資格の選択肢
+
+本人Windowsのself-testは status passed、private_storage_verified、only_bot_listener、401、discovery200、tools2、cross_role_denied、result/outbox一致、trial失効/停止/消去、production DB unchanged が揃ったとの本人報告を受領（羽衣ちゃんは実PCを直接操作していない）。PC経路を選ぶかAWS側の先行pilotを使うか本人判断待ち。正式Cの一回短命資格は既存rotateを保持し、30分の masked manual/Windows per-item clipboard方式を別候補とする。公式Win32除外3形式を設定・読戻し後Unicode textを置く、HWND/sequence一致時のみexact-item clear、期限/所有変更/失敗時は発行なし。利用者の明示COPY/READYかつclear成功後のみBot digestを有効化し、強制終了前の平文に対応する実grantは存在しない。既存有効Bot grantを上書きしない。OS全体clipboard設定には触らない。Windows native は未実行、非機密dummyを実機確認する手順を用意し、他のclipboard監視は保証しない。今回実キー/外部公開/Grok登録無し。モック検査とB/C再実行後に提示する。

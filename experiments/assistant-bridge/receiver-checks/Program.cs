@@ -5,13 +5,19 @@ if(args.Length<3||args[1] is not("bot" or "dot"))return 2;
 try{
     // Test-only executable and synthetic temp directory. Never installed as runtime.
     var role=args[1];var storage=PrivateStorage.OpenFixture(args[2]);var ledger=new PartnerLedger(storage);
-    using var management=args[0] is "rotate" or "stop" or "probe-prepare"?storage.LockManagement():null;
+    using var management=args[0] is "rotate" or "stop" or "probe-prepare" or "grant-connector"?storage.LockManagement():null;
     switch(args[0]){
         case "rotate":
             var hash=PartnerLedger.HashMaskedToken((Console.ReadLine()??"").AsSpan());
             try{ledger.Rotate(role,hash);}finally{CryptographicOperations.ZeroMemory(hash);}
             return 0;
         case "stop":ledger.Revoke(role);return 0;
+        case "clipboard-policy":Console.WriteLine(JsonSerializer.Serialize(ClipboardChecks.Run()));return 0;
+        case "grant-connector":
+            if(role!="bot")return 2;
+            var fakeDigest=PartnerLedger.HashMaskedToken((Console.ReadLine()??"").AsSpan());
+            try{ledger.RequireInactiveBot();ledger.IssueConnectorBot(fakeDigest);}finally{CryptographicOperations.ZeroMemory(fakeDigest);}
+            return 0;
         case "status":Console.WriteLine(JsonSerializer.Serialize(ledger.RoleStatus(role)));return 0;
         case "self-test":
         case "self-test-pause":

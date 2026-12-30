@@ -36,7 +36,7 @@ Python 3 / OpenSSL（模擬TLS証明書作成のみ）が検証側に必要。Wi
 ## 正式 C 試験に進む場合（未実施、手順案）
 
 1. **先に本人Windows内のループバック自己検査（鍵の入力・clipboard操作不要）**。固定Git版を使用し、`dotnet restore experiments/assistant-bridge/receiver/PartnerBridge.csproj --locked-mode`、`dotnet build experiments/assistant-bridge/receiver/PartnerBridge.csproj -c Release --no-restore`、専用ディレクトリの所有者/継承/ACL と未知ポートが無いことを確認する。必要操作だけ一回案内する。ローカルの `status bot` 成功は所有者/ACL/DB検査の通過を表す。既存 `status bot` が成功し構成済みであれば `dotnet <dll> self-test` の一回で以下の自動自己検査を行う。正常終了時 listener は停止し、実grantを構成しない。公開は別承認まで行わない。以下の例の dll は `experiments/assistant-bridge/receiver/bin/Release/net10.0/PartnerBridge.dll`。
-2. 初回だけ Bot 用のランダム64小文字hex secret をローカルの信頼済みパスワード管理ツール等で生成し、`dotnet <dll> rotate bot` のマスク入力に入れる（秘密をコマンド引数やチャットに貼らない）。Grok の Secure な connector header 入力に同じ値を使用する。履歴・同期のグローバル設定は変更しない。実鍵の安全入力方法は [HTTPS境界案](./https-boundary.md) の別gateで選ぶ（今回のローカル自己検査は入力もclipboardも不要）。秘密値の平文表示やログ化を避ける。Dot 側の正式キーは C では登録しない。
+2. 正式C（PC入口を選択・公開条件を合意したときだけ）の新規 Bot grant は [HTTPS境界案](./https-boundary.md) の別gate。通常の `rotate bot`（2時間）は残すが、C合成一回向けに既存有効grantを上書きしない30分 `grant-manual bot`（マスク入力）と `grant-copy bot --dummy-confirmed`（Windowsの項目内除外・安全なclear成功後のみ有効化）の選択肢を用意した。後者は事前の非機密 `clipboard-dummy` を実機確認してから、明示して選択する。OSの履歴/同期グローバル設定変更、平文出力/引数/ログ/実秘密のチャット共有はしない。Dotの正式キーは C で登録しない。
 3. `dotnet <dll> serve-local-probe bot` のみ起動。本体はローカルで待つ。C 一件の既知合成要求は `dotnet <dll> probe-prepare dot` により本人のローカル owner 管理から用意できる。Dot grant が現在ない場合は外部から使えないランダムdigestの有限grantを明示準備し、有効grantを上書きしない。Botへ渡すのは新規 request_id のみ（応答トークン/input_digestを先に教えず get の証拠にする）。期限後は再送・重複登録しない。
 4. [外部HTTPS境界案](./https-boundary.md) の全gate（既存の使用可能なHTTPS、または ngrok Free の本人確認、機密ログ無効、Botのみ固定、費用なしの範囲）を満たしてから一回限り正式接続を検討する。実際の公開/登録は現在未実施。
 5. Grok Bot のカスタム connector（Remote HTTPS, 固定URL `https://<assigned-host>/mcp`, Authorization: Bearer の値を secure headerから）を一回だけ追加。正規 connector の認証/initialize・discover/list を観測。Bot からは get と submit のみを使い、事前作成 request_id から get した実内容に基づく pong を一回保存する。承認要求を回避せず、実run_id/開始終了/承認の有無を記録。ルーティンでの write 挙動は別確認。
@@ -72,3 +72,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 dotnet '.\experiments\assistant-bridge\receiver\bin\Release\net10.0\PartnerBridge.dll' self-test
 if ($LASTEXITCODE -ne 0) { throw 'Self-test failed' }
 ```
+
+## Windowsの正式C向け一度だけの資格入力候補（Windows native 未検証）
+
+本人Windowsから `self-test` の全項目pass報告を受領済み。以下は正式CをPC入口で実施することを選んだ場合にだけ必要な別操作。AWS側に切り替える場合、PCの待受/トンネルを移植しない。安全な入力補助は静的headerを正式に選ぶ環境でのみ使える。JWT/OAuth等を採用するなら既定の正式認可から進める。今回実鍵の発行、ngrok等の導入・公開、Grok connectorの登録は行っていない。
+
+- `grant-manual bot`：既存パスワード管理ソフトの直接auto-typeまたは手入力で、CSPRNG 32 bytesの小文字hex64桁をマスク入力。Grokの正式secure fieldにも本人が入力する。新grant30分、現有効Bot grantがある場合停止。既存 `rotate bot` のマスク入力・2時間動作は維持する。clipboardは呼ばない。
+- `clipboard-dummy`：非機密のランダムdummy markerだけを扱う。Windows10 1809+・本人対話コンソール限定で、COPYを明示入力して初めて現在のclipboard項目を置き換える。全体設定は変更しない。非機密markerだけをローカルエディタに貼って確認し、履歴がすでにONならWin+Vでmarkerが無いことを確認（OFFなら有効化しない）。必要なら同期先の既存機能で非混入を確認（設定は変更しない）。60秒以内にREADYを入力または時間切れで自身の項目のみclear。通常は `status:"dummy_checked",clear:"cleared"`。別の非機密項目で置き換えてからREADYを入力する別確認では `clear:"replaced"` となり、その別項目は残る。dummyでも受付・消去が確認できない場合、本物のcopyルートを選ばない。
+- `grant-copy bot --dummy-confirmed`：上の非機密実機試験を本人が確認済みで、Grokの安全なheader入力欄を開き（未Save）、正式Cの承認条件が揃ったときだけ選ぶ。COPYで現在の項目を置き換える。内部のCSPRNGから生成し、Windows公式監視除外形式（3形式）をOpenClipboardの同一排他lock内で全て先に設定/読戻し検証後、`Authorization` の値として `Bearer ...` を配置。実資格は表示/argv/ログ/平文ファイルに載せない。Paste後に未Saveのまま戻り60秒以内にREADYを入力。所有HWNDとsequenceが同じで除外形式も維持された場合だけclearし、**clear成功かつ本人READY後に限って** 新grant（30分、SHA256 digestのみ永続化）を有効化する。所有変更/同owner sequence変更/lock失敗/設定失敗/timeout/例外はgrant発行中止。別項目を読まず消さない。発行前にプロセス強制終了なら一時clipboardの秘密に対応する有効grantは存在しない（OSの現在項目が残ることはあるため、改めて別の非機密項目で置換する）。実grant有効化後は既存tokenを保存せず、管理側 `stop bot` で失効する。第三者clipboard監視からの保護は保証しないので、直接入力を安全側の選択肢として維持する。
+
+この追加候補のWindows Native clipboard操作そのものは未実施。モック検査とWindows実機dummy検証の成否を別扱いとする。固定版からB/Cの回帰を実行してから本人へ渡す。実データ・資格・外部公開なし。
