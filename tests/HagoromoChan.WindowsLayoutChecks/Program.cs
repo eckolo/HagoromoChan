@@ -4799,18 +4799,31 @@ internal static class Program
                 var child = (ImageDrawing)((DrawingGroup)image.Drawing).Children[1];
                 var crop = (CroppedBitmap)child.ImageSource;
                 Require(crop.SourceRect == new Int32Rect(288 * cell, 0, 288, 368), $"wrong source cell {key}/{cell}");
-                if (key != "context-confusion")
-                    Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
-                        $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
-                else
+                var curiosity = key is "peek-left" or "peek-right";
+                // The M124 hold raises one sleeve; its exact feet/hem stay
+                // fixed. M33 six-cell full-frame redraw keeps its independent
+                // silhouette check. All other local cells retain strict waist.
+                if (curiosity && cell == 1)
+                    Require(ReadWaistPixels(standing, 326).AsSpan().SequenceEqual(ReadWaistPixels(crop, 326)),
+                        $"curiosity hold must keep exact feet and hem anchor: {key}");
+                else if (key == "context-confusion")
                     Require(AlphaOverlap(standingWaist, ReadWaistPixels(crop)) >= .84,
                         $"full-frame confusion redraw must preserve the lower-body footprint: {cell}");
-                if (cell == 1 && key is ("peek-left" or "peek-right"))
+                else
+                    Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
+                        $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
+                if (curiosity)
                 {
                     var shift = IrisCenterX(crop) - standingEyeX;
+                    var headShift = HeadCenterX(crop) - HeadCenterX(standing);
                     var towardsWindow = key == "peek-left" ? -shift : shift;
-                    Require(towardsWindow is > 18 and < 34,
-                        $"{key} apex eye displacement from standing: {shift:F2} px");
+                    if (cell < 2)
+                        Require(towardsWindow is > 1 and < 12,
+                            $"{key} gaze goes toward window without reverse anticipation or thrust: {cell}/{shift:F2} px");
+                    else
+                        Require(Math.Abs(shift) < 3, $"{key} return gaze must be nearly centered: {shift:F2} px");
+                    Require(Math.Abs(headShift) < (cell == 1 ? 8 : 3),
+                        $"{key} neck tilt must not translate head: {cell}/{headShift:F2} px");
                 }
                 var scale = child.Rect.Width / 288;
                 Require(Math.Abs(child.Rect.X + 144 * scale - original.PixelWidth / 2.0) < .001 &&
@@ -4839,13 +4852,21 @@ internal static class Program
                     Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - b.Y) < .001 &&
                         Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - b.Height) < .001,
                         $"rest/gesture drawing placement differs at {height}/{dpiScale}, {key}/{cell}");
-                    var renderedLower = RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true);
-                    if (key != "context-confusion")
-                        Require(expected.AsSpan().SequenceEqual(renderedLower),
-                            $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
-                    else
+                    var curiosityHold = cell == 1 && key is ("peek-left" or "peek-right");
+                    if (key == "context-confusion")
+                    {
+                        var renderedLower = RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true);
                         Require(AlphaOverlap(expected, renderedLower) >= .84,
                             $"full-frame confusion rendered feet lose stable footprint at {height}/{dpiScale}, {cell}");
+                    }
+                    else
+                    {
+                        var expectedAnchor = curiosityHold
+                            ? RenderMascotPixels(neutral, original, height, dpiScale, footOnly: true) : expected;
+                        Require(expectedAnchor.AsSpan().SequenceEqual(RenderMascotPixels(gesture, original, height, dpiScale,
+                            lowerBodyOnly: !curiosityHold, footOnly: curiosityHold)),
+                            $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
+                    }
                 }
             }
         }
@@ -5025,10 +5046,26 @@ internal static class Program
         return (double)sumX / count;
     }
 
-    private static byte[] ReadWaistPixels(BitmapSource source)
+    private static double HeadCenterX(BitmapSource source)
     {
-        // In the 288 x 368 authored cells, y=222 is one pixel above the belt.
-        const int beltTop = 222;
+        var bitmap = source.Format == PixelFormats.Bgra32
+            ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        var band = new Int32Rect(0, 35, 288, 150);
+        var stride = band.Width * 4;
+        var pixels = new byte[stride * band.Height];
+        bitmap.CopyPixels(band, pixels, stride, 0);
+        int count = 0; long sum = 0;
+        for (int y = 0; y < band.Height; y++)
+        for (int x = 0; x < band.Width; x++)
+            if (pixels[y * stride + x * 4 + 3] > 220) { count++; sum += x; }
+        Require(count > 10000, "head silhouette is not blank");
+        return (double)sum / count;
+    }
+
+    private static byte[] ReadWaistPixels(BitmapSource source, int beltTop = 222)
+    {
+        // y=222 is one pixel above the belt; y=326 isolates the exact hem/feet
+        // under the newly authored raised sleeve in the conversation-open hold.
         var bitmap = source.Format == PixelFormats.Bgra32
             ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
         var stride = bitmap.PixelWidth * 4;
@@ -5508,7 +5545,7 @@ internal static class Program
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,
-        bool lowerBodyOnly = false)
+        bool lowerBodyOnly = false, bool footOnly = false)
     {
         // Match the leading mascot Image in MainWindow; no production App startup or user data.
         var width = Math.Floor(original.PixelWidth * height * dpiScale / original.PixelHeight) / dpiScale;
@@ -5522,7 +5559,9 @@ internal static class Program
         var pixelHeight = (int)Math.Ceiling(height * dpiScale);
         var bitmap = new RenderTargetBitmap(pixelWidth, pixelHeight, 96 * dpiScale, 96 * dpiScale, PixelFormats.Pbgra32);
         bitmap.Render(image);
-        var lowerStart = lowerBodyOnly ? pixelHeight * 3 / 4 : 0;
+        // Bottom 8% stays entirely inside native rows >=326 for our local
+        // frame placement, even with the different DPI rounding cases.
+        var lowerStart = footOnly ? (int)Math.Ceiling(pixelHeight * .92) : lowerBodyOnly ? pixelHeight * 3 / 4 : 0;
         var pixels = new byte[pixelWidth * (pixelHeight - lowerStart) * 4];
         bitmap.CopyPixels(new Int32Rect(0, lowerStart, pixelWidth, pixelHeight - lowerStart), pixels, pixelWidth * 4, 0);
         return pixels;
