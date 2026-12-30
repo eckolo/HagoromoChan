@@ -1,0 +1,44 @@
+# 専用受信プロセス候補（C 接続前）
+
+[合成契約 B](../README.md) を、HagoromoChan と同じ .NET 10 / ASP.NET Core / SQLite の独立アプリに移植し、MCP transport に公式 SDK を採用した。実ユーザーデータを扱う正式版ではまだない。既存 Relay、Contracts、Launcher、会話DB、OpenAI Secure Tunnel、ユーザーPCの構成への依存・変更はない。B の Python は独立した契約検査として残し、C# を Windows 実行候補とする。
+
+## 依存・起動境界
+
+- [公式 C# SDK の HTTP transport](https://csharp.sdk.modelcontextprotocol.io/v2/concepts/transports/transports.html)、[NuGet 2.5.0](https://www.nuget.org/packages/ModelContextProtocol.AspNetCore/2.5.0)。新規プロジェクトのみ `ModelContextProtocol.AspNetCore=2.5.0`、現行 Relay と同じ `Microsoft.Data.Sqlite=10.0.15` を完全固定し、推移依存も `packages.lock.json` を Git に保持する。SDK の Extensions 11.0.1 系は独立プロジェクト内のみ。既存製品の依存版には一切変更なし。
+- 同じ独立バイナリを role 別プロセスとして起動。Bot は `127.0.0.1:48733/mcp`、Dot は `127.0.0.1:48734/mcp`。既存 48732 は使用しない。指定ポートの占有時は停止し、転送先の自動変更や代替ポート公開はしない。既定では listener を開始しない。role ごとのローカル排他 lock と、実際に認可された role の tool だけを SDK に登録する。
+- Kestrel は IPv4 loopback・HTTP/1、16同時接続、5秒ヘッダ制限/10秒keep-alive、8 KiB本文、240リクエスト/分の有限枠。構成源は明示インメモリのみ。URL/Proxy/appsettings 由来の追加 endpoint を設定しない。正確な raw path と Host、Origin 無し、POST のみ、JSON の重複や深さ・引数スキーマを検査。未知 tool/route/method/版/セッション等は処理しない。
+- SDK の wire は stateless Streamable HTTP。実測した legacy 2025-03-26/06-18/11-25 と modern 2026-07-28 を許容。旧初期化時に SDK が自動広告する logging は認証済み legacy の level 指定のみ許容、ログ出力プロバイダを持たず、現代版では拒否。通常の `Accept: application/json, text/event-stream` で単発 POST 内 SSE を返す。JSON-only Accept は実測406、別の古い /sse・/message や GET stream は拒否。正式 Grok connector がこの transport を受け入れることは未確認。エラー時に許可範囲を広げたり別の外部経路へ自動再送したりしない。
+- Bot get は readOnlyHint=true、submit は **readOnlyHint=false**。write を read-only と偽らない。Dot の3 tool と Bot の2 tool は独立期待集合で一覧・引数・実呼出しを検査。同じ SQLite は専用 request/result/outbox のみで、任意ファイルや会話・資格の参照 tool、outbound sender を持たない。
+
+## OS 資格・データ・停止
+
+Windows の実行時は `%LOCALAPPDATA%\HagoromoChanPartnerBridge` のみに専用 DB と role lock を置く。新規ディレクトリは現在の Windows SID と LocalSystem のみ FullControl になる ACL を設定し継承を切る。既存ルート・DB・lock・起動時SQLite sidecar の所有者/ACL/ファイル種別/reparse を検査、不一致なら停止する。接続ごとにルート/DBを再検査する。SQLite テーブルを勝手に初期化しないよう schema version を検査し、自動削除しない。起動/再起動で既存結果を保持する。ローカル検証では UNIX 0700/0600 と厳密なパス境界を使用した。**Windows の ACL 適用/owner/lock/ローカル動作は実機未確認であり、公開前の別条件**。同じ Windows ユーザー権限で動くプロセスのロール分離は tool/auth/port の境界であり、任意コード実行を許した場合の OS サンドボックスではない。ローカル管理者/現在の本人は信頼主体。実ニュースやより広い情報を扱う前に必要なら専用OSアカウント分離を検討する。
+
+grant は role ごと別の32 random bytes の小文字16進 secret を入力。受信に必要なのは照合だけなので DB には SHA-256 digest（32 bytes）と role/世代/期限/有効状態のみ保存。平文 secret を設定ファイル・ログ・コマンド引数・会話・Git・連携先に渡さない。digest は bearer として受理しない。固定長一定時間比較に加え、台帳のトランザクション内で世代と期限を再検査。過去 digest の再利用（他 role 含む）を拒否し、有限256件で停止。試験用 grant は2時間、要求は30分、一回の有効依頼、台帳128件。永続運用の期限/更新方式は試験成立後に別決定し、毎回の依頼ごとに鍵を発行しない。
+
+`rotate` は Windows の対話コンソールでのみ、マスクされた入力から digest を計算して atomic に置き換える（旧 grant は即失効；新世代で listener を明示再起動）。`stop` は role grant を失効、既存処理はトランザクション境界で拒否、listener は0.5秒間隔で失効/期限/世代を確認して停止。Ctrl+C はそのプロセスの終了のみ（grantの失効は `stop`）。他 role・既存 SSP には触れない。イベント outbox は DB に原子的に保存するが配信は未実装。Webhook送信も未実装。ローカル owner の C 合成準備/読戻しコマンドは外部 Dot 登録を証明しない。
+
+ローカル試験コードは別実行ファイルのみ任意の一時 fixture 路を使用。本番候補 entry point にはそのモード・実依頼・公開・任意path/port・資格の引数指定を設けていない。SQLite には暗号化を追加していない（合成データ＋OS ACL 限定）。将来の外向き webhook の URL/鍵は照合 digest では利用できないため、別に Windows DPAPI CurrentUser/資格管理を設計・検証する。既存 Tunnel credential は流用しない。
+
+## ローカル検証（公開不要）
+
+```sh
+dotnet restore experiments/assistant-bridge/receiver-checks/PartnerBridge.Checks.csproj --locked-mode
+dotnet build experiments/assistant-bridge/receiver-checks/PartnerBridge.Checks.csproj -c Release --no-restore
+cd experiments/assistant-bridge/receiver-checks
+python3 -B -m unittest -v test_receiver
+```
+
+Python 3 / OpenSSL（模擬TLS証明書作成のみ）が検証側に必要。Windows 本体には Python を追加する方針ではない。検証用の別 exe は配布しない。環境に応じて DOTNET_EXE で検査に使用する SDK 実行ファイルを指定できる。検査では合成の鍵・物理一時DB・別プロセス・TLS終端の模擬だけを使用し、実利用者設定/外部 URL に到達しない。リンク先の証明書テンポラリは検査でのみ信頼し、OSルート証明書には登録しない。
+
+16件対象（ownerコマンド追加前の15件は全件合格。追加後の全16件は .NET Release build に合格したが、羽衣ちゃんのコンピュータ初期化により途中でSDKが消失、後続は未検証。Git固定版から全件再実行してからC確認候補とする）：両roleの旧/modern discoveryと実 SDK 呼出し、write注釈・相関digest・厳密な3項目本文、許可外path/role/host/origin/入力、失効/鍵再利用拒否/片側停止、権限と排他、outbox atomic rollback、restart/unknown claim、ログの非機密性、TLS trust/acceptanceと失敗、ローカルownerの非公開合成準備・読戻し。JSON-only Accept 406 の互換性制約も明示検査。実Grok/公式外部TLS終端/Dotイベント/Windows ACL は検査対象外。
+
+## 正式 C 試験に進む場合（未実施、手順案）
+
+1. **先に本人Windows内のループバック検査**。固定Git版を使用し、`dotnet restore experiments/assistant-bridge/receiver/PartnerBridge.csproj --locked-mode`、`dotnet build ... -c Release --no-restore`、専用ディレクトリの所有者/継承/ACL と未知ポートが無いことを確認する。必要操作だけ一回案内する。以下の例の dll は `experiments/assistant-bridge/receiver/bin/Release/net10.0/PartnerBridge.dll`。
+2. 初回だけ Bot 用のランダム64小文字hex secret をローカルの信頼済みパスワード管理ツール等で生成し、`dotnet <dll> rotate bot` のマスク入力に入れる（秘密をコマンド引数やチャットに貼らない）。Grok の Secure な connector header 入力に同じ値を使用する。クリップボード経由は履歴/同期を無効にしてから、貼付後に現在の内容も消す。秘密値の平文表示やログ化を避ける。Dot 側の正式キーは C では登録しない。
+3. `dotnet <dll> serve-local-probe bot` のみ起動。本体はローカルで待つ。C 一件の既知合成要求は `dotnet <dll> probe-prepare dot` により本人のローカル owner 管理から用意できる。Dot grant が現在ない場合は外部から使えないランダムdigestの有限grantを明示準備し、有効grantを上書きしない。Botへ渡すのは新規 request_id のみ（応答トークン/input_digestを先に教えず get の証拠にする）。期限後は再送・重複登録しない。
+4. [外部HTTPS境界案](./https-boundary.md) の全gate（既存の使用可能なHTTPS、または ngrok Free の本人確認、機密ログ無効、Botのみ固定、費用なしの範囲）を満たしてから一回限り正式接続を検討する。実際の公開/登録は現在未実施。
+5. Grok Bot のカスタム connector（Remote HTTPS, 固定URL `https://<assigned-host>/mcp`, Authorization: Bearer の値を secure headerから）を一回だけ追加。正規 connector の認証/initialize・discover/list を観測。Bot からは get と submit のみを使い、事前作成 request_id から get した実内容に基づく pong を一回保存する。承認要求を回避せず、実run_id/開始終了/承認の有無を記録。ルーティンでの write 挙動は別確認。
+6. `dotnet <dll> probe-read dot <request_id>` で本人ローカルから結果・outbox ID/digest の独立読戻しを行う。ローカルの結果は合成のため必要時のみ報告可（秘密不要）。HTTP acceptance/SDK response/Bot run/DB結果/Dot イベントは別判定。
+7. `dotnet <dll> stop bot` と外部プロキシ停止、既存試験 connector の停止/失効を確認。必要なら local の `stop dot` も実行。本人は毎依頼でURL/keyを設定し直さない構成を目標とする。D の正式な OpenAI 側入口、専用イベント・same SSP thread、外向きwebhook、長期運用・Launcher連携は別gate。今回のC候補を使ってAWSや既存Relayを変更しない。

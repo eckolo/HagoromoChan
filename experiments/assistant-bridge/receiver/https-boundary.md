@@ -1,0 +1,36 @@
+# C 外部 HTTPS 境界と正式接続の確認表（まだ公開しない）
+
+## 推奨
+
+本人が既に管理する固定 HTTPS 終端があるならその専用ルーティングを用いる。なければ、個人用途の単発合成試験には ngrok の無料付与 dev domain が候補。公式 [Free limits](https://ngrok.com/docs/pricing-limits/free-plan-limits) では固定の割当 domain、月20,000 requests / egress 1 GB、オンライン枠、HTTPS終端の範囲が説明されている。追加サービス登録・本人アカウントの利用条件・料金発生有無・枠は実使用前に確認する。課金、クレジットカード登録、独自ドメイン購入、TCP/TLS専用有料endpoint、ルーター開放、AWSは行わない。Freeの条件に合わなければ公開せず別案を検討する。固定URLは起動停止で変えず、依頼ごとに再設定しない。
+
+```
+Grok Bot custom Remote HTTPS connector
+       → https://割当済みの専用host/mcp (TLS certificate, exact host/method/path)
+       → 専用agent/reverse proxy (唯一の上流)
+       → http://127.0.0.1:48733/mcp [Bot process: get/submit only]
+                     ↕ 専用SQLite (合成要求、結果、無本文イベント)
+       → http://127.0.0.1:48734/mcp [Dot process: create/status/result_get only]
+           Dot と正式 OpenAI の接続は D で独立の connector/tunnel/鍵を許可。
+```
+
+現行 SSP Relay 48732 または既存 OpenAI secure tunnel のアドレス/認証/ヘッダ/設定を ngrok に流用しない。公開プロセスの上流を Bot port に固定する。Dot port を一緒に転送したり、経路を client query/path/Host で選択させたりしない。loopback 側の role Bearer と認証・grant寿命は独立。実 C の初期操作はローカル owner が作る合成要求一件だけで、Dot 外部 connector は未設定とする。
+
+## HTTPS 終端の必須条件
+
+- 認証前でも無効の route/status を返せるが、backendは指定一つだけ。公開側で Host・HTTPS・POST・raw path `/mcp`（queryなし）を検査、Origin/session/encoding/duplicate auth を拒否。Host を `127.0.0.1:48733` に書き換える。任意 forward URL、不用意な URL rewrite や redirect、legacy SSE 別エンドポイント、新規 subscription は設けない。通常の Streamable HTTP の POST 内 SSE を変形しない。
+- [ngrok CLI](https://ngrok.com/docs/gateway/agent/cli)、[HTTP endpoint / Host rewrite](https://ngrok.com/docs/gateway/endpoints/http)、[request variables](https://ngrok.com/docs/gateway/traffic-policy/variables/req)、[deny](https://ngrok.com/docs/gateway/traffic-policy/actions/deny)。隣の `ngrok-bot-policy.example.yml` は **未適用** の雛形で、予約の .invalid host により未設定状態を拒否する。正式 host のみ差し替え、本人のFree枠でポリシーを検証する。将来のコマンド案は `ngrok http http://127.0.0.1:48733 --url https://<verified-assigned-host> --inspect=false --traffic-policy-file <approved-policy>`。実際の CLI option/agent version を公開前に照合し、エラー・予期しないhost・変更・課金があれば停止する。ポリシーと設定には bearer を書かない。
+- [What data can ngrok see](https://ngrok.com/docs/gateway/security-dev-productivity/what-data-ngrok-can-see)、[HTTP Traffic Inspector](https://ngrok.com/docs/obs/traffic-inspection/http-requests)、[agent local inspect](https://ngrok.com/docs/gateway/agent/web-inspection-interface)。HTTP/S agent endpoint は通常 edge でTLS終端し、provider がリクエスト平文を見得る。Full Capture は header/token/body を無編集保存し得るため、**dashboard Full Capture OFF・local inspect OFF・ヘッダ/本文を出す log export無し** を確認できない場合は公開しない。TLS終端providerとGrokの双方が試験用短命grantを取り扱うことを理解し、C は合成 ping/pong のみ。TLS証明書の検証を無効化しない。実情報の収集・保持期間/秘密運用は追加評価が必要。
+- [Grok MCP support](https://docs.grok.com/grok-bot/mcp) の公開エグレスIP一覧は補助境界候補。実環境で公式IPを新鮮な状態で照合し利用可能であれば範囲制限を追加する。なければ理由を記録し bearer を必須にする。IP、Bot名、User-Agent を本人IDや認証代替にしない。公式 [computer and apps](https://docs.grok.com/grok-bot/computer-and-apps) の Remote HTTPS/custom headers の安全入力で一回接続。同一アカウントの別Botから利用できる可能性があるため、専用grantが知るのは合成一件のみ；文鳩名だけではアクセス制御しない。
+- 想定する mutually supported 版と `Accept: application/json, text/event-stream` を実観測し、対応しない場合は拒否・実測記録まで。SDKの実測ではJSON-only 406、Streamable HTTPのPOSTレスポンス中SSEは成功。Grok routineの actual client/headers/streamable read/write/approval の合否は別。古いGET SSEや不要な外部公開を追加して回避しない。
+
+## 現段階の証拠と残りのゲート
+
+ローカル mock TLSで一時自己署名証明書のみを明示信頼し、HTTPS→固定Bot upstream の discovery・read→write→Dotのローカル読戻し、wrong role token、route/host/origin、未信頼証明書拒否を実測した。これは実 ngrok CEL policy の適用・ngrok が返す header/SSE/edge traffic・Grok connector の正式利用の証拠ではない。Windows ACL/ローカル起動の確認、本人の固定HTTPS提供元/Free枠/ログ設定、正式 connector の handshake、実行履歴と承認の有無を各ゲートとして確認する。
+
+Grok MCP公式資料は readOnlyHint=true の read はクリックなし、write calls は直近のユーザークリックが必要と説明している。WebHookルーティン固有の条件・例外は未測定であり、一回の実試験で確認する。**partner_result_submit は書込なので readOnly として広告しない。** 自動実行に手動承認が必要なら次の2案を比較する:
+
+1. 専用 get/submit を正規承認付きで使う。自然な本人の承認が毎回必要なら、本来の「毎回本人の入力を要求しない」という目的には未達。承認操作を代替・回避しない。
+2. Bot専用MCP を read-only get のみの構成に変更して（submit tool は登録しない）、すでにAで一回のWebhook→既存公式Dropboxプラグインの合成書込が独立照合できた正規経路を結果返送に使う。同じ request_id/result_id/input_digest/期限を持つ専用フォルダの一件新規結果を受領・原子的に取り込む別検証が必要。既存の許可されたコネクタの動作を使うのであって、承認を偽装しない。実際に同一routine内で read MCP→公式Dropbox write の組合せが承認なく可能か未確認。本体MCPの自動writeと二重で実行しない。Dropbox結果を D の専用イベント受領に接続する場合も別の正式実装・照合が必要。
+
+Cの正式接続承認までは、専用アプリ/仮想TLSのローカル検証、文書と固定Gitだけ。新規登録、URL発行、本人PC操作、既存正常稼働SSPやTunnel設定変更、購入、アカウント登録は行わない。

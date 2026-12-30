@@ -1,0 +1,26 @@
+# EXAMPLE ONLY. Do not use before the exact assigned HTTPS host, free plan and logging gates are verified.
+# Replace both occurrences of the reserved .invalid host with the single verified assigned host.
+on_http_request:
+  - name: deny-unexpected-boundary
+    expressions:
+      - "req.url.scheme != 'https' || req.host != 'replace-with-verified-assigned-host.invalid' || req.url.raw_path != '/mcp' || req.url.uri != '/mcp' || req.method != 'POST' || 'origin' in req.headers || 'mcp-session-id' in req.headers || 'last-event-id' in req.headers || 'content-encoding' in req.headers"
+    actions:
+      - type: deny
+        config:
+          status_code: 404
+  - name: deny-missing-or-ambiguous-auth
+    expressions:
+      - "!('authorization' in req.headers) || size(req.headers['authorization']) != 1"
+    actions:
+      - type: deny
+        config:
+          status_code: 403
+  - name: route-only-to-bot-loopback
+    # Host is fixed by the operator; upstream address is fixed by the agent command.
+    expressions:
+      - "req.host == 'replace-with-verified-assigned-host.invalid'"
+    actions:
+      - type: add-headers
+        config:
+          headers:
+            host: "127.0.0.1:48733"
