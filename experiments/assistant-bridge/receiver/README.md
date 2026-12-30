@@ -31,11 +31,11 @@ python3 -B -m unittest -v test_receiver
 
 Python 3 / OpenSSL（模擬TLS証明書作成のみ）が検証側に必要。Windows 本体には Python を追加する方針ではない。検証用の別 exe は配布しない。環境に応じて DOTNET_EXE で検査に使用する SDK 実行ファイルを指定できる。検査では合成の鍵・物理一時DB・別プロセス・TLS終端の模擬だけを使用し、実利用者設定/外部 URL に到達しない。リンク先の証明書テンポラリは検査でのみ信頼し、OSルート証明書には登録しない。
 
-16件対象（ownerコマンド追加前の15件は全件合格。追加後の全16件は .NET Release build に合格したが、羽衣ちゃんのコンピュータ初期化により途中でSDKが消失、後続は未検証。Git固定版から全件再実行してからC確認候補とする）：両roleの旧/modern discoveryと実 SDK 呼出し、write注釈・相関digest・厳密な3項目本文、許可外path/role/host/origin/入力、失効/鍵再利用拒否/片側停止、権限と排他、outbox atomic rollback、restart/unknown claim、ログの非機密性、TLS trust/acceptanceと失敗、ローカルownerの非公開合成準備・読戻し。JSON-only Accept 406 の互換性制約も明示検査。実Grok/公式外部TLS終端/Dotイベント/Windows ACL は検査対象外。
+16件すべて合格（Git固定版 9ca1480afe16184bd5d6751a5b1877fdf2961c51、初期化後の羽衣ちゃんのコンピュータで公式 .NET SDK 10.0.405 を配布元 SHA-512 に照合して再構築。lock付き restore/Release build 0 警告・0 エラー、実検査34.806秒。検査前後の16 blob 全一致、残存 listener なし）：両roleの旧/modern discoveryと実 SDK 呼出し、write注釈・相関digest・厳密な3項目本文、許可外path/role/host/origin/入力、失効/鍵再利用拒否/片側停止、権限と排他、outbox atomic rollback、restart/unknown claim、ログの非機密性、TLS trust/acceptanceと失敗、ローカルownerの非公開合成準備・読戻し。JSON-only Accept 406 の互換性制約も明示検査。実Grok/公式外部TLS終端/Dotイベント/Windows ACL は検査対象外。
 
 ## 正式 C 試験に進む場合（未実施、手順案）
 
-1. **先に本人Windows内のループバック検査**。固定Git版を使用し、`dotnet restore experiments/assistant-bridge/receiver/PartnerBridge.csproj --locked-mode`、`dotnet build ... -c Release --no-restore`、専用ディレクトリの所有者/継承/ACL と未知ポートが無いことを確認する。必要操作だけ一回案内する。以下の例の dll は `experiments/assistant-bridge/receiver/bin/Release/net10.0/PartnerBridge.dll`。
+1. **先に本人Windows内のループバック検査**。固定Git版を使用し、`dotnet restore experiments/assistant-bridge/receiver/PartnerBridge.csproj --locked-mode`、`dotnet build experiments/assistant-bridge/receiver/PartnerBridge.csproj -c Release --no-restore`、専用ディレクトリの所有者/継承/ACL と未知ポートが無いことを確認する。必要操作だけ一回案内する。ローカルの `status bot` 成功は所有者/ACL/DB検査の通過を表す。さらにBotを起動した場合は `Get-NetTCPConnection -State Listen -LocalPort 48733` で LocalAddress が127.0.0.1だけであること、無AuthorizationのPOSTは401となることを確認し、公開は別承認まで行わない。以下の例の dll は `experiments/assistant-bridge/receiver/bin/Release/net10.0/PartnerBridge.dll`。
 2. 初回だけ Bot 用のランダム64小文字hex secret をローカルの信頼済みパスワード管理ツール等で生成し、`dotnet <dll> rotate bot` のマスク入力に入れる（秘密をコマンド引数やチャットに貼らない）。Grok の Secure な connector header 入力に同じ値を使用する。クリップボード経由は履歴/同期を無効にしてから、貼付後に現在の内容も消す。秘密値の平文表示やログ化を避ける。Dot 側の正式キーは C では登録しない。
 3. `dotnet <dll> serve-local-probe bot` のみ起動。本体はローカルで待つ。C 一件の既知合成要求は `dotnet <dll> probe-prepare dot` により本人のローカル owner 管理から用意できる。Dot grant が現在ない場合は外部から使えないランダムdigestの有限grantを明示準備し、有効grantを上書きしない。Botへ渡すのは新規 request_id のみ（応答トークン/input_digestを先に教えず get の証拠にする）。期限後は再送・重複登録しない。
 4. [外部HTTPS境界案](./https-boundary.md) の全gate（既存の使用可能なHTTPS、または ngrok Free の本人確認、機密ログ無効、Botのみ固定、費用なしの範囲）を満たしてから一回限り正式接続を検討する。実際の公開/登録は現在未実施。
