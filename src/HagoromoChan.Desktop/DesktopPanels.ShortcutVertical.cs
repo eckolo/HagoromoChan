@@ -258,6 +258,17 @@ internal sealed partial class DesktopPanels
         _previousWheelDirection = direction;
         _previousWheelMs = now;
         _previousWheelSurface = surface;
+        // An owned continuation can arrive at Input priority before the
+        // previous body/card command's deferred layout. Reconcile that one
+        // pending presentation before choosing another real history move;
+        // never infer a viewport from an unarranged candidate or a wheel delta.
+        if (historySurface && MotionViewVisible && !_arranging &&
+            (_pendingMotionBody is not null || _pendingMotionCard is not null))
+        {
+            Conversation.UpdateLayout();
+            ConfirmHistoryCardMovement();
+            ConfirmHistoryBodyMovement();
+        }
         var initial = InspectVertical(direction, historySurface);
         if (historySurface && HistoryOpen && (_historyMaximum <= 0 ||
             !CaptureHistoryViewport().HasRows || initial == VerticalStep.None))

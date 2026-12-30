@@ -2299,32 +2299,59 @@ internal static class Program
             ShowGiant();
             body = Body(giant.Id);
             max = body.ExtentHeight - body.ViewportHeight;
-            // Real WPF wheel movement drives the same selection state, with
-            // a persistent gaze and no need to move the cursor away. Use a
-            // virtual playback clock only after the actual event confirmed
-            // the physical offset; layout timing must not make this test flaky.
+            // Drive the production body event path and wire it directly to
+            // the selection state, not a synthetic six-unit offer. The real
+            // owned wheel continuation sends one notch at a time at Input
+            // priority; do not drain the dispatcher between each command.
+            // The product reconciles pending visible layout and measures only
+            // actual viewport travel, even if ScrollChanged coalesces.
             Require(max >= 288, "Fixture must fit six real body units.");
             body.ScrollToHome();
             Layout();
             panels.ResetWheelJourney();
             var movementCount = observed.Count;
-            Wheel(-720, Environment.TickCount64, 102);
-            Require(observed.Count == movementCount + 1 && observed[^1] >= 6 &&
-                Math.Abs(body.VerticalOffset / 48 - observed[^1]) < .02,
-                "Actual rapid multi-notch wheel changes visible history by six confirmed units.");
             var reaction = new CharacterReactionState(false, (min, _) => min, _ => true);
             reaction.ObserveStartup(true, true, 0);
             reaction.Sample(1020);
-            reaction.ObserveCursor((1, 0));
-            Require(reaction.Sample(1500).Pose == ReactionPose.Look, "Fixture has active ordinary gaze.");
-            reaction.ObserveHistoryMovement(1800, 1801, observed[^1]);
-            reaction.ObservePanelInput(1800);
-            Require(reaction.Sample(2149).Pose == ReactionPose.Look &&
-                reaction.Sample(2150).Pose == ReactionPose.Confusion &&
-                reaction.Sample(2370).Pose == ReactionPose.Confusion,
-                "Confirmed WPF movement activates the complete confusion pose despite ordinary gaze.");
-            Require(reaction.Sample(2890).Pose == ReactionPose.Look,
-                "Neutral return restores the ordinary gaze.");
+            reaction.ObserveCursor((0, -1));
+            Require(reaction.Sample(1500).Pose == ReactionPose.Look, "Fixture has active ordinary upward gaze.");
+            // Replay a known rapid physical input interval; actual WPF
+            // committed offsets remain genuine. This isolates the fixture
+            // from different CPU speeds while retaining the delivery path.
+            var physicalOrigin = Environment.TickCount64 - 200;
+            const long virtualOrigin = 1800;
+            long lastInput = virtualOrigin;
+            void FeedMovement(long inputAt, long committedAt, double units) => reaction.ObserveHistoryMovement(
+                virtualOrigin + inputAt - physicalOrigin, virtualOrigin + committedAt - physicalOrigin, units);
+            void ClearMovement() => reaction.ResetHistoryMovement();
+            panels.HistoryMovementCommitted += FeedMovement;
+            panels.HistoryMovementReset += ClearMovement;
+            try
+            {
+                for (int notch=0; notch<6; notch++)
+                {
+                    var at = physicalOrigin + notch * 20;
+                    lastInput = virtualOrigin + at - physicalOrigin;
+                    reaction.ObservePanelInput(lastInput);
+                    panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, -120, new(at,102));
+                }
+                Layout();
+                var rapidTravel = observed.Skip(movementCount).Sum();
+                Require(observed.Count > movementCount && rapidTravel >= 5.99 &&
+                    Math.Abs(body.VerticalOffset / 48 - rapidTravel) < .02,
+                    "Six actual one-notch history commands without an idle dispatcher drain must confirm only real visible traversal.");
+                Require(reaction.Sample(lastInput+349).Pose == ReactionPose.Still &&
+                    reaction.Sample(lastInput+350).Pose == ReactionPose.Confusion &&
+                    reaction.Sample(lastInput+570).Pose == ReactionPose.Confusion,
+                    "Real WPF movement owns selection: neutral while scrolling, confusion at the safe quiet boundary despite upward gaze.");
+                Require(reaction.Sample(lastInput+1090).Pose == ReactionPose.Look,
+                    "Neutral return restores ordinary gaze.");
+            }
+            finally
+            {
+                panels.HistoryMovementCommitted -= FeedMovement;
+                panels.HistoryMovementReset -= ClearMovement;
+            }
             ShowGiant();
             body = Body(giant.Id);
             max = body.ExtentHeight - body.ViewportHeight;

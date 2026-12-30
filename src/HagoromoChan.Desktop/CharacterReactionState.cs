@@ -726,6 +726,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private ReactionPose Demand(long nowMs)
     {
         if (_menuOpen) return ReactionPose.Still;
+        // A rapidly moving history is not a request to look at the pointer.
+        // The operator keeps scrolling; use the existing neutral pose until
+        // the real movement and input grace settle. Do not start Confusion
+        // during protected input or override unread/new arrival/drag/OFF.
+        if (!customArtwork && !_panelInputHeld && (_cursor.HasValue || WaitingForReply) &&
+            _contextSelection.RapidMovementActive(nowMs, _panelInputUntil) &&
+            ResolveContextualMotion(ContextualReactionKind.Confusion) is not null)
+            return _unread ? ReactionPose.Unread : ReactionPose.Still;
         if (_cursor is { } cursor)
         {
             _lastLookTarget = cursor;
@@ -785,7 +793,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 // its natural end or an actual protected input/arrival.
                 var gazeYields = _cursor.HasValue &&
                     !_playingContextFeatures.HasFlag(ContextualFeature.RapidVisibleHistory);
-                if (_menuOpen || _panelInputHeld || nowMs < _panelInputUntil || gazeYields || eligible >= 0)
+                if (_menuOpen || _panelInputHeld || nowMs < _panelInputUntil || _unread || gazeYields || eligible >= 0)
                     _contextYieldRequestedAt ??= nowMs;
                 var yieldForContext = _contextYieldRequestedAt is long requestedAt &&
                     current.CanYieldBetween(requestedAt, nowMs);
@@ -809,7 +817,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             && eligible < 0 && !_menuOpen && !_panelInputHeld && nowMs >= _panelInputUntil;
         ContextualReactionSelection.Offer? ChooseContext()
         {
-            var candidate = _contextSelection.Propose(nowMs, quiet && demand != ReactionPose.Unread,
+            var candidate = _contextSelection.Propose(nowMs, quiet && !_unread && demand != ReactionPose.Unread,
                 _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
             // History navigation normally leaves the cursor over the history
             // panel. Do not require moving the cursor away after the gesture.

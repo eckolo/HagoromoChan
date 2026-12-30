@@ -497,6 +497,7 @@ internal sealed partial class DesktopPanels
         _historyStack.LayoutUpdated += (_, _) =>
         {
             ConfirmHistoryCardMovement();
+            ConfirmHistoryBodyMovement();
             QueueHistoryDisplayCommit();
             UpdateHistoryArrows();
             UpdateHistoryScrollBar();
@@ -874,11 +875,13 @@ internal sealed partial class DesktopPanels
         _movementProjectionMode = (_chronological, BookmarkViewOpen);
         if (previousThread != _movementProjectionThread || previousMode != _movementProjectionMode ||
             !previousProjection.Select(row => row.Id).SequenceEqual(_history.Select(row => row.Id)))
+        {
+            ++_movementProjectionVersion;
             ResetHistoryMovementEvidence();
-        else
-            // A new representation may replace a pending card/body without
-            // changing its ID. Do not attribute its layout to an old input.
-            CancelPendingHistoryMovement();
+        }
+        // Read/unread or status-only re-projection with identical ordered IDs
+        // must not erase a genuine wheel episode. Body identity and actual
+        // extent/viewport are checked again on confirmation.
         if (_detailEndAnchor is { } selected && !_history.Any(row => row.Id == selected && row.ThreadId == _openedThread))
             _detailEndAnchor = null;
         _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);

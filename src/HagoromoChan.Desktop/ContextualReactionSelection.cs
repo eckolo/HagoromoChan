@@ -105,6 +105,15 @@ internal sealed class ContextualReactionSelection
         _playing = null;
     }
 
+    // Active visual scroll is distinct from a playable contextual offer.
+    // Confirmation may arrive before the operation grace has elapsed. Only
+    // the actual observed travel, not the wheel's magnitude, can suppress
+    // ordinary gaze during that episode; cooldown still governs playback.
+    internal bool RapidMovementActive(long now, long operationUntil = 0) =>
+        !_movementConsumed && _lastMove is long last && now >= last && now < last + MovementExpiryMs &&
+        now < Math.Max(last + QuietMs, operationUntil) &&
+        _moves.Sum(move => move.Units) >= MovementThreshold;
+
     private (long EligibleAt, long Until)? Movement(long now)
     {
         if (_movementConsumed || _lastMove is not long last || now < last + QuietMs ||
@@ -172,21 +181,66 @@ internal sealed class ContextualReactionSelection
 // navigation, synthetic layout, or unconfirmed offset cannot create evidence.
 internal static class HistoryMotionConfirmation
 {
-    public static double BodyUnits(double before, double requested, double actual,
-        double actualChange, double extentChange, double viewportChange)
-    {
-        if (!double.IsFinite(before) || !double.IsFinite(requested) || !double.IsFinite(actual) ||
-            !double.IsFinite(actualChange) || !double.IsFinite(extentChange) || !double.IsFinite(viewportChange) ||
-            Math.Abs(extentChange) > .01 || Math.Abs(viewportChange) > .01 ||
-            Math.Abs(actual - requested) > .01 || Math.Abs(actual - before - actualChange) > .01)
-            return 0;
-        return Math.Abs(actual - before) <= .01 ? 0 :
-            (actual - before) / ContextualReactionSelection.BodyUnitDip;
-    }
-
     public static double CardUnits(int before, int requested, int actual, bool actuallyPresented) =>
         actuallyPresented && before >= 0 && actual >= 0 && requested == actual &&
         Math.Abs((long)requested - before) == 1 ? actual - before : 0;
+}
+
+// Tracks local body-scroll commands until the real, laid-out viewport reports
+// one of their requested offsets. Multiple WPF commands and notifications may
+// coalesce: never sum raw wheel requests or require the final event's change
+// to be relative to the last command. Count only actual navigation since the
+// last confirmed visible offset, exactly once. Geometry/surface/identity are
+// additionally guarded by DesktopPanels before each observation.
+internal sealed class HistoryBodyMotionLedger
+{
+    internal readonly record struct Confirmation(long InputAt, double Units);
+    private const int MaxRequests = 32;
+    private const double Epsilon = .01;
+    private readonly List<(long At, double Offset)> _requests = [];
+    private double _before;
+    private int _direction;
+    internal bool Pending => _requests.Count > 0;
+
+    internal void Clear() => _requests.Clear();
+
+    internal void Request(long at, double before, double requested)
+    {
+        if (at < 0 || !double.IsFinite(before) || !double.IsFinite(requested) ||
+            Math.Abs(requested-before) <= Epsilon)
+            return;
+        var direction = Math.Sign(requested-before);
+        if (Pending && (at < _requests[^1].At || at - _requests[0].At >= ContextualReactionSelection.MovementExpiryMs ||
+            at - _requests[^1].At >= ContextualReactionSelection.QuietMs || direction != _direction ||
+            Math.Abs(before - _before) > Epsilon && !_requests.Any(r => Math.Abs(r.Offset-before) <= Epsilon)))
+            Clear();
+        if (!Pending) { _before = before; _direction = direction; }
+        // Multiple notches may submit the same offset before layout. Its one
+        // actual traversal remains one observation. A later matching request
+        // gives the physical end of this burst, not additional movement.
+        _requests.Add((at, requested));
+        if (_requests.Count > MaxRequests) Clear(); // bounded, fail closed
+    }
+
+    internal Confirmation? Observe(double actual, long now)
+    {
+        if (!Pending) return null;
+        if (!double.IsFinite(actual) || now < _requests[0].At ||
+            now - _requests[0].At >= ContextualReactionSelection.MovementExpiryMs)
+        { Clear(); return null; }
+        if (Math.Abs(actual-_before) <= Epsilon) return null; // not moved yet
+        int matched = _requests.FindLastIndex(r => Math.Abs(r.Offset-actual) <= Epsilon);
+        if (matched < 0 || Math.Sign(actual-_before) != _direction || now < _requests[matched].At)
+        { Clear(); return null; } // unrelated offset or impossible time
+        var observed = new Confirmation(_requests[matched].At,
+            (actual-_before)/ContextualReactionSelection.BodyUnitDip);
+        _before = actual;
+        _requests.RemoveRange(0, matched+1);
+        // An earlier target that is no longer traversed must not be counted
+        // again if WPF coalesces or drops queued requests.
+        _requests.RemoveAll(r => Math.Sign(r.Offset-actual) != _direction || Math.Abs(r.Offset-actual) <= Epsilon);
+        return observed;
+    }
 }
 
 // The inference contract contains only bounded meaning-level features and local

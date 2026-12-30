@@ -17,21 +17,48 @@ internal static class CharacterReactionTests
             return selection;
         }
 
-        Check(HistoryMotionConfirmation.BodyUnits(0, 48, 48, 48, 0, 0) == 1, "actual 48 DIP counts");
-        Check(HistoryMotionConfirmation.BodyUnits(20, 0, 0, -20, 0, 0) == -20d / 48, "clamped travel only");
-        Check(HistoryMotionConfirmation.BodyUnits(0, 48, 0, 0, 0, 0) == 0, "request is not movement");
-        Check(HistoryMotionConfirmation.BodyUnits(0, 48, 48, 1, 0, 0) == 0, "uncorrelated scroll rejected");
-        Check(HistoryMotionConfirmation.BodyUnits(0, 48, 48, 48, 42, 0) == 0, "extent changed, rejected");
-        Check(HistoryMotionConfirmation.BodyUnits(0, 48, 48, 48, 0, 42) == 0, "viewport changed, rejected");
-        Check(HistoryMotionConfirmation.BodyUnits(0, 48, double.NaN, 48, 0, 0) == 0, "nonfinite offset rejected");
         Check(HistoryMotionConfirmation.CardUnits(4, 5, 5, true) == 1 &&
               HistoryMotionConfirmation.CardUnits(5, 4, 4, true) == -1, "committed adjacent visible rows count");
         Check(HistoryMotionConfirmation.CardUnits(4, 5, 4, true) == 0 &&
               HistoryMotionConfirmation.CardUnits(4, 5, 5, false) == 0 &&
               HistoryMotionConfirmation.CardUnits(4, 9, 9, true) == 0, "no-op, hidden or unrelated jump rejected");
 
+        // Deferred and coalesced WPF callbacks are not raw wheel counts.
+        // Six commands against an unchanged actual offset can only yield
+        // one real 48-DIP step; a final offset that committed across several
+        // successive requests is counted from the last confirmed anchor.
+        var body = new HistoryBodyMotionLedger();
+        body.Request(10,20,0);
+        Check(body.Observe(0,11) is { Units: var edge } && Math.Abs(edge + 20d/48) < .0001,
+            "clamped body travel contributes only actual displacement");
+        body.Request(20,0,48);
+        Check(body.Observe(double.NaN,21) is null && !body.Pending, "nonfinite actual body observation rejects pending");
+        for(int i=0;i<6;i++) body.Request(100+i*10,0,48);
+        Check(body.Observe(0,160) is null, "uncommitted input is not history evidence");
+        Check(body.Observe(48,161) is { InputAt:150, Units:1 } &&
+              body.Observe(48,162) is null, "coalesced duplicate requests count only actual observed offset once");
+        body.Request(200,0,48); body.Request(210,48,96); body.Request(220,96,144);
+        Check(body.Observe(144,230) is { InputAt:220, Units:3 }, "coalesced different offsets retain earliest actual anchor");
+        body.Request(300,0,48); body.Request(310,48,96); body.Request(320,96,144);
+        Check(body.Observe(48,330) is { InputAt:300, Units:1 } &&
+            body.Observe(144,340) is { InputAt:320, Units:2 } &&
+            body.Observe(144,341) is null,"intermediate and coalesced final actual offsets are counted once");
+        body.Request(500,0,48);
+        Check(body.Observe(97,510) is null && !body.Pending && body.Observe(48,511) is null,
+            "unrelated actual offset invalidates pending evidence");
+        body.Request(600,0,48);body.Clear();
+        Check(body.Observe(48,610) is null,"surface reset prevents programmatic offset evidence");
+        body.Request(700,0,48);
+        Check(body.Observe(48,2200) is null,"late observation expires without confirmation");
+        body.Request(2300,0,48);body.Request(2310,48,0);
+        Check(body.Observe(0,2320) is { InputAt:2310, Units:-1 }, "reversal begins with its own actual anchor");
+
         var source = Scroll();
         Check(Offer(source, 849) is null && Offer(source, 850) is not null, "350 ms quiet boundary");
+        Check(source.RapidMovementActive(500) && source.RapidMovementActive(849) &&
+            !source.RapidMovementActive(850) && source.RapidMovementActive(850,900) &&
+            !source.RapidMovementActive(900,900) && !Scroll(5).RapidMovementActive(500),
+            "rapid visible context suppresses gaze only during movement/operation grace; no raw or low-travel trigger");
         Check(Offer(source, 1999) is not null && Offer(source, 2000) is null, "absolute movement expiry");
         Check(Offer(Scroll(5), 850) is null, "five moves insufficient");
         Check(Offer(Scroll(12, 70, .5), 1220) is not null, "partial body offsets accumulate");
@@ -291,9 +318,9 @@ internal static class CharacterReactionTests
         Check(gaze.Sample(1500).Pose == ReactionPose.Look, "passive cursor is active");
         for (int i = 0; i < 6; i++) gaze.ObserveHistoryMovement(1500 + i * 70, 1501 + i * 70, 1);
         gaze.ObservePanelInput(1900);
-        Check(gaze.Sample(2249).Pose == ReactionPose.Look &&
+        Check(gaze.Sample(2000).Pose == ReactionPose.Still && gaze.Sample(2249).Pose == ReactionPose.Still &&
             gaze.Sample(2250).Pose == ReactionPose.Confusion,
-            "confirmed rapid movement supersedes a stationary cursor after grace");
+            "confirmed rapid movement suppresses ordinary gaze during operation and selects confusion after grace");
         gaze.ObserveCursor((0, 1));
         Check(gaze.Sample(2370).Pose == ReactionPose.Confusion &&
             gaze.Sample(2849).Pose == ReactionPose.Confusion,
@@ -312,6 +339,34 @@ internal static class CharacterReactionTests
         Check(gazeInput.Sample(2300).Pose == ReactionPose.Confusion, "input release restores valid offer");
         gazeInput.Receive([Row(3, "urgent")], 2310);
         Check(gazeInput.Sample(2980).Pose == ReactionPose.Jump, "arrival still preempts at neutral return boundary");
+
+        var slowGaze = New();
+        StartUp(slowGaze); slowGaze.Sample(1020); slowGaze.ObserveCursor((0,-1));
+        for(int i=0;i<5;i++) slowGaze.ObserveHistoryMovement(1500+i*70,1501+i*70,1);
+        slowGaze.ObservePanelInput(1800);
+        Check(slowGaze.Sample(1870).Pose == ReactionPose.Look && slowGaze.Sample(2150).Pose == ReactionPose.Look,
+            "ordinary nearby gaze remains when actual traversal is not rapid");
+
+        var unreadScroll = New();
+        StartUp(unreadScroll); unreadScroll.Sample(1020); unreadScroll.ObserveCursor((0,-1));
+        unreadScroll.SetUnread(true,1500);
+        for(int i=0;i<6;i++) unreadScroll.ObserveHistoryMovement(1500+i*70,1501+i*70,1);
+        unreadScroll.ObservePanelInput(1900);
+        Check(unreadScroll.Sample(2000).Pose == ReactionPose.Unread &&
+            unreadScroll.Sample(2250).Pose != ReactionPose.Confusion,
+            "pending unread owns posture instead of passive cursor even during rapid history, and blocks new confusion");
+
+        var waitingScroll = New();
+        StartUp(waitingScroll); waitingScroll.Sample(1020);
+        waitingScroll.SendAccepted("pending", 1100);
+        waitingScroll.Sample(1900);
+        for(int i=0;i<6;i++) waitingScroll.ObserveHistoryMovement(1900+i*70,1901+i*70,1);
+        waitingScroll.ObservePanelInput(2300);
+        // The real response-wait state remains true; it is not rewritten to
+        // a guessed task status just because its visual looking-up is held.
+        Check(waitingScroll.WaitingForReply && waitingScroll.Sample(2649).Pose == ReactionPose.Still &&
+            waitingScroll.Sample(2650).Pose == ReactionPose.Confusion,
+            "rapid visible reading suppresses passive upward thinking but keeps actual reply state");
 
         var gazeWaiting = New();
         StartUp(gazeWaiting);
