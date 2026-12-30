@@ -1,0 +1,55 @@
+{
+  "base_commit": "7896c9799d183dad3d01d451d9a02baa9e5ab4d6",
+  "source_contracts": {
+    "aws_pilot": "1068dbf98ad86e05ded529a203604bc354f899c9",
+    "modern_wire": "f8d58e1783b4c303fa49154dc89af149664a4b1d",
+    "ledger_candidate": "147466dd94a22c6bcdb50fae163dd392cb2990f2",
+    "iac_candidate": "72c025bf5951971d4d165fb3254c6f0f5c74c282"
+  },
+  "runtime": {
+    "python": "3.12.16",
+    "java": "21.0.13.1",
+    "dynamodb_local": "3.3.2",
+    "ddb_official_archive_sha256": "7a94eb65f81aee270738751a4e5e3e6a7ad02a5d25194f55b83e08ec2ba6342b",
+    "sdk": "boto3/botocore 1.45.10; exact closure in requirements.txt"
+  },
+  "tests": {
+    "total": 39,
+    "passed": 39,
+    "skipped": 0,
+    "seconds": 7.792,
+    "ledger_physical_local_db": 18,
+    "wire_handler_mock_and_local_db": 21,
+    "cfn_lint_ap_northeast_1": {
+      "version": "1.64.0",
+      "exit": 0,
+      "warnings": 0
+    },
+    "ddb_test_processes_remaining": 0
+  },
+  "local_package": {
+    "size_bytes": 18554358,
+    "sha256": "8d3d2dc0d5e313f99b6c7f05cf9d2136953bdf76d62c4800ee7a3ada8aeb4b01",
+    "repeated_exact": true,
+    "git_binary_or_upload": false
+  },
+  "local_only": true,
+  "external_unverified": [
+    "AWS IAM/JWT/API Gateway/SSM managed behavior",
+    "OAuth/OIDC provider, client callback/discovery/PKCE and real access token audience",
+    "actual ChatGPT/Dot and Grok connectors, write approvals",
+    "live Webhook and real Bot execution",
+    "SSP delivery",
+    "billing and user account specific quota"
+  ],
+  "file_sha256": {
+    "receiver.py": "2679129efb460b2eea0ecdfea9eb75047c6b071cf17ecbd3c04d3cbc6d717f99",
+    "webhook.py": "4974da4c9d3481b1252148ab9370c4161a32c6944f7ed6927a1221ea246b8162",
+    "ledger.py": "b12c33e27e1a25b8355c0c0137774fc42a21708872315f49a2bedce0b2e71bd2",
+    "test_wire.py": "df7cac56694e9c2df459bdca7364b16c4ffc312a91d7ae7a8f400b3d873d1584",
+    "test_ledger.py": "9b6052c00f2a524bfeeeccf798cc7ad7addf060f8249f358cb3c423230dc359f",
+    "package_candidate.py": "65d2f2ab797a8126d4e2c40cf763bc2f770bcb710c85428fb539a0d7e4300342",
+    "requirements.txt": "bb068c7c0681cfac7f7e755f906eaa257c6e649a24f4a12170a58d331349e365",
+    "template.json": "3e80ab9aac4984982b3c0a58fe9d7a1a2172d3dd370497bbf1ac1f20a6c9d1b5"
+  }
+}
