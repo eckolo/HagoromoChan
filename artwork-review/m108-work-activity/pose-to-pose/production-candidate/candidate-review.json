@@ -81,9 +81,9 @@
       "ring_pixels": 0
     },
     "gaze_right": {
-      "head_x": 147.87271191213742,
-      "head_y": 113.41396789636723,
-      "head_area": 24857,
+      "head_x": 148.87149169951033,
+      "head_y": 113.11648552888252,
+      "head_area": 25119,
       "foot_bottom": 359,
       "foot_x": 144.2159090909091,
       "ring_pixels": 0
@@ -161,9 +161,9 @@
       "ring_pixels": 50
     },
     "brush_lift": {
-      "head_x": 142.82725175016623,
-      "head_y": 112.86045602096289,
-      "head_area": 25569,
+      "head_x": 143.5931180435805,
+      "head_y": 112.26258034174636,
+      "head_area": 25516,
       "foot_bottom": 359,
       "foot_x": 142.6497584541063,
       "ring_pixels": 39
@@ -177,25 +177,25 @@
       "ring_pixels": 50
     },
     "brush_touch": {
-      "head_x": 142.73568299325098,
-      "head_y": 113.34321348225915,
-      "head_area": 25337,
+      "head_x": 142.5148944487881,
+      "head_y": 112.26313526192338,
+      "head_area": 25580,
       "foot_bottom": 359,
       "foot_x": 142.85650224215246,
       "ring_pixels": 40
     },
     "brush_stroke": {
-      "head_x": 144.6311491577577,
-      "head_y": 113.36119768038186,
-      "head_area": 25349,
+      "head_x": 144.44776236075825,
+      "head_y": 112.23158100449483,
+      "head_area": 25585,
       "foot_bottom": 359,
       "foot_x": 143.0305164319249,
       "ring_pixels": 45
     },
     "spell_hand": {
-      "head_x": 137.90392890175735,
-      "head_y": 114.26336108095066,
-      "head_area": 24867,
+      "head_x": 138.61517396907217,
+      "head_y": 113.62866462628865,
+      "head_area": 24832,
       "foot_bottom": 358,
       "foot_x": 143.12406947890818,
       "ring_pixels": 50
@@ -217,9 +217,9 @@
       "ring_pixels": 41
     },
     "spell_disperse": {
-      "head_x": 141.3403871588313,
-      "head_y": 113.59280189170775,
-      "head_area": 24951,
+      "head_x": 142.3550166274637,
+      "head_y": 114.04785465163435,
+      "head_area": 24658,
       "foot_bottom": 359,
       "foot_x": 142.9251700680272,
       "ring_pixels": 41

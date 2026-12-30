@@ -16,6 +16,7 @@ D=Path(__file__).resolve().parent;P=D.parent;ROOT=D.parents[2]
 A=ROOT/'src/HagoromoChan.Desktop/Assets';W,H=288,368
 sys.path.insert(0,str(P/'product-path-review'))
 from display_geometry import render
+from gaze_targets import CUES, aim_head
 from scipy.ndimage import label
 old=Image.open(A/'MascotReactions.png').convert('RGBA')
 normal=old.crop((0,0,W,H))
@@ -115,7 +116,7 @@ PLAN={
  'open_scroll':('pitch_mid',0.0,0.0,0,0),
  'read_down':('pitch_down',0.4,0.0,0,0),
  'gaze_left':('pitch_left',0.8,1.3,-1,0),
- 'gaze_right':('pitch_right',-0.2,-1.3,1,0),
+ 'gaze_right':('pitch_down',-0.2,-3.0,2,0),
  'gaze_up':('pitch_return',0.0,0,0,0),
  'blink':('pitch_blink',0.4,0,0,0),
  'release_start':('pitch_down',0.0,0.3,0,0),
@@ -125,14 +126,14 @@ PLAN={
  'think_apex':('pitch_return',0.2,4.0,-1,0),
  'think_return':('pitch_mid',0.1,1.0,0,0),
  'brush_reach':('pitch_down',1.8,1.5,-1,0),
- 'brush_lift':('pitch_mid',1.2,0.8,4,-3),
+ 'brush_lift':('pitch_left',1.2,0.8,4,-3),
  'brush_ready':('pitch_mid',0.6,0.5,3,-3),
- 'brush_touch':('pitch_mid',0.9,1.2,3,-2),
- 'brush_stroke':('pitch_mid',0.7,-0.4,3,-2),
- 'spell_hand':('pitch_mid',1.0,2.0,-1,0),
+ 'brush_touch':('pitch_down',0.9,1.2,3,-2),
+ 'brush_stroke':('pitch_down',0.7,-0.4,3,-2),
+ 'spell_hand':('pitch_left',1.0,2.0,-1,0),
  'spell_form':('pitch_left',1.4,1.2,1,0),
  'spell_hold':('pitch_left',1.1,0.8,1,0),
- 'spell_disperse':('pitch_down',0.5,0.8,0,1),
+ 'spell_disperse':('pitch_left',0.5,0.8,0,1),
  'spell_raise_bridge':('pitch_mid',0.7,1.2,0,0),
  'center_scroll':('pitch_mid',-0.6,0.25,0,0),
  'glance_left_bridge':('pitch_down',0.6,0.7,0,0),
@@ -231,7 +232,7 @@ def foreground(name,body):
 def rig(name):
     key,bangle,hangle,hx,hy=PLAN[name]
     body=body_pose[name]
-    h=translate(rotate(heads[key],hangle,(145,188)),hx,hy)
+    h=translate(rotate(aim_head(name,heads[key]),hangle,(145,188)),hx,hy)
     whole=Image.alpha_composite(body,h)
     # Restore foreground hand (currently hidden by the newly lowered head),
     # with the actual open scroll's back mask occluding it as before.
@@ -249,7 +250,8 @@ if __name__=='__main__':
         'magic':['spell_hand','spell_form','spell_hold','spell_disperse'],
         'bridges':['center_scroll','glance_left_bridge','glance_right_bridge','spell_raise_bridge']}
     order=[name for items in atlas_groups.values() for name in items]
-    assert set(order)==set(PLAN) and len(order)==31
+    assert set(order)==set(PLAN)==set(CUES) and len(order)==31
+    assert all(CUES[k][1]==PLAN[k][0] for k in order)
     frames={'idle':normal}
     for k,h in heads.items():h.save(out/f'head-{k}.png')
     for k in order:
@@ -272,9 +274,9 @@ if __name__=='__main__':
         screen.save(out/f'rig-contact-{height}-{"dark" if dark else "light"}.jpg',quality=96)
     (out/'body-registration.json').write_text(json.dumps(body_registration,indent=2)+'\n')
     import hashlib
-    inputs=['draft-head-only.png','draft-pitch-blink.png','draft-body-takeout.png','draft-body-bridges.png','draft-body-reading.png','draft-body-gestures.png','draft-body-spell-bridge.png']
+    inputs=['gaze_targets.py','draft-head-only.png','draft-pitch-blink.png','draft-body-takeout.png','draft-body-bridges.png','draft-body-reading.png','draft-body-gestures.png','draft-body-spell-bridge.png']
     manifest={'schema':1,'cell':[W,H],'foot_anchor':[144,360],'neck_anchor':[145,188],
-       'atlases':atlas_groups,'plan':PLAN,'body_registration':body_registration,
+       'atlases':atlas_groups,'plan':PLAN,'gaze_cues':CUES,'body_registration':body_registration,
        'source_sha256':{n:hashlib.sha256((D/n).read_bytes()).hexdigest() for n in inputs},
        'atlas_sha256':{k:hashlib.sha256((out/(k+'.png')).read_bytes()).hexdigest() for k in atlas_groups},
        'cel_rgba_sha256':{k:hashlib.sha256(v.tobytes()).hexdigest() for k,v in frames.items()}}
