@@ -11,10 +11,14 @@ public partial class MainWindow
     {
         // Some controls consume input (notably the history wheel). Observe the source
         // window without claiming an event or changing focus, capture or scrolling.
+        _panels.PanelWheelInput += ObservePanelCursorActivity;
         foreach (var panel in new[] { _panels.Conversation, _panels.Status })
         {
             panel.AddHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(OnPanelInput), true);
-            panel.AddHandler(Mouse.PreviewMouseWheelEvent, new MouseWheelEventHandler(OnPanelInput), true);
+            // Conversation wheels are observed exactly once by their actual
+            // routing handler, including already handled events.
+            if (panel == _panels.Status)
+                panel.AddHandler(Mouse.PreviewMouseWheelEvent, new MouseWheelEventHandler(OnPanelInput), true);
             panel.AddHandler(Mouse.PreviewMouseMoveEvent, new MouseEventHandler(OnPanelDrag), true);
             panel.AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler(OnPanelInput), true);
             panel.AddHandler(TextCompositionManager.PreviewTextInputEvent, new TextCompositionEventHandler(OnPanelInput), true);

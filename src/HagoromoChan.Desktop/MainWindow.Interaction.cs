@@ -26,11 +26,7 @@ public partial class MainWindow : Window
     {
         _ownedWheel ??= new NativeScrollGesture(Dispatcher,
             () => !DesktopGestureBlocked && _panels.OwnedWheelAllowed && Mouse.Captured is null,
-            (route, delta, input) =>
-            {
-                if (route != ScrollGestureTarget.Mascot) ObservePanelCursorActivity();
-                _panels.ContinueOwnedWheelAt(route, delta, input);
-            });
+            (route, delta, input) => _panels.ContinueOwnedWheelAt(route, delta, input));
         return _ownedWheel.Begin(target, surface);
     }
 
