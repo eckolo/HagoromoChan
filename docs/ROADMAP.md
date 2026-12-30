@@ -129,6 +129,8 @@
 | MGMT-121 | M120の登録 | 管理 | M113・M117の範囲・採番照合 | `milestone/MGMT-121-register-anchored-history-scroll` | [MGMT-121](milestones/MGMT-121.md) |
 | M122 | ブックマーク一覧からの履歴遷移統一 | 高（利用者報告） | M32・M113・M117・M120 | `milestone/M122-bookmark-history-navigation` | [M122](milestones/M122.md) |
 | MGMT-123 | M122の登録 | 管理 | M120・採番照合 | `milestone/MGMT-123-register-bookmark-history-navigation` | [MGMT-123](milestones/MGMT-123.md) |
+| M124 | 会話窓を開く際の顔を乗り出すモーションの改作 | 優先度は着手時に確認（利用者追加希望） | M41・M21・M53の既存左右演出と遷移安全性 | `milestone/M124-conversation-open-curiosity` | [M124](milestones/M124.md) |
+| MGMT-125 | M124の登録 | 管理 | M41・採番照合 | `milestone/MGMT-125-register-conversation-open-curiosity` | [MGMT-125](milestones/MGMT-125.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
