@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using PartnerBridge;
 
@@ -8,43 +9,39 @@ if (!OperatingSystem.IsWindows())
     Console.Error.WriteLine("Windows-only runtime. Use the separate local test harness for synthetic verification.");
     return 2;
 }
-if (args is not [("rotate" or "stop" or "status" or "serve-local-probe"),("bot" or "dot")] and not ["probe-prepare","dot"] and not ["probe-read","dot",_] and not ["self-test"] and not ["clipboard-dummy"] and not ["grant-copy","bot","--dummy-confirmed"] and not ["grant-manual","bot"])
+if (args is not [("rotate" or "stop" or "status" or "serve-local-probe"),("bot" or "dot")] and not ["probe-prepare","dot"] and not ["probe-read","dot",_] and not ["self-test"])
 {
-    Console.Error.WriteLine("Usage: PartnerBridge {rotate|stop|status|serve-local-probe} {bot|dot}; probe-prepare dot; probe-read dot UUID; self-test; clipboard-dummy; grant-copy bot --dummy-confirmed; grant-manual bot");
+    Console.Error.WriteLine("Usage: PartnerBridge {rotate|stop|status|serve-local-probe} {bot|dot}; probe-prepare dot; probe-read dot UUID; self-test");
     return 2;
 }
 try
 {
-    if(args is ["clipboard-dummy"]){
-        if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))throw new Denied("clipboard_exclusion_unavailable");
-        var result=ConnectorClipboard.Dummy();Console.WriteLine(JsonSerializer.Serialize(result));return result.status=="dummy_checked"?0:1;
-    }
     var storage=PrivateStorage.OpenWindows();
     if(args is ["self-test"]){Console.WriteLine(JsonSerializer.Serialize(await LocalSelfTest.RunAsync(storage,48733,48734)));return 0;}
     string role=args[1];
     var ledger=new PartnerLedger(storage);
     // Serialize local state-changing commands with the one-shot self-test.
-    using var management=args[0] is "rotate" or "stop" or "probe-prepare" or "grant-copy" or "grant-manual"?storage.LockManagement():null;
+    using var management=args[0] is "rotate" or "stop" or "probe-prepare"?storage.LockManagement():null;
     switch(args[0]){
         case "rotate":
-            {
-                var hash=CredentialInput.ReadMaskedDigest();
+            if(Console.IsInputRedirected||Console.IsOutputRedirected)
+                throw new Denied("interactive_console_required");
+            var chars=new char[64];
+            try{
+                Console.WriteLine("Enter a locally generated 64-character lowercase hex secret (masked; 32 CSPRNG bytes).");
+                int length=0;
+                while(true){
+                    var key=Console.ReadKey(intercept:true);
+                    if(key.Key==ConsoleKey.Enter)break;
+                    if(key.Key==ConsoleKey.Backspace){if(length>0)chars[--length]='\0';continue;}
+                    if(length>=chars.Length||!char.IsAsciiHexDigitLower(key.KeyChar))throw new Denied("invalid_token");
+                    chars[length++]=key.KeyChar;
+                }
+                var hash=PartnerLedger.HashMaskedToken(chars.AsSpan(0,length));
                 try{ledger.Rotate(role,hash);}finally{CryptographicOperations.ZeroMemory(hash);}
-                Console.WriteLine("Grant rotated; old key revoked. Restart only the selected role if needed. Expires in 2 hours.");
-                break;
-            }
-        case "grant-copy":
-            if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))throw new Denied("clipboard_exclusion_unavailable");
-            Console.WriteLine(JsonSerializer.Serialize(ConnectorClipboard.Issue(ledger)));
+            }finally{CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(chars.AsSpan()));}
+            Console.WriteLine("Grant rotated; old key revoked. Restart only the selected role if needed. Expires in 2 hours.");
             break;
-        case "grant-manual":
-            {
-                ledger.RequireInactiveBot();
-                var hash=CredentialInput.ReadMaskedDigest();
-                try{ledger.IssueConnectorBot(hash);}finally{CryptographicOperations.ZeroMemory(hash);}
-                Console.WriteLine(JsonSerializer.Serialize(new{status="grant_issued",role="bot",expires_in_seconds=PartnerLedger.ConnectorGrantLifetime,clipboard_used=false}));
-                break;
-            }
         case "stop":ledger.Revoke(role);Console.WriteLine("Grant revoked; selected listener will stop.");break;
         case "status":Console.WriteLine(JsonSerializer.Serialize(ledger.RoleStatus(role)));break;
         case "probe-prepare":Console.WriteLine(JsonSerializer.Serialize(ledger.PrepareOwnerProbe()));break;
