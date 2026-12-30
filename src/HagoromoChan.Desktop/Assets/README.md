@@ -40,4 +40,4 @@
 
 ### 作業状況の共有巻物（M108候補）
 
-`WorkActivity/{takeout,reading,onehand,writing,magic}.png` は[固定作画レビュー](../../../artwork-review/m108-work-activity/README.md)の五つのatlasと同一データ。通常セルを加えた論理キー `work-activity` の全28セル、元の288×368/足144,360を使う。取り出し・展開・片手共有・読む・書く・術式・収納の方向付き経路、筆接触／術式形成の保護位相は `WorkActivityPlayback.cs`。素材や期限が不明なら専用姿勢を開始しない。書く・術式は通常運用での状態根拠未提供のため単発確認に限定する。
+`WorkActivity/{takeout,reading,onehand,writing,magic,bridges}.png` は[全身協調作画レビュー](../../../artwork-review/m108-work-activity/pose-to-pose/README.md)の六つのatlas。通常セルを加えた論理キー `work-activity` の全32セル、元の288×368/足144,360を使う。取り出し・展開・片手共有・読む・書く・術式・収納の方向付き経路、筆接触／術式形成の保護位相は `WorkActivityPlayback.cs`。素材や期限が不明なら専用姿勢を開始しない。書く・術式は通常運用での状態根拠未提供のため単発確認に限定する。

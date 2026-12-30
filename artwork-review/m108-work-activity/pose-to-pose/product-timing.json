@@ -1,0 +1,738 @@
+{
+  "work-research": {
+    "duration_ms": 10740,
+    "sequence": [
+      {
+        "cell": 1,
+        "start_ms": 0,
+        "duration_ms": 105,
+        "can_yield": false
+      },
+      {
+        "cell": 2,
+        "start_ms": 105,
+        "duration_ms": 115,
+        "can_yield": false
+      },
+      {
+        "cell": 3,
+        "start_ms": 220,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 4,
+        "start_ms": 360,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 28,
+        "start_ms": 490,
+        "duration_ms": 90,
+        "can_yield": false
+      },
+      {
+        "cell": 5,
+        "start_ms": 580,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 6,
+        "start_ms": 720,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 7,
+        "start_ms": 860,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 8,
+        "start_ms": 1020,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 29,
+        "start_ms": 2020,
+        "duration_ms": 80,
+        "can_yield": false
+      },
+      {
+        "cell": 9,
+        "start_ms": 2100,
+        "duration_ms": 220,
+        "can_yield": true
+      },
+      {
+        "cell": 29,
+        "start_ms": 2320,
+        "duration_ms": 80,
+        "can_yield": false
+      },
+      {
+        "cell": 8,
+        "start_ms": 2400,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 12,
+        "start_ms": 3400,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 8,
+        "start_ms": 3520,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 30,
+        "start_ms": 4520,
+        "duration_ms": 80,
+        "can_yield": false
+      },
+      {
+        "cell": 10,
+        "start_ms": 4600,
+        "duration_ms": 200,
+        "can_yield": true
+      },
+      {
+        "cell": 30,
+        "start_ms": 4800,
+        "duration_ms": 80,
+        "can_yield": false
+      },
+      {
+        "cell": 8,
+        "start_ms": 4880,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 5880,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 11,
+        "start_ms": 6040,
+        "duration_ms": 220,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 6260,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 8,
+        "start_ms": 6420,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 7420,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 13,
+        "start_ms": 7580,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 14,
+        "start_ms": 7700,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 15,
+        "start_ms": 7820,
+        "duration_ms": 380,
+        "can_yield": true
+      },
+      {
+        "cell": 14,
+        "start_ms": 8200,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 13,
+        "start_ms": 8320,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 8440,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 8,
+        "start_ms": 8600,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 9600,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 6,
+        "start_ms": 9760,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 5,
+        "start_ms": 9900,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 28,
+        "start_ms": 10040,
+        "duration_ms": 90,
+        "can_yield": false
+      },
+      {
+        "cell": 4,
+        "start_ms": 10130,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 3,
+        "start_ms": 10260,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 2,
+        "start_ms": 10400,
+        "duration_ms": 115,
+        "can_yield": false
+      },
+      {
+        "cell": 1,
+        "start_ms": 10515,
+        "duration_ms": 105,
+        "can_yield": false
+      },
+      {
+        "cell": 0,
+        "start_ms": 10620,
+        "duration_ms": 120,
+        "can_yield": true
+      }
+    ]
+  },
+  "work-transitions": {
+    "duration_ms": 16740,
+    "sequence": [
+      {
+        "cell": 1,
+        "start_ms": 0,
+        "duration_ms": 105,
+        "can_yield": false
+      },
+      {
+        "cell": 2,
+        "start_ms": 105,
+        "duration_ms": 115,
+        "can_yield": false
+      },
+      {
+        "cell": 3,
+        "start_ms": 220,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 4,
+        "start_ms": 360,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 28,
+        "start_ms": 490,
+        "duration_ms": 90,
+        "can_yield": false
+      },
+      {
+        "cell": 5,
+        "start_ms": 580,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 6,
+        "start_ms": 720,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 7,
+        "start_ms": 860,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 8,
+        "start_ms": 1020,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 2020,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 13,
+        "start_ms": 2180,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 19,
+        "start_ms": 2300,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 20,
+        "start_ms": 2420,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 21,
+        "start_ms": 2550,
+        "duration_ms": 180,
+        "can_yield": true
+      },
+      {
+        "cell": 22,
+        "start_ms": 2730,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 23,
+        "start_ms": 2870,
+        "duration_ms": 180,
+        "can_yield": false
+      },
+      {
+        "cell": 21,
+        "start_ms": 3050,
+        "duration_ms": 180,
+        "can_yield": true
+      },
+      {
+        "cell": 20,
+        "start_ms": 3230,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 19,
+        "start_ms": 3360,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 13,
+        "start_ms": 3480,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 3600,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 8,
+        "start_ms": 3760,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 4760,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 13,
+        "start_ms": 4920,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 31,
+        "start_ms": 5040,
+        "duration_ms": 100,
+        "can_yield": false
+      },
+      {
+        "cell": 24,
+        "start_ms": 5140,
+        "duration_ms": 160,
+        "can_yield": false
+      },
+      {
+        "cell": 25,
+        "start_ms": 5300,
+        "duration_ms": 200,
+        "can_yield": false
+      },
+      {
+        "cell": 26,
+        "start_ms": 5500,
+        "duration_ms": 550,
+        "can_yield": true
+      },
+      {
+        "cell": 27,
+        "start_ms": 6050,
+        "duration_ms": 200,
+        "can_yield": false
+      },
+      {
+        "cell": 24,
+        "start_ms": 6250,
+        "duration_ms": 160,
+        "can_yield": false
+      },
+      {
+        "cell": 31,
+        "start_ms": 6410,
+        "duration_ms": 100,
+        "can_yield": false
+      },
+      {
+        "cell": 13,
+        "start_ms": 6510,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 6630,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 8,
+        "start_ms": 6790,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 7790,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 13,
+        "start_ms": 7950,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 19,
+        "start_ms": 8070,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 20,
+        "start_ms": 8190,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 21,
+        "start_ms": 8320,
+        "duration_ms": 180,
+        "can_yield": true
+      },
+      {
+        "cell": 22,
+        "start_ms": 8500,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 23,
+        "start_ms": 8640,
+        "duration_ms": 180,
+        "can_yield": false
+      },
+      {
+        "cell": 21,
+        "start_ms": 8820,
+        "duration_ms": 180,
+        "can_yield": true
+      },
+      {
+        "cell": 20,
+        "start_ms": 9000,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 19,
+        "start_ms": 9130,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 13,
+        "start_ms": 9250,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 31,
+        "start_ms": 9370,
+        "duration_ms": 100,
+        "can_yield": false
+      },
+      {
+        "cell": 24,
+        "start_ms": 9470,
+        "duration_ms": 160,
+        "can_yield": false
+      },
+      {
+        "cell": 25,
+        "start_ms": 9630,
+        "duration_ms": 200,
+        "can_yield": false
+      },
+      {
+        "cell": 26,
+        "start_ms": 9830,
+        "duration_ms": 550,
+        "can_yield": true
+      },
+      {
+        "cell": 27,
+        "start_ms": 10380,
+        "duration_ms": 200,
+        "can_yield": false
+      },
+      {
+        "cell": 24,
+        "start_ms": 10580,
+        "duration_ms": 160,
+        "can_yield": false
+      },
+      {
+        "cell": 31,
+        "start_ms": 10740,
+        "duration_ms": 100,
+        "can_yield": false
+      },
+      {
+        "cell": 13,
+        "start_ms": 10840,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 19,
+        "start_ms": 10960,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 20,
+        "start_ms": 11080,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 21,
+        "start_ms": 11210,
+        "duration_ms": 180,
+        "can_yield": true
+      },
+      {
+        "cell": 22,
+        "start_ms": 11390,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 23,
+        "start_ms": 11530,
+        "duration_ms": 180,
+        "can_yield": false
+      },
+      {
+        "cell": 21,
+        "start_ms": 11710,
+        "duration_ms": 180,
+        "can_yield": true
+      },
+      {
+        "cell": 20,
+        "start_ms": 11890,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 19,
+        "start_ms": 12020,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 13,
+        "start_ms": 12140,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 16,
+        "start_ms": 12260,
+        "duration_ms": 120,
+        "can_yield": false
+      },
+      {
+        "cell": 17,
+        "start_ms": 12380,
+        "duration_ms": 260,
+        "can_yield": true
+      },
+      {
+        "cell": 18,
+        "start_ms": 12640,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 13,
+        "start_ms": 12780,
+        "duration_ms": 120,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 12900,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 8,
+        "start_ms": 13060,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 14060,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 11,
+        "start_ms": 14220,
+        "duration_ms": 220,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 14440,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 8,
+        "start_ms": 14600,
+        "duration_ms": 1000,
+        "can_yield": true
+      },
+      {
+        "cell": 7,
+        "start_ms": 15600,
+        "duration_ms": 160,
+        "can_yield": true
+      },
+      {
+        "cell": 6,
+        "start_ms": 15760,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 5,
+        "start_ms": 15900,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 28,
+        "start_ms": 16040,
+        "duration_ms": 90,
+        "can_yield": false
+      },
+      {
+        "cell": 4,
+        "start_ms": 16130,
+        "duration_ms": 130,
+        "can_yield": false
+      },
+      {
+        "cell": 3,
+        "start_ms": 16260,
+        "duration_ms": 140,
+        "can_yield": false
+      },
+      {
+        "cell": 2,
+        "start_ms": 16400,
+        "duration_ms": 115,
+        "can_yield": false
+      },
+      {
+        "cell": 1,
+        "start_ms": 16515,
+        "duration_ms": 105,
+        "can_yield": false
+      },
+      {
+        "cell": 0,
+        "start_ms": 16620,
+        "duration_ms": 120,
+        "can_yield": true
+      }
+    ]
+  }
+}
