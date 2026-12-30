@@ -39,9 +39,9 @@
 全receiptはDotが公式プラグインでのみ作成。原稿publisherとreceipt側で責務分離するが、公式プラグイン共有アクセスにおける強制ACL/書込み者証明は別の実確認。パスだけでも本人性を保証しない。秘密、認証、チャットID、本文全文、私的文脈をreceiptに入れない。
 
 - `receipts/news-YYYY-MM-DD-rNN-decision.json`：検証済原稿identity（edition日/revision/source_file_id/source_rev/正規化server_modified/content_sha256/delivery_id）＋判定時刻、有限判定code、独立確認状態。一件もreportがなければこれで完了。毎回通知しない。
-- 選別した項目ごとに `receipts/news-YYYY-MM-DD-rNN-<item_id>-claim.json` と `...-sent.json`。各 receipt は原稿identity、item_id、decision_sha256、決定的notification_idを持つ。claimは実行一回のattempt UUIDと時刻。sentは同じattempt、claim_sha256、確認時刻、機密を含まない当該送達の確認識別子のみ。既存receiptを変更しない。各読戻しもmetadataの前後照合、厳密JSONparse、identity一致を必要とする。
+- 選別した項目ごとに `receipts/news-YYYY-MM-DD-rNN-<item_id>-claim.json` と `...-sent.json`。各 receipt は原稿identity、item_id、decision_sha256、決定的notification_idを持つ。claimは実行一回のattempt UUIDと時刻。sentは同じ匿名attempt、claim_sha256、確認時刻のみ。SSP実message UUID・thread ID・本文・実識別子は一切持たず、匿名notification_idと実送信の対応はDotの私的配信台帳にだけ保持。既存receiptを変更しない。各読戻しもmetadataの前後照合、厳密JSONparse、identity一致を必要とする。
 - 公式connectorが exact path のcreate-onlyで成功し、新規作成と同じ生存実行のattempt ownershipを読み戻し、旧claimが無いことを確定できる場合だけ dispatch_once。新規実行にそのownershipを持ち越さない。送信直前に一回のtransient ownershipを消費し、同じフラグで判定を複数回呼ばない。core は純粋関数で、外部connectorの原子性を提供しない。
-- ALREADY_EXISTS、timeout、失敗、読戻し不一致の意味を推測しない。receiptが存在するか不明なら停止。既存claim＋sent無しは observe_only（クラッシュ前に未送信でも自動再送不可）。relay/正規配信記録で送達との相関を確認できれば、既存claimに対応したsent receiptのみ新規作成して終結。確認不能なら明示的観測待ち、再送は別の人間判断。
+- ALREADY_EXISTS、timeout、失敗、読戻し不一致の意味を推測しない。receiptが存在するか不明なら停止。既存claim＋sent無しは observe_only（クラッシュ前に未送信でも自動再送不可）。Dotの私的配信台帳から同じ実SSP ID/bodyを観測し、relay/正規配信記録で送達との相関を確認できれば、既存claimに対応したsent receiptのみ新規作成して終結。確認不能なら明示的観測待ち、再送は別の人間判断。
 - 判定又はsentの書込応答が失われた場合は同じpathで公式読戻しだけ、一致しなければ停止。元記事の再発行、受領再登録、別ID通知での回避をしない。
 - 日付境界・訂正・旧決定を保持できる範囲で、リトライ後にも同じreceiptが回収できる。既存台帳が不明・消失・不整合なら、メモリだけを根拠に新規送信しない。永続データの保持/整理は別合意。
 
@@ -51,4 +51,4 @@ Python標準ライブラリのみ。羽衣ちゃんコンピュータで合成fi
 ```sh
 python -m unittest -v test_intake
 ```
-22/22 PASS。実metadata前後型、日跨ぎ/7日制約、canonical digest、URL/証拠label、重複・訂正・判定/claim/sent相関、再起動模擬、不明送達の再実行拒否、第三者命令のデータ化。公式Dropbox live plugin接続、原子的create/同版の保証、IO adapter、実情報の検証、通知・reset後の実ファイル回収、実スケジュールはこのfixtureでは未検証。
+23/23 PASS。実metadata前後型、日跨ぎ/7日制約、canonical digest、URL/証拠label、重複・訂正・判定/claim/sent相関、再起動模擬、不明送達の再実行拒否、第三者命令のデータ化。公式Dropbox live plugin接続、原子的create/同版の保証、IO adapter、実情報の検証、通知・reset後の実ファイル回収、実スケジュールはこのfixtureでは未検証。
