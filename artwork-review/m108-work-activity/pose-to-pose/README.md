@@ -17,3 +17,16 @@
 
 ## 再現
 Python 3、Pillow、NumPy、SciPy。repo上で `python artwork-review/m108-work-activity/pose-to-pose/assemble.py` を実行すると採用原画からレビュー用六atlasと各レイヤー/各セル/原寸画像を生成（製品ディレクトリには書かない）。製品atlasと保存済みmanifestの照合及び製品時間の検証は `python artwork-review/m108-work-activity/pose-to-pose/review-candidate.py`。生成したAPNGとコンタクトは同じ production-candidate 以下。時間抽出は `../product-path-review/extract-product-timing.cs` とコンパイル済み `HagoromoChan.Tests.dll` を使用。製品候補の判定はこのフォルダを参照する。
+
+
+## 18:51 本人指摘に対する注視対象補正（別候補、未受入）
+
+全身協調作画自体は「かなり良くなった」との評価。対象から外れる視線のみ見直し、既存全身モデル・衣装・手・巻物・支持・露出・経路は維持する。視線は、袖/取り出す軸、展開中の紙面、読書中の紙面左→中→右、指先/筆先と紙面の接点、形成・保持・消散する術式へ向ける。意図した上向きの一瞥・思案・瞬きは例外で旧版画素を維持。右の紙面を見る際の顔を前傾方向に戻し、左/右の橋渡しは頭より先に目が移るように作画。筆を持ち上げる/紙へ触れる/術式を出す際の顔方向も対象へ調整する。
+
+- [修正前後の注視対象比較1](production-candidate/gaze-targets-01.jpg) / [2](production-candidate/gaze-targets-02.jpg) / [3](production-candidate/gaze-targets-03.jpg) / [4](production-candidate/gaze-targets-04.jpg)
+- [紙面を追う前後位相](production-candidate/gaze-sequence.jpg)（水色は作者が設定した注視対象。眼光線を幾何計算した図ではない）
+- [注視対象・差分検査](production-candidate/gaze-review.json) / [再現可能な眼レイヤーと注視対象の定義](gaze_targets.py) / [検査コード](review-gaze.py)
+
+虹彩が小さく見える大きな移動の初稿は採用せず、顔を対象へ向けることと、既存虹彩・瞳孔・ハイライトをまとめて小さく移動させる原画編集を併用。通常立ち絵と既存の32セル/六atlas・タイムラインを維持。旧全身候補に対し、6セルは顔方向も変更、22セルは目元のみ変更、上向き一瞥・瞬き・思案極点の3セルは不変。全部位一般の固定条件ではなく今回修正の範囲確認としてy=219以降の画素が全コマ一致することを独立照合した。注視先の誤設定を負対照で検出し、原寸比較・標準260表示で時系列検品、APNG121コマの完全復号・露出照合を再実行。WPFネイティブ実行、人による実時間動画再生の実見、本人実機確認は未実施。
+
+再生成した候補で公式SDK10.0.405（SHA512一致）を復元しCore138/138成功、Desktop/WindowsLayoutChecksのWindows対象Release各0警告0エラー。ビルドされたCoreから抽出した製品時間は既存JSONとbyte一致。クラウド初期化を挟んだが正本の原画・補正コードから再生成し、製品画像とのhash一致を確認。

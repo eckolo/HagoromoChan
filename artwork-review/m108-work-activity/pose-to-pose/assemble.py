@@ -250,7 +250,8 @@ if __name__=='__main__':
         'magic':['spell_hand','spell_form','spell_hold','spell_disperse'],
         'bridges':['center_scroll','glance_left_bridge','glance_right_bridge','spell_raise_bridge']}
     order=[name for items in atlas_groups.values() for name in items]
-    assert set(order)==set(PLAN) and len(order)==31
+    assert set(order)==set(PLAN)==set(CUES) and len(order)==31
+    assert all(CUES[k][1]==PLAN[k][0] for k in order)
     frames={'idle':normal}
     for k,h in heads.items():h.save(out/f'head-{k}.png')
     for k in order:
@@ -273,7 +274,7 @@ if __name__=='__main__':
         screen.save(out/f'rig-contact-{height}-{"dark" if dark else "light"}.jpg',quality=96)
     (out/'body-registration.json').write_text(json.dumps(body_registration,indent=2)+'\n')
     import hashlib
-    inputs=['draft-head-only.png','draft-pitch-blink.png','draft-body-takeout.png','draft-body-bridges.png','draft-body-reading.png','draft-body-gestures.png','draft-body-spell-bridge.png']
+    inputs=['gaze_targets.py','draft-head-only.png','draft-pitch-blink.png','draft-body-takeout.png','draft-body-bridges.png','draft-body-reading.png','draft-body-gestures.png','draft-body-spell-bridge.png']
     manifest={'schema':1,'cell':[W,H],'foot_anchor':[144,360],'neck_anchor':[145,188],
        'atlases':atlas_groups,'plan':PLAN,'gaze_cues':CUES,'body_registration':body_registration,
        'source_sha256':{n:hashlib.sha256((D/n).read_bytes()).hexdigest() for n in inputs},

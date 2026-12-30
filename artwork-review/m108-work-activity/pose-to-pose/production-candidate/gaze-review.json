@@ -1,0 +1,710 @@
+{
+  "previous_product": "d89c42dcc8f4e99d1cb3227969792ebf55efc4ec",
+  "method": "storyboard cues, original eye texture; target markers are not inferred rays",
+  "negative_fixture_wrong_target": true,
+  "unchanged_cels": [
+    "blink",
+    "gaze_up",
+    "think_apex"
+  ],
+  "head_direction_changes": [
+    "brush_lift",
+    "brush_stroke",
+    "brush_touch",
+    "gaze_right",
+    "spell_disperse",
+    "spell_hand"
+  ],
+  "preserved_region_y_219_through_367": true,
+  "cells": {
+    "reach_start": {
+      "target": [
+        184,
+        241
+      ],
+      "reason": "anticipates sleeve reach",
+      "head": "front",
+      "left_offset": [
+        2,
+        2
+      ],
+      "right_offset": [
+        1,
+        2
+      ],
+      "pixel_difference": 1529,
+      "changed_box": [
+        110,
+        127,
+        190,
+        164
+      ]
+    },
+    "reach_sleeve": {
+      "target": [
+        188,
+        238
+      ],
+      "reason": "sleeve opening",
+      "head": "pitch_right",
+      "left_offset": [
+        1,
+        2
+      ],
+      "right_offset": [
+        -1,
+        2
+      ],
+      "pixel_difference": 1036,
+      "changed_box": [
+        137,
+        141,
+        214,
+        181
+      ]
+    },
+    "extract": {
+      "target": [
+        178,
+        221
+      ],
+      "reason": "emerging scroll",
+      "head": "pitch_right",
+      "left_offset": [
+        1,
+        2
+      ],
+      "right_offset": [
+        -2,
+        2
+      ],
+      "pixel_difference": 1055,
+      "changed_box": [
+        136,
+        140,
+        212,
+        179
+      ]
+    },
+    "lift_scroll": {
+      "target": [
+        165,
+        220
+      ],
+      "reason": "raised roller",
+      "head": "pitch_mid",
+      "left_offset": [
+        1,
+        2
+      ],
+      "right_offset": [
+        -1,
+        2
+      ],
+      "pixel_difference": 1248,
+      "changed_box": [
+        115,
+        140,
+        192,
+        170
+      ]
+    },
+    "closed_scroll": {
+      "target": [
+        150,
+        220
+      ],
+      "reason": "closed roller",
+      "head": "pitch_mid",
+      "left_offset": [
+        1,
+        2
+      ],
+      "right_offset": [
+        -1,
+        2
+      ],
+      "pixel_difference": 1058,
+      "changed_box": [
+        113,
+        142,
+        189,
+        169
+      ]
+    },
+    "half_open": {
+      "target": [
+        144,
+        231
+      ],
+      "reason": "paper opening",
+      "head": "pitch_mid",
+      "left_offset": [
+        1,
+        2
+      ],
+      "right_offset": [
+        -2,
+        2
+      ],
+      "pixel_difference": 1042,
+      "changed_box": [
+        112,
+        141,
+        186,
+        169
+      ]
+    },
+    "open_scroll": {
+      "target": [
+        145,
+        232
+      ],
+      "reason": "open paper",
+      "head": "pitch_mid",
+      "left_offset": [
+        1,
+        2
+      ],
+      "right_offset": [
+        -1,
+        2
+      ],
+      "pixel_difference": 826,
+      "changed_box": [
+        114,
+        143,
+        187,
+        167
+      ]
+    },
+    "read_down": {
+      "target": [
+        144,
+        232
+      ],
+      "reason": "paper center",
+      "head": "pitch_down",
+      "left_offset": [
+        1,
+        0
+      ],
+      "right_offset": [
+        -1,
+        0
+      ],
+      "pixel_difference": 809,
+      "changed_box": [
+        111,
+        158,
+        186,
+        180
+      ]
+    },
+    "gaze_left": {
+      "target": [
+        105,
+        232
+      ],
+      "reason": "left area of paper",
+      "head": "pitch_left",
+      "left_offset": [
+        -1,
+        1
+      ],
+      "right_offset": [
+        -2,
+        2
+      ],
+      "pixel_difference": 1010,
+      "changed_box": [
+        97,
+        151,
+        171,
+        182
+      ]
+    },
+    "gaze_right": {
+      "target": [
+        177,
+        231
+      ],
+      "reason": "right area of paper",
+      "head": "pitch_down",
+      "left_offset": [
+        2,
+        1
+      ],
+      "right_offset": [
+        1,
+        1
+      ],
+      "pixel_difference": 32796,
+      "changed_box": [
+        32,
+        6,
+        264,
+        217
+      ]
+    },
+    "gaze_up": {
+      "target": null,
+      "reason": "intentional glance above the scroll",
+      "head": "pitch_return",
+      "left_offset": [
+        0,
+        0
+      ],
+      "right_offset": [
+        0,
+        0
+      ],
+      "pixel_difference": 0,
+      "changed_box": null
+    },
+    "blink": {
+      "target": null,
+      "reason": "closed eyelids, same reading posture",
+      "head": "pitch_blink",
+      "left_offset": [
+        0,
+        0
+      ],
+      "right_offset": [
+        0,
+        0
+      ],
+      "pixel_difference": 0,
+      "changed_box": null
+    },
+    "release_start": {
+      "target": [
+        108,
+        222
+      ],
+      "reason": "free hand near roller",
+      "head": "pitch_down",
+      "left_offset": [
+        -1,
+        0
+      ],
+      "right_offset": [
+        -2,
+        1
+      ],
+      "pixel_difference": 803,
+      "changed_box": [
+        113,
+        158,
+        187,
+        180
+      ]
+    },
+    "release_extend": {
+      "target": [
+        124,
+        221
+      ],
+      "reason": "approaching fingertip",
+      "head": "pitch_down",
+      "left_offset": [
+        0,
+        0
+      ],
+      "right_offset": [
+        -2,
+        1
+      ],
+      "pixel_difference": 910,
+      "changed_box": [
+        108,
+        156,
+        184,
+        182
+      ]
+    },
+    "point": {
+      "target": [
+        124,
+        224
+      ],
+      "reason": "indicated paper area",
+      "head": "pitch_down",
+      "left_offset": [
+        0,
+        1
+      ],
+      "right_offset": [
+        -2,
+        1
+      ],
+      "pixel_difference": 986,
+      "changed_box": [
+        106,
+        156,
+        182,
+        182
+      ]
+    },
+    "think_entry": {
+      "target": [
+        125,
+        191
+      ],
+      "reason": "hand rising toward chin",
+      "head": "pitch_mid",
+      "left_offset": [
+        0,
+        1
+      ],
+      "right_offset": [
+        -2,
+        1
+      ],
+      "pixel_difference": 1224,
+      "changed_box": [
+        107,
+        138,
+        184,
+        171
+      ]
+    },
+    "think_apex": {
+      "target": null,
+      "reason": "deliberate upward thought",
+      "head": "pitch_return",
+      "left_offset": [
+        0,
+        0
+      ],
+      "right_offset": [
+        0,
+        0
+      ],
+      "pixel_difference": 0,
+      "changed_box": null
+    },
+    "think_return": {
+      "target": [
+        142,
+        227
+      ],
+      "reason": "attention returns to paper",
+      "head": "pitch_mid",
+      "left_offset": [
+        1,
+        2
+      ],
+      "right_offset": [
+        -1,
+        2
+      ],
+      "pixel_difference": 1250,
+      "changed_box": [
+        111,
+        139,
+        189,
+        171
+      ]
+    },
+    "brush_reach": {
+      "target": [
+        100,
+        232
+      ],
+      "reason": "reaching for brush",
+      "head": "pitch_down",
+      "left_offset": [
+        -1,
+        1
+      ],
+      "right_offset": [
+        -2,
+        1
+      ],
+      "pixel_difference": 983,
+      "changed_box": [
+        104,
+        156,
+        181,
+        182
+      ]
+    },
+    "brush_lift": {
+      "target": [
+        74,
+        158
+      ],
+      "reason": "lifted brush",
+      "head": "pitch_left",
+      "left_offset": [
+        -1,
+        0
+      ],
+      "right_offset": [
+        -3,
+        0
+      ],
+      "pixel_difference": 31735,
+      "changed_box": [
+        27,
+        3,
+        259,
+        212
+      ]
+    },
+    "brush_ready": {
+      "target": [
+        120,
+        213
+      ],
+      "reason": "brush tip over paper",
+      "head": "pitch_mid",
+      "left_offset": [
+        0,
+        2
+      ],
+      "right_offset": [
+        -2,
+        2
+      ],
+      "pixel_difference": 1243,
+      "changed_box": [
+        112,
+        136,
+        189,
+        168
+      ]
+    },
+    "brush_touch": {
+      "target": [
+        131,
+        220
+      ],
+      "reason": "brush tip contacts paper",
+      "head": "pitch_down",
+      "left_offset": [
+        1,
+        1
+      ],
+      "right_offset": [
+        -1,
+        1
+      ],
+      "pixel_difference": 31361,
+      "changed_box": [
+        27,
+        4,
+        258,
+        213
+      ]
+    },
+    "brush_stroke": {
+      "target": [
+        143,
+        222
+      ],
+      "reason": "brush follows stroke",
+      "head": "pitch_down",
+      "left_offset": [
+        1,
+        1
+      ],
+      "right_offset": [
+        -1,
+        1
+      ],
+      "pixel_difference": 31336,
+      "changed_box": [
+        28,
+        4,
+        258,
+        212
+      ]
+    },
+    "spell_hand": {
+      "target": [
+        62,
+        195
+      ],
+      "reason": "open palm",
+      "head": "pitch_left",
+      "left_offset": [
+        -2,
+        1
+      ],
+      "right_offset": [
+        -3,
+        0
+      ],
+      "pixel_difference": 31738,
+      "changed_box": [
+        24,
+        6,
+        253,
+        216
+      ]
+    },
+    "spell_form": {
+      "target": [
+        48,
+        187
+      ],
+      "reason": "forming glyph",
+      "head": "pitch_left",
+      "left_offset": [
+        -2,
+        0
+      ],
+      "right_offset": [
+        -3,
+        0
+      ],
+      "pixel_difference": 1024,
+      "changed_box": [
+        96,
+        151,
+        171,
+        182
+      ]
+    },
+    "spell_hold": {
+      "target": [
+        45,
+        181
+      ],
+      "reason": "formed glyph",
+      "head": "pitch_left",
+      "left_offset": [
+        -2,
+        -1
+      ],
+      "right_offset": [
+        -3,
+        -1
+      ],
+      "pixel_difference": 1034,
+      "changed_box": [
+        98,
+        151,
+        172,
+        182
+      ]
+    },
+    "spell_disperse": {
+      "target": [
+        40,
+        202
+      ],
+      "reason": "dispersing glyph / palm",
+      "head": "pitch_left",
+      "left_offset": [
+        -2,
+        1
+      ],
+      "right_offset": [
+        -3,
+        1
+      ],
+      "pixel_difference": 31975,
+      "changed_box": [
+        28,
+        7,
+        256,
+        218
+      ]
+    },
+    "center_scroll": {
+      "target": [
+        165,
+        230
+      ],
+      "reason": "roller brought to center",
+      "head": "pitch_mid",
+      "left_offset": [
+        1,
+        2
+      ],
+      "right_offset": [
+        -1,
+        2
+      ],
+      "pixel_difference": 1224,
+      "changed_box": [
+        114,
+        140,
+        191,
+        170
+      ]
+    },
+    "glance_left_bridge": {
+      "target": [
+        126,
+        231
+      ],
+      "reason": "eyes lead left across paper",
+      "head": "pitch_down",
+      "left_offset": [
+        -1,
+        1
+      ],
+      "right_offset": [
+        -2,
+        1
+      ],
+      "pixel_difference": 963,
+      "changed_box": [
+        109,
+        156,
+        186,
+        182
+      ]
+    },
+    "glance_right_bridge": {
+      "target": [
+        164,
+        232
+      ],
+      "reason": "eyes lead right across paper",
+      "head": "pitch_down",
+      "left_offset": [
+        1,
+        1
+      ],
+      "right_offset": [
+        0,
+        1
+      ],
+      "pixel_difference": 818,
+      "changed_box": [
+        113,
+        157,
+        187,
+        180
+      ]
+    },
+    "spell_raise_bridge": {
+      "target": [
+        85,
+        202
+      ],
+      "reason": "free palm begins to rise",
+      "head": "pitch_mid",
+      "left_offset": [
+        -2,
+        1
+      ],
+      "right_offset": [
+        -3,
+        2
+      ],
+      "pixel_difference": 1315,
+      "changed_box": [
+        107,
+        139,
+        186,
+        171
+      ]
+    }
+  }
+}

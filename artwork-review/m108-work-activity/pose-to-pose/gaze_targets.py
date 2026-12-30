@@ -7,10 +7,10 @@ from PIL import Image, ImageDraw
 import numpy as np
 CUES={
  'reach_start':((184,241),'front',(2,2),(1,2),'anticipates sleeve reach'),
- 'reach_sleeve':((186,218),'pitch_right',(1,2),(-1,2),'sleeve opening'),
+ 'reach_sleeve':((188,238),'pitch_right',(1,2),(-1,2),'sleeve opening'),
  'extract':((178,221),'pitch_right',(1,2),(-2,2),'emerging scroll'),
- 'lift_scroll':((160,228),'pitch_mid',(1,2),(-1,2),'raised roller'),
- 'center_scroll':((145,223),'pitch_mid',(1,2),(-1,2),'roller brought to center'),
+ 'lift_scroll':((165,220),'pitch_mid',(1,2),(-1,2),'raised roller'),
+ 'center_scroll':((165,230),'pitch_mid',(1,2),(-1,2),'roller brought to center'),
  'closed_scroll':((150,220),'pitch_mid',(1,2),(-1,2),'closed roller'),
  'half_open':((144,231),'pitch_mid',(1,2),(-2,2),'paper opening'),
  'open_scroll':((145,232),'pitch_mid',(1,2),(-1,2),'open paper'),
@@ -28,15 +28,15 @@ CUES={
  'think_apex':(None,'pitch_return',(0,0),(0,0),'deliberate upward thought'),
  'think_return':((142,227),'pitch_mid',(1,2),(-1,2),'attention returns to paper'),
  'brush_reach':((100,232),'pitch_down',(-1,1),(-2,1),'reaching for brush'),
- 'brush_lift':((80,184),'pitch_left',(-1,0),(-3,0),'lifted brush'),
+ 'brush_lift':((74,158),'pitch_left',(-1,0),(-3,0),'lifted brush'),
  'brush_ready':((120,213),'pitch_mid',(0,2),(-2,2),'brush tip over paper'),
  'brush_touch':((131,220),'pitch_down',(1,1),(-1,1),'brush tip contacts paper'),
  'brush_stroke':((143,222),'pitch_down',(1,1),(-1,1),'brush follows stroke'),
  'spell_raise_bridge':((85,202),'pitch_mid',(-2,1),(-3,2),'free palm begins to rise'),
  'spell_hand':((62,195),'pitch_left',(-2,1),(-3,0),'open palm'),
- 'spell_form':((61,177),'pitch_left',(-2,0),(-3,0),'forming glyph'),
- 'spell_hold':((60,163),'pitch_left',(-2,-1),(-3,-1),'formed glyph'),
- 'spell_disperse':((69,183),'pitch_left',(-2,1),(-3,1),'dispersing glyph / palm'),
+ 'spell_form':((48,187),'pitch_left',(-2,0),(-3,0),'forming glyph'),
+ 'spell_hold':((45,181),'pitch_left',(-2,-1),(-3,-1),'formed glyph'),
+ 'spell_disperse':((40,202),'pitch_left',(-2,1),(-3,1),'dispersing glyph / palm'),
 }
 EYES={
  'front':[

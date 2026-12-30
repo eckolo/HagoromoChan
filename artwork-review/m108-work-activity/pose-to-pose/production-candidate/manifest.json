@@ -295,8 +295,8 @@
     ],
     "reach_sleeve": [
       [
-        186,
-        218
+        188,
+        238
       ],
       "pitch_right",
       [
@@ -327,8 +327,8 @@
     ],
     "lift_scroll": [
       [
-        160,
-        228
+        165,
+        220
       ],
       "pitch_mid",
       [
@@ -343,8 +343,8 @@
     ],
     "center_scroll": [
       [
-        145,
-        223
+        165,
+        230
       ],
       "pitch_mid",
       [
@@ -622,8 +622,8 @@
     ],
     "brush_lift": [
       [
-        80,
-        184
+        74,
+        158
       ],
       "pitch_left",
       [
@@ -718,8 +718,8 @@
     ],
     "spell_form": [
       [
-        61,
-        177
+        48,
+        187
       ],
       "pitch_left",
       [
@@ -734,8 +734,8 @@
     ],
     "spell_hold": [
       [
-        60,
-        163
+        45,
+        181
       ],
       "pitch_left",
       [
@@ -750,8 +750,8 @@
     ],
     "spell_disperse": [
       [
-        69,
-        183
+        40,
+        202
       ],
       "pitch_left",
       [
@@ -1344,6 +1344,7 @@
     }
   },
   "source_sha256": {
+    "gaze_targets.py": "5ea143ebad117442802ec5e9f34efcab4d26996c1313f49456c801e7d7ee83a5",
     "draft-head-only.png": "3ee923dbe04912b9ea65ab0c79fdfec6e0da5abce04e1e872a73b22ea7bd792d",
     "draft-pitch-blink.png": "7d41e19d818f6ee741751cb02627db1792330780583a39f2dc17f44a4ae7df99",
     "draft-body-takeout.png": "b003a9c89e995cd21d0bc6b44737e87f2596c0f405e2bd75918207614a171b3c",
