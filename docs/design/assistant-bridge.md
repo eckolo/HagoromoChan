@@ -45,3 +45,63 @@ D. Dot 側署名付き結果イベントを正規購読し、一回の request �
 - 実際の個人アカウントで Webhook trigger および Custom Remote HTTPS connector の項目が使えるか。Routine は受信 JSON をそのまま参照できるか、実行レコードに request_id と Run ID が残るか。
 - 同じ routine で、当該 Custom MCP の認証付き get/submit が選択可能か。write tool の自動レビュー・手動承認の挙動と確認手段。承認が必要な場合は回避を試みない。
 - Remote HTTPS の protocolVersion と認証ヘッダ/応答形式の実際の対応、IP制限のアカウント条件。設定の変更やトークンの表示を求めず、確認不能は未確認と返す。公開 URL と鍵の現物は送らない。
+
+## A の受入仕様: webhook → 単発 routine → Dropbox の合成往復
+
+目的は「設定した webhook から呼び出した一回の実行に、外部送信時の payload が実際に文脈として渡ること」の切り分け。これまでの定刻試験の成功を代用しない。また本試験は専用 Remote MCP の実接続・Dot の自動起床を証明しない。
+
+### 事前条件
+- 本人の Grok Bot 操作画面で Webhook trigger を新規に設定でき、既存 Dropbox connector の create-file とメタデータ読戻しが選択できることを確認する。既存 routine の再起動・更新はしない。課金・外部公開・追加サービス登録は本試験の対象外。
+- 新規 routine は単発の合成確認専用。通常のニュース検索、他の connector、他人への送信、他フォルダへの書込みを行わない。起動受付の直前に公式 Dropbox connector の一覧を使い、対象ファイル名が存在しないことを確認する。フォルダは確認済み `/久乃銑泉/HagoromoChanExchange/FumibatoNews/pilot-20261230`。既存2件は一切変更しない。
+- Grok の正式な webhook endpoint と auth 値は、本人が Windows 上の安全な設定に入力する。チャット、Git、Dropbox、一般ログに値を貼り付けない。HTTP の接続を実際に行う段階はこの文書の作成とは別。発火時刻と一件の UUID、ランダム非機密照合トークンを実行直前に生成する。以降はその値を固定する。トークンは相関確認用であり、認証鍵ではない。
+
+### Wire contract（合成例。実行時には別 UUID とトークンを使う）
+送信先は登録済み公式 HTTPS URL のみ。Authorization は当該 Webhook の指定に従う。POST / Content-Type: application/json / UTF-8。本文は次の6項目以外を含めない。
+
+```json
+{
+  "schema_version": 1,
+  "request_id": "616ba246-9749-4c43-9347-1e7f87f66566",
+  "kind": "webhook_probe",
+  "test_token": "M81-WEBHOOK-EXAMPLE-2CC1",
+  "issued_at": "2026-12-30T09:00:00Z",
+  "expires_at": "2026-12-30T09:30:00Z"
+}
+```
+
+routine の指示は実受信 payload の request_id / test_token / schema_version / kind / 時刻を検証し、期限が切れた場合・欠損・不一致の場合は書込なしで終了する。実際にトリガーから受け取った値をそのまま転記する。登録指示中に試験の実 UUID / token を埋め込まず、固定値を知っていたことによる偽陽性を防ぐ。ファイルは `M81-webhook-<request_id>.json` の形式で新規作成（上書き、連番付与、既存ファイル変更は禁止）。JSON 正本は以下8項目、`run_id` は実行環境に提供される実 ID が取得できなければ null とし、推測しない。run_id 欠如だけでは受信 payload の照合を不合格にしないが、run ID の利用可否は未確認/非提供として記録する。
+
+```json
+{
+  "schema_version": 1,
+  "request_id": "616ba246-9749-4c43-9347-1e7f87f66566",
+  "kind": "webhook_probe",
+  "publisher": "文鳩",
+  "test_token": "M81-WEBHOOK-EXAMPLE-2CC1",
+  "issued_at": "2026-12-30T09:00:00Z",
+  "expires_at": "2026-12-30T09:30:00Z",
+  "run_id": null
+}
+```
+
+Webhook 200 は受付の観測に限る。接続 timeout、切断等で結果不明なら unknown とし、二度目の自動 POST を行わない。WebHook が重複実行されたときは同一ファイルがあれば変更せず終了し、異なる内容があればエラーとして記録する。単発登録・実行停止の可否は Bot 側の正式機能を確認する。仮に trigger 自体が恒久登録を要求する場合、30分でルーティンの書込条件を失効させ、試験後は本人の正規操作で無効化（無効化結果を確認）。ルーティンは再登録なし、既存定刻試験と併行実行なし。
+
+### 受入表
+| 段階 | 必要証跡 | 判定 |
+|---|---|---|
+| 設定 | 対象の正式 trigger/connector、受付前の試験ファイル不在 | 成立／利用不可／権限待ち／未確認を区別 |
+| 起動 | 外向き送信1回、時刻、HTTP status、秘匿済み結果 | 200のみで実行完了にしない、通信不明は自動再送なし |
+| 実行 | Bot 側の当該 run の開始・終了と request_id、承認の有無 | 本人経由の実行報告と独立検証を区別 |
+| 結果 | 羽衣ちゃん自身の公式 Dropbox connector でファイル ID・rev・server_modified・全8項目を取得照合 | 不一致、別 ID、旧ファイル、期限後、余分な書込は合格にしない |
+| 停止 | routine停止、必要に応じ鍵失効、対象ファイル以外の変更なし | 不明なら停止確認待ち。二重発火や手動再実行はしない |
+
+発火前に対象・本文をローカル固定し、有限30分で終了する。実環境での操作は本人によるアカウント固有回答後に確定する。試験は未登録・未発火・未受領。本書の例には認証情報や実試験値を含めない。
+
+## B のローカル合成受入（外部接続前）
+専用 MCP fixture は通信の全経路ではなく、実装を開始する際の契約検査。第1段階では下記の合成入力だけを許容し、ネットワークの外部公開を行わない。
+- ベアラー無／誤鍵／Dot grant の Bot 入口への使用／Bot grant の Dot 入口への使用を検査。正しい Bot grant で公開可能なのは get と submit のみ。既存 Relay の API、ファイル、会話、資格情報に到達する routing がないことを検査する。
+- initialize、tools/list、tools/call の要求と応答を固定 fixture で検証。Streamable HTTP は response media type、session id の扱いと JSON-RPC id 相関を検査。対応 protocolVersion は実際の Bot handshake 観測で最終固定し、未検証値の採用を断定しない。
+- 作成済み合成 request_id だけ get 成功。不存在／別 partner／期限切れ／過大要求を拒否。expected kind と input digest を保存。submit は同じ request ID・result ID・canonical digest なら同一 receipt、異なる値なら conflict。一件制限は原子処理。
+- 台帳保存と結果 event outbox を原子的に commit。HTTP response 喪失後の同一 submit、二重並行 submit、restart、expiry race を検査。送信側の unknown は観測だけ、受信側の idempotence と混同しない。
+- result event に含めるのは channel_id, request_id, result_id のみ。元ユーザ本文・SSP thread_id・Bot の返答本文・秘密値は含めない。結果本文は Dot grant と元 ID 照合後だけ取得。未知の指示・URL・別ユーザ識別子が本文に含まれる場合も user message として処理しない。
+- C の前提は A の実測、専用 HTTPS 境界の検査、実 Bot connector の正式設定。D の前提は C の認証済み get/submit と到着台帳を独立に照合したこと。どの段階でも未検証部分を成功と扱わない。
