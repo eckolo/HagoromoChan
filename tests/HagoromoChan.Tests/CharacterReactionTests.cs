@@ -317,13 +317,14 @@ internal static class CharacterReactionTests
         Check(state.Sample(4499).Pose != ReactionPose.Confusion &&
             state.Sample(4500) is { Pose: ReactionPose.Confusion, Artwork: LocalMotionCells.Confusion, ArtworkCell: 0 },
             "a newly confirmed count of two restarts dwell and can render the gesture");
-        Check(state.Sample(4619).ArtworkCell == 0 && state.Sample(4620).ArtworkCell == 1 &&
-            state.Sample(4719).ArtworkCell == 1 && state.Sample(4720).ArtworkCell == 2 &&
-            state.Sample(4979).ArtworkCell == 2 && state.Sample(4980).ArtworkCell == 1 &&
-            state.Sample(5079).ArtworkCell == 1 && state.Sample(5080).ArtworkCell == 0 &&
-            state.Sample(5179).ArtworkCell == 0 && state.Sample(5180).Pose == ReactionPose.Still &&
+        Check(state.Sample(4599).ArtworkCell == 0 && state.Sample(4600).ArtworkCell == 1 &&
+            state.Sample(4709).ArtworkCell == 1 && state.Sample(4710).ArtworkCell == 2 &&
+            state.Sample(4819).ArtworkCell == 2 && state.Sample(4820).ArtworkCell == 3 &&
+            state.Sample(4929).ArtworkCell == 3 && state.Sample(4930).ArtworkCell == 4 &&
+            state.Sample(5059).ArtworkCell == 4 && state.Sample(5060).ArtworkCell == 5 &&
+            state.Sample(5179).ArtworkCell == 5 && state.Sample(5180).Pose == ReactionPose.Still &&
             state.Sample(5240).Pose == ReactionPose.Idle,
-            "registered begin, hold, return and normal pose use actual shared playback");
+            "registered six gaze/raise/relax cells and exact neutral use actual shared playback");
         Check(state.Sample(5300).Pose == ReactionPose.Idle, "same waiting episode is consumed only once");
 
         var unrelated = New();

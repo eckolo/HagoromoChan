@@ -30,6 +30,7 @@ internal static class LocalMotionCells
             [PeekLeft] = "menu-peek-left", [PeekRight] = "menu-peek-right", [TiltLeft] = "conversation-open"
         };
     public static bool Contains(string key) => Keys.Contains(key, StringComparer.Ordinal);
+    public static int CountFor(string key) => key == Confusion ? 6 : Count;
 }
 
 // ReadMessagesAsync passes the sequence-ordered desktop history after its last page succeeds.
@@ -231,8 +232,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private static readonly ReactionTimeline BreezeTimeline = new(false,
         new(200, false, 0, 0, 0), new(520, true, 0, 0, 1), new(260, false, 0, 0, 2));
     private static readonly ReactionTimeline ConfusionTimeline = new(false,
-        new(120, false, 0, 0, 0), new(100, false, 0, 0, 1), new(260, false, 0, 0, 2),
-        new(100, false, 0, 0, 1), new(100, false, 0, 0, 0), new(60, true, 0, 0, ShowResting: true));
+        new(100, false, 0, 0, 0), new(110, false, 0, 0, 1), new(110, false, 0, 0, 2),
+        new(110, false, 0, 0, 3), new(130, false, 0, 0, 4), new(120, false, 0, 0, 5),
+        new(60, true, 0, 0, ShowResting: true));
     private static readonly ReactionTimeline RestingTimeline = new(true, new ReactionTimeline.Part(1000, true, 0, 0));
 
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
@@ -308,7 +310,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")]),
             new(ReactionPose.Confusion, LocalMotionCells.Confusion, ConfusionTimeline,
                 Context: ContextualReactionKind.Confusion, PreferredIntervalMs: 30,
-                Preview: [new("confusion", "慌てて目を回す", "実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき")]),
+                Preview: [new("confusion", "高速な動きに慌てる", "実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき")]),
             new(ReactionPose.WorkActivity, WorkActivityCells.Artwork, WorkActivityCells.ResearchPreview(),
                 Preview: [new("work-research", "巻物で調査する", "確認済みの初回一覧や明示履歴の実照合が一定時間続くとき")], PreferredIntervalMs: 30)
         }.ToDictionary(motion => motion.Pose);

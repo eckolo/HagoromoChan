@@ -153,7 +153,7 @@ internal sealed class BundledReactionDrawing
     public ImageSource LocalFrame(string key, int index)
     {
         var work = key == WorkActivityCells.Artwork;
-        var count = work ? WorkActivityCells.Count : LocalMotionCells.Count;
+        var count = work ? WorkActivityCells.Count : LocalMotionCells.CountFor(key);
         if ((!work && !LocalMotionCells.Contains(key)) || index < 0 || index >= count)
             return RestingImage;
         if (_localDrawings.TryGetValue((key, index), out var artwork)) return artwork;
