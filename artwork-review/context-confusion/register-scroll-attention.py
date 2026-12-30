@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 import numpy as np
 r=Path(__file__).resolve().parent;asset=r.parents[1]/'src/HagoromoChan.Desktop/Assets'
-source=Image.open(r/'scroll-attention-generated.png').convert('RGBA')
+source=Image.open(r/'scroll-attention-line-edit-generated.png').convert('RGBA')
 assert source.size==(1359,1158)
 neutral=Image.open(asset/'MascotReactions.png').convert('RGBA').crop((0,0,288,368))
 # 453x579 source grid; same scale for all six. The imagegen sheet has

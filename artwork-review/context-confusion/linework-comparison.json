@@ -1,0 +1,998 @@
+{
+  "neutral": {
+    "hair-right": {
+      "samples": 42,
+      "edge_luma": 57.41,
+      "width_px": 1.14,
+      "edge_rgb": [
+        114,
+        44,
+        31
+      ]
+    },
+    "cape-left": {
+      "samples": 60,
+      "edge_luma": 129.32,
+      "width_px": 1.51,
+      "edge_rgb": [
+        126,
+        126,
+        168
+      ]
+    },
+    "cape-right": {
+      "samples": 62,
+      "edge_luma": 130.18,
+      "width_px": 1.38,
+      "edge_rgb": [
+        125,
+        128,
+        170
+      ]
+    },
+    "jaw": {
+      "samples": 25,
+      "width_px": 2.0,
+      "edge_luma": 81.64,
+      "edge_rgb": [
+        142,
+        66,
+        50
+      ]
+    },
+    "hem": {
+      "samples": 59,
+      "width_px": 2.0,
+      "edge_luma": 77.21,
+      "edge_rgb": [
+        85,
+        75,
+        85
+      ]
+    }
+  },
+  "after": [
+    {
+      "hair-right": {
+        "samples": 41,
+        "edge_luma": 70.79,
+        "width_px": 1.67,
+        "edge_rgb": [
+          131,
+          55,
+          43
+        ]
+      },
+      "cape-left": {
+        "samples": 58,
+        "edge_luma": 115.49,
+        "width_px": 1.71,
+        "edge_rgb": [
+          114,
+          112,
+          154
+        ]
+      },
+      "cape-right": {
+        "samples": 62,
+        "edge_luma": 107.99,
+        "width_px": 1.63,
+        "edge_rgb": [
+          108,
+          104,
+          148
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 1.0,
+        "edge_luma": 81.02,
+        "edge_rgb": [
+          137,
+          67,
+          54
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 81.66,
+        "edge_rgb": [
+          82,
+          79,
+          97
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 45,
+        "edge_luma": 65.44,
+        "width_px": 2.15,
+        "edge_rgb": [
+          129,
+          50,
+          37
+        ]
+      },
+      "cape-left": {
+        "samples": 58,
+        "edge_luma": 113.03,
+        "width_px": 1.64,
+        "edge_rgb": [
+          112,
+          110,
+          152
+        ]
+      },
+      "cape-right": {
+        "samples": 60,
+        "edge_luma": 106.82,
+        "width_px": 1.72,
+        "edge_rgb": [
+          106,
+          103,
+          146
+        ]
+      },
+      "jaw": {
+        "samples": 24,
+        "width_px": 1.0,
+        "edge_luma": 62.62,
+        "edge_rgb": [
+          120,
+          48,
+          38
+        ]
+      },
+      "hem": {
+        "samples": 58,
+        "width_px": 2.0,
+        "edge_luma": 72.05,
+        "edge_rgb": [
+          77,
+          69,
+          93
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 45,
+        "edge_luma": 66.15,
+        "width_px": 2.17,
+        "edge_rgb": [
+          128,
+          51,
+          37
+        ]
+      },
+      "cape-left": {
+        "samples": 63,
+        "edge_luma": 112.46,
+        "width_px": 1.72,
+        "edge_rgb": [
+          111,
+          109,
+          152
+        ]
+      },
+      "cape-right": {
+        "samples": 58,
+        "edge_luma": 111.74,
+        "width_px": 1.64,
+        "edge_rgb": [
+          110,
+          108,
+          151
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 59.77,
+        "edge_rgb": [
+          116,
+          44,
+          34
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 74.8,
+        "edge_rgb": [
+          73,
+          73,
+          94
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 42,
+        "edge_luma": 68.04,
+        "width_px": 1.76,
+        "edge_rgb": [
+          126,
+          52,
+          40
+        ]
+      },
+      "cape-left": {
+        "samples": 58,
+        "edge_luma": 111.32,
+        "width_px": 1.71,
+        "edge_rgb": [
+          110,
+          108,
+          151
+        ]
+      },
+      "cape-right": {
+        "samples": 58,
+        "edge_luma": 107.2,
+        "width_px": 1.67,
+        "edge_rgb": [
+          107,
+          104,
+          147
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 77.18,
+        "edge_rgb": [
+          151,
+          61,
+          44
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 1.0,
+        "edge_luma": 77.06,
+        "edge_rgb": [
+          83,
+          75,
+          95
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 42,
+        "edge_luma": 66.51,
+        "width_px": 2.15,
+        "edge_rgb": [
+          128,
+          52,
+          41
+        ]
+      },
+      "cape-left": {
+        "samples": 59,
+        "edge_luma": 109.32,
+        "width_px": 1.68,
+        "edge_rgb": [
+          108,
+          106,
+          149
+        ]
+      },
+      "cape-right": {
+        "samples": 59,
+        "edge_luma": 109.24,
+        "width_px": 1.61,
+        "edge_rgb": [
+          108,
+          106,
+          148
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 72.08,
+        "edge_rgb": [
+          131,
+          57,
+          45
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 74.95,
+        "edge_rgb": [
+          75,
+          74,
+          92
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 42,
+        "edge_luma": 66.08,
+        "width_px": 2.12,
+        "edge_rgb": [
+          126,
+          50,
+          39
+        ]
+      },
+      "cape-left": {
+        "samples": 58,
+        "edge_luma": 108.32,
+        "width_px": 1.71,
+        "edge_rgb": [
+          107,
+          105,
+          147
+        ]
+      },
+      "cape-right": {
+        "samples": 58,
+        "edge_luma": 109.67,
+        "width_px": 1.82,
+        "edge_rgb": [
+          109,
+          106,
+          149
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 75.3,
+        "edge_rgb": [
+          135,
+          58,
+          43
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 73.52,
+        "edge_rgb": [
+          75,
+          70,
+          92
+        ]
+      }
+    }
+  ],
+  "before": [
+    {
+      "hair-right": {
+        "samples": 42,
+        "edge_luma": 62.57,
+        "width_px": 2.13,
+        "edge_rgb": [
+          112,
+          50,
+          37
+        ]
+      },
+      "cape-left": {
+        "samples": 56,
+        "edge_luma": 90.42,
+        "width_px": 1.88,
+        "edge_rgb": [
+          90,
+          88,
+          122
+        ]
+      },
+      "cape-right": {
+        "samples": 62,
+        "edge_luma": 91.7,
+        "width_px": 1.9,
+        "edge_rgb": [
+          90,
+          89,
+          124
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 74.13,
+        "edge_rgb": [
+          130,
+          57,
+          44
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 68.04,
+        "edge_rgb": [
+          69,
+          68,
+          81
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 45,
+        "edge_luma": 64.53,
+        "width_px": 1.99,
+        "edge_rgb": [
+          114,
+          52,
+          38
+        ]
+      },
+      "cape-left": {
+        "samples": 58,
+        "edge_luma": 86.35,
+        "width_px": 1.87,
+        "edge_rgb": [
+          85,
+          83,
+          120
+        ]
+      },
+      "cape-right": {
+        "samples": 61,
+        "edge_luma": 90.88,
+        "width_px": 2.07,
+        "edge_rgb": [
+          89,
+          88,
+          122
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 50.88,
+        "edge_rgb": [
+          102,
+          38,
+          31
+        ]
+      },
+      "hem": {
+        "samples": 56,
+        "width_px": 2.0,
+        "edge_luma": 73.67,
+        "edge_rgb": [
+          75,
+          70,
+          86
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 45,
+        "edge_luma": 63.23,
+        "width_px": 2.21,
+        "edge_rgb": [
+          116,
+          49,
+          37
+        ]
+      },
+      "cape-left": {
+        "samples": 62,
+        "edge_luma": 89.63,
+        "width_px": 2.08,
+        "edge_rgb": [
+          90,
+          87,
+          122
+        ]
+      },
+      "cape-right": {
+        "samples": 60,
+        "edge_luma": 93.95,
+        "width_px": 2.05,
+        "edge_rgb": [
+          93,
+          91,
+          127
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 44.81,
+        "edge_rgb": [
+          91,
+          32,
+          26
+        ]
+      },
+      "hem": {
+        "samples": 58,
+        "width_px": 2.0,
+        "edge_luma": 68.59,
+        "edge_rgb": [
+          71,
+          66,
+          83
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 42,
+        "edge_luma": 67.98,
+        "width_px": 2.23,
+        "edge_rgb": [
+          122,
+          54,
+          40
+        ]
+      },
+      "cape-left": {
+        "samples": 60,
+        "edge_luma": 91.13,
+        "width_px": 1.93,
+        "edge_rgb": [
+          89,
+          88,
+          123
+        ]
+      },
+      "cape-right": {
+        "samples": 58,
+        "edge_luma": 87.52,
+        "width_px": 2.11,
+        "edge_rgb": [
+          86,
+          84,
+          120
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 68.22,
+        "edge_rgb": [
+          128,
+          53,
+          43
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 71.65,
+        "edge_rgb": [
+          71,
+          70,
+          84
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 41,
+        "edge_luma": 66.08,
+        "width_px": 2.4,
+        "edge_rgb": [
+          117,
+          53,
+          41
+        ]
+      },
+      "cape-left": {
+        "samples": 57,
+        "edge_luma": 91.09,
+        "width_px": 1.96,
+        "edge_rgb": [
+          89,
+          88,
+          124
+        ]
+      },
+      "cape-right": {
+        "samples": 60,
+        "edge_luma": 90.03,
+        "width_px": 1.97,
+        "edge_rgb": [
+          90,
+          88,
+          126
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 59.52,
+        "edge_rgb": [
+          114,
+          45,
+          33
+        ]
+      },
+      "hem": {
+        "samples": 58,
+        "width_px": 2.0,
+        "edge_luma": 63.12,
+        "edge_rgb": [
+          60,
+          61,
+          80
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 41,
+        "edge_luma": 64.08,
+        "width_px": 2.57,
+        "edge_rgb": [
+          119,
+          50,
+          37
+        ]
+      },
+      "cape-left": {
+        "samples": 59,
+        "edge_luma": 88.67,
+        "width_px": 2.37,
+        "edge_rgb": [
+          87,
+          86,
+          119
+        ]
+      },
+      "cape-right": {
+        "samples": 57,
+        "edge_luma": 86.6,
+        "width_px": 2.13,
+        "edge_rgb": [
+          85,
+          84,
+          120
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 61.29,
+        "edge_rgb": [
+          122,
+          46,
+          34
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 65.66,
+        "edge_rgb": [
+          65,
+          64,
+          82
+        ]
+      }
+    }
+  ],
+  "rejected_second_edit": [
+    {
+      "hair-right": {
+        "samples": 41,
+        "edge_luma": 81.58,
+        "width_px": 1.73,
+        "edge_rgb": [
+          143,
+          67,
+          49
+        ]
+      },
+      "cape-left": {
+        "samples": 60,
+        "edge_luma": 136.49,
+        "width_px": 2.48,
+        "edge_rgb": [
+          134,
+          134,
+          170
+        ]
+      },
+      "cape-right": {
+        "samples": 61,
+        "edge_luma": 131.66,
+        "width_px": 2.35,
+        "edge_rgb": [
+          130,
+          129,
+          163
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 1.0,
+        "edge_luma": 57.81,
+        "edge_rgb": [
+          114,
+          44,
+          48
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 67.86,
+        "edge_rgb": [
+          62,
+          67,
+          90
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 45,
+        "edge_luma": 85.06,
+        "width_px": 1.77,
+        "edge_rgb": [
+          147,
+          69,
+          53
+        ]
+      },
+      "cape-left": {
+        "samples": 58,
+        "edge_luma": 136.24,
+        "width_px": 2.49,
+        "edge_rgb": [
+          136,
+          133,
+          168
+        ]
+      },
+      "cape-right": {
+        "samples": 60,
+        "edge_luma": 137.3,
+        "width_px": 2.51,
+        "edge_rgb": [
+          137,
+          134,
+          168
+        ]
+      },
+      "jaw": {
+        "samples": 22,
+        "width_px": 1.5,
+        "edge_luma": 55.08,
+        "edge_rgb": [
+          112,
+          40,
+          32
+        ]
+      },
+      "hem": {
+        "samples": 58,
+        "width_px": 2.0,
+        "edge_luma": 64.03,
+        "edge_rgb": [
+          61,
+          62,
+          93
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 45,
+        "edge_luma": 81.83,
+        "width_px": 1.74,
+        "edge_rgb": [
+          145,
+          66,
+          51
+        ]
+      },
+      "cape-left": {
+        "samples": 63,
+        "edge_luma": 131.38,
+        "width_px": 2.4,
+        "edge_rgb": [
+          130,
+          128,
+          164
+        ]
+      },
+      "cape-right": {
+        "samples": 58,
+        "edge_luma": 136.31,
+        "width_px": 2.44,
+        "edge_rgb": [
+          134,
+          134,
+          167
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 2.0,
+        "edge_luma": 55.75,
+        "edge_rgb": [
+          112,
+          42,
+          27
+        ]
+      },
+      "hem": {
+        "samples": 58,
+        "width_px": 2.0,
+        "edge_luma": 72.44,
+        "edge_rgb": [
+          71,
+          70,
+          96
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 42,
+        "edge_luma": 81.76,
+        "width_px": 1.75,
+        "edge_rgb": [
+          142,
+          67,
+          51
+        ]
+      },
+      "cape-left": {
+        "samples": 61,
+        "edge_luma": 135.17,
+        "width_px": 2.57,
+        "edge_rgb": [
+          134,
+          132,
+          168
+        ]
+      },
+      "cape-right": {
+        "samples": 60,
+        "edge_luma": 132.78,
+        "width_px": 2.56,
+        "edge_rgb": [
+          132,
+          130,
+          166
+        ]
+      },
+      "jaw": {
+        "samples": 22,
+        "width_px": 1.0,
+        "edge_luma": 55.28,
+        "edge_rgb": [
+          118,
+          39,
+          30
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 66.16,
+        "edge_rgb": [
+          62,
+          65,
+          94
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 43,
+        "edge_luma": 86.36,
+        "width_px": 1.86,
+        "edge_rgb": [
+          147,
+          72,
+          52
+        ]
+      },
+      "cape-left": {
+        "samples": 62,
+        "edge_luma": 136.88,
+        "width_px": 2.41,
+        "edge_rgb": [
+          136,
+          134,
+          170
+        ]
+      },
+      "cape-right": {
+        "samples": 60,
+        "edge_luma": 131.49,
+        "width_px": 2.56,
+        "edge_rgb": [
+          129,
+          128,
+          164
+        ]
+      },
+      "jaw": {
+        "samples": 23,
+        "width_px": 1.0,
+        "edge_luma": 51.5,
+        "edge_rgb": [
+          113,
+          36,
+          27
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 70.69,
+        "edge_rgb": [
+          67,
+          69,
+          95
+        ]
+      }
+    },
+    {
+      "hair-right": {
+        "samples": 40,
+        "edge_luma": 86.89,
+        "width_px": 1.88,
+        "edge_rgb": [
+          145,
+          72,
+          56
+        ]
+      },
+      "cape-left": {
+        "samples": 60,
+        "edge_luma": 137.13,
+        "width_px": 2.47,
+        "edge_rgb": [
+          136,
+          134,
+          170
+        ]
+      },
+      "cape-right": {
+        "samples": 60,
+        "edge_luma": 135.41,
+        "width_px": 2.65,
+        "edge_rgb": [
+          134,
+          132,
+          166
+        ]
+      },
+      "jaw": {
+        "samples": 25,
+        "width_px": 1.0,
+        "edge_luma": 67.61,
+        "edge_rgb": [
+          141,
+          50,
+          39
+        ]
+      },
+      "hem": {
+        "samples": 59,
+        "width_px": 2.0,
+        "edge_luma": 69.88,
+        "edge_rgb": [
+          68,
+          69,
+          95
+        ]
+      }
+    }
+  ],
+  "selection": "first targeted ImageGen edit: better overall neutral style match without second edit pale double contour, despite residual hair width difference",
+  "measurement": "diagnostic, not universal exact tolerances; opaque horizontal edge profiles and selected jaw/hem dark valleys"
+}
