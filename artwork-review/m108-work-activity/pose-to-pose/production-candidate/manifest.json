@@ -122,10 +122,10 @@
       0
     ],
     "gaze_right": [
-      "pitch_right",
+      "pitch_down",
       -0.2,
-      -1.3,
-      1,
+      -3.0,
+      2,
       0
     ],
     "gaze_up": [
@@ -192,7 +192,7 @@
       0
     ],
     "brush_lift": [
-      "pitch_mid",
+      "pitch_left",
       1.2,
       0.8,
       4,
@@ -206,21 +206,21 @@
       -3
     ],
     "brush_touch": [
-      "pitch_mid",
+      "pitch_down",
       0.9,
       1.2,
       3,
       -2
     ],
     "brush_stroke": [
-      "pitch_mid",
+      "pitch_down",
       0.7,
       -0.4,
       3,
       -2
     ],
     "spell_hand": [
-      "pitch_mid",
+      "pitch_left",
       1.0,
       2.0,
       -1,
@@ -241,7 +241,7 @@
       0
     ],
     "spell_disperse": [
-      "pitch_down",
+      "pitch_left",
       0.5,
       0.8,
       0,
@@ -274,6 +274,495 @@
       -0.7,
       0,
       0
+    ]
+  },
+  "gaze_cues": {
+    "reach_start": [
+      [
+        184,
+        241
+      ],
+      "front",
+      [
+        2,
+        2
+      ],
+      [
+        1,
+        2
+      ],
+      "anticipates sleeve reach"
+    ],
+    "reach_sleeve": [
+      [
+        186,
+        218
+      ],
+      "pitch_right",
+      [
+        1,
+        2
+      ],
+      [
+        -1,
+        2
+      ],
+      "sleeve opening"
+    ],
+    "extract": [
+      [
+        178,
+        221
+      ],
+      "pitch_right",
+      [
+        1,
+        2
+      ],
+      [
+        -2,
+        2
+      ],
+      "emerging scroll"
+    ],
+    "lift_scroll": [
+      [
+        160,
+        228
+      ],
+      "pitch_mid",
+      [
+        1,
+        2
+      ],
+      [
+        -1,
+        2
+      ],
+      "raised roller"
+    ],
+    "center_scroll": [
+      [
+        145,
+        223
+      ],
+      "pitch_mid",
+      [
+        1,
+        2
+      ],
+      [
+        -1,
+        2
+      ],
+      "roller brought to center"
+    ],
+    "closed_scroll": [
+      [
+        150,
+        220
+      ],
+      "pitch_mid",
+      [
+        1,
+        2
+      ],
+      [
+        -1,
+        2
+      ],
+      "closed roller"
+    ],
+    "half_open": [
+      [
+        144,
+        231
+      ],
+      "pitch_mid",
+      [
+        1,
+        2
+      ],
+      [
+        -2,
+        2
+      ],
+      "paper opening"
+    ],
+    "open_scroll": [
+      [
+        145,
+        232
+      ],
+      "pitch_mid",
+      [
+        1,
+        2
+      ],
+      [
+        -1,
+        2
+      ],
+      "open paper"
+    ],
+    "read_down": [
+      [
+        144,
+        232
+      ],
+      "pitch_down",
+      [
+        1,
+        0
+      ],
+      [
+        -1,
+        0
+      ],
+      "paper center"
+    ],
+    "glance_left_bridge": [
+      [
+        126,
+        231
+      ],
+      "pitch_down",
+      [
+        -1,
+        1
+      ],
+      [
+        -2,
+        1
+      ],
+      "eyes lead left across paper"
+    ],
+    "gaze_left": [
+      [
+        105,
+        232
+      ],
+      "pitch_left",
+      [
+        -1,
+        1
+      ],
+      [
+        -2,
+        2
+      ],
+      "left area of paper"
+    ],
+    "glance_right_bridge": [
+      [
+        164,
+        232
+      ],
+      "pitch_down",
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      "eyes lead right across paper"
+    ],
+    "gaze_right": [
+      [
+        177,
+        231
+      ],
+      "pitch_down",
+      [
+        2,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      "right area of paper"
+    ],
+    "gaze_up": [
+      null,
+      "pitch_return",
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      "intentional glance above the scroll"
+    ],
+    "blink": [
+      null,
+      "pitch_blink",
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      "closed eyelids, same reading posture"
+    ],
+    "release_start": [
+      [
+        108,
+        222
+      ],
+      "pitch_down",
+      [
+        -1,
+        0
+      ],
+      [
+        -2,
+        1
+      ],
+      "free hand near roller"
+    ],
+    "release_extend": [
+      [
+        124,
+        221
+      ],
+      "pitch_down",
+      [
+        0,
+        0
+      ],
+      [
+        -2,
+        1
+      ],
+      "approaching fingertip"
+    ],
+    "point": [
+      [
+        124,
+        224
+      ],
+      "pitch_down",
+      [
+        0,
+        1
+      ],
+      [
+        -2,
+        1
+      ],
+      "indicated paper area"
+    ],
+    "think_entry": [
+      [
+        125,
+        191
+      ],
+      "pitch_mid",
+      [
+        0,
+        1
+      ],
+      [
+        -2,
+        1
+      ],
+      "hand rising toward chin"
+    ],
+    "think_apex": [
+      null,
+      "pitch_return",
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      "deliberate upward thought"
+    ],
+    "think_return": [
+      [
+        142,
+        227
+      ],
+      "pitch_mid",
+      [
+        1,
+        2
+      ],
+      [
+        -1,
+        2
+      ],
+      "attention returns to paper"
+    ],
+    "brush_reach": [
+      [
+        100,
+        232
+      ],
+      "pitch_down",
+      [
+        -1,
+        1
+      ],
+      [
+        -2,
+        1
+      ],
+      "reaching for brush"
+    ],
+    "brush_lift": [
+      [
+        80,
+        184
+      ],
+      "pitch_left",
+      [
+        -1,
+        0
+      ],
+      [
+        -3,
+        0
+      ],
+      "lifted brush"
+    ],
+    "brush_ready": [
+      [
+        120,
+        213
+      ],
+      "pitch_mid",
+      [
+        0,
+        2
+      ],
+      [
+        -2,
+        2
+      ],
+      "brush tip over paper"
+    ],
+    "brush_touch": [
+      [
+        131,
+        220
+      ],
+      "pitch_down",
+      [
+        1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      "brush tip contacts paper"
+    ],
+    "brush_stroke": [
+      [
+        143,
+        222
+      ],
+      "pitch_down",
+      [
+        1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      "brush follows stroke"
+    ],
+    "spell_raise_bridge": [
+      [
+        85,
+        202
+      ],
+      "pitch_mid",
+      [
+        -2,
+        1
+      ],
+      [
+        -3,
+        2
+      ],
+      "free palm begins to rise"
+    ],
+    "spell_hand": [
+      [
+        62,
+        195
+      ],
+      "pitch_left",
+      [
+        -2,
+        1
+      ],
+      [
+        -3,
+        0
+      ],
+      "open palm"
+    ],
+    "spell_form": [
+      [
+        61,
+        177
+      ],
+      "pitch_left",
+      [
+        -2,
+        0
+      ],
+      [
+        -3,
+        0
+      ],
+      "forming glyph"
+    ],
+    "spell_hold": [
+      [
+        60,
+        163
+      ],
+      "pitch_left",
+      [
+        -2,
+        -1
+      ],
+      [
+        -3,
+        -1
+      ],
+      "formed glyph"
+    ],
+    "spell_disperse": [
+      [
+        69,
+        183
+      ],
+      "pitch_left",
+      [
+        -2,
+        1
+      ],
+      [
+        -3,
+        1
+      ],
+      "dispersing glyph / palm"
     ]
   },
   "body_registration": {
@@ -864,45 +1353,45 @@
     "draft-body-spell-bridge.png": "571d53326afe32bf578f58a517dc896ef6b39f08c57f809b9904bc70ce9d0f5a"
   },
   "atlas_sha256": {
-    "takeout": "6b28b5d9a077fa12c700d6bf1182bc949bcdec33ef4592bbd9fb06d827868a4a",
-    "reading": "aa0e3753b4e8d8ef5a07fc39739eceda9092b0e926e294420613107d057af945",
-    "onehand": "a26510d71815a77c9cd832ff5f2e4aadba1d873c476e9464d328f5dc4ed972a4",
-    "writing": "fae3c3214c383609e0d2d7f794a0754692ce2e9e4142f24d92679c9298f4e9f0",
-    "magic": "660d28ea4667f6731d636b70b1c967c66dc2d0910d5ec66edb322e411d25503f",
-    "bridges": "30e8a05982f24bb05ad41653ffa3896badadf57d45cfb956a104c240882e446e"
+    "takeout": "ce0388f554fcb57447486f29abbd3f3ee588a47cfcd78255625de56a6cbad5b9",
+    "reading": "25ef46f1a2243bdd5ba71341afba29536650d9d1b2d5e6fda7b0083d42d05916",
+    "onehand": "59d4fc84818aa7d963d9b1a0902fd594ba773033fb0f190aac9298a1a2c18c9d",
+    "writing": "d47f525fc3bd35ff95b36e99fe45bdbbe7dfe96d78877ad3273db0a799df762c",
+    "magic": "07b153c5c315929bf3a01773f50f8f842da315e52f60323d9ce2388e4e0aa5a2",
+    "bridges": "fa7c621e1e587aba6b33d5ddc060d58bfbb459b648563e55b4ecdc6394465b21"
   },
   "cel_rgba_sha256": {
     "idle": "855a29ed6f1633b3e820689228a2664c640bafd3e175a23ad0c225b9b3ed9d81",
-    "reach_start": "688927e833f250998913b5b12b35bf24f27e3859283d45725fe16d4cf46d7dcd",
-    "reach_sleeve": "01b01993813f10738e75943fafb3fa095eab4802ce6a59bb8b109c190d1a403a",
-    "extract": "fbd5907e5066e234ba1fadf4e8663125b877d0942f63a870cbaaf43c71fda21d",
-    "lift_scroll": "edb0cdf871a1625d6716b120580db089a4ebda4f070aabd88709e74f5ab46195",
-    "closed_scroll": "6f6fae3745cb5809b78cd0d89f74d977fb7821c01c3ddb6746cd75ed4c542cdc",
-    "half_open": "b7dd924bf23d895f24a46136d00d7805b465a4fa78da0e41364a20947848d22e",
-    "open_scroll": "be6e42235a3db9c56c08c1e7769d6fa7808f72413ecc2e4e9981288ca865af7b",
-    "read_down": "45c7675a6ee35f21f63e62f85d62eaf25d7726b397e164e67f922e923b2d19c4",
-    "gaze_left": "1c1dea868bc9e1a09b57dea5335be26de14ad0f1420f43bcde2b352650c5ab44",
-    "gaze_right": "ae46018420bf9fbc153bba8a429762bb2464619f2d3fc2bfa4b89204400a57fb",
+    "reach_start": "9527d252c0430fc34e08e7661da740cef05873a526e0b5376dfd9928fe2aa36d",
+    "reach_sleeve": "8f929c525a4c582867725878040e29391f4c486ddd4d20211d189a95fbc8059d",
+    "extract": "96a45a15e9d61233543a29c436b28199a74dd4f4963f178f3a2453960aa3d1a7",
+    "lift_scroll": "eeda9f95a02e917a8b65573aba0b602662ed90d64de4270a3598aced4332abd3",
+    "closed_scroll": "947b87092dd6f61e3acbcee5e08d4bc5acea45dc64dd8a92c1fd652f71c5cb06",
+    "half_open": "951796dea54f57b90f3f92a85e98d53dbc7231bf4bf0221e11be876b4f6a20d3",
+    "open_scroll": "49974d50ea1f260a49f6cb9fb4309baaacd597f04f68d17027d37823126e112b",
+    "read_down": "1b0813f5d2d2e4885781f67a1425d30a4709a3a67da4dfd2317b829ff84dc97a",
+    "gaze_left": "c66981441062f67a555afcb94beaa9f56bbd12c6d796bc344e2e7e0ca174ba06",
+    "gaze_right": "cb7012609b28752798c92455939adf5ac1b2755653e88eaa9172bb0dba72402a",
     "gaze_up": "b03e4b240307a9c45af19b2c09aaa40536a015b2ae7d6ba09d056e51208582be",
     "blink": "b9a9a39679e3be6c043609bd6ab78dc14afdfa15af899ae85e57dbc7eee32337",
-    "release_start": "6b4b9f69c884786998aa8ef725bfac765672342d0ffc8582598dd1206f605102",
-    "release_extend": "570dc6d5ea4c6897fd61a6a04e626c9b947acbeeee245c847cfb81e834ac0a96",
-    "point": "a3fe325b0dacfe599ac5afaf65f2baf2c06dc4bffa79afe8e0c586ec0cdb20e6",
-    "think_entry": "01c2d1c5fa7e1261d552b5d07cc04720b06dc93d3b82e927add464cad2fe5cdf",
+    "release_start": "e09504e45b645cd7c2047ffbe888f27b6f6034d0b08f5128eb12a66f0f322d8e",
+    "release_extend": "16a910b6bd0e28ba819a962c812c5da58105d90e485406cfa7c01ba2ca0058cb",
+    "point": "24087014dd2ddf97317ed4317369962a280174bd7d3744769eec6a34283b0f6b",
+    "think_entry": "d5b814e192205e845ef14489c62e68f3a5c57a4410807c7c6bfce21d76c3e7ed",
     "think_apex": "93865a62f2e7705bf3458af1bbbdf610261d2576a524bb9a59ae936601e4b5c0",
-    "think_return": "733f2f5c28a3724480855ffa55ea6b6d2fd4703fa3a313b970fdce2eddd60576",
-    "brush_reach": "fd113c7c4c2d0d07c1116ac8de42776e7f52c43a91ff39405855432fd533bdb2",
-    "brush_lift": "08f0821875229f5c8a568ff0bdf84f6016a1472de5cc8ba77ce6d7f4b769e39f",
-    "brush_ready": "d1dd3638a1b5d5c3adfcb84ff9764a041883c24460d69fbec36bf23a8ecb3134",
-    "brush_touch": "f96de0d2f40cfb33c8085b088ecc255fe3078d26ca2f943eb359e6c71a76a20d",
-    "brush_stroke": "b8f3e482fc0caf8ee6be2420fd2717b2633638a2298fffde41c1ac17cd9f5e80",
-    "spell_hand": "b071243f09372c9736bfae545732e11fdb6176532817c1c48c1d17950cf9ab6c",
-    "spell_form": "db47a67d483b90786d65e02344ee157d870dd0e96aa0a4f5063f633d45365598",
-    "spell_hold": "73ac8844773611cafac5f469a257254647d16f6c43f55fd92bd715073b92dd0c",
-    "spell_disperse": "82efdd20a9814beb76afde41e952a1af5bf2dc93e97c72e88a9a684d1808030c",
-    "center_scroll": "b7530266b51283218dbc45aceb536c9fb58b62bab7f5e58e1ba88672389fd928",
-    "glance_left_bridge": "81de754269fdbb96c8392d4997ef0280b44b49aef350a9323d9fa35c528543c0",
-    "glance_right_bridge": "eee5b35a1141ed783bd86508001a631434b49f9db5950bc03f23771416bd0249",
-    "spell_raise_bridge": "fe3f0608a7cf165fa68536da0ab0f5918c1d89fc203b0841f499e252cb723a96"
+    "think_return": "85773cc86a0106cc273c0f5e03a431bbd6239847411e04e2d4cd053016237e4f",
+    "brush_reach": "9af260c16254d7cd3dd7942aa5b37d3f9a87fb5f0feedd1d6c5496d8443247f6",
+    "brush_lift": "963d85aeab3a41d3a76cecca3e6428968718148c5824bad700c9dd89a4649a4e",
+    "brush_ready": "1a740c1969c2b6198e5d1473e06cc4a3ed77728df4f4ca58859c9282f9366fe3",
+    "brush_touch": "4b6eee7190b007cf4e1653996318e6559e7a7a97ae86d9fb228af4e28301a6ef",
+    "brush_stroke": "4ae98ed6aa77cc2023b7ce70d0b31b13dc11506c772b64c1724155c1b6aca037",
+    "spell_hand": "0ac94108617a8f879ec64595ec5f117a14650666adc99741d39fe229670aa36e",
+    "spell_form": "84261e7c82074c1123415572d4cceea0e12c3b4f2faa23d3c834110a47ba4caf",
+    "spell_hold": "8be665169be06cfaaaacfdca0e25c1a29001239879314897e1b7b6ee80418fe7",
+    "spell_disperse": "36800128bdbe4bf4acee98d32548a6caaf89abfab7b24241ef7ca52be3b45e1f",
+    "center_scroll": "68e99091668ab3064f7a210254448cab2fe1f855daabf9a0e54b7d7298629411",
+    "glance_left_bridge": "d1f9347784050c024a918f9d67e38adab55a782b55614ed1f16c87ac4e29c934",
+    "glance_right_bridge": "e0441e2a634cfa1783dd29b4b355aa821b1d9d7037430be57b8416918db57e5e",
+    "spell_raise_bridge": "f38b5987450446fb20bcddc6758ae7c5b65a9638b1033251cc80ef15da434ce9"
   }
 }
