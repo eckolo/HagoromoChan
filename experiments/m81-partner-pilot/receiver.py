@@ -26,12 +26,12 @@ META_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 META_CLIENT = "io.modelcontextprotocol/clientInfo"
 META_SERVER = "io.modelcontextprotocol/serverInfo"
-SERVER_INFO = {"name": "m81-partner-pilot", "version": "0.1.0"}
+SERVER_INFO = {"name": "assistant-bridge", "version": "0.1.0"}
 INSTRUCTIONS = "Exactly one synthetic ping/pong only. Never send real text. An unknown dispatch may be observed but must not be resent."
 ROLES = ("dot", "bot")
 CAPS = {"tools": {"listChanged": False}}
 HASH = re.compile(r"[0-9a-f]{64}\Z")
-FEED = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
+FEED = re.compile(r"assistant-bridge-p1-[a-z0-9-]{1,32}\Z")
 class Invalid(ValueError):
     pass
 

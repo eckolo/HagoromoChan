@@ -1,0 +1,344 @@
+{
+  "dot": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "FeedOnly",
+        "Effect": "Allow",
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem"
+        ],
+        "Resource": "arn:aws:dynamodb:ap-northeast-1:__ACCOUNT_ID__:table/__STACK__-ledger",
+        "Condition": {
+          "DateLessThan": {
+            "aws:CurrentTime": "__PILOT_END_ISO__"
+          },
+          "ForAllValues:StringEquals": {
+            "dynamodb:LeadingKeys": [
+              "partner#__FEED__"
+            ]
+          },
+          "Null": {
+            "dynamodb:LeadingKeys": "false"
+          }
+        }
+      },
+      {
+        "Sid": "RoleLogStreamsOnly",
+        "Effect": "Allow",
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Resource": "arn:aws:logs:ap-northeast-1:__ACCOUNT_ID__:log-group:/aws/lambda/__STACK__-dot:log-stream:*",
+        "Condition": {
+          "DateLessThan": {
+            "aws:CurrentTime": "__PILOT_END_ISO__"
+          }
+        }
+      },
+      {
+        "Sid": "DenyAllOtherActions",
+        "Effect": "Deny",
+        "NotAction": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "ssm:GetParameter",
+          "kms:Decrypt"
+        ],
+        "Resource": "*"
+      },
+      {
+        "Sid": "DenyExpired",
+        "Effect": "Deny",
+        "Action": "*",
+        "Resource": "*",
+        "Condition": {
+          "DateGreaterThanEquals": {
+            "aws:CurrentTime": "__PILOT_END_ISO__"
+          }
+        }
+      },
+      {
+        "Sid": "DenyNoTrustedTime",
+        "Effect": "Deny",
+        "Action": "*",
+        "Resource": "*",
+        "Condition": {
+          "Null": {
+            "aws:CurrentTime": "true"
+          }
+        }
+      },
+      {
+        "Sid": "DenyNonLedger",
+        "Effect": "Deny",
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem"
+        ],
+        "NotResource": "arn:aws:dynamodb:ap-northeast-1:__ACCOUNT_ID__:table/__STACK__-ledger"
+      },
+      {
+        "Sid": "DenyOtherFeed",
+        "Effect": "Deny",
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem"
+        ],
+        "Resource": "arn:aws:dynamodb:ap-northeast-1:__ACCOUNT_ID__:table/__STACK__-ledger",
+        "Condition": {
+          "ForAnyValue:StringNotEquals": {
+            "dynamodb:LeadingKeys": [
+              "partner#__FEED__"
+            ]
+          }
+        }
+      },
+      {
+        "Sid": "DenyMissingFeed",
+        "Effect": "Deny",
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem"
+        ],
+        "Resource": "arn:aws:dynamodb:ap-northeast-1:__ACCOUNT_ID__:table/__STACK__-ledger",
+        "Condition": {
+          "Null": {
+            "dynamodb:LeadingKeys": "true"
+          }
+        }
+      },
+      {
+        "Sid": "DenyOtherLogStreams",
+        "Effect": "Deny",
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "NotResource": "arn:aws:logs:ap-northeast-1:__ACCOUNT_ID__:log-group:/aws/lambda/__STACK__-dot:log-stream:*"
+      },
+      {
+        "Sid": "OneWebhookSecret",
+        "Effect": "Allow",
+        "Action": "ssm:GetParameter",
+        "Resource": "arn:aws:ssm:ap-northeast-1:__ACCOUNT_ID__:parameter/assistant-bridge/__FEED__/webhook",
+        "Condition": {
+          "DateLessThan": {
+            "aws:CurrentTime": "__PILOT_END_ISO__"
+          }
+        }
+      },
+      {
+        "Sid": "WebhookViaSsmDecrypt",
+        "Effect": "Allow",
+        "Action": "kms:Decrypt",
+        "Resource": "arn:aws:kms:ap-northeast-1:__ACCOUNT_ID__:key/*",
+        "Condition": {
+          "DateLessThan": {
+            "aws:CurrentTime": "__PILOT_END_ISO__"
+          },
+          "StringEquals": {
+            "kms:ViaService": "ssm.ap-northeast-1.amazonaws.com",
+            "kms:EncryptionContext:PARAMETER_ARN": "arn:aws:ssm:ap-northeast-1:__ACCOUNT_ID__:parameter/assistant-bridge/__FEED__/webhook"
+          },
+          "ForAnyValue:StringEquals": {
+            "kms:ResourceAliases": "alias/aws/ssm"
+          }
+        }
+      },
+      {
+        "Sid": "DenyOtherSecret",
+        "Effect": "Deny",
+        "Action": "ssm:GetParameter",
+        "NotResource": "arn:aws:ssm:ap-northeast-1:__ACCOUNT_ID__:parameter/assistant-bridge/__FEED__/webhook"
+      },
+      {
+        "Sid": "DenyOtherAccountKey",
+        "Effect": "Deny",
+        "Action": "kms:Decrypt",
+        "NotResource": "arn:aws:kms:ap-northeast-1:__ACCOUNT_ID__:key/*"
+      },
+      {
+        "Sid": "DenyDecryptOutsideSsm",
+        "Effect": "Deny",
+        "Action": "kms:Decrypt",
+        "Resource": "*",
+        "Condition": {
+          "StringNotEqualsIfExists": {
+            "kms:ViaService": "ssm.ap-northeast-1.amazonaws.com"
+          }
+        }
+      },
+      {
+        "Sid": "DenyDecryptWrongContext",
+        "Effect": "Deny",
+        "Action": "kms:Decrypt",
+        "Resource": "*",
+        "Condition": {
+          "StringNotEqualsIfExists": {
+            "kms:EncryptionContext:PARAMETER_ARN": "arn:aws:ssm:ap-northeast-1:__ACCOUNT_ID__:parameter/assistant-bridge/__FEED__/webhook"
+          }
+        }
+      },
+      {
+        "Sid": "DenyDecryptWrongAlias",
+        "Effect": "Deny",
+        "Action": "kms:Decrypt",
+        "Resource": "*",
+        "Condition": {
+          "ForAllValues:StringNotEquals": {
+            "kms:ResourceAliases": "alias/aws/ssm"
+          }
+        }
+      }
+    ]
+  },
+  "bot": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "FeedOnly",
+        "Effect": "Allow",
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:ConditionCheckItem"
+        ],
+        "Resource": "arn:aws:dynamodb:ap-northeast-1:__ACCOUNT_ID__:table/__STACK__-ledger",
+        "Condition": {
+          "DateLessThan": {
+            "aws:CurrentTime": "__PILOT_END_ISO__"
+          },
+          "ForAllValues:StringEquals": {
+            "dynamodb:LeadingKeys": [
+              "partner#__FEED__"
+            ]
+          },
+          "Null": {
+            "dynamodb:LeadingKeys": "false"
+          }
+        }
+      },
+      {
+        "Sid": "RoleLogStreamsOnly",
+        "Effect": "Allow",
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Resource": "arn:aws:logs:ap-northeast-1:__ACCOUNT_ID__:log-group:/aws/lambda/__STACK__-bot:log-stream:*",
+        "Condition": {
+          "DateLessThan": {
+            "aws:CurrentTime": "__PILOT_END_ISO__"
+          }
+        }
+      },
+      {
+        "Sid": "DenyAllOtherActions",
+        "Effect": "Deny",
+        "NotAction": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:ConditionCheckItem",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Resource": "*"
+      },
+      {
+        "Sid": "DenyExpired",
+        "Effect": "Deny",
+        "Action": "*",
+        "Resource": "*",
+        "Condition": {
+          "DateGreaterThanEquals": {
+            "aws:CurrentTime": "__PILOT_END_ISO__"
+          }
+        }
+      },
+      {
+        "Sid": "DenyNoTrustedTime",
+        "Effect": "Deny",
+        "Action": "*",
+        "Resource": "*",
+        "Condition": {
+          "Null": {
+            "aws:CurrentTime": "true"
+          }
+        }
+      },
+      {
+        "Sid": "DenyNonLedger",
+        "Effect": "Deny",
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:ConditionCheckItem"
+        ],
+        "NotResource": "arn:aws:dynamodb:ap-northeast-1:__ACCOUNT_ID__:table/__STACK__-ledger"
+      },
+      {
+        "Sid": "DenyOtherFeed",
+        "Effect": "Deny",
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:ConditionCheckItem"
+        ],
+        "Resource": "arn:aws:dynamodb:ap-northeast-1:__ACCOUNT_ID__:table/__STACK__-ledger",
+        "Condition": {
+          "ForAnyValue:StringNotEquals": {
+            "dynamodb:LeadingKeys": [
+              "partner#__FEED__"
+            ]
+          }
+        }
+      },
+      {
+        "Sid": "DenyMissingFeed",
+        "Effect": "Deny",
+        "Action": [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:ConditionCheckItem"
+        ],
+        "Resource": "arn:aws:dynamodb:ap-northeast-1:__ACCOUNT_ID__:table/__STACK__-ledger",
+        "Condition": {
+          "Null": {
+            "dynamodb:LeadingKeys": "true"
+          }
+        }
+      },
+      {
+        "Sid": "DenyOtherLogStreams",
+        "Effect": "Deny",
+        "Action": [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "NotResource": "arn:aws:logs:ap-northeast-1:__ACCOUNT_ID__:log-group:/aws/lambda/__STACK__-bot:log-stream:*"
+      },
+      {
+        "Sid": "DenyAllSecretReads",
+        "Effect": "Deny",
+        "Action": [
+          "ssm:GetParameter",
+          "ssm:GetParameters",
+          "ssm:GetParametersByPath",
+          "ssm:GetParameterHistory",
+          "kms:Decrypt"
+        ],
+        "Resource": "*"
+      }
+    ]
+  }
+}

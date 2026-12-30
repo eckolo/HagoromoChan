@@ -20,8 +20,8 @@ RID="fe8346cf-70d5-4f41-91d0-5f9d0ade6498"
 REQ_END=NOW+300
 AUTH_END=NOW+600
 HOST="https://example.invalid"
-DOT=Config("dot","synthetic","https://issuer.example.invalid","dot-aud","dot-sub","partner/dot",NOW+1000,HOST+"/mcp/dot",NOW-10,True)
-BOT=Config("bot","synthetic","https://issuer.example.invalid","bot-aud","bot-sub","partner/bot",NOW+1000,HOST+"/mcp/bot",NOW-10,False)
+DOT=Config("dot","assistant-bridge-p1-fixture","https://issuer.example.invalid","dot-aud","dot-sub","partner/dot",NOW+1000,HOST+"/mcp/dot",NOW-10,True)
+BOT=Config("bot","assistant-bridge-p1-fixture","https://issuer.example.invalid","bot-aud","bot-sub","partner/bot",NOW+1000,HOST+"/mcp/bot",NOW-10,False)
 CREATE={"request_id":RID,"expires_at":REQ_END}
 GET={"request_id":RID}
 PONG={"request_id":RID,"request_digest":request_digest(RID,REQ_END),"result_digest":result_digest(RID,request_digest(RID,REQ_END))}
@@ -147,7 +147,7 @@ class WireTest(unittest.TestCase):
         self.assertEqual(401,out["statusCode"])
         self.assertIn("resource_metadata",out["headers"]["www-authenticate"])
     def test_config_supports_max_size_cfn_feed(self):
-        self.assertTrue(replace(DOT,feed='m81-partner-'+'x'*40).valid())
+        self.assertTrue(replace(DOT,feed='assistant-bridge-p1-'+'x'*32).valid())
         self.assertFalse(replace(DOT,feed='bad/partition').valid())
     def test_dispatch_disabled_and_closed(self):
         d=data(dispatch(tool(DOT,"partner_request_create",CREATE),Forbidden(),replace(DOT,dispatch_enabled=False),NOW,Forbidden()))

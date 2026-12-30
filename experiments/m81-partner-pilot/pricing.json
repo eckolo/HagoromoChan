@@ -3,7 +3,7 @@
   "currency": "USD",
   "region": "ap-northeast-1",
   "free_tier_applied": false,
-  "scope": "Synthetic partner only. No newspaper, events, scheduler, customer key or paid services in this estimate.",
+  "scope": "AssistantBridge synthetic partner only. No newspaper, events, scheduler, customer key or paid services in this estimate.",
   "source_unit_rates": "Carry-over Tokyo 2026-12-29 validated baseline: ../m81-aws-pilot/pricing.json; price refresh required before creation. SSM Standard throughput no additional charge; AWS-managed key no monthly charge; KMS request reference rate must also be verified for Tokyo.",
   "sources": [
     "https://aws.amazon.com/api-gateway/pricing/",
@@ -75,6 +75,9 @@
     "Planning usage scenario not enforceable cap. 5000 API requests over 7 days (inc discovery/failure), 1000 write/read units include transaction double units and margin for one fixed request, S3/DB/log archive conservatively full-month storage.",
     "One successful handshake itself likely much less. Worst case shown only for the same request count. HTTP API throttle is best effort, unauthenticated/failed requests could still incur charges. Idle interval and conditional ingress do not ensure a spend ceiling.",
     "IdP/OAuth client creation (e.g. Cognito if chosen), Grok/ChatGPT fees/credits, charges for higher-throughput/Advanced SSM, tax, fees and billing lag excluded. No paid alerts/resources provisioned.",
-    "Earlier broader seven-day $0.26 / with alarm $0.36 estimate may be retained as conservative planning reference. $0.50 warning and $2 operation target only after user agrees."
+    "Earlier broader seven-day $0.26 / with alarm $0.36 estimate may be retained as conservative planning reference. $0.50 warning and $2 operation target only after user agrees.",
+    "Closed precreated HTTP API has no stage or route and disabled execute-api endpoint. No extra fixed idle API charge assumed; API is request-priced. Staging includes the fixed template in addition to ZIP, negligible within 0.02 GB-month margin. IAM roles/boundary and split managed policies do not add request-price resources. Actual charges unverified.",
+    "Optional Cognito Essentials uses directly authenticated role subjects, no self-signup/open DCR/M2M/SMS/email. Official current tier states 10,000 direct MAU/month free for Essentials; two test users may be $0 if applicable, billing account/free tier and other fees must be checked. Cognito creation/identity choice not approved by this estimate.",
+    "Owner condition: monthly average $1/day; seven-day $2 pilot operational planning target retained, not a hard cap. Cleanup window 24h after at most seven-day trial, no create or dispatch after trial end."
   ]
 }

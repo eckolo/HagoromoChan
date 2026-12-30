@@ -120,6 +120,6 @@ def main():
     path,digest=build(SOURCE,a.output_dir.resolve(),a.dependencies.resolve())
     print("Local artifact:",path)
     print("SHA-256:",digest)
-    print("Proposed artifact key (not uploaded): m81-partner/"+path.name)
+    print("Proposed artifact key (not uploaded): assistant-bridge/"+path.name)
 
 if __name__=="__main__":main()

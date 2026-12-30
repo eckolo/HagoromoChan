@@ -1,10 +1,11 @@
 {
-  "base_commit": "7896c9799d183dad3d01d451d9a02baa9e5ab4d6",
+  "base_commit": "32d369a7ff753ed2bdacc91288c152ae577c521d",
   "source_contracts": {
     "aws_pilot": "1068dbf98ad86e05ded529a203604bc354f899c9",
     "modern_wire": "f8d58e1783b4c303fa49154dc89af149664a4b1d",
     "ledger_candidate": "147466dd94a22c6bcdb50fae163dd392cb2990f2",
-    "iac_candidate": "72c025bf5951971d4d165fb3254c6f0f5c74c282"
+    "iac_candidate": "72c025bf5951971d4d165fb3254c6f0f5c74c282",
+    "boundary_candidate": "3f1721575b01d600a40a02fe8d4f9d87d9edf8f5"
   },
   "runtime": {
     "python": "3.12.16",
@@ -14,12 +15,21 @@
     "sdk": "boto3/botocore 1.45.10; exact closure in requirements.txt"
   },
   "tests": {
-    "total": 39,
-    "passed": 39,
+    "total": 59,
+    "passed": 59,
     "skipped": 0,
-    "seconds": 7.792,
-    "ledger_physical_local_db": 18,
     "wire_handler_mock_and_local_db": 21,
+    "ledger_physical_local_db": 18,
+    "bootstrap_operator_policy_fixture": 20,
+    "combined_prior_to_final_owner_additions": {
+      "total": 58,
+      "passed": 58,
+      "seconds": 7.131
+    },
+    "final_bootstrap_owner_policy_fixture": {
+      "passed": 20,
+      "seconds": 0.025
+    },
     "cfn_lint_ap_northeast_1": {
       "version": "1.64.0",
       "exit": 0,
@@ -28,8 +38,8 @@
     "ddb_test_processes_remaining": 0
   },
   "local_package": {
-    "size_bytes": 18554358,
-    "sha256": "8d3d2dc0d5e313f99b6c7f05cf9d2136953bdf76d62c4800ee7a3ada8aeb4b01",
+    "size_bytes": 18554365,
+    "sha256": "fa39cf5540a5a08cd17d58a38137c29e81910e2e7b0c00607eb41f960ce6d3a9",
     "repeated_exact": true,
     "git_binary_or_upload": false
   },
@@ -40,16 +50,24 @@
     "actual ChatGPT/Dot and Grok connectors, write approvals",
     "live Webhook and real Bot execution",
     "SSP delivery",
-    "billing and user account specific quota"
+    "billing and user account specific quota",
+    "root/admin CloudShell real identity/MFA condition, IAM Access Analyzer and cloud change set execution",
+    "physical precreated API/SSM/Cognito/runtime boundaries and cleanup in actual AWS"
   ],
   "file_sha256": {
-    "receiver.py": "2679129efb460b2eea0ecdfea9eb75047c6b071cf17ecbd3c04d3cbc6d717f99",
+    "receiver.py": "b77621c7a7d2700c13b27fb21f872d7ec6ad6d176591391a05c5e36c0b5c6de6",
     "webhook.py": "4974da4c9d3481b1252148ab9370c4161a32c6944f7ed6927a1221ea246b8162",
     "ledger.py": "b12c33e27e1a25b8355c0c0137774fc42a21708872315f49a2bedce0b2e71bd2",
-    "test_wire.py": "df7cac56694e9c2df459bdca7364b16c4ffc312a91d7ae7a8f400b3d873d1584",
+    "test_wire.py": "780232d91f628b2e4fa4f7abe4e3d156d0a98e75b007e1c122be2635076f47e2",
     "test_ledger.py": "9b6052c00f2a524bfeeeccf798cc7ad7addf060f8249f358cb3c423230dc359f",
-    "package_candidate.py": "65d2f2ab797a8126d4e2c40cf763bc2f770bcb710c85428fb539a0d7e4300342",
+    "package_candidate.py": "99c91be65e4b646bfa1e1a8660a4b3fc55ba3bedd13ca19c10643a192af9be2a",
     "requirements.txt": "bb068c7c0681cfac7f7e755f906eaa257c6e649a24f4a12170a58d331349e365",
-    "template.json": "3e80ab9aac4984982b3c0a58fe9d7a1a2172d3dd370497bbf1ac1f20a6c9d1b5"
-  }
+    "template.json": "7d6855d9199d48c2ad0d7dda428469c3225e6fde50e6124db59eb90284b7d270",
+    "iam-boundaries.json": "e06a397497baf2235bbcb6bce7a7e6fd2fff72d7f96f9a4b790f14b60edbbba8",
+    "bootstrap_policy.py": "0ff3b0063af92d1ce79c5f4462a4bd73a0263fb1c2bdfee9eb1de08593d1fa23",
+    "bootstrap_owner.py": "e84b9f2d047a21e43c72ffdb71eecb2d6919abff3ef75830953b1fd024c4e53c",
+    "prepare_operator.py": "3de6c1c64e3c509279363bdcc5a3ddbcbf1c88f27a91eee1646d795872513f57",
+    "test_bootstrap.py": "b944c43ff710e56c19d40dfda155bc4952deefd212fd7c191cd19bf053e7aa66"
+  },
+  "bootstrap_scope": "Offline pure policy renderer, owner bootstrap mock workflow only, exact ID/version/role conditions; real owner execution not approved or performed"
 }

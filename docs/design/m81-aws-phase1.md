@@ -38,3 +38,11 @@
 MCP Events/subscribe、自動起床・定時収集、実SNS/新聞、既存SSP Relay移行、PC/ngrok公開、恒久的な応答自動化、VPC/NAT/EC2/追加CMK・外部一般公開・他会話/データへのアクセスは第1フェーズ外。AWS資源に変更を加えるまで既存C候補は停止し、M81全体の完了とは別とする。
 
 オフライン最終検証39/39、東京cfn-lint 1.64.0 exit0、固定SDK同梱ZIP反復一致（[検証記録](../../experiments/m81-partner-pilot/verification.json)）。実AWS管理権限・正式OAuth/JWT/両クライアント接続・Grok書込承認・実Webhook/本番データはまだ未実証。次は本人の管理用ID/MFA・予算/期限・OAuth条件の確定と作成gateであり、これ以上の機能追加を先行させない。
+
+## 追補：専用権限・命名・既存API ID固定（2026-12-30 JST）
+
+本人指示：実AWSリソース/ポリシー/role名にマイルストーン名を入れない。開発管理のみM81、実名前は `assistant-bridge`。汎用admin作成・MFA登録/ログイン済み（本人報告）、既存adminは維持。本人条件は月平均$1/日、7日$2運用目安（硬上限なし）。Lambda unreserved concurrency=102以上が必要で、本人実測回答待ち。root MFA登録確認、Cognito Essentialsまたは既存IdPの正式選択、作成の明示承認は前提として残る。費用・資格・認証は未実施。
+
+旧API本体をCFNで新規作成する案は取り消し、root一度の閉鎖bootstrapでexact API IDを取得する（disable execute-api endpoint、stage/route/integration/authorizer無し）。V2の子タグ継承を仮定せず、そのID下に限定したCFN service roleと版固定S3 template/ZIP、別々の期限付きruntime permissions boundary、adminの期限/MFA/対象限定managed pilot grantsによって委譲。CFNにrole作成/inline設定を許すのは対応するroot固定boundary必須、boundary/CFN roleへの任意更新・ユーザー自己権限操作は不可。CFNにはAPI子のみ、初期closed→metadata→JWT ingress→dispatch→closedを独立gate。通常の終了はadminで行い、自分のexact pilot grantsのみ最後にdetach、不要なroot再ログインを減らす。作成途中不明は自動再試行なし、閉鎖維持と残存確認。
+
+本人用の具体手順・公式資料：[bootstrap手渡し](../../experiments/m81-partner-pilot/BOOTSTRAP-HANDOFF.md)。OAuth優先候補Cognito Essentials（managed login resource binding / code+PKCE、2主体/role別URL/scope、自己登録・公開DCR・M2M無し）。既存OAuth利用も可、Grok含む実クライアント対応と公式書込承認は別gate。合成fixtureでポリシーと全owner workflow（fake AWS only）を検証。IAM Access Analyzer実検査やactual CloudShell MFAはこれからであり、実現場のdependent actionsを満たすと断定しない。実AWS/課金/鍵/外部POST未実施。

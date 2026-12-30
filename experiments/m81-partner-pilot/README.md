@@ -1,6 +1,6 @@
-# M81 AWS 第1フェーズ：専用合成 ping/pong
+# M81 AWS 第1フェーズ：AssistantBridge 専用合成 ping/pong
 
-このディレクトリは羽衣ちゃん（Dot）と文鳩（Grok Bot）の単発AWS経由相互連携だけを検証する。既存Dropbox新聞配信、SSP、公開ニュース、Events、Scheduler、定時収集とは独立。実AWS資源・資格・外部POST・課金は未実施。対象外を復活させない。運用・承認・停止は [IAC-OPERATIONS.md](IAC-OPERATIONS.md)、設計は [m81-aws-phase1.md](../../docs/design/m81-aws-phase1.md)。
+このディレクトリは羽衣ちゃん（Dot）と文鳩（Grok Bot）の単発AWS経由相互連携だけを検証する。既存Dropbox新聞配信、SSP、公開ニュース、Events、Scheduler、定時収集とは独立。実AWS資源・資格・外部POST・課金は未実施。対象外を復活させない。運用・承認・停止は [IAC-OPERATIONS.md](IAC-OPERATIONS.md) および [本人手渡し手順](BOOTSTRAP-HANDOFF.md)、設計は [m81-aws-phase1.md](../../docs/design/m81-aws-phase1.md)。
 
 ## 合成契約（第1フェーズのみ）
 
@@ -40,3 +40,9 @@ cfn-lint -r ap-northeast-1 -t template.json
 ```
 
 試験・ZIPの証拠は [verification.json](verification.json)。CFN gate、実運用の承認と費用見積は運用資料を参照。ZIP/実鍵をGitへ保存せず、固定ソースと依存から再生成する。
+
+## 本人用bootstrap・厳密IDの分離
+
+実AWS上の名前は `assistant-bridge` に統一。M81はGit/設計の開発管理名だけ。rootは明示作成gate成立後に閉鎖API（endpoint disabled、stage/routeなし）を先行作成してIDを確定し、専用S3のexact版とrole境界、CFN service role、既存adminの期限/MFA限定pilot grantを作る。CFNはAPI IDをparameter参照し子だけ作成。role境界/ポリシー/固定テンプレートへの任意変更権限は委譲しない。Cognitoは本人同意時のみ閉鎖poolを作り、exact poolの限定設定権限をadminに付与。実IdP・AWS context/署名・MFA・OAuth・実書込は未確認、実資源作成無し。
+
+`bootstrap_policy.py` と `prepare_operator.py` はオフラインpure生成器。`bootstrap_owner.py` は将来本人が実行するAWS操作手順で、今回実行していない（全workflow試験はfake AWSのみ）。**bootstrap_owner.py をローカル回帰として実AWSに対して起動しない。** `test_bootstrap.py` のみ合成検査。実構築前は [本人手渡し手順](BOOTSTRAP-HANDOFF.md) の承認条件・停止・片付けを参照。
