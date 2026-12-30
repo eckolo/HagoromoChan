@@ -40,3 +40,12 @@
 重要：日次の既存不変UUID・本文・送達台帳だけが送達所有と重複排除の正本。受入側でreport claimを先に作らない。日次の新聞取り込みと日次自身の送付をDropbox receipt書込失敗で阻害しない（状態は別に記録）。日次送達前に整合するreport claimを作るなら同一日次処理だけ。失敗や未知は日次を遅延させず、独立receiptは未確認／failed/unknown。日次送達確認後にのみ対応する出典・variant・有効claimを確認したackを作る。確認不能なら嘘のack/claimや新規配信で埋め合わせない。元日次UUID/本文/送達経路を変更せず、既送/未知は同一記録で観測。初回朝刊が読取合格ならこの日次統合を適用、合成手紙往復はM81受入結果だけ。手紙失敗によって日次を止めない。既存文鳩07:30/11:30の予約に変更を加えない。
 
 正式導入の条件と実行契約は [正式運用専用文書](PRODUCTION-DOT-AUTOMATION.md)。初回は既に固定した4ファイル版 01526adb…で検証継続可能。本最新版のrun_post.pyを使う場合に限り同一SHAの5ファイルを揃える。
+
+
+## 12/31初回実測後のオフライン修正候補
+
+固定初回版01526adでは実朝刊が到着したが、両軸official_webがunavailable/none/0でqueryが空文字のためinvalid_inputとなった。明示されたunavailable/none/0の組合せに限り厳密な空文字を許容。他の非空query・型・時刻・件数・出典との相関は不変。空白だけ・null・usable状態の空文字は拒否。
+
+同版は受領JSONの公式抽出が正規metadata bytesより末尾LF1個多い実例（577→578、612→613、元の末尾LF付き578→579）も厳密拒否した。新候補の一般captureはJSONを従来どおり厳密に扱う。専用capture_receiptだけ、同一metadata前後、exact ID/rev/path/時刻/サイズ、抽出UTF-8がsize+1で末尾LF（CRLFではない）の場合のみ最後のLF1個を除く。残る内容はcompactの厳密JSON（元の末尾LF無し又は1個）、正規receipt path・状態ごとの閉じた項目集合に限定。CLIは実post identity/canonical digest・返信相関・decision/claim/ack digest chainを従来どおり照合し、新規receipt fenceは同じ実行の完了・exact ID・期待canonical内容独立照合を維持。未知の成否、別ID、サイズ違い、余分な項目、重複キー、CRLF差、不一致digestは救済しない。生バイト同一・署名・真正性の証明ではない。
+
+この追補は初回固定版の結果を遡及変更しない。50件の合成・実測形状再構成CLI回帰PASS（うち旧47件）。新候補の実データ読戻し・独立出典確認・未作成ackの正規手続き・旧試験停止は別の受入。既存Dropboxの再投函/上書き・実送信/実登録/停止・日次ready書込・正式化・main/AWSの変更を行わない。

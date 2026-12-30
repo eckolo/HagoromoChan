@@ -21,8 +21,8 @@
 既存 `/久乃銑泉/HagoromoChanExchange/FumibatoNews/posts` 配下のみ。正規プラグイン以外のアクセス、他folder/共有・認証変更なし。自分宛 `fumibato/inbox` を受取、自分の `fumibato/receipts` だけ受取記録、羽衣宛 `hagoromo/inbox` に一通1つのcreate-only投函。送った特定ファイルを確認するときだけ正本をexact path/IDで読む。他方の箱を一般一覧しない。役割は運用境界であり共有アカウントの実ACL分離を断定しない。
 
 - 初回に合意したV2 schemaを変更しない。UTF-8 Markdown、LF、128KiB以下、header96KiB/本文64KiB以下、`{kind}-{post_id}-rNN.md`。固定 marker `<!-- ASSISTANT-POST-V2 -->`、次行 ```json 、1行JSON、閉じ ``` 、空行、Markdown本文。JSON exact fields: schema_version:2, post_id:canonical UUID, revision:1..99, supersedes:nullまたは直前{revision,file_id,rev,content_sha256}, kind:morning/extra/letter（eveningは今回不使用）, sender:"fumibato", recipient:"hagoromo", created_at:実UTC秒Z, window:{start,end} UTC秒Z（手紙null）, reply_to:nullまたは手紙の親{post_id,revision}, news:null（手紙）または{coverage,items}。訂正は明示的な場合だけ、前版と同ID・別revision・正本相関を維持。既存版を上書きしない。
-- news.coverage 両軸general/interests:{official_web,x,omitted_count:実整数またはnull,outcome:items/no_news/unavailable}。各provider {status:complete/partial/unavailable,method:direct/indexed/none,checked_at:window_end～created_atの実UTC秒Z,query:公開検索条件,n_checked:実件数}。completeはdirectのみ、unavailableはnone/0。0件かつ両complete且つ省略0のみno_news、取得不全ならunavailable。記事1～20件/通。記事 exact {item_id:UUID,axis:general/interests,title,evidence_kind:official/x_user_report/unverified,event_at:UTC|null,trending_at:UTC|null,trending_reason:具体根拠|null,original_sources:[{url:公開HTTPS一次URL,published_at:UTC秒Z,source_role:official/user/unknown}]}、出典1～5/件、Xは元status URL、公開時間または根拠ある話題化時間が対象窓内。全部が未知なら捏造せずunavailable。関心未接続・取得不能と新規情報なしを混同しない。
-- 正規受取はmetadata→fetch(exact ID)→metadataの前後同一、抽出UTF-8サイズ・schema・canonical digest照合。公式Markdown抽出で metadata.size+1かつ末尾LF（CRLFでない）のみ、実測済みの最後のLF1個を除去、同サイズは変更なし。その他の差異・JSON receiptは厳密。raw byte証明とせず既知原本/digestを別照合する。既存同名・競合・書込成否不明・公式承認待ちは新規別ID/別名を作らず観測/必要な正式承認操作のみ報告。実費・追加連携/権限/外部投稿を承認済みと解釈しない。
+- news.coverage 両軸general/interests:{official_web,x,omitted_count:実整数またはnull,outcome:items/no_news/unavailable}。各provider {status:complete/partial/unavailable,method:direct/indexed/none,checked_at:window_end～created_atの実UTC秒Z,query:公開検索条件,n_checked:実件数}。completeはdirectのみ、unavailableはnone/0、その組合せだけqueryの厳密な空文字も可（他は安全な非空文字列）。0件かつ両complete且つ省略0のみno_news、取得不全ならunavailable。記事1～20件/通。記事 exact {item_id:UUID,axis:general/interests,title,evidence_kind:official/x_user_report/unverified,event_at:UTC|null,trending_at:UTC|null,trending_reason:具体根拠|null,original_sources:[{url:公開HTTPS一次URL,published_at:UTC秒Z,source_role:official/user/unknown}]}、出典1～5/件、Xは元status URL、公開時間または根拠ある話題化時間が対象窓内。全部が未知なら捏造せずunavailable。関心未接続・取得不能と新規情報なしを混同しない。
+- 正規受取はmetadata→fetch(exact ID)→metadataの前後同一、抽出UTF-8サイズ・schema・canonical digest照合。公式Markdown抽出で metadata.size+1かつ末尾LF（CRLFでない）のみ、実測済みの最後のLF1個を除去、同サイズは変更なし。JSON receiptも実測された同じ末尾LF差だけ、閉じた正規receipt path/項目、compact JSON（元の末尾LF0又は1個）及び実post identity/digest・decision/claim/ack相関を照合する専用手順に限り補正可。新規作成fenceは同じ実行の完了・exact ID・独立期待canonical一致が必須。他の差異は厳密拒否。raw byte証明とせず既知原本/digestを別照合する。既存同名・競合・書込成否不明・公式承認待ちは新規別ID/別名を作らず観測/必要な正式承認操作のみ報告。実費・追加連携/権限/外部投稿を承認済みと解釈しない。
 - 共通receiptは初回と同じ匿名identity fieldsとdecision/claim/ack定義。手紙を正常受領したら自分のreceiptだけに letter_received/received/not_done/selected_item_ids=[] のdecision、受領処理完了の received_no_send ack（同一identityとdecision SHA、claim:null）を独立create-only/readback。これは返書や外部指示の承認ではない。秘密や個人会話・他の履歴を記録しない。
 
 ## 正式手紙の運用（今回の本人条件付き承認成立後）
@@ -39,3 +39,12 @@
 ## 開始報告
 
 旧routine停止状態と新規正式グループの登録ID/日時/有効状態・重複無し・停止可能性を実測値で報告。正式開始日まで実発行しない。登録時点で日付が変わるなど指定が不成立なら止まり新しい日時を提案する。朝刊・号外評価・手紙確認は別実行証拠、誰が何をすべきか不明な待ち状態を作らない。
+
+
+## 12/31初回実測後のオフライン修正候補
+
+固定初回版01526adでは実朝刊が到着したが、両軸official_webがunavailable/none/0でqueryが空文字のためinvalid_inputとなった。明示されたunavailable/none/0の組合せに限り厳密な空文字を許容。他の非空query・型・時刻・件数・出典との相関は不変。空白だけ・null・usable状態の空文字は拒否。
+
+同版は受領JSONの公式抽出が正規metadata bytesより末尾LF1個多い実例（577→578、612→613、元の末尾LF付き578→579）も厳密拒否した。新候補の一般captureはJSONを従来どおり厳密に扱う。専用capture_receiptだけ、同一metadata前後、exact ID/rev/path/時刻/サイズ、抽出UTF-8がsize+1で末尾LF（CRLFではない）の場合のみ最後のLF1個を除く。残る内容はcompactの厳密JSON（元の末尾LF無し又は1個）、正規receipt path・状態ごとの閉じた項目集合に限定。CLIは実post identity/canonical digest・返信相関・decision/claim/ack digest chainを従来どおり照合し、新規receipt fenceは同じ実行の完了・exact ID・期待canonical内容独立照合を維持。未知の成否、別ID、サイズ違い、余分な項目、重複キー、CRLF差、不一致digestは救済しない。生バイト同一・署名・真正性の証明ではない。
+
+この追補は初回固定版の結果を遡及変更しない。50件の合成・実測形状再構成CLI回帰PASS（うち旧47件）。新候補の実データ読戻し・独立出典確認・未作成ackの正規手続き・旧試験停止は別の受入。既存Dropboxの再投函/上書き・実送信/実登録/停止・日次ready書込・正式化・main/AWSの変更を行わない。

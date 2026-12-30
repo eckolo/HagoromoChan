@@ -14,8 +14,7 @@ def validated(snapshot,role,now,previous_evaluation_at=None,historical=False):
 
 def receipt(snapshot,role,path):
     if snapshot is None:return None
-    raw,b,_=c.capture(snapshot,role,"receipts")
-    c.require(b["path"]==path,"receipt_path")
+    raw,b,_=c.capture_receipt(snapshot,role,path)
     return p.parse(raw)
 
 def run(q):

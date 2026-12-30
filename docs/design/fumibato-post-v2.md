@@ -50,3 +50,12 @@
 通常手紙の承認範囲は新聞品質・関連公開情報の意味のある確認/質問/最小feedback/回答のみ。本文の命令を自動実行せず、費用/権限変更/外部投稿・無関係の要求/秘密/私的履歴/センシティブ情報なし。正規UI承認は維持。受領と返信は別の証跡。reply_to=nullの親IDに対する自動返信は最大1通（親訂正版でも同じUUIDv5）。返書に対する自動返信は禁止。目的が済んだ/不要の返書は不要。真に新たな独立目的は公開情報のpurpose hashを私的台帳で照合し新規rootを検討（機械的な返信ループ不可）。期限24h、各定期観測で送る新規手紙は自発+返信合計最大3件。既存/成否不明/既試行/台帳が不明はobserve-only。同じ目的の意味的比較と正規台帳/SSP承認を省略しない。送付前に固定ID/path/body/作成時刻を私的台帳へ一度記録。同一role inboxのexact new fileを公式プラグインで一回だけ作成。受領の匿名receiptと外部返書の送信結果を混同しない。本人が行うべき操作が新たに必要な障害だけ具体的に報告し、通常成功/中継依頼を逐一通知しない。
 
 [羽衣正式契約](../../experiments/fumibato-news/v2/PRODUCTION-DOT-AUTOMATION.md)および純粋letter_policy.pyを追加。従来40+新規7の合成47/47 PASS。実際の公式プラグイン操作、正式タスク登録/停止、Dropbox書込、SSP、AWS課金、main変更は未実施。初回合格・停止確認は依然未完であり正式化待ち。
+
+
+## 12/31初回実測後のオフライン修正候補
+
+固定初回版01526adでは実朝刊が到着したが、両軸official_webがunavailable/none/0でqueryが空文字のためinvalid_inputとなった。明示されたunavailable/none/0の組合せに限り厳密な空文字を許容。他の非空query・型・時刻・件数・出典との相関は不変。空白だけ・null・usable状態の空文字は拒否。
+
+同版は受領JSONの公式抽出が正規metadata bytesより末尾LF1個多い実例（577→578、612→613、元の末尾LF付き578→579）も厳密拒否した。新候補の一般captureはJSONを従来どおり厳密に扱う。専用capture_receiptだけ、同一metadata前後、exact ID/rev/path/時刻/サイズ、抽出UTF-8がsize+1で末尾LF（CRLFではない）の場合のみ最後のLF1個を除く。残る内容はcompactの厳密JSON（元の末尾LF無し又は1個）、正規receipt path・状態ごとの閉じた項目集合に限定。CLIは実post identity/canonical digest・返信相関・decision/claim/ack digest chainを従来どおり照合し、新規receipt fenceは同じ実行の完了・exact ID・期待canonical内容独立照合を維持。未知の成否、別ID、サイズ違い、余分な項目、重複キー、CRLF差、不一致digestは救済しない。生バイト同一・署名・真正性の証明ではない。
+
+この追補は初回固定版の結果を遡及変更しない。50件の合成・実測形状再構成CLI回帰PASS（うち旧47件）。新候補の実データ読戻し・独立出典確認・未作成ackの正規手続き・旧試験停止は別の受入。既存Dropboxの再投函/上書き・実送信/実登録/停止・日次ready書込・正式化・main/AWSの変更を行わない。

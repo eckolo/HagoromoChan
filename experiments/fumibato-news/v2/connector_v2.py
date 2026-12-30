@@ -5,6 +5,7 @@ unmodified, successful results of authorized official plugin calls.
 import datetime as dt
 import re
 import json
+import post_core as p
 ROOT="/久乃銑泉/HagoromoChanExchange/FumibatoNews/posts"
 ROLES=("hagoromo","fumibato")
 MAX_BYTES=128*1024
@@ -57,7 +58,7 @@ def metadata(payload,role,box):
     require(not isinstance(f.get("permissions"),dict) or f["permissions"].get("can_read",True) is not False,"permission")
     return {"path":path,"file_id":f["id"],"rev":f["rev"],"server_modified":time(f.get("server_modified")).isoformat(timespec="microseconds").replace("+00:00","Z"),"size":f["size"]}
 
-def capture(snapshot,role,box="inbox"):
+def capture(snapshot,role,box="inbox",*,_receipt_extra_lf=False):
     a=metadata(snapshot["before"],role,box);b=metadata(snapshot["after"],role,box)
     require(a==b,"metadata_changed")
     f=snapshot["fetch"]
@@ -72,14 +73,54 @@ def capture(snapshot,role,box="inbox"):
     except UnicodeError: raise BoundaryError("utf8") from None
     # Observed official Markdown fetch appends one trailing LF to a 329-byte
     # file, returning 330 UTF-8 bytes while metadata is unchanged. Reverse
-    # only that single-byte boundary transformation for inbox Markdown.
-    # This is a canonical extracted-text proof, not a raw Dropbox hash.
-    # Do not trim whitespace broadly or infer any JSON receipt behavior.
-    if box=="inbox" and len(raw)==a["size"]+1 and raw.endswith(b"\n") and not raw.endswith(b"\r\n"):
-        raw=raw[:-1]
+    # Only the observed single-byte boundary transformation. Receipt JSON
+    # additionally requires the closed schema and concrete identity verification
+    # at the designated call sites; generic JSON capture remains strict.
+    if len(raw)==a["size"]+1 and raw.endswith(b"\n") and not raw.endswith(b"\r\n"):
+        if box=="inbox":
+            raw=raw[:-1]
+        elif box=="receipts" and _receipt_extra_lf:
+            raw=raw[:-1]
+            _check_normalized_receipt(raw,a["path"],role)
     require(len(raw)==a["size"],"extraction_size")
     a.pop("size")
     return raw,a,dict(a)
+
+def _check_normalized_receipt(raw,path,role):
+    """Narrow observed JSON extraction case, not raw-byte authentication.
+
+    Only a compact strict JSON receipt, optionally ending in its own LF.
+    The caller MUST still verify the receipt against its actual post and
+    decision/claim digest chain, or independently expected fresh receipt.
+    """
+    obj=p.parse(raw)
+    require(type(obj) is dict,"receipt_shape")
+    common={"schema_version","post_id","revision","kind","sender","recipient",
+            "source_file_id","source_rev","source_server_modified","content_sha256","delivery_id"}
+    extras={
+        "decided":("decision",{"state","action","reason","independent_verification","decided_at","selected_item_ids"}),
+        "claimed":("claim",{"state","decision_sha256","attempt_id","claimed_at"}),
+        "acknowledged":("ack",{"state","decision_sha256","claim_sha256","result","acknowledged_at"}),
+    }
+    state=obj.get("state")
+    require(type(state) is str and state in extras,"receipt_shape")
+    suffix,fields=extras[state]
+    require(set(obj)==common|fields,"receipt_shape")
+    require(type(obj["schema_version"]) is int and obj["schema_version"]==2
+            and obj["recipient"]==role and obj["sender"] in ROLES
+            and obj["sender"]!=role,"receipt_shape")
+    require(path==p.receipt_path(role,obj["kind"],obj["post_id"],obj["revision"],suffix),"receipt_path")
+    compact=json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8")
+    require(raw in (compact,compact+b"\n"),"receipt_extraction_shape")
+
+
+def capture_receipt(snapshot,role,expected_path):
+    """Designated receipt candidate only; caller must complete full verification."""
+    check_path(expected_path,role,"receipts")
+    raw,m,a=capture(snapshot,role,"receipts",_receipt_extra_lf=True)
+    require(m["path"]==expected_path,"receipt_path")
+    return raw,m,a
+
 
 def scan_pages(pages,role,box="inbox"):
     root=folder(role,box);pattern=regex(box)
@@ -138,7 +179,7 @@ def fresh_receipt_fence(expected_path,expected_raw,upload_result,snapshot,*,role
         require(current_attempt is True and upload_result.get("status")=="completed","ownership")
         f=upload_result["file"]
         require(f["object_type"]=="file" and f["path_display"]==expected_path,"identity")
-        raw,m,_=capture(snapshot,role,"receipts")
+        raw,m,_=capture_receipt(snapshot,role,expected_path)
         require(f["file_id"]==m["file_id"] and m["path"]==expected_path,"identity")
         if f.get("modified_time") is not None:require(time(f["modified_time"])==time(m["server_modified"]),"timestamp")
         require(_canonical(raw)==_canonical(expected_raw),"content")

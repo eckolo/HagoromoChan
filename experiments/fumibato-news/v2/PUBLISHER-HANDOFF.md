@@ -43,7 +43,7 @@ JSON exact fields（余分なキー禁止）：
 - window: 朝刊は {"start":UTC時刻,"end":UTC時刻}、手紙はnull。朝刊のstart/endは前日JST 00:00 と当日JST 00:00。
 - reply_to: 朝刊はnull、返書は {"post_id":受信手紙のUUID,"revision":受信手紙の整数版}
 - news: 手紙はnull、新聞は {"coverage":{"general":軸結果,"interests":軸結果},"items":[記事,...]}。
-  - 各軸結果は {"official_web":取得結果,"x":取得結果,"omitted_count":整数またはnull,"outcome":"items"|"no_news"|"unavailable"}。各取得結果は {"status":"complete"|"partial"|"unavailable","method":"direct"|"indexed"|"none","checked_at":UTC,"query":公開検索条件（アカウント情報を含めない）,"n_checked":整数}。completeはdirectのみ、unavailableはnoneかつ0、partialはdirectまたはindexed。調査時刻checked_atはwindow_end～created_at。項目0かつ両方complete、omitted_count=0のみno_news、0で取得不全ならunavailable。関心が未知なら取得不能を明記する。
+  - 各軸結果は {"official_web":取得結果,"x":取得結果,"omitted_count":整数またはnull,"outcome":"items"|"no_news"|"unavailable"}。各取得結果は {"status":"complete"|"partial"|"unavailable","method":"direct"|"indexed"|"none","checked_at":UTC,"query":公開検索条件（アカウント情報を含めない）,"n_checked":整数}。completeはdirectのみ、unavailableはnoneかつ0でqueryは厳密な空文字も可（他は安全な非空文字列）、partialはdirectまたはindexed。調査時刻checked_atはwindow_end～created_at。項目0かつ両方complete、omitted_count=0のみno_news、0で取得不全ならunavailable。関心が未知なら取得不能を明記する。
   - 各記事は {"item_id":UUID,"axis":"general"|"interests","title":短いタイトル,"evidence_kind":"official"|"x_user_report"|"unverified","event_at":UTCまたはnull,"trending_at":UTCまたはnull,"trending_reason":話題性の根拠,"original_sources":[{"url":公開HTTPS原文URL,"published_at":UTC,"source_role":"official"|"user"|"unknown"},...] }。原文URLは1～5件。X URLはx.com/twitter.comの元status URLのみ。trending_atがnullならtrending_reasonもnull、存在する場合は400文字以内の具体的根拠。公開時刻または根拠ある話題化時刻が対象期間内。古い原資料を当日話題の根拠にする場合はtrending_atと具体的根拠が必要。推定時刻は禁止。取得不能の媒体を取得済と扱わない。
 
 ## 4. 初回手紙合成往復
@@ -65,3 +65,12 @@ JSON exact fields（余分なキー禁止）：
 本人最新指示で羽衣が受領・検証済み朝刊を既存08:30の日次定例に選別整理して原本と共に報告する。文鳩は従来どおり正本投函だけを行うので登録・時刻・原稿schema・手紙試験を変更する必要はない。文鳩から本人への直接送信・追加routine・原稿再発行を行わない。
 
 正式導入には初回合格・旧試験停止確認後の [一括正式化手渡し](PRODUCTION-PUBLISHER-HANDOFF.md) を使う。初回指示を再登録しない。
+
+
+## 12/31初回実測後のオフライン修正候補
+
+固定初回版01526adでは実朝刊が到着したが、両軸official_webがunavailable/none/0でqueryが空文字のためinvalid_inputとなった。明示されたunavailable/none/0の組合せに限り厳密な空文字を許容。他の非空query・型・時刻・件数・出典との相関は不変。空白だけ・null・usable状態の空文字は拒否。
+
+同版は受領JSONの公式抽出が正規metadata bytesより末尾LF1個多い実例（577→578、612→613、元の末尾LF付き578→579）も厳密拒否した。新候補の一般captureはJSONを従来どおり厳密に扱う。専用capture_receiptだけ、同一metadata前後、exact ID/rev/path/時刻/サイズ、抽出UTF-8がsize+1で末尾LF（CRLFではない）の場合のみ最後のLF1個を除く。残る内容はcompactの厳密JSON（元の末尾LF無し又は1個）、正規receipt path・状態ごとの閉じた項目集合に限定。CLIは実post identity/canonical digest・返信相関・decision/claim/ack digest chainを従来どおり照合し、新規receipt fenceは同じ実行の完了・exact ID・期待canonical内容独立照合を維持。未知の成否、別ID、サイズ違い、余分な項目、重複キー、CRLF差、不一致digestは救済しない。生バイト同一・署名・真正性の証明ではない。
+
+この追補は初回固定版の結果を遡及変更しない。50件の合成・実測形状再構成CLI回帰PASS（うち旧47件）。新候補の実データ読戻し・独立出典確認・未作成ackの正規手続き・旧試験停止は別の受入。既存Dropboxの再投函/上書き・実送信/実登録/停止・日次ready書込・正式化・main/AWSの変更を行わない。

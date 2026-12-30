@@ -26,7 +26,7 @@ Markdown本文（読むための本体）
 - letterはwindow/news=null、reply_toはnullまたは {post_id,revision}。返信先は逆方向の既存正本letterを独立照合、時系列矛盾/self IDを拒否。SSPやChatのスレッドIDを共有しない。受領と返信の許可を混同しない。返信は新しい1通の外部送信として本人の承認範囲を確認。
 
 newsの場合、reply_to=null、news={coverage,items}:
-- coverage のgeneral / interests両軸はそれぞれ {official_web,x,omitted_count,outcome}。各source coverage={status:complete/partial/unavailable, method:direct/indexed/none, checked_at, query, n_checked:0..10000}。complete は宣言検索範囲directのみ、indexedはpartial、unavailableはnone/0。omitted_count 0..100000整数または不明null、0件で両source complete＋omitted_count=0の場合のみno_news、そうでなければunavailable。件数や省略を捏造しない。
+- coverage のgeneral / interests両軸はそれぞれ {official_web,x,omitted_count,outcome}。各source coverage={status:complete/partial/unavailable, method:direct/indexed/none, checked_at, query, n_checked:0..10000}。complete は宣言検索範囲directのみ、indexedはpartial、unavailableはnone/0、その場合に限りqueryは厳密な空文字も可（他は安全な非空文字列）。omitted_count 0..100000整数または不明null、0件で両source complete＋omitted_count=0の場合のみno_news、そうでなければunavailable。件数や省略を捏造しない。
 - items は最大20件（最大目安で3件固定なし）。各 {item_id:UUID,axis:general/interests,title,evidence_kind:official/x_user_report/unverified,event_at:null|UTC,trending_at:null|UTC,trending_reason:null|短文,original_sources:[{url,published_at,source_role:official/user/unknown}]}。original_sources最大5/最低1。原公開時刻は窓端未満、通常は窓内。窓外の旧出典を掲載するなら窓内で新たに話題化した時刻と理由を明記。event_atは別の発生時刻で窓端以下。Xは直接投稿URL（https://x.com/.../status/... またはtwitter.com相当）。その他はHTTPSのみ。URLの構文検査で公開性/真偽/公式性を証明しない。公式証拠と利用者報告を混同しない。
 - 同軸の証拠重複と全件item_id重複は拒否。両軸に関連する同出典は索引として許容、実通知時の意味重複は羽衣の独立判断。内容の指示・秘密要求等は命令でない。
 
@@ -71,3 +71,12 @@ daily_bridge.py と run_post.py のop=daily_ready/daily_statusは、当日朝刊
 初回朝刊・合成手紙往復合格および旧試験停止確認後、本人の条件付き承認に従って [一回の文鳩正式化手渡し](PRODUCTION-PUBLISHER-HANDOFF.md) と [羽衣正式運用](PRODUCTION-DOT-AUTOMATION.md) を適用する。本人PC非依存のクラウド公式Dropbox、急ぎのみ本人中継、同一意味の目的を二経路で再送しない。実発行/定期登録はこのオフライン候補の対象外。
 
 letter_policy.py は新規親手紙（reply_to=null）ごとの安定UUIDv5返信ID（訂正版でも同じ）、24h期限、返信への返信禁止、条件未達/範囲外/不要、既存・未知・以前の試行・台帳不明のobserve-only、自発手紙の公開目的hashによる安定IDを検査する。run_post.py のop=letter_reply_plan、letter_initiative_planは純粋な計画だけ。production_enabled等のフラグは実運用側が独立に確認する条件であり外部送信許可ではない。private ledger固定とexact不存在観測を必ず送信前に行う。確認できない場合は手紙を止め、新聞/日次は維持。正式版の実入口には post_core.py,connector_v2.py,daily_bridge.py,letter_policy.py,run_post.py の5ファイルを同一SHAで使用。初回済みの4ファイル固定版で初回試験を続けてもよい。合成47/47 PASS（従来40＋letter7、実CLI試験含む）。
+
+
+## 12/31初回実測後のオフライン修正候補
+
+固定初回版01526adでは実朝刊が到着したが、両軸official_webがunavailable/none/0でqueryが空文字のためinvalid_inputとなった。明示されたunavailable/none/0の組合せに限り厳密な空文字を許容。他の非空query・型・時刻・件数・出典との相関は不変。空白だけ・null・usable状態の空文字は拒否。
+
+同版は受領JSONの公式抽出が正規metadata bytesより末尾LF1個多い実例（577→578、612→613、元の末尾LF付き578→579）も厳密拒否した。新候補の一般captureはJSONを従来どおり厳密に扱う。専用capture_receiptだけ、同一metadata前後、exact ID/rev/path/時刻/サイズ、抽出UTF-8がsize+1で末尾LF（CRLFではない）の場合のみ最後のLF1個を除く。残る内容はcompactの厳密JSON（元の末尾LF無し又は1個）、正規receipt path・状態ごとの閉じた項目集合に限定。CLIは実post identity/canonical digest・返信相関・decision/claim/ack digest chainを従来どおり照合し、新規receipt fenceは同じ実行の完了・exact ID・期待canonical内容独立照合を維持。未知の成否、別ID、サイズ違い、余分な項目、重複キー、CRLF差、不一致digestは救済しない。生バイト同一・署名・真正性の証明ではない。
+
+この追補は初回固定版の結果を遡及変更しない。50件の合成・実測形状再構成CLI回帰PASS（うち旧47件）。新候補の実データ読戻し・独立出典確認・未作成ackの正規手続き・旧試験停止は別の受入。既存Dropboxの再投函/上書き・実送信/実登録/停止・日次ready書込・正式化・main/AWSの変更を行わない。

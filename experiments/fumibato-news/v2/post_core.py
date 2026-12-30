@@ -274,8 +274,13 @@ def validate_source_coverage(entry, end, created):
     req(entry["status"] in ("complete", "partial", "unavailable")
         and entry["method"] in ("direct", "indexed", "none"), "coverage_conflict")
     req(end <= utc(entry["checked_at"]) <= created, "invalid_checked_at")
-    safe_text(entry["query"], 500)
     integer(entry["n_checked"], 0, 10000)
+    # An unavailable provider did not execute a query; allow the exact empty
+    # string only in that explicit state. All usable/nonempty queries stay strict.
+    if not (type(entry["query"]) is str and entry["query"] == ""
+            and entry["status"] == "unavailable" and entry["method"] == "none"
+            and entry["n_checked"] == 0):
+        safe_text(entry["query"], 500)
     if entry["status"] == "unavailable":
         req(entry["method"] == "none" and entry["n_checked"] == 0, "coverage_conflict")
     elif entry["status"] == "complete":
