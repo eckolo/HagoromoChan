@@ -15,6 +15,8 @@ public partial class MainWindow
     private readonly CharacterReactionArtwork _reactionArtwork;
     private readonly DispatcherTimer _reactionTimer = new(DispatcherPriority.Background);
     private readonly ReactionFrameWake _reactionFrameWake = new();
+    private ReactionDiagnostic? _reactionDiagnostic;
+    private DispatcherTimer? _historyPriorityTimer;
     private string? _reactionRequestId;
     private bool _animationUnavailable;
     private bool _gazeSampling;
@@ -96,23 +98,51 @@ public partial class MainWindow
             var now = Environment.TickCount64;
             _cursorGaze.NotePanelInteraction(now);
             _reactions.ObservePanelInput(now, historyWheel);
+            _reactionDiagnostic?.Write("panel-input", $"history={historyWheel}");
         }
     }
 
     private void ObserveConfirmedHistoryMovement(long inputAt, long committedAt, double signedUnits)
     {
         _reactions.ObserveHistoryMovement(inputAt, committedAt, signedUnits);
-        bool NeedFrame(long now) => _reactionTimer.IsEnabled && !_reactionsClosed &&
-            _reactions.NeedsPriorityHistoryFrame(now);
+        SchedulePriorityHistoryFrame();
+    }
+
+    private bool NeedHistoryFrame(long now) => _reactionTimer.IsEnabled && !_reactionsClosed &&
+        _reactions.NeedsPriorityHistoryFrame(now);
+
+    private void SchedulePriorityHistoryFrame()
+    {
         var now = Environment.TickCount64;
-        if (!_reactionFrameWake.TryQueue(now, NeedFrame(now))) return;
-        // A sustained input stream can defer a Background timer. Queue one
-        // asynchronous sample at Input priority after the confirmed movement,
-        // never render synchronously inside the wheel/layout callback.
+        if (!NeedHistoryFrame(now)) return;
+        if (!_reactionFrameWake.TryQueue(now, true))
+        {
+            // A threshold can arrive just after a normal sample. Do not
+            // depend on the Background timer receiving a turn before expiry.
+            if (_historyPriorityTimer is null)
+            {
+                _historyPriorityTimer = new DispatcherTimer(DispatcherPriority.Input)
+                { Interval = TimeSpan.FromMilliseconds(ReactionFrameWake.MinimumIntervalMs) };
+                _historyPriorityTimer.Tick += (_, _) =>
+                {
+                    _historyPriorityTimer.Stop();
+                    var at = Environment.TickCount64;
+                    if (_reactionFrameWake.TryQueue(at, NeedHistoryFrame(at))) QueueHistoryFrame();
+                };
+            }
+            if (!_historyPriorityTimer.IsEnabled) _historyPriorityTimer.Start();
+            return;
+        }
+        QueueHistoryFrame();
+    }
+
+    private void QueueHistoryFrame()
+    {
+        // Same renderer, never synchronously inside wheel/layout callbacks.
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
             var at = Environment.TickCount64;
-            if (_reactionFrameWake.TryTake(at, NeedFrame(at))) RenderReactions(this, EventArgs.Empty);
+            if (_reactionFrameWake.TryTake(at, NeedHistoryFrame(at))) RenderReactions(this, EventArgs.Empty);
         }));
     }
 
@@ -161,7 +191,8 @@ public partial class MainWindow
 
             var leftPressed = System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed;
             var historyHeld = leftPressed && System.Windows.Input.Mouse.Captured is DependencyObject capture &&
-                (Window.GetWindow(capture) == _panels.Conversation || Window.GetWindow(capture) == _panels.Status);
+                (Window.GetWindow(capture) == _panels.Conversation || Window.GetWindow(capture) == _panels.Status) &&
+                !_panels.HistoryNavigationCaptured;
             _reactions.ObservePanelInputHeld(_imeComposing || _compositionJustEnded || historyHeld, now);
             var frame = _reactions.Sample(now);
             if (_localExitQueued && _reactions.ShutdownReady)
@@ -177,7 +208,9 @@ public partial class MainWindow
                 direction = _panels.UnreadDirection(bounds);
 
             var image = _reactionArtwork.Frame(frame.Artwork, progress, direction.X, direction.Y, frame.ArtworkCell);
-            if (!ReferenceEquals(image, MascotImage.Source)) MascotImage.Source = image;
+            var changed = !ReferenceEquals(image, MascotImage.Source);
+            if (changed) MascotImage.Source = image;
+            _reactionDiagnostic?.Write("render", $"pose={frame.Pose} artwork={frame.Artwork} cell={frame.ArtworkCell} changed={changed} elapsed={frame.ElapsedMs} cursor={cursorDirection.HasValue} waitWindow={target.HasValue} held={historyHeld} enabled={AnimationsEnabled}");
             // The same playback result supplies its cadence; short drawn frames
             // need a tick within the shortest exposure without changing other poses.
             var interval = frame.SamplingIntervalMs;
@@ -204,6 +237,10 @@ public partial class MainWindow
         if (_reactionsClosed) return;
         _reactionsClosed = true;
         _reactionTimer.Stop();
+        _historyPriorityTimer?.Stop();
+        _panels.MotionTrace = null;
+        _reactions.MotionTrace = null;
+        _reactionDiagnostic?.Dispose();
         _reactionTimer.Tick -= RenderReactions;
         SystemParameters.StaticPropertyChanged -= ReactionSystemSettingChanged;
         ResetWindowGaze();

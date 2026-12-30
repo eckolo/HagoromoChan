@@ -8,22 +8,23 @@ internal enum ContextualFeature { None = 0, RapidVisibleHistory = 1, MultipleCon
 
 internal sealed class ContextualReactionSelection
 {
-    internal const long MovementWindowMs = 1000, QuietMs = ScrollGestureLease.QuietMs,
-        MovementStartFreshnessMs = 150, MovementExpiryMs = 1500,
+    internal const long MovementWindowMs = 1200, QuietMs = 420, EpisodeGapMs = 650,
+        MovementStartFreshnessMs = 210, MovementExpiryMs = 1500,
+        BriefMovementWindowMs = 700, RapidResponseCooldownMs = 4000,
         AwaitingDwellMs = 2000, AwaitingExpiryMs = 5000,
         SharedCooldownMs = 10000, IndividualCooldownMs = 30000;
-    internal const double MovementThreshold = 6, BodyUnitDip = 48;
+    internal const double MovementThreshold = 3, BriefMovementThreshold = 2, BodyUnitDip = 48;
     internal readonly record struct Offer(ContextualReactionKind Kind, long Version, long EligibleAt, long ValidUntil, ContextualFeature Features = ContextualFeature.None);
     private readonly Queue<(long At, double Units)> _moves = new();
     private long? _lastMove, _lastCommit, _rapidSince;
-    private int _direction;
     private bool _movementConsumed, _awaitingConsumed;
     private long? _awaitingSince, _awaitingRequestedAt, _lastAwaitingObservation, _awaitingInvalidatedAt;
     private long _version;
     private string? _readerOperation;
     private long _readerSince, _readerUntil;
     internal const long ReaderDwellMs = 1000;
-    private long? _lastEnd;
+    private long? _lastEnd, _lastRapidEnd;
+    private ContextualFeature _playingFeatures;
     private ContextualReactionKind? _playing;
     private readonly Dictionary<ContextualReactionKind, long> _lastEndByKind = [];
 
@@ -37,24 +38,24 @@ internal sealed class ContextualReactionSelection
             _lastCommit is long previousCommit && committedAt < previousCommit)
             return;
 
-        var direction = Math.Sign(signedUnits);
-        if (_lastMove is not long last || inputAt - last >= QuietMs || direction != _direction)
+        // A reversal is another actual display change, not a reset of
+        // the user's browsing episode. A prolonged gap does end the episode.
+        if (_lastMove is not long last || inputAt - last >= EpisodeGapMs)
             ResetMovement();
         else if (inputAt - last >= MovementStartFreshnessMs)
-            _rapidSince = null; // new onset window; never borrow a boundary from a dormant offer
-        _direction = direction;
+            _rapidSince = null; // fresh presentation, never borrow a dormant offer boundary
         _lastMove = inputAt;
         _lastCommit = committedAt;
-        // Bound retained evidence to the current rolling second. Capping a
+        // Bound retained evidence to the current rolling interval. Capping a
         // single input to 16 units follows the existing malformed-wheel guard;
         // even 16 units are only counted after actual movement is confirmed.
         while (_moves.TryPeek(out var first) && inputAt - first.At >= MovementWindowMs)
             _moves.Dequeue();
         if (_moves.Count >= 128) _moves.Dequeue();
         _moves.Enqueue((inputAt, Math.Min(Math.Abs(signedUnits), 16)));
-        // The reaction's onset is causal: the qualifying travel is known
+        // The reaction's onset is causal: the qualifying visual changes are known
         // only after presentation commits, not at the first wheel command.
-        if (_moves.Sum(move => move.Units) >= MovementThreshold)
+        if (ThresholdAt(committedAt) is not null)
             _rapidSince ??= committedAt;
         else
             _rapidSince = null;
@@ -65,7 +66,6 @@ internal sealed class ContextualReactionSelection
     {
         _moves.Clear();
         _lastMove = _lastCommit = _rapidSince = null;
-        _direction = 0;
         _movementConsumed = false;
         ++_version;
     }
@@ -144,6 +144,7 @@ internal sealed class ContextualReactionSelection
             _lastEndByKind.TryGetValue(offer.Kind, out var prior) && now - prior < IndividualCooldownMs)
             return false;
         _playing = offer.Kind;
+        _playingFeatures = offer.Features;
         ++_version;
         return true;
     }
@@ -162,6 +163,7 @@ internal sealed class ContextualReactionSelection
         _lastAwaitingObservation = null;
         _awaitingInvalidatedAt = null;
         _playing = null;
+        _playingFeatures = ContextualFeature.None;
         _readerOperation = null;
     }
 
@@ -169,33 +171,59 @@ internal sealed class ContextualReactionSelection
     // neutral gaze preference through continued rapid movement even after
     // its finite acting response was consumed. The lease quiet interval
     // models the end of operation; no unrelated input extends it.
+    // Measure crowded, confirmed visual changes, not wheel speed or
+    // net displacement. Three separate real inputs changing the presentation
+    // within 700 ms are enough to be crowded, or four within 1.2 s.
+    // Accumulated fractional body travel must still be meaningful; one
+    // large jump or a packet carrying many notches is a single operation.
+    private long? ThresholdAt(long now)
+    {
+        double total = 0, brief = 0;
+        long? sustainedUntil = null, briefUntil = null;
+        int distinct = 0, briefDistinct = 0;
+        long? lastInput = null;
+        foreach (var move in _moves.Reverse())
+        {
+            if (now - move.At >= MovementWindowMs) break;
+            total += move.Units;
+            bool newInput = lastInput != move.At;
+            if (newInput) { distinct++; lastInput = move.At; }
+            if (distinct >= 4 && total >= MovementThreshold) sustainedUntil ??= move.At + MovementWindowMs;
+            if (now - move.At >= BriefMovementWindowMs) continue;
+            brief += move.Units;
+            if (newInput) briefDistinct++;
+            if (briefDistinct >= 3 && brief >= BriefMovementThreshold) briefUntil ??= move.At + BriefMovementWindowMs;
+        }
+        return sustainedUntil is null ? briefUntil : briefUntil is null ? sustainedUntil :
+            Math.Max(sustainedUntil.Value, briefUntil.Value);
+    }
+
+    internal bool VisibleNavigationActive(long now) =>
+        _lastCommit is long committed && _lastMove is long last &&
+        now >= committed && now < last + QuietMs &&
+        _moves.Count > 0;
     internal bool RapidMovementActive(long now) =>
-        _rapidSince is long since && _lastCommit is long committed &&
-        _lastMove is long last && now >= since && now >= committed &&
-        now < last + QuietMs &&
-        _moves.Where(move => now - move.At < MovementWindowMs).Sum(move => move.Units) >= MovementThreshold;
+        _rapidSince is long since && now >= since && VisibleNavigationActive(now) && ThresholdAt(now) is not null;
 
     private (long EligibleAt, long Until)? Movement(long now)
     {
         if (_movementConsumed || !RapidMovementActive(now) ||
             _lastMove is not long last || _rapidSince is not long since ||
-            now >= last + MovementStartFreshnessMs)
+            now >= last + MovementStartFreshnessMs || ThresholdAt(now) is not long threshold)
             return null;
-        // Give a regular render tick (up to 100 ms) a short start window,
-        // never wait for quiet. A deferred safe boundary or an alternative
-        // inference answer arriving after that window is skipped. Include
-        // the rolling threshold's own exact expiry, not only the last input.
-        double units = 0;
-        foreach (var move in _moves.Reverse())
-        {
-            if (now - move.At >= MovementWindowMs) break;
-            units += move.Units;
-            if (units >= MovementThreshold)
-                return (since,
-                    Math.Min(last + MovementStartFreshnessMs, move.At + MovementWindowMs));
-        }
-        return null;
+        return (since, Math.Min(last + MovementStartFreshnessMs, threshold));
     }
+
+    private bool RapidReady(long now) => _lastRapidEnd is not long end || now - end >= RapidResponseCooldownMs;
+    private bool OrdinaryReady(long now, ContextualReactionKind kind) =>
+        (_lastEnd is not long end || now - end >= SharedCooldownMs) &&
+        (!_lastEndByKind.TryGetValue(kind, out var prior) || now - prior >= IndividualCooldownMs);
+
+    internal string Diagnose(long now) =>
+        $"units={_moves.Where(m=>now-m.At<MovementWindowMs).Sum(m=>m.Units):F3} observations={_moves.Count} distinctInputs={_moves.Select(m=>m.At).Distinct().Count()} " +
+        $"lastAge={(_lastMove is long at ? now-at : -1)} rapid={RapidMovementActive(now)} " +
+        $"fresh={Movement(now) is not null} consumed={_movementConsumed} rapidCooldown={(_lastRapidEnd is long end ? Math.Max(0,RapidResponseCooldownMs-(now-end)) : 0)} " +
+        $"sharedCooldown={(_lastEnd is long shared ? Math.Max(0,SharedCooldownMs-(now-shared)) : 0)} playing={_playing}";
 
     private (long EligibleAt, long Until)? Awaiting(long now)
     {
@@ -211,11 +239,12 @@ internal sealed class ContextualReactionSelection
         ContextualFeature allowedFeatures = ContextualFeature.RapidVisibleHistory | ContextualFeature.MultipleConfirmedReplies)
     {
         var kind = ContextualReactionKind.Confusion;
-        if (_playing.HasValue || !safeContext || !sharedReady || _lastEnd is long end && now - end < SharedCooldownMs ||
-            _lastEndByKind.TryGetValue(kind, out var prior) && now - prior < IndividualCooldownMs)
-            return null;
-        var movement = allowedFeatures.HasFlag(ContextualFeature.RapidVisibleHistory) ? Movement(now) : null;
-        var waiting = allowedFeatures.HasFlag(ContextualFeature.MultipleConfirmedReplies) ? Awaiting(now) : null;
+        if (_playing.HasValue || !safeContext) return null;
+        // A current user action is not an ordinary idle lottery. It has
+        // its own finite-response refractory interval and episode latch.
+        var movement = allowedFeatures.HasFlag(ContextualFeature.RapidVisibleHistory) && RapidReady(now) ? Movement(now) : null;
+        var waiting = allowedFeatures.HasFlag(ContextualFeature.MultipleConfirmedReplies) && sharedReady &&
+            OrdinaryReady(now, kind) ? Awaiting(now) : null;
         if (movement is null && waiting is null || !available(kind)) return null;
         var eligibleAt = Math.Min(movement?.EligibleAt ?? long.MaxValue, waiting?.EligibleAt ?? long.MaxValue);
         // An offer carrying two causes cannot retain a rapid scroll tag
@@ -232,17 +261,16 @@ internal sealed class ContextualReactionSelection
     public bool TryStart(Offer offer, long now)
     {
         if (_playing.HasValue || offer.Version != _version || offer.Kind != ContextualReactionKind.Confusion ||
-            now < offer.EligibleAt || now >= offer.ValidUntil ||
-            _lastEnd is long end && now - end < SharedCooldownMs ||
-            _lastEndByKind.TryGetValue(offer.Kind, out var prior) && now - prior < IndividualCooldownMs)
+            now < offer.EligibleAt || now >= offer.ValidUntil)
             return false;
-        var movement = Movement(now) is not null;
-        var waiting = Awaiting(now) is not null;
-        if ((!movement || !offer.Features.HasFlag(ContextualFeature.RapidVisibleHistory)) &&
-            (!waiting || !offer.Features.HasFlag(ContextualFeature.MultipleConfirmedReplies))) return false;
+        var movement = offer.Features.HasFlag(ContextualFeature.RapidVisibleHistory) && RapidReady(now) && Movement(now) is not null;
+        var waiting = offer.Features.HasFlag(ContextualFeature.MultipleConfirmedReplies) &&
+            OrdinaryReady(now, offer.Kind) && Awaiting(now) is not null;
+        if (!movement && !waiting) return false;
         _movementConsumed |= movement;
         _awaitingConsumed |= waiting;
         _playing = offer.Kind;
+        _playingFeatures = offer.Features;
         ++_version;
         return true;
     }
@@ -253,6 +281,8 @@ internal sealed class ContextualReactionSelection
         _playing = null;
         _lastEnd = endedAt;
         _lastEndByKind[kind] = endedAt;
+        if (_playingFeatures.HasFlag(ContextualFeature.RapidVisibleHistory)) _lastRapidEnd = endedAt;
+        _playingFeatures = ContextualFeature.None;
         ++_version;
     }
 }
@@ -291,7 +321,7 @@ internal sealed class HistoryBodyMotionLedger
             return;
         var direction = Math.Sign(requested-before);
         if (Pending && (at < _requests[^1].At || at - _requests[0].At >= ContextualReactionSelection.MovementExpiryMs ||
-            at - _requests[^1].At >= ContextualReactionSelection.QuietMs || direction != _direction ||
+            at - _requests[^1].At >= ScrollGestureLease.QuietMs || direction != _direction ||
             Math.Abs(before - _before) > Epsilon && !_requests.Any(r => Math.Abs(r.Offset-before) <= Epsilon)))
             Clear();
         if (!Pending) { _before = before; _direction = direction; }

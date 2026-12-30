@@ -108,6 +108,12 @@ public partial class MainWindow : Window
         Topmost = _preferences.Topmost;
 
         _panels = new DesktopPanels(this, DismissSurfaces, OpenUnread, MarkRead, OpenComposer);
+        _reactionDiagnostic = ReactionDiagnostic.Open(dataDirectory);
+        if (_reactionDiagnostic is { } diagnostic)
+        {
+            _panels.MotionTrace = diagnostic.Write;
+            _reactions.MotionTrace = diagnostic.Write;
+        }
         _panels.HistoryMovementCommitted += ObserveConfirmedHistoryMovement;
         _panels.HistoryMovementReset += _reactions.ResetHistoryMovement;
         _panels.SetHistoryPreviewLines(_preferences.HistoryPreviewLines);

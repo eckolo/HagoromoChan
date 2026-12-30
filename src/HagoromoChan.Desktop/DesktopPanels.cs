@@ -482,7 +482,10 @@ internal sealed partial class DesktopPanels
         _composerBody.PreviewDrop += (_, _) => SetComposerDragActive(false);
         Conversation.PreviewMouseDown += (_, e) =>
         {
-            ResetWheelJourney();
+            var possibleHistory = e.ChangedButton == MouseButton.Left && Keyboard.Modifiers == ModifierKeys.None &&
+                IsHistoryPointerCandidate(e.OriginalSource as DependencyObject);
+            ResetWheelJourney(preserveHistoryEvidence: possibleHistory);
+            if (possibleHistory) CancelPendingHistoryMovement();
             // Continue from the first still-visible row when the user resumes
             // operating the view. Earlier rows still require normal scrolling.
             var preserve = _historyCardClicks.ContinuesPending(e.OriginalSource, e.ChangedButton, e.ClickCount, Keyboard.Modifiers, e.GetPosition);
@@ -877,7 +880,8 @@ internal sealed partial class DesktopPanels
             !previousProjection.Select(row => row.Id).SequenceEqual(_history.Select(row => row.Id)))
         {
             ++_movementProjectionVersion;
-            ResetHistoryMovementEvidence();
+            if (_presentationChangeDepth > 0) CancelPendingHistoryMovement();
+            else ResetHistoryMovementEvidence();
         }
         // Read/unread or status-only re-projection with identical ordered IDs
         // must not erase a genuine wheel episode. Body identity and actual
@@ -924,6 +928,7 @@ internal sealed partial class DesktopPanels
 
     private void OpenThread(string id, bool showHistory = false, string? detailEnd = null)
     {
+        using var observation = BeginUserPresentationChange();
         if (_composing) return;
         // An explicit entry from bookmarks is not the return operation.
         // Restore the underlying projection without publishing it or queuing
@@ -1010,6 +1015,7 @@ internal sealed partial class DesktopPanels
 
     private void CloseThread()
     {
+        using var observation = BeginUserPresentationChange();
         if (_composing) return;
         if (BookmarkViewOpen) { ReturnFromBookmarks(); return; }
         if (_openedThread is null) return;
@@ -1038,6 +1044,7 @@ internal sealed partial class DesktopPanels
 
     private void ToggleHistoryMode()
     {
+        using var observation = BeginUserPresentationChange();
         if (_composing || !HistoryOpen) return;
         if (BookmarkViewOpen) { ReturnFromBookmarks(); return; }
         if (_openedThread is not null)
@@ -1414,9 +1421,19 @@ internal sealed partial class DesktopPanels
             body.ExtentHeight, body.ViewportHeight, body.VerticalOffset);
         if (!current.Visible) return;
         _historyCardClicks.Cancel();
-        ResetWheelJourney();
+        // ValueChanged can also be raised by code/automation. Only an actual
+        // user-held scrollbar route can produce local navigation evidence.
+        var manual = _historyScrollBar.IsMouseCaptureWithin &&
+            System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed;
+        ResetWheelJourney(preserveHistoryEvidence: manual);
         RecordConversationInput();
-        body.ScrollToVerticalOffset(Math.Clamp(position, 0, current.Maximum));
+        var requested = Math.Clamp(position, 0, current.Maximum);
+        if (manual)
+        {
+            PanelWheelInput?.Invoke(true);
+            SeekObservedHistoryBody(card, requested, new(Environment.TickCount64, null, HistoryInputKind.ScrollBar));
+        }
+        else body.ScrollToVerticalOffset(requested);
     }
 
     private HistoryPageIdentity HistoryPage(string key) =>
@@ -1704,6 +1721,7 @@ internal sealed partial class DesktopPanels
 
     private void SetHistoryCollapsed(string id, bool collapsed)
     {
+        using var observation = BeginUserPresentationChange();
         if (!_liveHistory.TryGetValue(id, out var card) || card.Disclosure.Visibility != Visibility.Visible ||
             !_historyStack.Offers(card.Card) || card.Collapsed == collapsed) return;
         _historyImageOverrides.Remove(id);
@@ -2257,6 +2275,8 @@ internal sealed partial class DesktopPanels
             e.Handled = true;
             ActivateHistoryTitle(message.Id);
         };
+        foreach(var navigationControl in new Button?[] { back, disclosure, format, imageDisclosure, headerAction })
+            if (navigationControl is not null) MarkHistoryMotionControl(navigationControl);
         headerAction.ClipToBounds = true;
         headerAction.Content = label;
         headerAction.Margin = new Thickness(0);

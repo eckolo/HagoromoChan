@@ -8,10 +8,96 @@ internal sealed partial class DesktopPanels
 {
     internal event Action<long, long, double>? HistoryMovementCommitted;
     internal event Action? HistoryMovementReset;
+    internal Action<string, string>? MotionTrace { get; set; }
+    private static bool Within(DependencyObject? source, FrameworkElement control) =>
+        source is not null && IsThreadShortcutWithin(source, control);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DependencyObject,object> HistoryMotionControls = new();
+    private static void MarkHistoryMotionControl(DependencyObject control) => HistoryMotionControls.GetValue(control,_=>new object());
+    private static bool MarkedHistoryMotionControl(DependencyObject? source)
+    {
+        for (var item=source; item is not null; item=ThreadShortcutParent(item))
+            if (HistoryMotionControls.TryGetValue(item,out _) || item is ThreadSummaryButton) return true;
+        return false;
+    }
+    internal bool IsHistoryNavigationControl(DependencyObject? source) =>
+        MarkedHistoryMotionControl(source) || Within(source, _older) || Within(source, _newer) || Within(source, _historyScrollBar) ||
+        Within(source, _historyMode) || Within(source, _bookmarkMode) || Within(source, _composerTitle) ||
+        _threadCards.Values.Any(c=>Within(source,c.Element)) ||
+        _liveHistory.Values.Any(c=>Within(source,c.HeaderAction) || Within(source,c.Back) ||
+            Within(source,c.Disclosure) || Within(source,c.Format));
+    internal bool IsHistoryPointerCandidate(DependencyObject? source)
+    {
+        if (IsHistoryNavigationControl(source)) return true;
+        if (!Within(source,_historyStack)) return false;
+        for (var item=source; item is not null && item!=_historyStack; item=ThreadShortcutParent(item))
+            if (item is ButtonBase or System.Windows.Documents.Hyperlink or System.Windows.Controls.MenuItem)
+                return false;
+        return true;
+    }
+    internal bool HistoryNavigationCaptured => IsHistoryNavigationControl(System.Windows.Input.Mouse.Captured as DependencyObject);
+    internal bool IsHistoryBrowserKey(System.Windows.Input.KeyEventArgs e) => ThreadShortcutDirection(e) != 0 && e.Handled;
+
+    // Only an explicit user view command may produce a discrete presentation
+    // observation. Use real offered row identities internally to compare before
+    // and after; never log them. Projection/layout changes from receive,
+    // resize, read receipts and provider updates cannot create such a command.
+    private sealed record PresentationStamp(string? Thread, bool Chronological, bool Bookmarks, string Rows);
+    private PresentationStamp? CapturePresentation()
+    {
+        var viewport = CaptureHistoryViewport();
+        if (!MotionViewportIsReal(viewport)) return null;
+        var rows = _history.Skip(viewport.First).Take(viewport.Count)
+            .Select(r => r.Id + ":" + (_liveHistory.TryGetValue(r.Id,out var c) ? c.Collapsed.ToString() : "summary"));
+        return new(_openedThread,_chronological,BookmarkViewOpen,string.Join("\n",rows));
+    }
+    private int _presentationChangeDepth;
+    private long _presentationChangeVersion;
+    private sealed class PresentationObservation(DesktopPanels owner, PresentationStamp? before, long inputAt) : IDisposable
+    {
+        public void Dispose() => owner.EndUserPresentationChange(before,inputAt);
+    }
+    private IDisposable BeginUserPresentationChange()
+    {
+        var outer = _presentationChangeDepth++ == 0;
+        if (outer) ++_presentationChangeVersion;
+        var before = outer ? CapturePresentation() : null;
+        if (before is not null)
+        {
+            ConfirmHistoryCardMovement();
+            ConfirmHistoryBodyMovement();
+            CancelPendingHistoryMovement();
+            PanelWheelInput?.Invoke(true);
+        }
+        return new PresentationObservation(this,before,Environment.TickCount64);
+    }
+    private void EndUserPresentationChange(PresentationStamp? before,long inputAt)
+    {
+        if (--_presentationChangeDepth != 0 || before is null) return;
+        // Arrange publishes the selected presentation. A delayed render or
+        // unrelated reprojection must not be mistaken for this operation.
+        var version = _presentationChangeVersion;
+        var projection = _movementProjectionVersion;
+        var expectedThread = _openedThread;
+        var expectedMode = (_chronological,BookmarkViewOpen);
+        var expectedAnchor = _anchorId;
+        void Confirm()
+        {
+            if (version != _presentationChangeVersion || projection != _movementProjectionVersion || expectedThread != _openedThread ||
+                expectedMode != (_chronological,BookmarkViewOpen) || expectedAnchor != _anchorId ||
+                Environment.TickCount64 - inputAt >= ContextualReactionSelection.MovementStartFreshnessMs) return;
+            var after = CapturePresentation();
+            if (after is null || after == before) return;
+            var now = Environment.TickCount64;
+            MotionTrace?.Invoke("commit","ViewChange units=1");
+            HistoryMovementCommitted?.Invoke(inputAt,now,1);
+        }
+        if (!_arrangeQueued && !_arranging && _historyStack.IsArrangeValid && _historyStack.IsMeasureValid) Confirm();
+        else Conversation.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,new Action(Confirm));
+    }
 
     private sealed record CardMovement(ScrollGestureInput Input, long ProjectionVersion,
         int Before, int Target, string TargetId);
-    private sealed record BodyMovement(long ProjectionVersion, TextBoxBase Body, double Extent, double Viewport, HistoryBodyMotionLedger Ledger);
+    private sealed record BodyMovement(long ProjectionVersion, TextBoxBase Body, double Extent, double Viewport, HistoryInputKind Kind, HistoryBodyMotionLedger Ledger);
     private CardMovement? _pendingMotionCard;
     private BodyMovement? _pendingMotionBody;
     private long _movementProjectionVersion;
@@ -39,37 +125,49 @@ internal sealed partial class DesktopPanels
     private void ResetHistoryMovementEvidence()
     {
         CancelPendingHistoryMovement();
+        MotionTrace?.Invoke("reset", "history-evidence");
         HistoryMovementReset?.Invoke();
     }
 
     private bool ScrollObservedHistoryBody(HistoryCard card, int delta, ScrollGestureInput input)
     {
-        // A new wheel can arrive before the WPF ScrollChanged callback. First
-        // observe the actual laid-out viewport, then retain still-pending
-        // offsets for the same target instead of overwriting the evidence.
-        ConfirmHistoryCardMovement();
-        ConfirmHistoryBodyMovement();
         var body = card.Body;
-        if (HistoryMovementCommitted is null || !MotionViewportIsReal(CaptureHistoryViewport()) ||
-            !ReferenceEquals(card, SoleScrollableHistoryCard()) || !body.IsVisible ||
-            !body.IsMeasureValid || !body.IsArrangeValid)
-        { _pendingMotionBody = null; return ScrollBody(body, delta); }
-
         var maximum = body.ExtentHeight - body.ViewportHeight;
         var before = body.VerticalOffset;
         if (!double.IsFinite(maximum) || maximum <= .01 || !double.IsFinite(before) || delta == 0)
             return ScrollBody(body, delta);
         var requested = Math.Clamp(before - delta * (48.0 / 120), 0, maximum);
+        return SeekObservedHistoryBody(card, requested, input);
+    }
+
+    private bool SeekObservedHistoryBody(HistoryCard card, double requested, ScrollGestureInput input)
+    {
+        // Correlate only real requested offsets on the currently offered body.
+        ConfirmHistoryCardMovement();
+        ConfirmHistoryBodyMovement();
+        var body = card.Body;
+        var before = body.VerticalOffset;
         if (Math.Abs(requested - before) <= .01) return false;
-        if (_pendingMotionBody is not { } pending || pending.ProjectionVersion != _movementProjectionVersion ||
-            !ReferenceEquals(pending.Body, body) || Math.Abs(pending.Extent-body.ExtentHeight) > .01 ||
-            Math.Abs(pending.Viewport-body.ViewportHeight) > .01)
-            pending = _pendingMotionBody = new(_movementProjectionVersion, body,
-                body.ExtentHeight, body.ViewportHeight, new());
-        pending.Ledger.Request(input.Time, before, requested);
-        var moved = ScrollBody(body, delta);
-        if (!moved) _pendingMotionBody = null;
-        return moved;
+        if (HistoryMovementCommitted is not null && MotionViewportIsReal(CaptureHistoryViewport()) &&
+            ReferenceEquals(card, SoleScrollableHistoryCard()) && body.IsVisible &&
+            body.IsMeasureValid && body.IsArrangeValid)
+        {
+            if (_pendingMotionBody is not { } pending || pending.ProjectionVersion != _movementProjectionVersion ||
+                !ReferenceEquals(pending.Body, body) || pending.Kind != input.Kind ||
+                Math.Abs(pending.Extent-body.ExtentHeight) > .01 ||
+                Math.Abs(pending.Viewport-body.ViewportHeight) > .01)
+                pending = _pendingMotionBody = new(_movementProjectionVersion, body,
+                    body.ExtentHeight, body.ViewportHeight, input.Kind, new());
+            pending.Ledger.Request(input.Time, before, requested);
+            MotionTrace?.Invoke("request", $"{input.Kind} body units={(requested-before)/48:F3}");
+        }
+        else
+        {
+            _pendingMotionBody = null;
+            MotionTrace?.Invoke("reject", $"{input.Kind} unreal-body");
+        }
+        body.ScrollToVerticalOffset(requested);
+        return true;
     }
 
     private void ConfirmHistoryBodyMovement(ScrollChangedEventArgs e)
@@ -100,7 +198,10 @@ internal sealed partial class DesktopPanels
         { _pendingMotionBody = null; return; }
         var committedAt = Environment.TickCount64;
         if (pending.Ledger.Observe(pending.Body.VerticalOffset, committedAt) is { } actual)
+        {
+            MotionTrace?.Invoke("commit", $"{pending.Kind} body units={actual.Units:F3} delay={committedAt-actual.InputAt}");
             HistoryMovementCommitted?.Invoke(actual.InputAt, committedAt, actual.Units);
+        }
         if (!pending.Ledger.Pending) _pendingMotionBody = null;
     }
 
@@ -108,7 +209,10 @@ internal sealed partial class DesktopPanels
     {
         CancelPendingHistoryMovement();
         if (HistoryMovementCommitted is not null)
+        {
             _pendingMotionCard = new(input, _movementProjectionVersion, before, target, targetId);
+            MotionTrace?.Invoke("request", $"{input.Kind} card units={target-before}");
+        }
     }
 
     private void ConfirmHistoryCardMovement()
@@ -127,6 +231,9 @@ internal sealed partial class DesktopPanels
         _pendingMotionCard = null;
         var units = HistoryMotionConfirmation.CardUnits(pending.Before, pending.Target, viewport.First, true);
         if (units != 0)
+        {
+            MotionTrace?.Invoke("commit", $"{pending.Input.Kind} card units={units:F3} delay={Environment.TickCount64-pending.Input.Time}");
             HistoryMovementCommitted?.Invoke(pending.Input.Time, Environment.TickCount64, units);
+        }
     }
 }

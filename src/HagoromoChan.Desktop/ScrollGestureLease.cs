@@ -54,7 +54,8 @@ internal sealed class ScrollGestureLease
 // Physical input timestamps travel through dispatcher delivery. The lease
 // generation is authoritative when present; local fallback uses its quiet
 // interval, never the time at which an owned callback happens to run.
-internal readonly record struct ScrollGestureInput(long Time, long? Generation);
+internal enum HistoryInputKind { Unspecified, WheelHistory, WheelMascot, WheelComposer, WheelNavigation, Arrow, ScrollBar, ViewChange }
+internal readonly record struct ScrollGestureInput(long Time, long? Generation, HistoryInputKind Kind = HistoryInputKind.Unspecified);
 
 internal sealed class HistoryWheelJourney
 {
