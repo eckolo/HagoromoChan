@@ -1,0 +1,241 @@
+{
+  "base_main": "5d6a7740a5bdc39ff720b2f1c98b77582f1a8823",
+  "base_main_tree": "26cde7f11556063909b6533243e9fc2778350742",
+  "fixed_m108_candidate": "a8d85d1db4f80dc1f1cccbd501b2c394d3c8f7a3",
+  "candidate_tree": "0ad9cc18a72d20a9530dbfeef16560788d683066",
+  "front_source_patch_sha256": "68251fdbd393e3763aea03db84024252a8ea821461214567e6fc3421630e2914",
+  "exact_transplant_blobs": [
+    {
+      "path": "artwork-review/m108-work-activity/README.md",
+      "mode": "100644",
+      "sha": "c849845fd6364ee4ffe11fbbef3334947680ec51"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/frames.json",
+      "mode": "100644",
+      "sha": "7e83cac759bfd3935258f38a39ced4243fb3e914"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/layers.png",
+      "mode": "100644",
+      "sha": "cb3eee3dece2292080861f7b96110f775fe2e248"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/magic.png",
+      "mode": "100644",
+      "sha": "a55f7dde889025b74054a61fe72f6f0cc2f1d170"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/onehand.png",
+      "mode": "100644",
+      "sha": "b91cd8e54effa31e77a98f758e59f12251abff8d"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/preview/M108-motion-preview.png",
+      "mode": "100644",
+      "sha": "f087b33c82bec7003fc8e716b8e69bd7bef319c0"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/preview/contact-260-dark.jpg",
+      "mode": "100644",
+      "sha": "29812e26dd9f730d354182a3fffd17317fd9d151"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/preview/contact-260-light.jpg",
+      "mode": "100644",
+      "sha": "3cbfc1655ce17873dee80d8c3661a2f653edf240"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/README.md",
+      "mode": "100644",
+      "sha": "76bce3dc85371bbd89083c6d8648b0f82b1b14ee"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/display_geometry.py",
+      "mode": "100644",
+      "sha": "70b8a018c6530243a868b328159290182a0f7bfc"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/extract-product-timing.cs",
+      "mode": "100644",
+      "sha": "85f87b8f4c74a056c093bea421f469f380a778d1"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/fix-head-registration.py",
+      "mode": "100644",
+      "sha": "8850be91b2692737d873c486ac4454eac4494898"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/hand-tool-closeup-dark.jpg",
+      "mode": "100644",
+      "sha": "00b1bc1561e96cd60e3a965f3f6d06b977ddb5fe"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/hand-tool-closeup-light.jpg",
+      "mode": "100644",
+      "sha": "2cb27195a6ec6ec0f366d907ba2dc18cd1ea94c1"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/head-registration-260-dark.jpg",
+      "mode": "100644",
+      "sha": "0c2408fe2256997c4a85ae5b0fbfad64262c74bc"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/head-registration-260-light.jpg",
+      "mode": "100644",
+      "sha": "55c1d37b4f0a144edef44a76877081b42bd5d410"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/head-registration-native-dark.jpg",
+      "mode": "100644",
+      "sha": "71fca55db7c21bcd6e5bce287b999fba3c3bc4ab"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/head-registration-native-light.jpg",
+      "mode": "100644",
+      "sha": "34f944486314a2bbb4441dcbf96be07613cc451f"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/new-directions-native-dark.jpg",
+      "mode": "100644",
+      "sha": "d0e703234b66e6c91f9284117ab86017fab80ba1"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/new-directions-native-light.jpg",
+      "mode": "100644",
+      "sha": "8e726f792046ae46ff0fc189e2d59679f7c665dc"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/path-review.json",
+      "mode": "100644",
+      "sha": "ac24655442ef033bced4b004d2609cd2bf6af86d"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/product-timing-review.json",
+      "mode": "100644",
+      "sha": "182c63d16d0a8dd0e5b9dc3e055f3ce8a0174ce0"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/product-timing.json",
+      "mode": "100644",
+      "sha": "ce200a3061f2831dde4a718b633302950189ee29"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/render-head-registration.py",
+      "mode": "100644",
+      "sha": "07ae16288d3c476b0de4bfc4aa39d9946ecd9a01"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/render-product-timing.py",
+      "mode": "100644",
+      "sha": "df59710385822d5e0b9e70b10053088519f61d90"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/review.py",
+      "mode": "100644",
+      "sha": "0c331a964183e8900d7477c6758e253a2c5b9b6d"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/work-research-product-contact-01.jpg",
+      "mode": "100644",
+      "sha": "afec281188633ad70e15015e245a1ced218cfc63"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/work-research-product-contact-02.jpg",
+      "mode": "100644",
+      "sha": "d4533a322c20784ba9606207f4af7be25f42a7f7"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/work-transitions-product-contact-01.jpg",
+      "mode": "100644",
+      "sha": "9bedb7f033d2e1d0426ff343e54976a6d6f740c5"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/work-transitions-product-contact-02.jpg",
+      "mode": "100644",
+      "sha": "b4266e77bcd35bab6ccbfb8a7ac4c6907a42ddb0"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/work-transitions-product-contact-03.jpg",
+      "mode": "100644",
+      "sha": "e27ed65bb834f3305945b2a651f0223b40849d30"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/product-path-review/work-transitions-product-contact-04.jpg",
+      "mode": "100644",
+      "sha": "0fdd0fecb08e8c2d92aecd3ea29b7d5d5c3c06c8"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/qa.json",
+      "mode": "100644",
+      "sha": "f2b6cc3b8aa808f19702e38fc4cd3b1ca0d23bcc"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/reading.png",
+      "mode": "100644",
+      "sha": "62e6ad26124aa0cb5826df60adeab453f7a0d01f"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/takeout.png",
+      "mode": "100644",
+      "sha": "a4694d731a5b2206ee25322da74b09138f287ca3"
+    },
+    {
+      "path": "artwork-review/m108-work-activity/writing.png",
+      "mode": "100644",
+      "sha": "1c1356daa731de250182d771991f232d7fa3dc6f"
+    },
+    {
+      "path": "src/HagoromoChan.Desktop/Assets/WorkActivity/magic.png",
+      "mode": "100644",
+      "sha": "a55f7dde889025b74054a61fe72f6f0cc2f1d170"
+    },
+    {
+      "path": "src/HagoromoChan.Desktop/Assets/WorkActivity/onehand.png",
+      "mode": "100644",
+      "sha": "b91cd8e54effa31e77a98f758e59f12251abff8d"
+    },
+    {
+      "path": "src/HagoromoChan.Desktop/Assets/WorkActivity/reading.png",
+      "mode": "100644",
+      "sha": "62e6ad26124aa0cb5826df60adeab453f7a0d01f"
+    },
+    {
+      "path": "src/HagoromoChan.Desktop/Assets/WorkActivity/takeout.png",
+      "mode": "100644",
+      "sha": "a4694d731a5b2206ee25322da74b09138f287ca3"
+    },
+    {
+      "path": "src/HagoromoChan.Desktop/Assets/WorkActivity/writing.png",
+      "mode": "100644",
+      "sha": "1c1356daa731de250182d771991f232d7fa3dc6f"
+    }
+  ],
+  "source_commit_ownership": {
+    "artwork": "f7f8f1c4f1258d9b46954dcd4332b74030280165",
+    "root_m108_implementation": "c9e67652f66db5ad7567bb25baa5a0803df7bb60",
+    "root_m108_implementation_parent": "e0d82b1",
+    "shared_selection_merge_commits": [
+      "c4946ce",
+      "2e9caf9"
+    ],
+    "scroll_occlusion": "72c9ef3",
+    "catalog_purpose": "ea885e2",
+    "head_registration": "a8d85d1db4f80dc1f1cccbd501b2c394d3c8f7a3"
+  },
+  "deferred_shared_files": [
+    "src/HagoromoChan.Desktop/CharacterReactionState.cs",
+    "src/HagoromoChan.Desktop/ContextualReactionSelection.cs",
+    "src/HagoromoChan.Desktop/MainWindow.Reactions.cs",
+    "tests/HagoromoChan.Tests/CharacterReactionTests.cs",
+    "tests/HagoromoChan.Tests/Program.cs",
+    "tests/Shared/MotionPatternCoverage.cs",
+    "tests/HagoromoChan.WindowsLayoutChecks/Program.cs"
+  ],
+  "deferred_docs": [
+    "docs/design/character-reactions.md",
+    "docs/features/motion-preview.md",
+    "docs/milestones/M108.md"
+  ],
+  "scope": "Preparation only; no selection/production activation or main merge."
+}

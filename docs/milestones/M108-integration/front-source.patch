@@ -1,0 +1,1325 @@
+diff --git a/src/HagoromoChan.Contracts/CloudConversation.cs b/src/HagoromoChan.Contracts/CloudConversation.cs
+index 9ec4fc6..538a07f 100644
+--- a/src/HagoromoChan.Contracts/CloudConversation.cs
++++ b/src/HagoromoChan.Contracts/CloudConversation.cs
+@@ -107,7 +107,7 @@ public sealed record CloudReadView(Guid? SessionId, string? Provider, string? Ac
+ // Local view selection: these are existing cached IDs, not provider requests.
+ public sealed record CloudReadViewRequest(Guid? SessionId, long? Revision, string[] BookmarkMessageIds);
+ 
+-public sealed record CloudReadHistoryRequest(Guid SessionId, string ThreadId, string? BeforeMessageId);
++public sealed record CloudReadHistoryRequest(Guid SessionId, string ThreadId, string? BeforeMessageId, bool UserInitiated = false);
+ public sealed record CloudReadMarkRequest(Guid SessionId, string[] MessageIds, bool Bookmark = false);
+ 
+ public static class CloudReadHttp
+diff --git a/src/HagoromoChan.Contracts/CloudReaderActivity.cs b/src/HagoromoChan.Contracts/CloudReaderActivity.cs
+new file mode 100644
+index 0000000..0b31191
+--- /dev/null
++++ b/src/HagoromoChan.Contracts/CloudReaderActivity.cs
+@@ -0,0 +1,14 @@
++namespace HagoromoChan.Contracts;
++
++// Local-only evidence. No provider bodies, account scope, titles or cursors.
++// A running entry is a sampling observation, not a promise of future work.
++public sealed record CloudReaderActivityEntry(Guid OperationId, string? ThreadId,
++    DateTimeOffset StartedAt, DateTimeOffset OperationExpiresAt, long ElapsedMs = 0);
++
++public sealed record CloudReaderActivitySnapshot(string Actor, int Version, Guid? SessionId,
++    long Sequence, DateTimeOffset ObservedAt, DateTimeOffset? AuthorityExpiresAt,
++    CloudReaderActivityEntry[] Running)
++{
++    public const string LocalActor = "authorized-local-cloud-reader";
++    public const int ProtocolVersion = 1;
++}
+diff --git a/src/HagoromoChan.Desktop/Assets/README.md b/src/HagoromoChan.Desktop/Assets/README.md
+index 42f2221..4036991 100644
+--- a/src/HagoromoChan.Desktop/Assets/README.md
++++ b/src/HagoromoChan.Desktop/Assets/README.md
+@@ -33,3 +33,7 @@
+ ## 髪の隙間の透過
+ 
+ 現用の立ち絵・アクション素材と編集元の対応、修正検査は[M37の記録](../../../docs/milestones/M37.md)を参照。`artwork-review` の既存の比較・試作画像は当時の作画記録で、現在の同梱素材の代わりに使わない。
++
++### 作業状況の共有巻物（M108候補）
++
++`WorkActivity/{takeout,reading,onehand,writing,magic}.png` は[固定作画レビュー](../../../artwork-review/m108-work-activity/README.md)の五つのatlasと同一データ。通常セルを加えた論理キー `work-activity` の全28セル、元の288×368/足144,360を使う。取り出し・展開・片手共有・読む・書く・術式・収納の方向付き経路、筆接触／術式形成の保護位相は `WorkActivityPlayback.cs`。素材や期限が不明なら専用姿勢を開始しない。書く・術式は通常運用での状態根拠未提供のため単発確認に限定する。
+diff --git a/src/HagoromoChan.Desktop/BundledReactionDrawing.cs b/src/HagoromoChan.Desktop/BundledReactionDrawing.cs
+index 123384a..dcbc26c 100644
+--- a/src/HagoromoChan.Desktop/BundledReactionDrawing.cs
++++ b/src/HagoromoChan.Desktop/BundledReactionDrawing.cs
+@@ -152,23 +152,34 @@ internal sealed class BundledReactionDrawing
+ 
+     public ImageSource LocalFrame(string key, int index)
+     {
+-        if (!LocalMotionCells.Contains(key) || index < 0 || index >= LocalMotionCells.Count)
++        var work = key == WorkActivityCells.Artwork;
++        var count = work ? WorkActivityCells.Count : LocalMotionCells.Count;
++        if ((!work && !LocalMotionCells.Contains(key)) || index < 0 || index >= count)
+             return RestingImage;
+         if (_localDrawings.TryGetValue((key, index), out var artwork)) return artwork;
+         if (!_localSheets.TryGetValue(key, out var cells))
+         {
+-            var sheet = LoadBitmap($"LocalActions/{key}.png");
+-            if (sheet.PixelWidth != LocalMotionCells.Width * LocalMotionCells.Count ||
+-                sheet.PixelHeight != LocalMotionCells.Height)
+-                throw new InvalidDataException($"同梱の個別動作素材 {key} のセル寸法が不正です。");
+-            cells = new BitmapSource[LocalMotionCells.Count];
+-            for (var i = 0; i < cells.Length; ++i)
++            cells = new BitmapSource[count];
++            void LoadCells(string path, int first, int length)
+             {
+-                var cell = new CroppedBitmap(sheet, new Int32Rect(
+-                    i * LocalMotionCells.Width, 0, LocalMotionCells.Width, LocalMotionCells.Height));
+-                cell.Freeze();
+-                cells[i] = cell;
++                var sheet = LoadBitmap(path);
++                if (sheet.PixelWidth != LocalMotionCells.Width * length || sheet.PixelHeight != LocalMotionCells.Height)
++                    throw new InvalidDataException($"同梱の個別動作素材 {path} のセル寸法が不正です。");
++                for (var i = 0; i < length; ++i)
++                {
++                    var cell = new CroppedBitmap(sheet, new Int32Rect(i * LocalMotionCells.Width, 0,
++                        LocalMotionCells.Width, LocalMotionCells.Height));
++                    cell.Freeze();
++                    cells[first + i] = cell;
++                }
++            }
++            if (work)
++            {
++                cells[0] = _cells[(int)Pose.Neutral];
++                foreach (var atlas in WorkActivityCells.Atlases)
++                    LoadCells($"WorkActivity/{atlas.File}.png", (int)atlas.First, atlas.Count);
+             }
++            else LoadCells($"LocalActions/{key}.png", 0, count);
+             _localSheets.Add(key, cells);
+         }
+ 
+@@ -196,7 +207,7 @@ internal sealed class BundledReactionDrawing
+ 
+     public ImageSource Frame(string action, double progress, double gazeX, double gazeY, int cell = -1)
+     {
+-        if (LocalMotionCells.Contains(action)) return LocalFrame(action, cell);
++        if (LocalMotionCells.Contains(action) || action == WorkActivityCells.Artwork) return LocalFrame(action, cell);
+         if (action == CharacterReactionState.EyeBlinkArtwork) return EyeBlinkFrame(Pose.Neutral, cell);
+         if (action == CharacterReactionState.UnreadBlinkArtwork) return EyeBlinkFrame(Pose.Unread, cell);
+         if (action is "look" or "waiting")
+diff --git a/src/HagoromoChan.Desktop/CharacterReactionArtwork.cs b/src/HagoromoChan.Desktop/CharacterReactionArtwork.cs
+index eb8cab9..5eb4701 100644
+--- a/src/HagoromoChan.Desktop/CharacterReactionArtwork.cs
++++ b/src/HagoromoChan.Desktop/CharacterReactionArtwork.cs
+@@ -81,12 +81,14 @@ internal sealed class CharacterReactionArtwork
+         progress = double.IsFinite(progress) ? Math.Clamp(progress, 0, 1) : 0;
+         gazeX = double.IsFinite(gazeX) ? Math.Clamp(gazeX, -1, 1) : 0;
+         gazeY = double.IsFinite(gazeY) ? Math.Clamp(gazeY, -1, 1) : -1;
+-        var local = LocalMotionCells.Contains(action);
++        var work = action == WorkActivityCells.Artwork;
++        var local = LocalMotionCells.Contains(action) || work;
+         if (_pack is null)
+             return (local ? _bundled?.LocalFrame(action, cell) :
+                 _bundled?.Frame(action, progress, gazeX, gazeY, cell)) ?? _original;
+ 
+-        var bitmap = local ? _pack.SelectLocalCell(action, cell) : _pack.Select(action, progress, gazeX, gazeY);
++        var bitmap = work ? _pack.Select("frozen", 0, 0, 0) :
++            local ? _pack.SelectLocalCell(action, cell) : _pack.Select(action, progress, gazeX, gazeY);
+         if (_packImages.TryGetValue(bitmap, out var result)) return result;
+         double width = _original.PixelWidth, height = _original.PixelHeight;
+         var size = Math.Min(1 / _displayScale, Math.Min(width / bitmap.PixelWidth, height / bitmap.PixelHeight));
+diff --git a/src/HagoromoChan.Desktop/DesktopPanels.CloudConversations.cs b/src/HagoromoChan.Desktop/DesktopPanels.CloudConversations.cs
+index b110b01..6f87853 100644
+--- a/src/HagoromoChan.Desktop/DesktopPanels.CloudConversations.cs
++++ b/src/HagoromoChan.Desktop/DesktopPanels.CloudConversations.cs
+@@ -26,7 +26,12 @@ internal sealed partial class DesktopPanels
+     private readonly HashSet<(string ThreadId, string? Before)> _cloudPageRequests = [];
+     private readonly System.Windows.Controls.TextBlock _composerCloudMetadata = Label("", 10);
+ 
+-    internal event Action<string, string?>? CloudHistoryRequested;
++    internal event Action<string, string?, bool>? CloudHistoryRequested;
++    internal string? VisibleReaderActivityThread =>
++        Conversation.IsVisible && HistoryOpen && !BookmarkViewOpen && CloudThread(_openedThread) is not null ? _openedThread : null;
++    internal bool ReaderActivityHistoryLoading => VisibleReaderActivityThread is { } thread &&
++        (_cloudPageRequests.Any(r => r.ThreadId == thread) ||
++         _cloudStates.Any(s => s.ThreadId == thread && s.Loading));
+     internal event Action<IReadOnlyList<string>>? CloudHistoryRead;
+     internal event Action<IReadOnlyList<string>>? CloudBookmarkRead;
+     internal int CombinedUnreadCount => _unread.Count + _cloudUnreadOutsideRange.Sum(item => item.Count);
+@@ -164,7 +169,7 @@ internal sealed partial class DesktopPanels
+         ReprojectCombinedHistory();
+         if (previousOpened is not null && _openedThread == previousOpened &&
+             threads.ContainsKey(previousOpened) && !_cloudStates.Any(s => s.ThreadId == previousOpened && s.CatalogPending))
+-            RequestCloudHistory(previousOpened, older: false);
++            RequestCloudHistory(previousOpened, older: false, userInitiated: false);
+         ContinueCloudUnreadNavigation();
+         if (detachedDraft) RefreshDraftSurface();
+         else DraftChanged?.Invoke();
+@@ -311,7 +316,7 @@ internal sealed partial class DesktopPanels
+             UpdateCloudUnreadTooltip("同じ履歴境界です。未取得なら新着から再確認できます。");
+             return;
+         }
+-        if (RequestCloudHistory(target.ThreadId, older: !latest))
++        if (RequestCloudHistory(target.ThreadId, older: !latest, userInitiated: false))
+             target.Requested.Add((latest, before));
+     }
+ 
+@@ -358,14 +363,14 @@ internal sealed partial class DesktopPanels
+             .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
+             .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).FirstOrDefault()?.MessageId;
+ 
+-    private bool RequestCloudHistory(string? threadId, bool older)
++    private bool RequestCloudHistory(string? threadId, bool older, bool userInitiated = false)
+     {
+         if (BookmarkViewOpen || CloudHistoryRequested is null || CloudThread(threadId) is not { } thread) return false;
+         var before = older ? OldestCloudMessage(thread.ThreadId) : null;
+         if (older && !CanRequestOlderCloudPage) return false;
+         if (_cloudStates.Any(s => s.ThreadId == thread.ThreadId && (s.Loading || s.CatalogPending))) return false;
+         if (!_cloudPageRequests.Add((thread.ThreadId, before))) return false;
+-        CloudHistoryRequested.Invoke(thread.ThreadId, before);
++        CloudHistoryRequested.Invoke(thread.ThreadId, before, userInitiated);
+         UpdateHistoryScrollBar();
+         return true;
+     }
+diff --git a/src/HagoromoChan.Desktop/DesktopPanels.ShortcutVertical.cs b/src/HagoromoChan.Desktop/DesktopPanels.ShortcutVertical.cs
+index cb3b5e1..116c531 100644
+--- a/src/HagoromoChan.Desktop/DesktopPanels.ShortcutVertical.cs
++++ b/src/HagoromoChan.Desktop/DesktopPanels.ShortcutVertical.cs
+@@ -130,7 +130,7 @@ internal sealed partial class DesktopPanels
+             }
+             if (step == VerticalStep.CloudOlder)
+             {
+-                RequestCloudHistory(_openedThread, older: true);
++                RequestCloudHistory(_openedThread, older: true, userInitiated: true);
+                 return;
+             }
+             if (step == VerticalStep.None)
+@@ -299,7 +299,7 @@ internal sealed partial class DesktopPanels
+             if (step == VerticalStep.CloudOlder)
+             {
+                 _historyWheelJourney.ConsumeHistory();
+-                RequestCloudHistory(_openedThread, older: true);
++                RequestCloudHistory(_openedThread, older: true, userInitiated: true);
+                 _wheelRemainder = 0;
+                 break;
+             }
+diff --git a/src/HagoromoChan.Desktop/DesktopPanels.cs b/src/HagoromoChan.Desktop/DesktopPanels.cs
+index 21983bd..0779755 100644
+--- a/src/HagoromoChan.Desktop/DesktopPanels.cs
++++ b/src/HagoromoChan.Desktop/DesktopPanels.cs
+@@ -917,7 +917,7 @@ internal sealed partial class DesktopPanels
+             ArrangeDetailAtEnd(detailEnd, showHistory);
+         else ArrangeHistoryAtRecentRange(showHistory);
+         QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
+-        RequestCloudHistory(id, older: false);
++        RequestCloudHistory(id, older: false, userInitiated: true);
+         VisibilityChanged?.Invoke();
+     }
+ 
+@@ -1299,7 +1299,7 @@ internal sealed partial class DesktopPanels
+         var target = current + direction;
+         if (target < 0)
+         {
+-            RequestCloudHistory(_openedThread, older: true);
++            RequestCloudHistory(_openedThread, older: true, userInitiated: true);
+             return;
+         }
+         if (target >= _history.Length) return;
+diff --git a/src/HagoromoChan.Desktop/HagoromoChan.Desktop.csproj b/src/HagoromoChan.Desktop/HagoromoChan.Desktop.csproj
+index a7dd01d..2bcc6ab 100644
+--- a/src/HagoromoChan.Desktop/HagoromoChan.Desktop.csproj
++++ b/src/HagoromoChan.Desktop/HagoromoChan.Desktop.csproj
+@@ -17,6 +17,7 @@
+     <ProjectReference Include="../HagoromoChan.Contracts/HagoromoChan.Contracts.csproj" />
+     <Resource Include="Assets/Mascot.png" />
+     <Resource Include="Assets/LocalActions/*.png" />
++    <Resource Include="Assets/WorkActivity/*.png" />
+     <Resource Include="Assets/MascotReactions.png" />
+     <Resource Include="Assets/MascotThinkingBody.png" />
+     <Resource Include="Assets/MascotThinkingHead.png" />
+diff --git a/src/HagoromoChan.Desktop/MainWindow.CloudConversations.cs b/src/HagoromoChan.Desktop/MainWindow.CloudConversations.cs
+index 9aa6c10..50c027d 100644
+--- a/src/HagoromoChan.Desktop/MainWindow.CloudConversations.cs
++++ b/src/HagoromoChan.Desktop/MainWindow.CloudConversations.cs
+@@ -14,7 +14,10 @@ public partial class MainWindow
+ 
+     // Independent from Dot polling: slow external reads cannot delay reply
+     // reconciliation or local sends. This loop never requests account access.
+-    private async Task PollCloudAsync(CancellationToken cancellationToken)
++    private Task PollCloudAsync(CancellationToken cancellationToken) =>
++        Task.WhenAll(PollCloudViewsAsync(cancellationToken), PollReaderActivityAsync(cancellationToken));
++
++    private async Task PollCloudViewsAsync(CancellationToken cancellationToken)
+     {
+         while (!cancellationToken.IsCancellationRequested)
+         {
+@@ -133,13 +136,14 @@ public partial class MainWindow
+         catch (Exception error) when (IsRecoverable(error)) { }
+     }
+ 
+-    private async void RequestCloudHistory(string threadId, string? beforeMessageId)
++    private async void RequestCloudHistory(string threadId, string? beforeMessageId, bool userInitiated)
+     {
+         if (_cloudSession is not { } s) return;
+         var generation = _cloudGeneration;
++        if (userInitiated) _readerActivityRequestAt = Environment.TickCount64;
+         try
+         {
+-            await _relay.RequestCloudHistoryAsync(new CloudReadHistoryRequest(s, threadId, beforeMessageId),
++            await _relay.RequestCloudHistoryAsync(new CloudReadHistoryRequest(s, threadId, beforeMessageId, userInitiated),
+                 _lifetime.Token);
+         }
+         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+diff --git a/src/HagoromoChan.Desktop/MainWindow.ReaderActivity.cs b/src/HagoromoChan.Desktop/MainWindow.ReaderActivity.cs
+new file mode 100644
+index 0000000..3706b18
+--- /dev/null
++++ b/src/HagoromoChan.Desktop/MainWindow.ReaderActivity.cs
+@@ -0,0 +1,59 @@
++using HagoromoChan.Contracts;
++
++namespace HagoromoChan.Desktop;
++
++public partial class MainWindow
++{
++    private readonly ReaderWorkActivityObservation _readerActivity = new();
++    private long _readerActivityRequestAt = long.MinValue / 2;
++    private Guid? _readerActivityUnsupportedSession;
++
++    private ReaderWorkActivityEvidence? GetVerifiedReaderActivity(long now) =>
++        AnimationsEnabled && !_reactionsClosed
++            ? _readerActivity.Current(_cloudSession, _panels.VisibleReaderActivityThread, now)
++            : null;
++
++    // This small endpoint is independent of the ordinary cloud-view and Dot
++    // loops: the latter may legitimately be waiting for a store or provider.
++    // Loading/Catalog phase only bounds when we sample; it is never evidence.
++    private async Task PollReaderActivityAsync(CancellationToken cancellationToken)
++    {
++        while (!cancellationToken.IsCancellationRequested)
++        {
++            var session = _cloudSession;
++            var now = Environment.TickCount64;
++            var shouldSample = session.HasValue && session != _readerActivityUnsupportedSession && AnimationsEnabled && !_reactionsClosed &&
++                (_cloudSyncStatus?.Phase == "initial" ||
++                 _panels.ReaderActivityHistoryLoading ||
++                 now - _readerActivityRequestAt < 5000);
++            if (shouldSample)
++            {
++                try
++                {
++                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
++                    deadline.CancelAfter(TimeSpan.FromSeconds(1));
++                    var beginUtc = DateTimeOffset.UtcNow;
++                    var begin = Environment.TickCount64;
++                    var snapshot = await _relay.GetCloudReaderActivityAsync(deadline.Token);
++                    _readerActivity.Observe(snapshot, _cloudSession == session ? session : null,
++                        beginUtc, DateTimeOffset.UtcNow, begin, Environment.TickCount64);
++                }
++                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
++                catch (System.Net.Http.HttpRequestException error) when (error.StatusCode is
++                    System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed)
++                {
++                    _readerActivityUnsupportedSession = session;
++                    _readerActivity.Clear(_cloudSession);
++                }
++                catch (Exception error) when (IsRecoverable(error) || error is ArgumentException)
++                {
++                    // Unsupported older relay, stale token or uncertain
++                    // transport only suppresses the optional animation.
++                    _readerActivity.Clear(_cloudSession);
++                }
++            }
++            else _readerActivity.Clear(session);
++            await Task.Delay(shouldSample ? 500 : 2000, cancellationToken);
++        }
++    }
++}
+diff --git a/src/HagoromoChan.Desktop/ReaderWorkActivityEvidence.cs b/src/HagoromoChan.Desktop/ReaderWorkActivityEvidence.cs
+new file mode 100644
+index 0000000..b9bc712
+--- /dev/null
++++ b/src/HagoromoChan.Desktop/ReaderWorkActivityEvidence.cs
+@@ -0,0 +1,89 @@
++using HagoromoChan.Contracts;
++
++namespace HagoromoChan.Desktop;
++
++internal sealed record ReaderWorkActivityEvidence(string OperationId, Guid SessionId, string? ThreadId,
++    long ExpiresAt);
++
++// Validates the dedicated local observation, then converts only the remaining
++// absolute lease into desktop monotonic time. Neither reception nor a repeated
++// version may extend an old observation. Unknown/unsupported states fail closed.
++internal sealed class ReaderWorkActivityObservation
++{
++    private Guid? epoch;
++    private long sequence;
++    private ReaderWorkActivityEvidence[] running = [];
++    private const int MaxSampleMs = 1000;
++    private const int MinimumRunningMs = 750;
++
++    internal void Clear(Guid? session)
++    {
++        if (epoch != session)
++        {
++            epoch = session;
++            sequence = 0;
++        }
++        running = [];
++    }
++
++    internal void Observe(CloudReaderActivitySnapshot? sample, Guid? session, DateTimeOffset requestedUtc,
++        DateTimeOffset receivedUtc, long requestedAt, long receivedAt)
++    {
++        if (epoch != session) Clear(session);
++        if (sample is null || session is null || session == Guid.Empty || sample.SessionId != session ||
++            sample.Actor != CloudReaderActivitySnapshot.LocalActor ||
++            sample.Version != CloudReaderActivitySnapshot.ProtocolVersion)
++        {
++            Clear(session);
++            return;
++        }
++        // A delayed snapshot must not replace a newer end or running state.
++        if (sample.Sequence <= sequence) return;
++        sequence = sample.Sequence;
++        running = [];
++        var elapsed = receivedAt - requestedAt;
++        if (elapsed < 0 || elapsed > MaxSampleMs ||
++            receivedUtc < requestedUtc ||
++            Math.Abs((receivedUtc - requestedUtc).TotalMilliseconds - elapsed) > 250 ||
++            sample.ObservedAt < requestedUtc.AddMilliseconds(-250) || sample.ObservedAt > receivedUtc.AddMilliseconds(250) ||
++            sample.AuthorityExpiresAt is not { } authority || authority <= receivedUtc ||
++            sample.Running is null || sample.Running.Length > 64 ||
++            sample.Running.Any(e => e is null) ||
++            sample.Running.Select(e => e.OperationId).Distinct().Count() != sample.Running.Length)
++            return;
++
++        var list = new List<ReaderWorkActivityEvidence>();
++        foreach (var entry in sample.Running)
++        {
++            if (entry.OperationId == Guid.Empty || !ValidThread(entry.ThreadId) ||
++                entry.StartedAt > sample.ObservedAt ||
++                sample.ObservedAt - entry.StartedAt > TimeSpan.FromSeconds(15) ||
++                entry.OperationExpiresAt <= receivedUtc)
++                continue;
++            var wallElapsed = (sample.ObservedAt - entry.StartedAt).TotalMilliseconds;
++            if (wallElapsed < MinimumRunningMs || entry.ElapsedMs < MinimumRunningMs || entry.ElapsedMs > 15000 ||
++                Math.Abs(wallElapsed - entry.ElapsedMs) > 250) continue;
++            var expiry = new[] { entry.OperationExpiresAt, authority, entry.StartedAt.AddSeconds(15),
++                sample.ObservedAt.AddMilliseconds(MaxSampleMs) }.Min();
++            var remaining = Math.Min(MaxSampleMs, (long)Math.Floor((expiry - receivedUtc).TotalMilliseconds));
++            if (remaining <= 0) continue;
++            list.Add(new(entry.OperationId.ToString("D"), session.Value, entry.ThreadId, receivedAt + remaining));
++        }
++        running = list.ToArray();
++    }
++
++    internal ReaderWorkActivityEvidence? Current(Guid? session, string? visibleThread, long now)
++    {
++        if (session is null || epoch != session) return null;
++        // The currently viewed related conversation has priority; initial
++        // catalog is account-wide and supplies no invented conversation ID.
++        return running.Where(e => e.ExpiresAt > now &&
++                (e.ThreadId is null || StringComparer.Ordinal.Equals(e.ThreadId, visibleThread)))
++            .OrderBy(e => e.ThreadId is null).ThenBy(e => e.OperationId, StringComparer.Ordinal)
++            .FirstOrDefault();
++    }
++
++    private static bool ValidThread(string? id) => id is null ||
++        Guid.TryParseExact(id, "D", out var guid) && guid != Guid.Empty &&
++        string.Equals(id, guid.ToString("D"), StringComparison.Ordinal);
++}
+diff --git a/src/HagoromoChan.Desktop/RelayClient.cs b/src/HagoromoChan.Desktop/RelayClient.cs
+index e3c531f..381891a 100644
+--- a/src/HagoromoChan.Desktop/RelayClient.cs
++++ b/src/HagoromoChan.Desktop/RelayClient.cs
+@@ -51,6 +51,9 @@ internal sealed class RelayClient : IDisposable
+             ?? throw new InvalidDataException("クラウド履歴の応答が空です。");
+     }
+ 
++    public Task<CloudReaderActivitySnapshot> GetCloudReaderActivityAsync(CancellationToken cancellationToken) =>
++        SendAsync<CloudReaderActivitySnapshot>(HttpMethod.Get, CloudReadHttp.Prefix + "/activity", null, cancellationToken);
++
+     public Task RequestCloudHistoryAsync(CloudReadHistoryRequest selection, CancellationToken cancellationToken) =>
+         PostCloudAsync("/history", selection, cancellationToken);
+ 
+diff --git a/src/HagoromoChan.Desktop/WorkActivityPlayback.cs b/src/HagoromoChan.Desktop/WorkActivityPlayback.cs
+new file mode 100644
+index 0000000..79ab757
+--- /dev/null
++++ b/src/HagoromoChan.Desktop/WorkActivityPlayback.cs
+@@ -0,0 +1,163 @@
++namespace HagoromoChan.Desktop;
++
++// One logical motion, five immutable authored atlases. No dynamic prop transform.
++internal static class WorkActivityCells
++{
++    public const string Artwork = "work-activity";
++    internal enum Cell
++    {
++        Idle, ReachStart, ReachSleeve, Extract, LiftScroll, ClosedScroll, HalfOpen, OpenScroll,
++        ReadDown, GazeLeft, GazeRight, GazeUp, Blink,
++        ReleaseStart, ReleaseExtend, Point, ThinkEntry, ThinkApex, ThinkReturn,
++        BrushReach, BrushLift, BrushReady, BrushTouch, BrushStroke,
++        SpellHand, SpellForm, SpellHold, SpellDisperse
++    }
++    internal readonly record struct Atlas(string File, Cell First, int Count);
++    public static IReadOnlyList<Atlas> Atlases { get; } = Array.AsReadOnly(new Atlas[]
++    {
++        new("takeout", Cell.ReachStart, 7), new("reading", Cell.ReadDown, 5),
++        new("onehand", Cell.ReleaseStart, 6), new("writing", Cell.BrushReach, 5),
++        new("magic", Cell.SpellHand, 4)
++    });
++    public const int Count = 28;
++    private static readonly int[] Exposure =
++        [1,105,115,140,130,140,140,160,1000,220,200,220,120,120,120,380,120,260,140,120,130,180,140,180,160,200,550,200];
++
++    public static int Duration(Cell cell) => Exposure[(int)cell];
++    public static bool CanYield(Cell c) => c is Cell.Idle or Cell.OpenScroll or Cell.ReadDown or Cell.GazeLeft or
++        Cell.GazeRight or Cell.GazeUp or Cell.Point or Cell.ThinkApex or Cell.ReleaseStart or Cell.BrushReady or Cell.SpellHold;
++
++    private static ReactionTimeline.Part Part(Cell cell) => new(Duration(cell), CanYield(cell), 0, 0, (int)cell);
++    private static readonly ReactionTimeline[] LivePhases = Enum.GetValues<Cell>()
++        .Select(cell => new ReactionTimeline(false, Part(cell))).ToArray();
++    public static ReactionTimeline LivePhase(Cell cell) => LivePhases[(int)cell];
++
++    private static readonly Cell[] Takeout =
++        [Cell.Idle, Cell.ReachStart, Cell.ReachSleeve, Cell.Extract, Cell.LiftScroll, Cell.ClosedScroll, Cell.HalfOpen, Cell.OpenScroll, Cell.ReadDown];
++    private static readonly Cell[][] Chains =
++    [
++        Takeout, Takeout.Reverse().ToArray(),
++        [Cell.OpenScroll, Cell.ReleaseStart, Cell.ReleaseExtend, Cell.Point],
++        [Cell.Point, Cell.ReleaseStart, Cell.OpenScroll], [Cell.ReleaseExtend, Cell.ReleaseStart],
++        [Cell.ReadDown, Cell.GazeLeft, Cell.ReadDown, Cell.GazeRight, Cell.ReadDown, Cell.Blink, Cell.ReadDown],
++        [Cell.OpenScroll, Cell.GazeUp, Cell.ReadDown], [Cell.GazeUp, Cell.OpenScroll],
++        [Cell.ReleaseStart, Cell.ThinkEntry, Cell.ThinkApex, Cell.ThinkReturn, Cell.ReleaseStart],
++        [Cell.ReleaseStart, Cell.BrushReach, Cell.BrushLift, Cell.BrushReady, Cell.BrushTouch, Cell.BrushStroke, Cell.BrushReady],
++        [Cell.BrushReady, Cell.BrushLift, Cell.BrushReach, Cell.ReleaseStart],
++        [Cell.ReleaseStart, Cell.SpellHand, Cell.SpellForm, Cell.SpellHold, Cell.SpellDisperse, Cell.SpellHand, Cell.ReleaseStart]
++    ];
++    // SpellHand is reused by entry & exit. Formation / contact are directed.
++    private static readonly Dictionary<Cell, Cell[]> Links = Chains.SelectMany(c => c.Zip(c.Skip(1)))
++        .GroupBy(p => p.First).ToDictionary(g => g.Key, g => g.Select(p => p.Second).Distinct().ToArray());
++
++    public static IReadOnlyList<Cell> Path(Cell from, Cell to)
++    {
++        if (from == to) return [];
++        var queue = new Queue<Cell>();
++        var visited = new Dictionary<Cell, Cell> { [from] = from };
++        queue.Enqueue(from);
++        while (queue.TryDequeue(out var current))
++        {
++            if (!Links.TryGetValue(current, out var edges)) continue;
++            foreach (var next in edges)
++            {
++                if (!visited.TryAdd(next, current)) continue;
++                if (next == to)
++                {
++                    var path = new List<Cell>();
++                    for (var cursor = to; cursor != from; cursor = visited[cursor]) path.Add(cursor);
++                    path.Reverse();
++                    return path;
++                }
++                queue.Enqueue(next);
++            }
++        }
++        throw new InvalidOperationException("No authored prop transition.");
++    }
++
++    public static ReactionTimeline Preview(params Cell[] targets)
++    {
++        var prior = Cell.Idle;
++        var parts = new List<ReactionTimeline.Part>();
++        foreach (var target in targets.Append(Cell.Idle))
++        {
++            foreach (var step in Path(prior, target))
++                parts.Add(step == Cell.Idle ? new(120, true, 0, 0, ShowResting: true) :
++                    Part(step));
++            prior = target;
++        }
++        return new(false, parts.ToArray());
++    }
++    public static ReactionTimeline ResearchPreview() =>
++        Preview(Cell.ReadDown, Cell.GazeLeft, Cell.ReadDown, Cell.Blink, Cell.ReadDown, Cell.GazeRight,
++            Cell.ReadDown, Cell.OpenScroll, Cell.GazeUp, Cell.ReadDown, Cell.Point, Cell.ReadDown);
++    public static ReactionTimeline TransitionPreview() =>
++        Preview(Cell.ReadDown, Cell.BrushStroke, Cell.ReadDown, Cell.SpellHold, Cell.ReadDown,
++            Cell.BrushStroke, Cell.SpellHold, Cell.BrushStroke, Cell.ThinkApex, Cell.ReadDown, Cell.OpenScroll, Cell.GazeUp, Cell.ReadDown);
++}
++
++// Only confirmed reader processing is live. Writing and magic are available
++// to the shared path/preview renderer but are never inferred from remote work.
++internal sealed class WorkActivityPlayback
++{
++    private WorkActivityCells.Cell _cell = WorkActivityCells.Cell.Idle;
++    private long _at, _until, _nextVariation;
++    private int _variation;
++    private bool _stopping;
++    private WorkActivityCells.Cell? _target;
++    public bool Active => _cell != WorkActivityCells.Cell.Idle;
++    public void Start(long now)
++    {
++        if (Active) return;
++        _stopping = false; _variation = 0;
++        _target = WorkActivityCells.Cell.ReadDown;
++        _nextVariation = now + 7000;
++        Step(WorkActivityCells.Cell.ReachStart, now);
++    }
++    public void Cancel()
++    {
++        _cell = WorkActivityCells.Cell.Idle; _stopping = false; _target = null;
++    }
++    public void ResumeAfterHold(long elapsed)
++    {
++        if (!Active) return;
++        _at += elapsed; _until += elapsed; _nextVariation += elapsed;
++    }
++    private void Step(WorkActivityCells.Cell cell, long now)
++    {
++        _cell = cell; _at = now; _until = now + WorkActivityCells.Duration(cell);
++    }
++    public void Advance(long now, bool eligible, bool priority)
++    {
++        if (!Active) return;
++        var justStopping = !_stopping && (!eligible || priority);
++        if (justStopping) _stopping = true;
++        if (now < _at || now - _until > 3000) { Cancel(); return; }
++        if (now < _until && !(justStopping && WorkActivityCells.LivePhase(_cell).CanYieldAt(now - _at))) return;
++        if (_stopping) { Step(WorkActivityCells.Path(_cell, WorkActivityCells.Cell.Idle)[0], now); return; }
++        if (_target is { } target && _cell != target) { Step(WorkActivityCells.Path(_cell, target)[0], now); return; }
++        if (_target == _cell && _cell != WorkActivityCells.Cell.ReadDown)
++        {
++            _target = WorkActivityCells.Cell.ReadDown;
++            Step(WorkActivityCells.Path(_cell, _target.Value)[0], now); return;
++        }
++        if (now >= _nextVariation)
++        {
++            _target = (_variation++ % 4) switch
++            {
++                0 => WorkActivityCells.Cell.GazeLeft, 1 => WorkActivityCells.Cell.Blink,
++                2 => WorkActivityCells.Cell.GazeRight, _ => WorkActivityCells.Cell.Point
++            };
++            _nextVariation = now + 7000;
++            Step(WorkActivityCells.Path(_cell, _target.Value)[0], now);
++        }
++        else Step(WorkActivityCells.Cell.ReadDown, now);
++    }
++    public ReactionFrame Frame(long now)
++    {
++        var phase = WorkActivityCells.LivePhase(_cell);
++        var elapsed = Math.Clamp(now - _at, 0, phase.Duration - 1);
++        return new(ReactionPose.WorkActivity, phase.PhaseTime(elapsed), phase.Duration,
++            Artwork: WorkActivityCells.Artwork, ArtworkCell: phase.Cell(elapsed), PreferredIntervalMs: 30);
++    }
++}
+diff --git a/src/HagoromoChan.Relay/CloudReadRoutes.cs b/src/HagoromoChan.Relay/CloudReadRoutes.cs
+index d903114..e158025 100644
+--- a/src/HagoromoChan.Relay/CloudReadRoutes.cs
++++ b/src/HagoromoChan.Relay/CloudReadRoutes.cs
+@@ -10,6 +10,7 @@ public static class CloudReadRoutes
+     public static void MapCloudReadRoutes(this IEndpointRouteBuilder endpoints)
+     {
+         var routes = endpoints.MapGroup(CloudReadHttp.Prefix);
++        routes.MapGet("/activity", (CloudReadSession session) => Results.Json(session.Activity.Snapshot()));
+         routes.MapGet("/view", (CloudReadSession session, Guid? sessionId, long? revision) =>
+         {
+             var view = session.ViewIfChanged(sessionId, revision);
+@@ -40,7 +41,7 @@ public static class CloudReadRoutes
+                 // long-lived operation to the HTTP client's ten-second
+                 // timeout or request disconnect.
+                 var work = session.RequestHistoryAsync(request.SessionId, request.ThreadId,
+-                    request.BeforeMessageId, lifetime.ApplicationStopping);
++                    request.BeforeMessageId, lifetime.ApplicationStopping, userInitiated: request.UserInitiated);
+                 if (work.IsCompleted)
+                 {
+                     await work;
+diff --git a/src/HagoromoChan.Relay/CloudReadSession.cs b/src/HagoromoChan.Relay/CloudReadSession.cs
+index cfee5a3..a2e55e4 100644
+--- a/src/HagoromoChan.Relay/CloudReadSession.cs
++++ b/src/HagoromoChan.Relay/CloudReadSession.cs
+@@ -22,10 +22,11 @@ public sealed record CloudReaderHistoryPage(CloudConversationIdentity Identity,
+ // registration can show its previous catalog membership as provisional metadata.
+ // All provider calls are outside the lock;
+ // storage and view publication are guarded by the current session identity.
+-public sealed class CloudReadSession(ChatStore store)
++public sealed class CloudReadSession(ChatStore store, TimeProvider? clock = null)
+ {
+     private readonly object gate = new();
+     private Active? active;
++    internal CloudReaderActivityTracker Activity { get; } = new(clock);
+     private sealed class Active(IAuthorizedCloudReader reader, CloudCatalogRegistration? catalogRegistration)
+     {
+         public Guid Id { get; } = Guid.NewGuid();
+@@ -43,6 +44,7 @@ public sealed class CloudReadSession(ChatStore store)
+         public CatalogProgress? CatalogProgress { get; set; }
+         public bool CatalogRunning { get; set; }
+         public bool CatalogComplete { get; set; }
++        public bool HasCompletedInitialCatalog { get; set; }
+         public bool CatalogReadFailed { get; set; }
+         public string? CatalogNotice { get; set; }
+         public string? RecentScanState { get; set; }
+@@ -112,6 +114,7 @@ public sealed class CloudReadSession(ChatStore store)
+                     });
+                 if (next.Cached.Count > 0) next.CatalogNotice = "保存済み一覧を表示・再確認待ち";
+             }
++            if (active is { } prior) Activity.Revoke(prior.Id);
+             active = next;
+             return next.Id;
+         }
+@@ -120,7 +123,11 @@ public sealed class CloudReadSession(ChatStore store)
+     public void Detach(Guid session)
+     {
+         lock (gate)
+-            if (active?.Id == session) active = null;
++            if (active?.Id == session)
++            {
++                Activity.Revoke(session);
++                active = null;
++            }
+     }
+ 
+     public CloudReadView View() => ViewIfChanged(null, null)!;
+@@ -206,17 +213,28 @@ public sealed class CloudReadSession(ChatStore store)
+             for (var i = 0; i < pagesPerPass; i++)
+             {
+                 cancellationToken.ThrowIfCancellationRequested();
+-                var page = await s.Reader.ReadPageAsync(scan.Cursor, cancellationToken);
++                CloudReaderOperation? receipt = null;
++                CloudConversationCatalogPage page;
++                if (!s.HasCompletedInitialCatalog && s.Reader is CloudReaderMailbox mailbox)
++                {
++                    var result = await mailbox.ReadInitialCatalogWithReceiptAsync(scan.Cursor, cancellationToken);
++                    page = result.Catalog!;
++                    receipt = result.Operation;
++                }
++                else page = await s.Reader.ReadPageAsync(scan.Cursor, cancellationToken);
+                 cancellationToken.ThrowIfCancellationRequested();
+                 lock (gate)
+                 {
+                     if (active != s || s.CatalogProgress != scan) return;
++                    using var activity = Activity.Begin(s.Id, receipt, null);
+                     if (page is null || page.Conversations is null || page.Conversations.Length > 100 ||
+                         page.RequiresFullRescan || !ValidCursor(page.NextCursor) ||
+                         (page.NextCursor is { } next && scan.Cursors.Contains(next)) ||
+                         page.Conversations.Any(m => m?.Identity is not { } id ||
+                             id.Provider != s.Provider || id.AccountScope != s.Scope))
+                         throw new ValidationException("Invalid scoped catalog response.");
++                    // Storage can wait on local locks or disk; do not advertise it as CPU work.
++                    activity?.Dispose();
+                     foreach (var item in page.Conversations)
+                     {
+                         var saved = ObserveCatalogItem(s, item);
+@@ -241,6 +259,7 @@ public sealed class CloudReadSession(ChatStore store)
+                         PersistCatalog(s);
+                         s.CatalogProgress = null;
+                         s.CatalogComplete = true;
++                        s.HasCompletedInitialCatalog = true;
+                         s.CatalogNotice = null;
+                         return;
+                     }
+@@ -425,7 +444,7 @@ public sealed class CloudReadSession(ChatStore store)
+     }
+ 
+     public async Task RequestHistoryAsync(Guid session, string threadId, string? beforeMessageId,
+-        CancellationToken cancellationToken, bool pendingOnly = false)
++        CancellationToken cancellationToken, bool pendingOnly = false, bool userInitiated = false)
+     {
+         Active s;
+         CloudConversationThread thread;
+@@ -472,7 +491,7 @@ public sealed class CloudReadSession(ChatStore store)
+         {
+             if (catchup is not null)
+             {
+-                await ReadCatchupAsync(s, thread, window, catchup, cancellationToken);
++                await ReadCatchupAsync(s, thread, window, catchup, cancellationToken, userInitiated && !pendingOnly);
+                 return;
+             }
+             // A short or empty page may have a continuation. Follow empty
+@@ -482,11 +501,13 @@ public sealed class CloudReadSession(ChatStore store)
+             for (var i = 0; i < 100; i++)
+             {
+                 cancellationToken.ThrowIfCancellationRequested();
+-                var page = await s.Reader.ReadHistoryAsync(thread.Metadata.Identity, cursor, cancellationToken);
++                var (page, receipt) = await ReadHistoryPageAsync(s, thread, cursor, cancellationToken,
++                    userInitiated && !pendingOnly);
+                 cancellationToken.ThrowIfCancellationRequested();
+                 lock (gate)
+                 {
+                     if (active != s || !s.Windows.TryGetValue(threadId, out var current) || current != window) return;
++                    using var activity = Activity.Begin(s.Id, receipt, threadId, thread.Metadata.Identity);
+                     if (page is null || page.Identity != thread.Metadata.Identity ||
+                         page.RequestedCursor != cursor || page.Entries is null || page.Entries.Length > 100 ||
+                         page.Entries.Any(e => e is null) ||
+@@ -524,6 +545,7 @@ public sealed class CloudReadSession(ChatStore store)
+                     // Older history does not advance the actual latest
+                     // observation or consume an outstanding refresh candidate.
+                     var trustedContinuation = window.CursorVerified && !page.MayHaveGaps;
++                    activity?.Dispose();
+                     if (trustedContinuation)
+                         store.ApplyObservedCloudHistory(thread.Metadata.Identity, page.Entries, false,
+                             page.NextOlderCursor, clearGap: page.NextOlderCursor is null);
+@@ -579,11 +601,22 @@ public sealed class CloudReadSession(ChatStore store)
+         finally { lock (gate) if (active == s) { window.Loading = false; s.Revision++; } }
+     }
+ 
++    private static async Task<(CloudReaderHistoryPage Page, CloudReaderOperation? Receipt)> ReadHistoryPageAsync(
++        Active s, CloudConversationThread thread, string? cursor, CancellationToken token, bool explicitHistory)
++    {
++        if (explicitHistory && s.Reader is CloudReaderMailbox mailbox)
++        {
++            var result = await mailbox.ReadExplicitHistoryWithReceiptAsync(thread.Metadata.Identity, cursor, token);
++            return (result.History!, result.Operation);
++        }
++        return (await s.Reader.ReadHistoryAsync(thread.Metadata.Identity, cursor, token), null);
++    }
++
+     // Stage several exact provider pages without moving the saved waterline.
+     // A bounded pass can resume only with this reader session; a restart
+     // discards cursors and re-reads from the current latest page.
+     private async Task ReadCatchupAsync(Active s, CloudConversationThread thread,
+-        HistoryWindow window, Catchup scan, CancellationToken cancellationToken)
++        HistoryWindow window, Catchup scan, CancellationToken cancellationToken, bool explicitHistory)
+     {
+         const int pagesPerPass = 8;
+         const int maxPages = 100;
+@@ -591,12 +624,13 @@ public sealed class CloudReadSession(ChatStore store)
+         {
+             cancellationToken.ThrowIfCancellationRequested();
+             var cursor = scan.Cursor;
+-            var page = await s.Reader.ReadHistoryAsync(thread.Metadata.Identity, cursor, cancellationToken);
++            var (page, receipt) = await ReadHistoryPageAsync(s, thread, cursor, cancellationToken, explicitHistory);
+             cancellationToken.ThrowIfCancellationRequested();
+             lock (gate)
+             {
+                 if (active != s || !s.Windows.TryGetValue(thread.ThreadId, out var current) || current != window ||
+                     window.PendingCatchup != scan) return;
++                using var activity = Activity.Begin(s.Id, receipt, thread.ThreadId, thread.Metadata.Identity);
+                 if (page is null || page.Identity != thread.Metadata.Identity || page.RequestedCursor != cursor ||
+                     page.Entries is null || page.Entries.Length > 100 || page.Entries.Any(e => e is null) ||
+                     !ValidCursor(page.NextOlderCursor) ||
+@@ -634,6 +668,7 @@ public sealed class CloudReadSession(ChatStore store)
+                         e.CreatedAt.UtcTicks <= scan.Baseline.LatestTicks && !scan.Baseline.IsNewer(e)));
+                 if (page.MayHaveGaps || scan.MayHaveGaps)
+                 {
++                    activity?.Dispose();
+                     var firstPartial = !scan.MayHaveGaps;
+                     scan.MayHaveGaps = true;
+                     // The adapter has supplied authentic identified entries,
+@@ -708,6 +743,7 @@ public sealed class CloudReadSession(ChatStore store)
+                     }
+                     else preserveOlder = false;
+                 }
++                activity?.Dispose();
+                 store.ApplyCloudCatchup(thread.Metadata.Identity, entries, nextCursor, scan.Baseline, scan.Revision,
+                     retained.Select(m => m.Entry).ToArray(), clearGap: scan.Cursor is null);
+                 window.MayHaveGaps = window.MayHaveGaps && scan.Cursor is not null;
+diff --git a/src/HagoromoChan.Relay/CloudReaderActivityTracker.cs b/src/HagoromoChan.Relay/CloudReaderActivityTracker.cs
+new file mode 100644
+index 0000000..9052e9f
+--- /dev/null
++++ b/src/HagoromoChan.Relay/CloudReaderActivityTracker.cs
+@@ -0,0 +1,107 @@
++using HagoromoChan.Contracts;
++
++namespace HagoromoChan.Relay;
++
++// Deliberately independent of the coordinator, mailbox and store locks.
++// Only the verified coordinator's actual synchronous execution scope can
++// publish entries. HTTP reads cannot start work or renew its authority.
++internal sealed class CloudReaderActivityTracker(TimeProvider? clock = null)
++{
++    private readonly TimeProvider time = clock ?? TimeProvider.System;
++    private readonly object gate = new();
++    private sealed record Authority(Guid Session, string Scope, DateTimeOffset ExpiresAt, Func<bool>? StillCurrent);
++    private sealed record Running(CloudReaderActivityEntry Entry, long StartedTick);
++    private Authority? authority;
++    private readonly Dictionary<Guid, Running> running = [];
++    private readonly Dictionary<Guid, DateTimeOffset> seen = [];
++    private long sequence;
++    private long beginCount;
++    // Diagnostic/test count only; does not keep a completed job alive.
++    internal long BeginCount { get { lock (gate) return beginCount; } }
++
++    internal void Authorize(Guid session, string scope, DateTimeOffset expires, Func<bool>? stillCurrent)
++    {
++        lock (gate)
++        {
++            if (authority is not { } prior || prior.Session != session || prior.Scope != scope)
++            {
++                running.Clear();
++                seen.Clear();
++            }
++            authority = new(session, scope, expires, stillCurrent);
++        }
++    }
++
++    internal void Revoke(Guid session)
++    {
++        lock (gate)
++        {
++            if (authority?.Session != session) return;
++            authority = null;
++            running.Clear();
++            seen.Clear();
++        }
++    }
++
++    internal IDisposable? Begin(Guid session, CloudReaderOperation? operation, string? threadId,
++        CloudConversationIdentity? expectedIdentity = null)
++    {
++        if (operation is null || operation.RequestId == Guid.Empty ||
++            operation.Provider != "chatgpt" ||
++            !(operation.Kind == "catalog" && operation.Identity is null && expectedIdentity is null && threadId is null ||
++              operation.Kind == "history" && operation.Identity is not null && expectedIdentity is not null &&
++              operation.Identity == expectedIdentity && expectedIdentity.Provider == operation.Provider &&
++              expectedIdentity.AccountScope == operation.AccountScope && ValidThread(threadId)))
++            return null;
++        lock (gate)
++        {
++            var now = time.GetUtcNow();
++            if (authority is not { } current || current.Session != session || current.Scope != operation.AccountScope ||
++                current.ExpiresAt <= now || operation.ExpiresAt <= now) return null;
++            foreach (var id in seen.Where(item => item.Value <= now).Select(item => item.Key).ToArray())
++                seen.Remove(id);
++            if (!seen.TryAdd(operation.RequestId, operation.ExpiresAt)) return null;
++            var expires = operation.ExpiresAt < current.ExpiresAt ? operation.ExpiresAt : current.ExpiresAt;
++            running.Add(operation.RequestId, new(new(operation.RequestId, threadId, now, expires), time.GetTimestamp()));
++            beginCount++;
++            return new Scope(this, session, operation.RequestId);
++        }
++    }
++
++    // Catalog thread IDs are canonical D-format UUIDs; cloud_... denotes
++    // message IDs and must not pass the thread authority check.
++    private static bool ValidThread(string? id) => Guid.TryParseExact(id, "D", out var guid) &&
++        guid != Guid.Empty && string.Equals(id, guid.ToString("D"), StringComparison.Ordinal);
++
++    internal CloudReaderActivitySnapshot Snapshot()
++    {
++        Authority? current;
++        lock (gate) current = authority;
++        // Grant revalidation is outside the tiny snapshot lock. A concurrent
++        // replacement/revocation or expiry cannot publish the old generation.
++        var verified = current is not null && current.StillCurrent?.Invoke() != false;
++        lock (gate)
++        {
++            var now = time.GetUtcNow();
++            var live = verified && ReferenceEquals(authority, current) && current!.ExpiresAt > now;
++            var entries = live ? running.Values.Where(item =>
++                item.Entry.StartedAt <= now && item.Entry.OperationExpiresAt > now &&
++                now - item.Entry.StartedAt <= TimeSpan.FromSeconds(15) &&
++                time.GetElapsedTime(item.StartedTick) <= TimeSpan.FromSeconds(15))
++                .Select(item => item.Entry with { ElapsedMs = (long)time.GetElapsedTime(item.StartedTick).TotalMilliseconds }).ToArray() : Array.Empty<CloudReaderActivityEntry>();
++            return new(CloudReaderActivitySnapshot.LocalActor, CloudReaderActivitySnapshot.ProtocolVersion,
++                live ? current!.Session : null, ++sequence, now, live ? current!.ExpiresAt : null, entries);
++        }
++    }
++
++    private sealed class Scope(CloudReaderActivityTracker owner, Guid session, Guid operation) : IDisposable
++    {
++        private int disposed;
++        public void Dispose()
++        {
++            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
++            lock (owner.gate)
++                if (owner.authority?.Session == session) owner.running.Remove(operation);
++        }
++    }
++}
+diff --git a/src/HagoromoChan.Relay/CloudReaderGateway.cs b/src/HagoromoChan.Relay/CloudReaderGateway.cs
+index 207112c..6f38032 100644
+--- a/src/HagoromoChan.Relay/CloudReaderGateway.cs
++++ b/src/HagoromoChan.Relay/CloudReaderGateway.cs
+@@ -45,6 +45,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
+                     throw new ConflictException("An independent reader is already registered.");
+                 Save(subscription, now, preserveCatalog: true);
+                 current.Subscription = subscription;
++                coordinator.Activity.Authorize(current.Session, grant.AccountScope, subscription.RefreshBefore, grantStillCurrent);
+                 return new(subscription.Id, subscription.RefreshBefore);
+             }
+             Save(subscription, now);
+@@ -161,6 +162,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
+         var session = coordinator.AttachAuthorizedReader(mailbox, cacheKey, restoreCatalog);
+         var next = new Active(subscription, mailbox, session);
+         active = next;
++        coordinator.Activity.Authorize(session, grant.AccountScope, subscription.RefreshBefore, grantStillCurrent);
+         StartScan(next);
+     }
+ 
+@@ -218,6 +220,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
+     {
+         if (active is not { } old) return;
+         active = null;
++        coordinator.Activity.Revoke(old.Session);
+         coordinator.Detach(old.Session);
+         old.Mailbox.Dispose();
+     }
+diff --git a/src/HagoromoChan.Relay/CloudReaderMailbox.cs b/src/HagoromoChan.Relay/CloudReaderMailbox.cs
+index c4a88e0..1afd6dd 100644
+--- a/src/HagoromoChan.Relay/CloudReaderMailbox.cs
++++ b/src/HagoromoChan.Relay/CloudReaderMailbox.cs
+@@ -98,6 +98,20 @@ public sealed class CloudReaderMailbox : IAuthorizedCloudReader, IDisposable
+         return result.History!;
+     }
+ 
++    // Coordinator-only receipts. The exact local request ID and expiry are
++    // returned only after the already-established mailbox outcome validation.
++    internal Task<CloudReaderOutcome> ReadInitialCatalogWithReceiptAsync(string? cursor,
++        CancellationToken cancellationToken) => RequestAsync("catalog", null, cursor, cancellationToken);
++
++    internal Task<CloudReaderOutcome> ReadExplicitHistoryWithReceiptAsync(CloudConversationIdentity identity,
++        string? cursor, CancellationToken cancellationToken)
++    {
++        if (identity is null || identity.Provider != Provider || identity.AccountScope != AccountScope ||
++            string.IsNullOrWhiteSpace(identity.ConversationId))
++            throw new ValidationException("History request is outside the verified reader scope.");
++        return RequestAsync("history", identity, cursor, cancellationToken);
++    }
++
+     private async Task<CloudReaderOutcome> RequestAsync(string kind, CloudConversationIdentity? identity,
+         string? cursor, CancellationToken cancellationToken)
+     {
+diff --git a/tests/HagoromoChan.Tests/CloudConversationChecks.cs b/tests/HagoromoChan.Tests/CloudConversationChecks.cs
+index 619b34c..315f048 100644
+--- a/tests/HagoromoChan.Tests/CloudConversationChecks.cs
++++ b/tests/HagoromoChan.Tests/CloudConversationChecks.cs
+@@ -2168,6 +2168,13 @@ internal static class CloudConversationChecks
+             var empty = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
+             Require(empty?.SessionId is null && empty?.Catalog.Length == 0,
+                 "Local HTTP cannot activate authorization or expose persisted records.");
++            var emptyActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
++            Require(emptyActivity is { SessionId: null, Running.Length: 0 } && sync.Activity.BeginCount == 0,
++                "Activity GET cannot create reader authority or work.");
++            using var deniedActivity = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/activity",
++                new { operationId = Guid.NewGuid(), kind = "research" });
++            Require(deniedActivity.StatusCode == HttpStatusCode.MethodNotAllowed,
++                "The local activity endpoint is read-only and cannot register an operation.");
+             using var denied = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/history",
+                 new CloudReadHistoryRequest(Guid.NewGuid(), "invented-thread", null));
+             Require(denied.StatusCode == HttpStatusCode.Forbidden, "Fake session cannot request history.");
+@@ -2181,6 +2188,33 @@ internal static class CloudConversationChecks
+             var catalog = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
+             Require(catalog?.SessionId == id && catalog.Catalog.Length == 1 && catalog.History.Length == 0,
+                 "Authorized catalog has metadata only on the local entry point.");
++            // The HTTP fixture composes the real read-only route. Its fake
++            // authority/execution scope is not evidence of live provider work;
++            // the actual mailbox/coordinator path is tested independently.
++            var grantValid = true;
++            var expiry = DateTimeOffset.UtcNow.AddMinutes(1);
++            sync.Activity.Authorize(id, "fixture-owner", expiry, () => grantValid);
++            var operation = new CloudReaderOperation(Guid.NewGuid(), "chatgpt", "fixture-owner", "catalog",
++                null, null, expiry.AddSeconds(-2));
++            CloudReaderActivitySnapshot? runningActivity;
++            using (sync.Activity.Begin(id, operation, null))
++            {
++                runningActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
++                Require(runningActivity?.SessionId == id &&
++                    runningActivity.Actor == CloudReaderActivitySnapshot.LocalActor &&
++                    runningActivity.Version == CloudReaderActivitySnapshot.ProtocolVersion &&
++                    runningActivity.Running.Single().OperationId == operation.RequestId &&
++                    runningActivity.Running.Single().OperationExpiresAt == operation.ExpiresAt,
++                    "Exact running scope is exposed by the real local GET endpoint.");
++            }
++            var endedActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
++            Require(endedActivity?.SessionId == id && endedActivity.Running.Length == 0 &&
++                endedActivity.Sequence > runningActivity!.Sequence && sync.Activity.BeginCount == 1,
++                "Ended scope is empty and GET did not start or prolong work.");
++            grantValid = false;
++            var revokedActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
++            Require(revokedActivity is { SessionId: null, Running.Length: 0 },
++                "An unverified authority never exposes prior activity.");
+             using var accepted = await client.PostAsJsonAsync(CloudReadHttp.Prefix + "/history",
+                 new CloudReadHistoryRequest(id, catalog!.Catalog.Single().ThreadId, null));
+             Require(accepted.StatusCode == HttpStatusCode.NoContent, "History read through the local entry point.");
+@@ -2212,6 +2246,10 @@ internal static class CloudConversationChecks
+             var detached = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
+             Require(detached?.SessionId is null && detached?.History.Length == 0,
+                 "Detached local view contains no old conversation bodies.");
++            grantValid = true;
++            var detachedActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
++            Require(detachedActivity is { SessionId: null, Running.Length: 0 },
++                "Detached generation cannot reappear after a grant is restored.");
+         }
+         finally { await app.StopAsync(); }
+     }
+diff --git a/tests/HagoromoChan.Tests/HagoromoChan.Tests.csproj b/tests/HagoromoChan.Tests/HagoromoChan.Tests.csproj
+index 5ea3cf2..329b13f 100644
+--- a/tests/HagoromoChan.Tests/HagoromoChan.Tests.csproj
++++ b/tests/HagoromoChan.Tests/HagoromoChan.Tests.csproj
+@@ -13,6 +13,8 @@
+     <Compile Include="../../src/HagoromoChan.Desktop/MotionPreviewSpec.cs" Link="Desktop/MotionPreviewSpec.cs" />
+     <None Include="../../docs/features/motion-preview.md" Link="motion-preview.md" CopyToOutputDirectory="PreserveNewest" />
+     <Compile Include="../../src/HagoromoChan.Desktop/CharacterReactionState.cs" Link="Desktop/CharacterReactionState.cs" />
++    <Compile Include="../../src/HagoromoChan.Desktop/WorkActivityPlayback.cs" Link="Desktop/WorkActivityPlayback.cs" />
++    <Compile Include="../../src/HagoromoChan.Desktop/ReaderWorkActivityEvidence.cs" Link="Desktop/ReaderWorkActivityEvidence.cs" />
+     <Compile Include="../../src/HagoromoChan.Desktop/CursorGaze.cs" Link="Desktop/CursorGaze.cs" />
+     <Compile Include="../../src/HagoromoChan.Desktop/HistoryReadPolicy.cs" Link="Desktop/HistoryReadPolicy.cs" />
+     <Compile Include="../../src/HagoromoChan.Desktop/TextPaging.cs" Link="Desktop/TextPaging.cs" />
+diff --git a/tests/HagoromoChan.Tests/ReaderWorkActivityChecks.cs b/tests/HagoromoChan.Tests/ReaderWorkActivityChecks.cs
+new file mode 100644
+index 0000000..18a1ee3
+--- /dev/null
++++ b/tests/HagoromoChan.Tests/ReaderWorkActivityChecks.cs
+@@ -0,0 +1,147 @@
++using HagoromoChan.Contracts;
++using HagoromoChan.Desktop;
++using HagoromoChan.Relay;
++
++internal static class ReaderWorkActivityChecks
++{
++    private static readonly DateTimeOffset Epoch = new(2026, 12, 29, 10, 0, 0, TimeSpan.Zero);
++    private const string Owner = "fixture-owner";
++    private static readonly CloudConversationIdentity Identity = new("chatgpt", Owner, "reader-fixture");
++    private static readonly string Thread = Guid.NewGuid().ToString("D");
++    private static readonly string OtherThread = Guid.NewGuid().ToString("D");
++    private sealed class Clock : TimeProvider
++    {
++        internal DateTimeOffset Now = Epoch;
++        public override DateTimeOffset GetUtcNow() => Now;
++        public override long GetTimestamp() => Now.UtcTicks;
++        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
++    }
++    private static void Check(bool condition, string reason)
++    {
++        if (!condition) throw new InvalidOperationException(reason);
++    }
++
++    public static void Contract()
++    {
++        var clock = new Clock();
++        var source = new CloudReaderActivityTracker(clock);
++        var session = Guid.NewGuid();
++        var nextSession = Guid.NewGuid();
++        var op = new CloudReaderOperation(Guid.NewGuid(), "chatgpt", Owner, "history",
++            Identity, null, Epoch.AddSeconds(10));
++        var grant = true;
++        source.Authorize(session, Owner, Epoch.AddSeconds(5), () => grant);
++        Check(source.Snapshot().Running.Length == 0, "authorization does not start work");
++        Check(source.Begin(nextSession, op, Thread, Identity) is null &&
++              source.Begin(session, op with { Kind = "catalog_recent" }, null) is null &&
++              source.Begin(session, op with { AccountScope = "foreign" }, Thread, Identity) is null &&
++              source.Begin(session, op, Thread, Identity with { ConversationId = "another" }) is null &&
++              source.Begin(session, op, "unbound-thread", Identity) is null &&
++              source.Begin(session, op, "cloud_" + Guid.NewGuid().ToString("N"), Identity) is null,
++            "wrong epoch, kind, scope, conversation and thread cannot start");
++        using var lease = source.Begin(session, op, Thread, Identity);
++        Check(lease is not null && source.Begin(session, op, Thread, Identity) is null,
++            "only exact running operation; duplicate rejected");
++        var preview = source.Snapshot();
++        Check(preview.Running.Single().OperationId == op.RequestId &&
++              preview.Running.Single().StartedAt == Epoch &&
++              preview.Running.Single().OperationExpiresAt == Epoch.AddSeconds(5),
++            "source time and original authority deadline exact");
++
++        var desktop = new ReaderWorkActivityObservation();
++        desktop.Observe(preview, session, Epoch, Epoch, 1000, 1000);
++        Check(desktop.Current(session, Thread, 1000) is null, "short processing skipped");
++        clock.Now = Epoch.AddMilliseconds(1000);
++        var sample = source.Snapshot();
++        desktop.Observe(sample, session, clock.Now.AddMilliseconds(-10), clock.Now, 1990, 2000);
++        Check(desktop.Current(session, Thread, 2000)?.OperationId == op.RequestId.ToString("D") &&
++              desktop.Current(session, OtherThread, 2000) is null &&
++              desktop.Current(nextSession, Thread, 2000) is null, "fresh exact visible thread only");
++        Check(desktop.Current(session, Thread, 2999) is not null &&
++              desktop.Current(session, Thread, 3000) is null, "absolute observation lease is not perpetual");
++        desktop.Observe(sample, session, clock.Now, clock.Now.AddMilliseconds(100), 2000, 2100);
++        Check(desktop.Current(session, Thread, 3000) is null, "same version cannot extend lease");
++        source.Authorize(session, Owner, Epoch.AddSeconds(30), () => grant);
++        Check(source.Snapshot().Running.Single().OperationExpiresAt == Epoch.AddSeconds(5),
++            "renewal cannot lengthen old operation authority");
++        lease!.Dispose();
++        var ended = source.Snapshot();
++        Check(ended.Running.Length == 0 && source.Begin(session, op, Thread, Identity) is null,
++            "actual end removes immediately; completed operation cannot resume");
++        desktop.Observe(ended, session, clock.Now, clock.Now, 2100, 2100);
++        desktop.Observe(sample, session, clock.Now, clock.Now, 2101, 2101);
++        Check(desktop.Current(session, Thread, 2101) is null, "old running cannot revive after end");
++        var faults = new ReaderWorkActivityObservation();
++        var forged = sample with { Sequence = ended.Sequence + 1, Actor = "unverified-worker" };
++        faults.Observe(forged, session, clock.Now, clock.Now, 2102, 2102);
++        Check(faults.Current(session, Thread, 2102) is null, "wrong actor");
++        faults.Observe(sample with { Sequence = ended.Sequence + 2 }, session,
++            clock.Now, clock.Now.AddSeconds(2), 2100, 4100);
++        Check(faults.Current(session, Thread, 4100) is null, "late receipt rejected");
++
++        faults.Observe(sample with { Sequence = ended.Sequence + 3, Running = [sample.Running[0] with { ElapsedMs = 1 }] },
++            session, clock.Now, clock.Now, 4200, 4200);
++        Check(faults.Current(session, Thread, 4200) is null, "UTC-only age cannot substitute for monotonic elapsed");
++
++        var catalog = new CloudReaderOperation(Guid.NewGuid(), "chatgpt", Owner, "catalog",
++            null, null, Epoch.AddMinutes(1));
++        using var catalogLease = source.Begin(session, catalog, null);
++        clock.Now = clock.Now.AddSeconds(1);
++        var catalogSample = source.Snapshot();
++        desktop.Observe(catalogSample, session, clock.Now, clock.Now, 5000, 5000);
++        Check(desktop.Current(session, null, 5000)?.OperationId == catalog.RequestId.ToString("D"),
++            "initial list has legitimate account-wide evidence");
++        grant = false;
++        Check(source.Snapshot().SessionId is null && source.Snapshot().Running.Length == 0, "revoked grant fails closed");
++        source.Revoke(session);
++        source.Authorize(nextSession, Owner, Epoch.AddMinutes(1), () => true);
++        Check(source.Snapshot().SessionId == nextSession && source.Snapshot().Running.Length == 0,
++            "new generation does not inherit active old scope");
++        catalogLease!.Dispose();
++        desktop.Observe(catalogSample, nextSession, clock.Now, clock.Now, 5100, 5100);
++        Check(desktop.Current(nextSession, null, 5100) is null, "old generation snapshot rejected");
++    }
++
++    public static void Coordinator()
++    {
++        var clock = new Clock();
++        using var store = new ChatStore(":memory:");
++        using var mailbox = new CloudReaderMailbox("chatgpt", Owner, clock);
++        var sync = new CloudReadSession(store, clock);
++        var session = sync.AttachAuthorizedReader(mailbox);
++        sync.Activity.Authorize(session, Owner, Epoch.AddMinutes(10), () => true);
++        var meta = new CloudConversationMetadata(Identity, "chat", "fixture", true, null, null,
++            Epoch, Epoch, "fixture");
++        var initial = sync.EnumerateAsync(session, CancellationToken.None);
++        var pending = mailbox.PendingOperations().Single();
++        Check(sync.Activity.BeginCount == 0 && sync.Activity.Snapshot().Running.Length == 0,
++            "initial pending provider wait has no work evidence");
++        mailbox.Complete(new(pending, "available", new([meta], null), null));
++        initial.GetAwaiter().GetResult();
++        Check(sync.Activity.BeginCount == 1 && sync.Activity.Snapshot().Running.Length == 0,
++            "real initial response comparison ran, then ended");
++        var id = sync.View().Catalog.Single().ThreadId;
++        var firstHistory = sync.RequestHistoryAsync(session, id, null, CancellationToken.None, userInitiated: true);
++        pending = mailbox.PendingOperations().Single();
++        Check(sync.Activity.BeginCount == 1 && sync.Activity.Snapshot().Running.Length == 0,
++            "explicit history IO wait has no work evidence");
++        mailbox.Complete(new(pending, "available", null,
++            new(Identity, null, [new("answer", "assistant", "fixture", Epoch, Epoch, null, true, true)], null)));
++        firstHistory.GetAwaiter().GetResult();
++        Check(sync.Activity.BeginCount == 2 && sync.Activity.Snapshot().Running.Length == 0,
++            "real explicit history comparison used exact receipt and finished");
++        var background = sync.RequestHistoryAsync(session, id, null, CancellationToken.None);
++        pending = mailbox.PendingOperations().Single();
++        mailbox.Complete(new(pending, "available", null,
++            new(Identity, null, [new("answer", "assistant", "fixture", Epoch, Epoch, null, true, true)], null)));
++        background.GetAwaiter().GetResult();
++        Check(sync.Activity.BeginCount == 2, "unmarked history and automatic history do not activate");
++        var rescan = sync.EnumerateAsync(session, CancellationToken.None);
++        pending = mailbox.PendingOperations().Single();
++        mailbox.Complete(new(pending, "available", new([meta], null), null));
++        rescan.GetAwaiter().GetResult();
++        Check(sync.Activity.BeginCount == 2, "subsequent catalog re-enumeration not initial work");
++        sync.Detach(session);
++        Check(sync.Activity.Snapshot().SessionId is null, "detaching invalidates actor generation");
++    }
++}
+diff --git a/tests/HagoromoChan.Tests/WorkActivityChecks.cs b/tests/HagoromoChan.Tests/WorkActivityChecks.cs
+new file mode 100644
+index 0000000..9985469
+--- /dev/null
++++ b/tests/HagoromoChan.Tests/WorkActivityChecks.cs
+@@ -0,0 +1,113 @@
++using HagoromoChan.Contracts;
++using HagoromoChan.Desktop;
++using C = HagoromoChan.Desktop.WorkActivityCells.Cell;
++
++internal static class WorkActivityChecks
++{
++    private static void Check(bool value, string reason) { if (!value) throw new InvalidOperationException(reason); }
++    public static void Paths()
++    {
++        Check(WorkActivityCells.Count == 28 && WorkActivityCells.Atlases.Select(a => (a.File, (int)a.First,a.Count))
++            .SequenceEqual(new[]{("takeout",1,7),("reading",8,5),("onehand",13,6),("writing",19,5),("magic",24,4)}), "independent atlas registration");
++        void Path(C from,C to,params C[] expected) => Check(WorkActivityCells.Path(from,to).SequenceEqual(expected),$"authored path {from}->{to}");
++        C[] intoBrush=[C.BrushReach,C.BrushLift,C.BrushReady,C.BrushTouch,C.BrushStroke];
++        C[] outBrush=[C.BrushReady,C.BrushLift,C.BrushReach,C.ReleaseStart];
++        C[] intoSpell=[C.SpellHand,C.SpellForm,C.SpellHold];
++        C[] outSpell=[C.SpellDisperse,C.SpellHand,C.ReleaseStart];
++        C[] stow=[C.OpenScroll,C.HalfOpen,C.ClosedScroll,C.LiftScroll,C.Extract,C.ReachSleeve,C.ReachStart,C.Idle];
++        Path(C.ReadDown,C.BrushStroke,[C.OpenScroll,C.ReleaseStart,..intoBrush]);
++        Path(C.BrushStroke,C.ReadDown,[..outBrush,C.OpenScroll,C.ReadDown]);
++        Path(C.SpellForm,C.ReadDown,[C.SpellHold,..outSpell,C.OpenScroll,C.ReadDown]);
++        Path(C.BrushTouch,C.SpellHold,[C.BrushStroke,..outBrush,..intoSpell]);
++        Path(C.SpellHold,C.BrushStroke,[..outSpell,..intoBrush]);
++        Path(C.BrushTouch,C.GazeUp,[C.BrushStroke,..outBrush,C.OpenScroll,C.GazeUp]);
++        Path(C.SpellForm,C.GazeUp,[C.SpellHold,..outSpell,C.OpenScroll,C.GazeUp]);
++        Path(C.ReadDown,C.Idle,stow);
++        Path(C.BrushReady,C.Idle,[C.BrushLift,C.BrushReach,C.ReleaseStart,..stow]);
++        Path(C.SpellHold,C.Idle,[..outSpell,..stow]);
++        Path(C.Point,C.ThinkApex,C.ReleaseStart,C.ThinkEntry,C.ThinkApex);
++        Path(C.ThinkApex,C.Idle,[C.ThinkReturn,C.ReleaseStart,..stow]);
++        Path(C.ReadDown,C.OpenScroll,C.OpenScroll);
++        Path(C.OpenScroll,C.GazeUp,C.GazeUp);
++        Check(!WorkActivityCells.CanYield(C.BrushTouch) && !WorkActivityCells.CanYield(C.BrushStroke) &&
++            !WorkActivityCells.CanYield(C.SpellForm) && WorkActivityCells.CanYield(C.SpellHold) &&
++            WorkActivityCells.CanYield(C.ReadDown),"contact and forming protected; settled pose yields");
++        var expectedDurations = new[]{1,105,115,140,130,140,140,160,1000,220,200,220,120,120,120,380,120,260,140,120,130,180,140,180,160,200,550,200};
++        Check(Enum.GetValues<C>().Select(WorkActivityCells.Duration).SequenceEqual(expectedDurations),"independent frame exposures");
++        var research = CharacterReactionState.PreviewMotions["work-research"];
++        var transitions = CharacterReactionState.PreviewMotions["work-transitions"];
++        Check(research.Artwork==WorkActivityCells.Artwork && transitions.Artwork==research.Artwork &&
++            Enumerable.Range(0,research.DurationMs).Select(i=>research.Timeline.Cell(i)).Where(i=>i>=0).All(i=>i<19),
++            "research preview never adds brush or spell");
++        Check(Enumerable.Range(0,transitions.DurationMs).Select(i=>transitions.Timeline.Cell(i)).ToHashSet().Contains((int)C.SpellForm) &&
++            Enumerable.Range(0,transitions.DurationMs).Select(i=>transitions.Timeline.Cell(i)).ToHashSet().Contains((int)C.BrushTouch),
++            "approved special poses available to one-shot preview");
++    }
++
++    public static void Playback()
++    {
++        CharacterReactionState New(bool custom=false,bool available=true)
++        {
++            var s = new CharacterReactionState(custom,(min,max)=>min,key=>available||key!=WorkActivityCells.Artwork);
++            s.ObserveStartup(true,true,0);
++            s.Sample(1020);
++            return s;
++        }
++        var state=New();
++        state.ObserveReaderActivity("op",2100,1100);
++        state.ObserveReaderActivity("op",2600,1600);
++        Check(state.Sample(2099).Pose!=ReactionPose.WorkActivity,"continuous dwell not reached");
++        state.ObserveReaderActivity("op",3100,2100);
++        Check(state.Sample(2100) is { Pose:ReactionPose.WorkActivity, ArtworkCell:(int)C.ReachStart },"actual offer starts authored reach");
++        var seen=new List<int>();
++        for(long t=2100;t<=5200;t+=10)
++        {
++            if(t%500==100)state.ObserveReaderActivity("op",t+1000,t);
++            var frame=state.Sample(t);
++            Check(frame.Pose==ReactionPose.WorkActivity,"continued current operation retains scroll");
++            if(seen.Count==0||seen[^1]!=frame.ArtworkCell)seen.Add(frame.ArtworkCell);
++        }
++        Check(seen.SequenceEqual(new[]{1,2,3,4,5,6,7,8}),"takeout once then settled reading");
++        state.Receive([new ChatMessage(1,"arrival","assistant","arrived",null,DateTimeOffset.UnixEpoch)],5210);
++        var stowing=new List<int>();
++        var jumped=false;
++        for(long t=5210;t<7200;t+=10)
++        {
++            var frame=state.Sample(t);
++            if(frame.Pose==ReactionPose.Jump){jumped=true;break;}
++            if(frame.Pose==ReactionPose.WorkActivity && (stowing.Count==0||stowing[^1]!=frame.ArtworkCell))stowing.Add(frame.ArtworkCell);
++        }
++        Check(jumped && stowing.SequenceEqual(new[]{7,6,5,4,3,2,1}),"arrival queued immediately, draw safe storage once then jump");
++        state.ObserveReaderActivity("other",9000,8000);
++        state.ObserveReaderActivity("other",9500,8500);
++        state.ObserveReaderActivity("other",10000,9000);
++        Check(state.Sample(9000).Pose!=ReactionPose.WorkActivity,"end-based cooldown");
++
++        foreach(var custom in new[]{false,true})
++        {
++            var missing=New(custom,false);
++            missing.ObserveReaderActivity("op",4000,1100);
++            Check(missing.Sample(2200).Pose!=ReactionPose.WorkActivity,"missing/custom art declines evidence");
++        }
++        var unknown=New();
++        unknown.ObserveReaderActivity("old",2000,1100);
++        Check(unknown.Sample(2100).Pose!=ReactionPose.WorkActivity,"expired before dwell");
++        unknown.ObserveReaderActivity("new",4000,2200);
++        unknown.ObserveReaderActivity(null,0,3000);
++        Check(unknown.Sample(3200).Pose!=ReactionPose.WorkActivity,"terminal unavailable");
++        var direct=New();
++        direct.ObserveReaderActivity("op",4000,1100);
++        direct.ObserveCursor((1,0));
++        Check(direct.Sample(2200).Pose!=ReactionPose.WorkActivity,"real cursor priority");
++        var quick=New();
++        quick.ObserveReaderActivity("op",4000,1100);
++        Check(quick.Sample(2200).Pose==ReactionPose.WorkActivity,"work available");
++        quick.Suspend(true,2220);
++        Check(quick.Sample(2300).Pose==ReactionPose.WorkActivity,"short hold freezes drawing");
++        quick.Suspend(true,2310,dragging:true);
++        Check(quick.Sample(2320).Pose==ReactionPose.Still,"drag cancels prop");
++        quick.Suspend(false,2330);
++        quick.SetEnabled(false,2340);
++        Check(quick.Sample(2350).Pose==ReactionPose.Still,"motion-off authoritative");
++    }
++}
