@@ -12,11 +12,9 @@ internal static class Program
     {
         try
         {
-            var control = args.Length > 0 && args[0] is "--stop" or "--restart" or "--restart-desktop" or "--restart-tunnel";
-            var offset = control ? 1 : 0;
-            string? profile = null;
-            if (args.Length == offset + 2 && args[offset] == "--profile") profile = args[offset + 1];
-            else if (args.Length != offset) return 2;
+            if (!RuntimeLaunchArguments.TryParse(args,out var launch) || launch is null) return 2;
+            var control = launch.Control is not null;
+            var profile = launch.Profile;
             var localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HagoromoChan");
             RuntimeProfile settings;
             try
@@ -62,7 +60,15 @@ internal static class Program
             }
             catch (IOException error) when ((error.HResult & 0xFFFF) is 32 or 33)
             {
-                // Already running. A second ordinary launch is a no-op, not a restart.
+                // Already running. An ordinary second launch remains a
+                // no-op. An explicit diagnostic launch cannot silently succeed.
+                if (launch.ReactionDiagnostic)
+                {
+                    try { File.AppendAllText(Path.Combine(root,"logs","launcher.log"),
+                        $"{DateTimeOffset.Now:O} Reaction diagnostic rejected: existing manager; requesterPid={Environment.ProcessId}{Environment.NewLine}"); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    return 2;
+                }
                 return 0;
             }
 
@@ -71,7 +77,7 @@ internal static class Program
                 // Lock order: deployment, then launcher. The updater holds the
                 // deployment lock while requesting shutdown and switching app trees.
                 guard.Dispose();
-                using var supervisor = new Supervisor(settings, AppContext.BaseDirectory);
+                using var supervisor = new Supervisor(settings, AppContext.BaseDirectory,launch.ReactionDiagnostic);
                 supervisor.RunAsync().GetAwaiter().GetResult();
             }
             return 0;

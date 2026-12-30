@@ -2554,7 +2554,7 @@ internal static class Program
             Layout();
             panels.ResetWheelJourney();
             void RunActualRapid(CharacterReactionState reaction, long lastSample, long virtualOrigin,
-                long generation, bool readerAlreadyOpen)
+                long generation, bool readerAlreadyOpen, bool delayInitialPresentation = false)
             {
                 var movementCount = observed.Count;
                 // Keep the real WPF layout/owned wheel/movement events, but
@@ -2570,6 +2570,10 @@ internal static class Program
                 long virtualNow = lastSample;
                 int prioritySamples = 0;
                 ReactionFrame? firstRapid = null;
+                var productArtwork = new CharacterReactionArtwork(BundledReactionDrawing.LoadBitmap("Mascot.png"),
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "reaction-fixture-"+Guid.NewGuid().ToString("N")), true);
+                var displayed = new Image { Source = productArtwork.RestingImage };
+                bool rejectedPresentation = false, publishedConfusion=false;
                 void FeedMovement(long inputAt, long committedAt, double units)
                 {
                     Require(committedAt >= inputAt, "Confirmed WPF movement cannot precede its originating input.");
@@ -2582,7 +2586,16 @@ internal static class Program
                             if (!wake.TryTake(virtualNow, reaction.NeedsPriorityHistoryFrame(virtualNow))) return;
                             ++prioritySamples;
                             wake.NoteSample(virtualNow);
-                            var sampled = reaction.Sample(virtualNow);
+                            var sampled = reaction.Sample(virtualNow,deferConfusionPresentation:true);
+                            var proposedImage = productArtwork.Frame(sampled.Artwork,sampled.ArtworkProgress,sampled.GazeX,sampled.GazeY,sampled.ArtworkCell);
+                            if (sampled.RequiresPresentationCommit &&
+                                !reaction.CommitPreparedConfusion(virtualNow+(delayInitialPresentation?210:0)))
+                            {
+                                rejectedPresentation=true;
+                                return; // product must never assign an expired provisional image
+                            }
+                            displayed.Source = proposedImage;
+                            publishedConfusion |= sampled.Pose==ReactionPose.Confusion;
                             firstRapid ??= sampled;
                         }));
                 }
@@ -2610,7 +2623,12 @@ internal static class Program
                         Math.Abs(body.VerticalOffset / 48 - rapidTravel) < .02,
                         "Six actual one-notch history commands without an idle dispatcher drain must confirm only real visible traversal and the history route.");
                     Require(prioritySamples is >= 1 and <= 4, "Real WPF movement must wake the shared Input-priority sample at bounded cadence.");
-                    if (readerAlreadyOpen)
+                    if(delayInitialPresentation)
+                    {
+                        Require(rejectedPresentation && !publishedConfusion,
+                            "A real WPF prepared image whose first presentation is stale is never assigned.");
+                    }
+                    else if (readerAlreadyOpen)
                     {
                         var firstStow=WorkActivityCells.Path(WorkActivityCells.Cell.ReadDown,WorkActivityCells.Cell.Idle)[0];
                         Require(firstRapid is { Pose: ReactionPose.WorkActivity } && firstRapid.Value.ArtworkCell==(int)firstStow,

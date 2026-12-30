@@ -255,16 +255,30 @@ internal sealed class ContextualReactionSelection
             (waiting is not null ? ContextualFeature.MultipleConfirmedReplies : ContextualFeature.None));
     }
 
-    // Recheck version and time, as two conditions may converge into one
-    // candidate. Start consumes only currently eligible source episodes.
-    public bool TryStart(Offer offer, long now)
+    // Preparation is read-only. The same version, evidence and absolute
+    // deadline must survive until the first frame is actually accepted.
+    private (bool Movement, bool Waiting) Startable(Offer offer, long now)
     {
         if (_playing.HasValue || offer.Version != _version || offer.Kind != ContextualReactionKind.Confusion ||
             now < offer.EligibleAt || now >= offer.ValidUntil)
-            return false;
+            return default;
         var movement = offer.Features.HasFlag(ContextualFeature.RapidVisibleHistory) && RapidReady(now) && Movement(now) is not null;
         var waiting = offer.Features.HasFlag(ContextualFeature.MultipleConfirmedReplies) &&
             OrdinaryReady(now, offer.Kind) && Awaiting(now) is not null;
+        return (movement, waiting);
+    }
+
+    public bool CanStart(Offer offer, long now)
+    {
+        var causes = Startable(offer, now);
+        return causes.Movement || causes.Waiting;
+    }
+
+    // No cooldown or source episode is consumed by a prepared image that
+    // missed the deadline. Only the presentation commit calls this.
+    public bool TryStart(Offer offer, long now)
+    {
+        var (movement, waiting) = Startable(offer, now);
         if (!movement && !waiting) return false;
         _movementConsumed |= movement;
         _awaitingConsumed |= waiting;

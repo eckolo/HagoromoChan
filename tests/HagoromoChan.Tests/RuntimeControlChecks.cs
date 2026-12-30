@@ -64,6 +64,37 @@ internal static class RuntimeControlChecks
         }
     }
 
+    public static void DiagnosticLaunchArguments()
+    {
+        True(RuntimeLaunchArguments.TryParse([],out var ordinary) && ordinary is {ReactionDiagnostic:false,Control:null},
+            "Ordinary startup leaves diagnostics disabled.");
+        True(RuntimeLaunchArguments.TryParse(["--profile","test","--reaction-diagnostic"],out var enabled) &&
+            enabled is {Profile:"test",ReactionDiagnostic:true,Control:null},"Explicit diagnostic and profile preserved.");
+        True(RuntimeLaunchArguments.TryParse(["--reaction-diagnostic","--profile","test"],out enabled) &&
+            enabled is {Profile:"test",ReactionDiagnostic:true},"Argument order preserves explicit intent.");
+        True(RuntimeLaunchArguments.TryParse(["--restart","--profile","test"],out var control) &&
+            control is {Control:"--restart",ReactionDiagnostic:false},"Existing control arguments unchanged.");
+        foreach(var invalid in new[]{new[]{"--stop","--reaction-diagnostic"},new[]{"--reaction-diagnostic","--reaction-diagnostic"},
+            new[]{"--profile","--reaction-diagnostic"},new[]{"--unrecognized"}})
+            True(!RuntimeLaunchArguments.TryParse(invalid,out _),"Diagnostic only allowed once on normal launch.");
+        True(ReactionDiagnosticLaunch.DesktopArguments(true).SequenceEqual(new[]{ReactionDiagnosticLaunch.Argument}) &&
+            ReactionDiagnosticLaunch.DesktopEnvironment(true)=="1" &&
+            ReactionDiagnosticLaunch.DesktopArguments(false).Length==0 && ReactionDiagnosticLaunch.DesktopEnvironment(false) is null,
+            "Supervisor's explicit argv and environment indicator agree.");
+        var directory=Path.Combine(Path.GetTempPath(),"reaction-revision-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            const string fixedRevision="0123456789abcdef0123456789abcdef01234567";
+            var file=Path.Combine(directory,"build-info.json");
+            File.WriteAllText(file,JsonSerializer.Serialize(new{Revision=fixedRevision}),new System.Text.UTF8Encoding(true));
+            True(ReactionDiagnosticLaunch.ReadBuildRevision(directory)==fixedRevision,"PowerShell UTF8 BOM manifest supported.");
+            File.WriteAllText(file,JsonSerializer.Serialize(new{Revision="untrusted arbitrary text"}));
+            True(ReactionDiagnosticLaunch.ReadBuildRevision(directory)=="unknown","Never log arbitrary manifest content.");
+        }
+        finally { Directory.Delete(directory,true); }
+    }
+
     public static void CommandProtocol() => RunCommandProtocol().GetAwaiter().GetResult();
 
     private static async Task RunCommandProtocol()
@@ -128,6 +159,40 @@ internal static class RuntimeControlChecks
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows is required.");
         RunWindowsPipeTransport().GetAwaiter().GetResult();
+        WindowsDiagnosticChild();
+    }
+
+    private static void WindowsDiagnosticChild()
+    {
+        // Exercise the exact native production CreateProcess/job/environment
+        // path with a harmless self-probe, never the user's installed runtime.
+        var host=Environment.ProcessPath ?? throw new InvalidOperationException("No test process path.");
+        string[] prefix=Path.GetFileNameWithoutExtension(host).Equals("dotnet",StringComparison.OrdinalIgnoreCase)
+            ? [System.Reflection.Assembly.GetEntryAssembly()!.Location] : [];
+        var directory=Path.Combine(Path.GetTempPath(),"diagnostic-child-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var previous=Environment.GetEnvironmentVariable(ReactionDiagnosticLaunch.EnvironmentVariable);
+        try
+        {
+            foreach(var enabled in new[]{true,false})
+            {
+                // Opposite inherited value must not override explicit choice.
+                Environment.SetEnvironmentVariable(ReactionDiagnosticLaunch.EnvironmentVariable,enabled?null:"1");
+                var args=prefix.Concat(new[]{"--diagnostic-launch-probe"}).Concat(ReactionDiagnosticLaunch.DesktopArguments(enabled)).ToArray();
+                var log=Path.Combine(directory,enabled?"enabled.log":"disabled.log");
+                using var child=HagoromoChan.Launcher.ChildProcess.Start(host,args,AppContext.BaseDirectory,
+                    new Dictionary<string,string?>{{ReactionDiagnosticLaunch.EnvironmentVariable,ReactionDiagnosticLaunch.DesktopEnvironment(enabled)}},log);
+                True(child.WaitEmptyAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult() && child.ExitCode==0,
+                    "Native child finished its diagnostic transport probe.");
+                True(File.ReadAllText(log).Contains($"argument={enabled} environment={enabled}"),
+                    "Actual native child observes matching explicit argument and overridden environment.");
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ReactionDiagnosticLaunch.EnvironmentVariable,previous);
+            Directory.Delete(directory,true);
+        }
     }
 
     private static async Task RunWindowsPipeTransport()

@@ -14,18 +14,29 @@ internal static class CharacterReactionTests
         try
         {
             Environment.SetEnvironmentVariable("HAGOROMO_REACTION_DIAGNOSTIC",null);
-            Check(ReactionDiagnostic.Open(diagnosticRoot) is null && !Directory.Exists(diagnosticRoot),"diagnostic default off");
-            Environment.SetEnvironmentVariable("HAGOROMO_REACTION_DIAGNOSTIC","1");
-            using var diagnostic=ReactionDiagnostic.Open(diagnosticRoot) ?? throw new InvalidOperationException("opt-in diagnostic did not open");
+            using var startupReport=new StringWriter();
+            Check(ReactionDiagnostic.Open(diagnosticRoot,startupReport:startupReport.WriteLine) is null &&
+                !Directory.Exists(diagnosticRoot) && startupReport.ToString().Contains("enabled=False argument=False environment=False"),
+                "diagnostic default off, explicit startup result recorded without diagnostic file");
+            // Explicit argv intent must work even if environment inheritance failed.
+            using var diagnostic=ReactionDiagnostic.Open(diagnosticRoot,requested:true,startupReport:startupReport.WriteLine)
+                ?? throw new InvalidOperationException("opt-in diagnostic did not open");
             diagnostic.Write("wheel","WheelHistory step=History delta=-120");
             diagnostic.Write("commit","WheelHistory body units=1");
             diagnostic.Write("render","pose=Confusion artwork=context-confusion cell=0");
             diagnostic.Dispose();
             Check(diagnostic.Completion.Wait(5000),"asynchronous diagnostic writer finishes");
             var log=File.ReadAllText(Path.Combine(diagnosticRoot,"logs","reaction-context.log"));
-            Check(log.Contains("schema=1") && log.Contains("WheelHistory body units=1") &&
+            Check(log.Contains("schema=2") && log.Contains("WheelHistory body units=1") &&
                 log.Contains("pose=Confusion") && log.Contains("end accepted=3 dropped=0"),
                 "diagnostic contains operation/commit/render and completion without real message text");
+            Check(startupReport.ToString().Contains("enabled=True argument=True environment=False") &&
+                startupReport.ToString().Contains("write-open=ok"),"existing log identifies explicit activation and write-open success");
+            var bad=Path.Combine(diagnosticRoot,"blocked");
+            Directory.CreateDirectory(Path.Combine(bad,"logs","reaction-context.log"));
+            using var failed=ReactionDiagnostic.Open(bad,requested:true,startupReport:startupReport.WriteLine)!;
+            Check(failed.Completion.Wait(5000) && startupReport.ToString().Contains("write-open=failed"),
+                "diagnostic file open failure is recorded in the existing startup log");
         }
         finally
         {
@@ -562,6 +573,53 @@ internal static class CharacterReactionTests
             target.ObservePanelInput(at, historyWheel: true);
             target.ObserveHistoryMovement(at, at + 1, 1);
         }
+
+        // The same dense episode is offered through real samples. A status
+        // update must not independently begin the invisible finite motion.
+        var bookkeeping = New();
+        StartUp(bookkeeping); bookkeeping.Sample(1020);
+        for(int i=0;i<3;i++) Move(bookkeeping,1500+i*70);
+        bookkeeping.SetUnread(false,1642); // ordinary same-value status refresh
+        Check(bookkeeping.Sample(1850).Pose!=ReactionPose.Confusion,
+            "bookkeeping did not start a hidden finite response that appears after the physical window");
+
+        var delayedImage = New();
+        StartUp(delayedImage); delayedImage.Sample(1020);
+        for(int i=0;i<3;i++) Move(delayedImage,1500+i*70);
+        var offeredFrame=delayedImage.Sample(1641,deferConfusionPresentation:true);
+        Check(offeredFrame is {Pose:ReactionPose.Confusion, ArtworkCell:0, RequiresPresentationCommit:true} &&
+            delayedImage.PlayingContextFeatures==ContextualFeature.None,
+            "preparing initial imagery does not consume or begin finite playback");
+        Check(!delayedImage.CommitPreparedConfusion(1850) &&
+            delayedImage.Sample(1850,allowConfusionStart:false).Pose!=ReactionPose.Confusion,
+            "a prepared image crossing the actual deadline is rejected before source publication");
+        for(int i=0;i<3;i++) Move(delayedImage,2500+i*70);
+        Check(delayedImage.Sample(2641).Pose==ReactionPose.Confusion,
+            "unshown candidate consumed no same-motion cooldown or episode");
+
+        var shown = New();
+        StartUp(shown); shown.Sample(1020);
+        for(int i=0;i<3;i++) Move(shown,1500+i*70);
+        Check(shown.Sample(1641,deferConfusionPresentation:true).RequiresPresentationCommit &&
+            shown.CommitPreparedConfusion(1660) && shown.PlayingContextFeatures==ContextualFeature.RapidVisibleHistory,
+            "valid preparation becomes playing only at actual presentation time");
+        Check(shown.Sample(1759) is {Pose:ReactionPose.Confusion,ArtworkCell:0} &&
+            shown.Sample(1760) is {Pose:ReactionPose.Confusion,ArtworkCell:1},
+            "first cell exposure is measured from the actual presentation commit, not prior state selection");
+
+        var revoked = New();
+        StartUp(revoked); revoked.Sample(1020);
+        for(int i=0;i<3;i++) Move(revoked,1500+i*70);
+        Check(revoked.Sample(1641,deferConfusionPresentation:true).RequiresPresentationCommit,"fresh provisional frame");
+        revoked.ObservePanelInput(1642); // real competing operation revokes version
+        Check(!revoked.CommitPreparedConfusion(1643),"prepared image may not survive a newer protected input");
+        var awaitingCause = New();
+        StartUp(awaitingCause); awaitingCause.Sample(1020);
+        awaitingCause.ObserveAwaitingReplies(2,1100,1100);
+        Check(awaitingCause.Sample(3100,deferConfusionPresentation:true).RequiresPresentationCommit &&
+            awaitingCause.CommitPreparedConfusion(3110) &&
+            awaitingCause.PlayingContextFeatures==ContextualFeature.MultipleConfirmedReplies,
+            "same artwork can be attributed independently to the verified reply-wait cause");
 
         var wake = new ReactionFrameWake();
         wake.NoteSample(1800);

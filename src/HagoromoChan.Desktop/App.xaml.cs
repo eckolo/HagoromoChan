@@ -46,6 +46,11 @@ public partial class App : Application
             Console.Error.WriteLine($"[Desktop] Could not set shell application identity: HRESULT=0x{shellIdentityResult:X8}");
 
         base.OnStartup(e);
+        var requestedDiagnostic=e.Args.Contains(ReactionDiagnosticLaunch.Argument,StringComparer.Ordinal);
+        var inheritedDiagnostic=ReactionDiagnosticLaunch.EnvironmentEnabled(Environment.GetEnvironmentVariable(ReactionDiagnosticLaunch.EnvironmentVariable));
+        var installationRoot=Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)) ?? AppContext.BaseDirectory;
+        var revision=ReactionDiagnosticLaunch.ReadBuildRevision(installationRoot);
+        Console.Error.WriteLine($"{DateTimeOffset.UtcNow:O} [ReactionDiagnostic] desktop-start pid={Environment.ProcessId} revision={revision} argument={requestedDiagnostic} environment={inheritedDiagnostic}");
 
         try
         {
@@ -57,7 +62,7 @@ public partial class App : Application
             Directory.CreateDirectory(dataDirectory);
             _instanceLock = new FileStream(Path.Combine(dataDirectory, "desktop.lock"),
                 FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            var window = new MainWindow(dataDirectory);
+            var window = new MainWindow(dataDirectory,requestedDiagnostic);
             MainWindow = window;
             SessionEnding += (_, _) => window.NoteSessionEnding();
             _stopRegistration = RuntimeControl.WatchStop(() =>

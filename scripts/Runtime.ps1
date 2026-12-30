@@ -49,10 +49,11 @@ function Get-HagoromoRoot([string]$Profile = '') {
 }
 
 function Invoke-HagoromoLauncherProcess([string]$Launcher, [string]$Root, [string]$Profile,
-        [string]$Command, [switch]$Wait) {
+        [string]$Command, [switch]$Wait, [switch]$ReactionDiagnostic) {
     $arguments = @()
     if ($Command) { $arguments += $Command }
     if ($Profile) { $arguments += @('--profile', $Profile) }
+    if ($ReactionDiagnostic) { $arguments += '--reaction-diagnostic' }
     $old = $env:HAGOROMO_EXPECTED_DATA_ROOT
     try {
         $env:HAGOROMO_EXPECTED_DATA_ROOT = $Root
@@ -114,12 +115,12 @@ function Assert-HagoromoChildrenStopped([string]$Root) {
     }
 }
 
-function Start-HagoromoInstalled([string]$Root, [string]$Profile = '') {
+function Start-HagoromoInstalled([string]$Root, [string]$Profile = '', [switch]$ReactionDiagnostic) {
     $launcher = Get-HagoromoLauncher $Root
     if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
         throw 'Managed runtime is missing. Run Update.ps1 first.'
     }
-    Invoke-HagoromoLauncherProcess $launcher $Root $Profile
+    Invoke-HagoromoLauncherProcess $launcher $Root $Profile -ReactionDiagnostic:$ReactionDiagnostic
 }
 
 function Get-HagoromoSharedFingerprint([string]$RepoRoot) {

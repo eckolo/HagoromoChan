@@ -3,6 +3,12 @@ using HagoromoChan.Testing;
 using HagoromoChan.Relay;
 using Microsoft.Data.Sqlite;
 
+if (args.Length>=1 && args[0]=="--diagnostic-launch-probe")
+{
+    Console.WriteLine($"argument={args.Contains(ReactionDiagnosticLaunch.Argument,StringComparer.Ordinal)} environment={ReactionDiagnosticLaunch.EnvironmentEnabled(Environment.GetEnvironmentVariable(ReactionDiagnosticLaunch.EnvironmentVariable))}");
+    return;
+}
+
 if (args is ["--preview-m05"])
 {
     Environment.ExitCode = await M05LocalPreview.RunAsync();
@@ -149,13 +155,14 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.ConversationUiChecks.MascotStatusWidth", "Status width follows mascot size without obscuring open conversation", ConversationUiChecks.MascotStatusWidth),
     ("Core.RuntimeProfileChecks.Resolve", "Runtime profiles inherit and overlay settings consistently", RuntimeProfileChecks.Resolve),
     ("Core.RuntimeControlChecks.SnapshotIdentity", "Runtime snapshots are scoped to the current session and time", RuntimeControlChecks.SnapshotIdentity),
+    ("Core.RuntimeControlChecks.DiagnosticLaunchArguments", "Diagnostic startup intent and safe build revision are explicit", RuntimeControlChecks.DiagnosticLaunchArguments),
     ("Core.RuntimeControlChecks.CommandProtocol", "Runtime control validates commands and acknowledgements without an OS pipe", RuntimeControlChecks.CommandProtocol),
     ("Core.RuntimeControlChecks.WindowsArgumentQuoting", "Windows argument quoting handles spaces, Japanese paths, quotes and trailing separators", RuntimeControlChecks.WindowsArgumentQuoting),
     ("Core.RuntimeControlChecks.TunnelStdioCommandQuoting", "Tunnel stdio command preserves Windows paths through the inner parser", RuntimeControlChecks.TunnelStdioCommandQuoting)
 };
 
 (string Id, string Name, Action Run) windowsControl =
-    ("WindowsRuntime.ControlPipe", "Current-user control pipe transmits commands and acknowledgements on Windows", RuntimeControlChecks.WindowsPipeTransport);
+    ("WindowsRuntime.ControlPipe", "Current-user control pipe and native diagnostic child launch on Windows", RuntimeControlChecks.WindowsPipeTransport);
 
 if (tests.Select(test => test.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != tests.Length)
     throw new InvalidOperationException("Duplicate Core test IDs.");

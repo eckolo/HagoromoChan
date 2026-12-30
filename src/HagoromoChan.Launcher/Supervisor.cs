@@ -28,11 +28,15 @@ internal sealed class Supervisor : IDisposable
     private bool _disposed;
 
     private readonly RuntimeProfile _settings;
+    private readonly bool _reactionDiagnostic;
+    private readonly string _buildRevision;
 
-    internal Supervisor(RuntimeProfile settings, string app)
+    internal Supervisor(RuntimeProfile settings, string app, bool reactionDiagnostic)
     {
         _commandAdmission = new(_commands.Writer.TryWrite);
         _settings = settings;
+        _reactionDiagnostic = reactionDiagnostic;
+        _buildRevision = ReactionDiagnosticLaunch.ReadBuildRevision(app);
         var root = settings.Root;
         _root = root; _app = app; _logs = Path.Combine(root, "logs");
         _pipe = RuntimeControl.PipeName(root);
@@ -195,10 +199,14 @@ internal sealed class Supervisor : IDisposable
 
     private void StartDesktop()
     {
-        Log("Starting Desktop.");
+        Log($"Starting Desktop. reactionDiagnostic={_reactionDiagnostic} inheritedIndicator={ReactionDiagnosticLaunch.EnvironmentEnabled(Environment.GetEnvironmentVariable(ReactionDiagnosticLaunch.EnvironmentVariable))} launcherPid={Environment.ProcessId} revision={_buildRevision}");
         _desktopStop = CreateStopEvent("desktop", out var stopName);
-        _desktop = ChildProcess.Start(Path.Combine(_app, "Desktop", "HagoromoChan.Desktop.exe"), [],
-            Path.Combine(_app, "Desktop"), ChildEnvironment(stopName), Path.Combine(_logs, "desktop.log"));
+        var environment=ChildEnvironment(stopName);
+        environment[ReactionDiagnosticLaunch.EnvironmentVariable]=ReactionDiagnosticLaunch.DesktopEnvironment(_reactionDiagnostic);
+        _desktop = ChildProcess.Start(Path.Combine(_app, "Desktop", "HagoromoChan.Desktop.exe"),
+            ReactionDiagnosticLaunch.DesktopArguments(_reactionDiagnostic),
+            Path.Combine(_app, "Desktop"), environment, Path.Combine(_logs, "desktop.log"));
+        Log($"Desktop process started pid={_desktop.Pid} reactionDiagnostic={_reactionDiagnostic} revision={_buildRevision}");
     }
 
     private void StartTunnel()
@@ -252,6 +260,7 @@ internal sealed class Supervisor : IDisposable
         [RuntimeControl.SessionVariable] = _session,
         [RuntimeControl.PipeVariable] = _pipe,
         [RuntimeControl.StopVariable] = stopName,
+        [ReactionDiagnosticLaunch.EnvironmentVariable] = null,
         ["CONTROL_PLANE_API_KEY"] = null,
         ["OPENAI_API_KEY"] = null,
         ["OPENAI_ADMIN_KEY"] = null

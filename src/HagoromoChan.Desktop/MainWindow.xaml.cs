@@ -75,7 +75,7 @@ public partial class MainWindow : Window
     private TextBlock SendFeedbackText => _panels.SendFeedbackText;
     private Button RelayRetryButton => _panels.RelayRetryButton;
 
-    public MainWindow(string dataDirectory)
+    public MainWindow(string dataDirectory,bool reactionDiagnosticRequested = false)
     {
         InitializeComponent();
         _runtimeDirectory = dataDirectory;
@@ -108,7 +108,9 @@ public partial class MainWindow : Window
         Topmost = _preferences.Topmost;
 
         _panels = new DesktopPanels(this, DismissSurfaces, OpenUnread, MarkRead, OpenComposer);
-        _reactionDiagnostic = ReactionDiagnostic.Open(dataDirectory);
+        var installationRoot=System.IO.Path.GetDirectoryName(System.IO.Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)) ?? AppContext.BaseDirectory;
+        _reactionDiagnostic = ReactionDiagnostic.Open(dataDirectory,reactionDiagnosticRequested,
+            Console.Error.WriteLine,ReactionDiagnosticLaunch.ReadBuildRevision(installationRoot));
         if (_reactionDiagnostic is { } diagnostic)
         {
             _panels.MotionTrace = diagnostic.Write;

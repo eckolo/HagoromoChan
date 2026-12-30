@@ -7,7 +7,7 @@ internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave
 internal readonly record struct ReactionFrame(ReactionPose Pose, long ElapsedMs, int DurationMs,
     double GazeX = 0, double GazeY = 0, bool AllowsGaze = false, double ArtworkProgress = 0,
     bool DirectGaze = false, string Artwork = "frozen", bool LooksAtUnread = false,
-    int ArtworkCell = -1, int? PreferredIntervalMs = null)
+    int ArtworkCell = -1, int? PreferredIntervalMs = null, bool RequiresPresentationCommit = false)
 {
     public int SamplingIntervalMs => PreferredIntervalMs ?? (AllowsGaze ? 100 : 50);
 }
@@ -402,6 +402,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     internal bool ContextualInferenceCompleted => _contextInference.HasCompletedInference;
     private ContextualReactionKind? _playingContext;
     private ContextualFeature _playingContextFeatures;
+    private (ContextualReactionSelection.Offer Offer, MotionDefinition Motion)? _preparedConfusion;
+    internal ContextualFeature PlayingContextFeatures => _playingContextFeatures;
     private readonly WorkActivityPlayback _workPlayback = new();
     private bool _directCursor;
     public void ObserveReaderActivity(string? operationId, long expiresAt, long now)
@@ -734,6 +736,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     {
         _stopped = true;
         _contextSelection.Reset();
+        _preparedConfusion = null;
         _playingContext = null;
         _playingContextFeatures = ContextualFeature.None;
         ClearVisuals();
@@ -745,6 +748,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
     private void ClearVisuals(long? nowMs = null)
     {
+        _preparedConfusion = null;
         _contextInference.Discard();
         _idleSelection.Leave();
         if (nowMs is long time)
@@ -789,9 +793,20 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         return double.IsFinite(length) && length >= .001 ? (x / length, y / length) : null;
     }
 
-    public ReactionFrame Sample(long nowMs)
+    // Non-rendering status updates may advance already playing reactions
+    // and background demand but may never start an unshown confusion.
+    // The desktop uses deferConfusionPresentation for the actual image
+    // assignment; virtual tests/sample consumers commit at their sample time.
+    public ReactionFrame Sample(long nowMs, bool deferConfusionPresentation = false, bool allowConfusionStart = true)
     {
-        Advance(nowMs);
+        _preparedConfusion = null;
+        Advance(nowMs, allowConfusionStart: allowConfusionStart);
+        if (_preparedConfusion is { } prepared)
+        {
+            if (deferConfusionPresentation)
+                return Frame(Start(prepared.Motion, nowMs), nowMs, false) with { RequiresPresentationCommit = true };
+            CommitPreparedConfusion(nowMs);
+        }
         if (!_enabled || _stopped || ShutdownReady)
             return Frame(Start(ReactionPose.Still, nowMs), nowMs, false);
         if (_suspension != Suspension.None)
@@ -804,6 +819,30 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         if (_idleGesture is { } gesture)
             return Frame(gesture, nowMs, false);
         return Frame(_background ?? Start(ReactionPose.Idle, nowMs), nowMs, true);
+    }
+
+    // Called on the same UI thread immediately before assigning the prepared
+    // ImageSource. Recheck the actual monotonic time after artwork creation;
+    // the selected episode remains unconsumed until this instant.
+    internal bool CommitPreparedConfusion(long nowMs)
+    {
+        if (_preparedConfusion is not { } prepared) return false;
+        _preparedConfusion = null;
+        var offer = prepared.Offer;
+        var valid = _enabled && !_stopped && !IsClosing && _suspension == Suspension.None &&
+            !_menuOpen && !_panelInputHeld && nowMs >= _protectedPanelInputUntil &&
+            nowMs >= _unreadTransitionUntil && !_workPlayback.Active && _finite is null &&
+            !_pending.Any(p=>p.Definition.WhileMenuOpen == _menuOpen) &&
+            CanLeaveBackground(offer.EligibleAt,nowMs) &&
+            _contextSelection.TryStart(offer,nowMs);
+        MotionTrace?.Invoke("presentation", $"cause={offer.Features} accepted={valid} deadlineRemaining={offer.ValidUntil-nowMs}");
+        if (!valid) return false;
+        _playingContext = offer.Kind;
+        _playingContextFeatures = offer.Features;
+        _contextYieldRequestedAt = null;
+        _finite = Start(prepared.Motion,nowMs);
+        _background = null;
+        return true;
     }
 
     private ReactionFrame Frame(Playing play, long now, bool background)
@@ -898,7 +937,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         (item.Definition.WhileMenuOpen ? !_menuOpen : nowMs - item.At >= QueueLifetimeMs) ||
         item.Definition.Visible is bool desired && desired != _visible);
 
-    private void Advance(long nowMs, bool allowIdle = true)
+    private void Advance(long nowMs, bool allowIdle = true, bool allowConfusionStart = false)
     {
         if (_stopped || !_enabled || ShutdownReady) return;
         if (IsClosing)
@@ -984,7 +1023,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             var selected = _contextInference.Select(nowMs, candidate is { } value ? [value] : []);
             MotionTrace?.Invoke("selection", $"demand={demand} safe={safe} quiet={quiet} unread={_unread} held={_panelInputHeld} protectedRemaining={Math.Max(0,_protectedPanelInputUntil-nowMs)} unreadTransitionRemaining={Math.Max(0,_unreadTransitionUntil-nowMs)} " +
                 $"pendingEvent={eligible>=0} idleSharedReady={_idleSelection.SharedReady(nowMs)} reader={reader.HasValue} candidate={candidate?.Features} selected={selected?.Features} " +
-                $"background={_background?.Pose} canLeave={(selected is { } o && CanLeaveBackground(o.EligibleAt,nowMs))} missingAsset={_observedUnavailableContextArtwork.Contains(ContextualReactionKind.Confusion)} " +
+                $"background={_background?.Pose} canPrepare={allowConfusionStart} canLeave={(selected is { } o && CanLeaveBackground(o.EligibleAt,nowMs))} missingAsset={_observedUnavailableContextArtwork.Contains(ContextualReactionKind.Confusion)} " +
                 _contextSelection.Diagnose(nowMs));
             return selected;
         }
@@ -1021,16 +1060,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _workPlayback.Start(nowMs);
             _background = null;
         }
-        else if (offer is { Kind: ContextualReactionKind.Confusion } proposal &&
+        else if (allowConfusionStart && offer is { Kind: ContextualReactionKind.Confusion } proposal &&
             CanLeaveBackground(proposal.EligibleAt, nowMs) &&
             ResolveContextualMotion(proposal.Kind) is { } motion &&
-            _contextSelection.TryStart(proposal, nowMs))
+            _contextSelection.CanStart(proposal, nowMs))
         {
-            _playingContext = proposal.Kind;
-            _playingContextFeatures = proposal.Features;
-            _contextYieldRequestedAt = null;
-            _finite = Start(motion, nowMs);
-            _background = null;
+            // Reserve neither a cooldown nor a playing state. The frame
+            // producer can still fail or spend longer than the valid window.
+            _preparedConfusion = (proposal,motion);
+            return;
         }
         else if (_background is null ||
             _background.Value.Pose != demand && CanLeaveBackground(_wantedSince, nowMs))

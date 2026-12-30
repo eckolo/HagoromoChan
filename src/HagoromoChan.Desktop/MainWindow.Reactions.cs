@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace HagoromoChan.Desktop;
@@ -17,6 +18,10 @@ public partial class MainWindow
     private readonly ReactionFrameWake _reactionFrameWake = new();
     private ReactionDiagnostic? _reactionDiagnostic;
     private DispatcherTimer? _historyPriorityTimer;
+    private bool _historyArtworkPreparationQueued;
+    private long _lastHistoryPanelActivity = long.MinValue / 2;
+    private long? _contextSourceAssignedAt;
+    private ContextualFeature _contextRenderingCause;
     private string? _reactionRequestId;
     private bool _animationUnavailable;
     private bool _gazeSampling;
@@ -28,6 +33,16 @@ public partial class MainWindow
         if (!_initialized || !_mascotFirstFrame) return;
         _reactions.ObserveStartup(_initialized, _mascotFirstFrame, Environment.TickCount64);
         RenderReactions(this, EventArgs.Empty);
+        if (!_historyArtworkPreparationQueued)
+        {
+            _historyArtworkPreparationQueued = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(() =>
+            {
+                if (_reactionsClosed || !AnimationsEnabled || _pointerDown || _reactionArtwork.UsesCustomPack ||
+                    Environment.TickCount64 - _lastHistoryPanelActivity < 350) return;
+                _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Confusion);
+            }));
+        }
     }
 
     private void StartReactions()
@@ -96,6 +111,7 @@ public partial class MainWindow
         if (_reactionTimer.IsEnabled)
         {
             var now = Environment.TickCount64;
+            _lastHistoryPanelActivity = now;
             _cursorGaze.NotePanelInteraction(now);
             _reactions.ObservePanelInput(now, historyWheel);
             _reactionDiagnostic?.Write("panel-input", $"history={historyWheel}");
@@ -193,24 +209,56 @@ public partial class MainWindow
             var historyHeld = leftPressed && System.Windows.Input.Mouse.Captured is DependencyObject capture &&
                 (Window.GetWindow(capture) == _panels.Conversation || Window.GetWindow(capture) == _panels.Status) &&
                 !_panels.HistoryNavigationCaptured;
+            // Read again after cursor/window queries and reader observation;
+            // these are not part of the physical start-freshness budget.
+            now = Environment.TickCount64;
             _reactions.ObservePanelInputHeld(_imeComposing || _compositionJustEnded || historyHeld, now);
-            var frame = _reactions.Sample(now);
+            var frame = _reactions.Sample(now, deferConfusionPresentation: true);
             if (_localExitQueued && _reactions.ShutdownReady)
             {
                 FinishLocalExit();
                 return;
             }
 
-            var direction = (X: frame.GazeX, Y: frame.GazeY);
-            var progress = frame.ArtworkProgress;
-            if (frame.LooksAtUnread
-                && _lastBounds is { } bounds)
-                direction = _panels.UnreadDirection(bounds);
+            ImageSource ImageFor(ReactionFrame pose)
+            {
+                var direction = (X: pose.GazeX, Y: pose.GazeY);
+                if (pose.LooksAtUnread && _lastBounds is { } bounds) direction = _panels.UnreadDirection(bounds);
+                return _reactionArtwork.Frame(pose.Artwork, pose.ArtworkProgress, direction.X, direction.Y, pose.ArtworkCell);
+            }
 
-            var image = _reactionArtwork.Frame(frame.Artwork, progress, direction.X, direction.Y, frame.ArtworkCell);
+            var image = ImageFor(frame);
+            // If image creation or earlier selection crossed the physical
+            // freshness boundary, do not publish the stale first frame.
+            // No episode/cooldown has yet been consumed. Choose a safe
+            // background without retrying the same action this render.
+            if (frame.RequiresPresentationCommit &&
+                !_reactions.CommitPreparedConfusion(Environment.TickCount64))
+            {
+                now = Environment.TickCount64;
+                frame = _reactions.Sample(now, allowConfusionStart: false);
+                image = ImageFor(frame);
+            }
             var changed = !ReferenceEquals(image, MascotImage.Source);
             if (changed) MascotImage.Source = image;
-            _reactionDiagnostic?.Write("render", $"pose={frame.Pose} artwork={frame.Artwork} cell={frame.ArtworkCell} changed={changed} elapsed={frame.ElapsedMs} cursor={cursorDirection.HasValue} waitWindow={target.HasValue} held={historyHeld} enabled={AnimationsEnabled}");
+            var presented = Environment.TickCount64;
+            _reactionFrameWake.NoteSample(presented);
+            if (frame.RequiresPresentationCommit && _reactionDiagnostic is not null)
+            {
+                // A one-shot compositor opportunity is not proof of physical
+                // display, but separates source assignment from WPF rendering.
+                CompositionTarget.Rendering -= ObserveFirstContextRendering;
+                _contextSourceAssignedAt=presented;
+                _contextRenderingCause=_reactions.PlayingContextFeatures;
+                CompositionTarget.Rendering += ObserveFirstContextRendering;
+            }
+            _reactionDiagnostic?.Write("render", $"pose={frame.Pose} artwork={frame.Artwork} cell={frame.ArtworkCell} changed={changed} elapsed={frame.ElapsedMs} cause={_reactions.PlayingContextFeatures} sampleAge={presented-now} cursor={cursorDirection.HasValue} waitWindow={target.HasValue} held={historyHeld} enabled={AnimationsEnabled}");
+            // Continue servicing visible early cells at bounded Input
+            // priority during the actual crowded operation, even between
+            // its events. Once quiet, normal playback resumes unchanged.
+            if (frame.Pose == ReactionPose.Confusion &&
+                _reactions.PlayingContextFeatures.HasFlag(ContextualFeature.RapidVisibleHistory))
+                SchedulePriorityHistoryFrame();
             // The same playback result supplies its cadence; short drawn frames
             // need a tick within the shortest exposure without changing other poses.
             var interval = frame.SamplingIntervalMs;
@@ -232,12 +280,24 @@ public partial class MainWindow
         }
     }
 
+    private void ObserveFirstContextRendering(object? sender,EventArgs args)
+    {
+        CompositionTarget.Rendering -= ObserveFirstContextRendering;
+        if (_contextSourceAssignedAt is long assigned)
+            _reactionDiagnostic?.Write("composition",$"cause={_contextRenderingCause} sourceAge={Environment.TickCount64-assigned} event=render-pass-opportunity");
+        _contextSourceAssignedAt=null;
+    }
+
     private void StopReactions()
     {
         if (_reactionsClosed) return;
         _reactionsClosed = true;
         _reactionTimer.Stop();
         _historyPriorityTimer?.Stop();
+        CompositionTarget.Rendering -= ObserveFirstContextRendering;
+        if (_contextSourceAssignedAt.HasValue)
+            _reactionDiagnostic?.Write("composition","first-render-pass-not-observed-before-stop");
+        _contextSourceAssignedAt=null;
         _panels.MotionTrace = null;
         _reactions.MotionTrace = null;
         _reactionDiagnostic?.Dispose();

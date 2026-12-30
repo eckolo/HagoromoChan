@@ -63,6 +63,25 @@ internal sealed class CharacterReactionArtwork
         return _idleArtwork[action] = available;
     }
 
+    // Optional idle-time preparation on the owning dispatcher. Atlas decode
+    // and all indexed DrawingImages are created before a time-critical
+    // contextual presentation whenever idle startup permits it.
+    internal void PrepareStandardLocalMotion(string action)
+    {
+        if (!LocalMotionCells.Contains(action) || !HasStandardIdleArtwork(action)) return;
+        try
+        {
+            for (var i = 0; i < LocalMotionCells.CountFor(action); ++i) _ = Frame(action, 0, cell: i);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or NotSupportedException or FormatException
+            or System.Runtime.InteropServices.COMException)
+        {
+            _idleArtwork[action] = false;
+            System.Diagnostics.Trace.TraceWarning("Local motion preparation unavailable: {0} ({1})",action,error.GetType().Name);
+        }
+    }
+
     public void SetDisplayScale(double physicalPixelsPerArtworkPixel)
     {
         if (!double.IsFinite(physicalPixelsPerArtworkPixel) || physicalPixelsPerArtworkPixel <= 0)

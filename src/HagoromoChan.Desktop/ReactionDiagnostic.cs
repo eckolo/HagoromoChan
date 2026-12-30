@@ -1,5 +1,6 @@
 using System.IO;
 using System.Threading.Channels;
+using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Desktop;
 
@@ -18,33 +19,54 @@ internal sealed class ReactionDiagnostic : IDisposable
     private const int MaxLines = 6000;
     private const long MaxDurationMs = 600000;
 
-    private ReactionDiagnostic(string path)
+    private ReactionDiagnostic(string path,Action<string>? startupReport,string identity)
     {
         _writer = Task.Run(async () =>
         {
+            var opened=false;
             try
             {
                 await using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
+                opened=true;
                 await using var writer = new StreamWriter(stream) { AutoFlush = true };
-                await writer.WriteLineAsync("reaction-context schema=1 time=relative-ms max=6000 duration<=10min");
+                Report(startupReport,$"[ReactionDiagnostic] {identity} write-open=ok");
+                await writer.WriteLineAsync($"reaction-context schema=2 time=relative-ms max=6000 duration<=10min {identity} openedUtc={DateTimeOffset.UtcNow:O}");
                 await foreach (var line in _lines.Reader.ReadAllAsync()) await writer.WriteLineAsync(line);
                 await writer.WriteLineAsync($"end accepted={_accepted} dropped={_dropped}");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            { System.Diagnostics.Trace.TraceWarning("Reaction diagnostic could not be written."); }
+            {
+                Report(startupReport,$"[ReactionDiagnostic] {identity} {(opened?"write":"write-open")}=failed type={e.GetType().Name}");
+                System.Diagnostics.Trace.TraceWarning("Reaction diagnostic could not be written.");
+            }
         });
     }
 
-    public static ReactionDiagnostic? Open(string dataDirectory)
+    public static ReactionDiagnostic? Open(string dataDirectory,bool requested=false,Action<string>? startupReport=null,string revision="unknown")
     {
-        if (Environment.GetEnvironmentVariable("HAGOROMO_REACTION_DIAGNOSTIC") != "1") return null;
+        var environment=ReactionDiagnosticLaunch.EnvironmentEnabled(Environment.GetEnvironmentVariable(ReactionDiagnosticLaunch.EnvironmentVariable));
+        var enabled=requested || environment;
+        var identity=$"pid={Environment.ProcessId} revision={revision}";
+        Report(startupReport,$"[ReactionDiagnostic] {identity} enabled={enabled} argument={requested} environment={environment}");
+        if (!enabled) return null;
         try
         {
             var directory = Path.Combine(dataDirectory, "logs");
             Directory.CreateDirectory(directory);
-            return new(Path.Combine(directory, "reaction-context.log"));
+            return new(Path.Combine(directory, "reaction-context.log"),startupReport,identity);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Report(startupReport,$"[ReactionDiagnostic] {identity} directory-open=failed type={e.GetType().Name}");
+            return null;
+        }
+    }
+
+    private static void Report(Action<string>? report,string message)
+    {
+        if (report is null) return;
+        try { report($"{DateTimeOffset.UtcNow:O} {message}"); }
+        catch (Exception e) when (e is IOException or ObjectDisposedException) { }
     }
 
     public void Write(string category, string detail)
