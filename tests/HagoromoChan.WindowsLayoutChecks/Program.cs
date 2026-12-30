@@ -2528,49 +2528,143 @@ internal static class Program
             body.ScrollToHome();
             Layout();
             panels.ResetWheelJourney();
-            var movementCount = observed.Count;
+            // Exercise the initial routed wheel and its owned logical
+            // continuation separately. Both must report the real history
+            // route, unlike ordinary panel input or non-history wheel.
+            var initialRoutes = new List<bool>();
+            void RecordRoute(bool historyWheel) => initialRoutes.Add(historyWheel);
+            panels.PanelWheelInput += RecordRoute;
+            try
+            {
+                body.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                    { RoutedEvent = Mouse.PreviewMouseWheelEvent });
+                Layout();
+                Require(initialRoutes.SequenceEqual(new[]{true}) && body.VerticalOffset > 0,
+                    "Initial routed history wheel must be observed once as the actual history route.");
+                var afterInitialOffset = body.VerticalOffset;
+                panels.ContinueOwnedWheelAt(ScrollGestureTarget.DraftEditor, -120,
+                    new(Environment.TickCount64, 103));
+                Layout();
+                Require(initialRoutes.SequenceEqual(new[]{true,false}) &&
+                    Math.Abs(afterInitialOffset-body.VerticalOffset) < .01,
+                    "Wheel on a non-history owned route retains ordinary input protection, not history travel.");
+            }
+            finally { panels.PanelWheelInput -= RecordRoute; }
+            body.ScrollToHome();
+            Layout();
+            panels.ResetWheelJourney();
+            void RunActualRapid(CharacterReactionState reaction, long lastSample, long virtualOrigin,
+                long generation, bool readerAlreadyOpen)
+            {
+                var movementCount = observed.Count;
+                // Keep the real WPF layout/owned wheel/movement events, but
+                // map their input/commit observations onto a deterministic
+                // short virtual interval. The state tests independently cover
+                // delayed confirmations. CPU/render speed must not turn this
+                // logical rapid episode into a slow one.
+                var physicalOrigin = Environment.TickCount64 - 200;
+                long lastInput = virtualOrigin;
+                var routes = new List<bool>();
+                var wake = new ReactionFrameWake();
+                wake.NoteSample(lastSample);
+                long virtualNow = lastSample;
+                int prioritySamples = 0;
+                ReactionFrame? firstRapid = null;
+                void FeedMovement(long inputAt, long committedAt, double units)
+                {
+                    Require(committedAt >= inputAt, "Confirmed WPF movement cannot precede its originating input.");
+                    var virtualInput = virtualOrigin + inputAt - physicalOrigin;
+                    virtualNow = virtualInput+1;
+                    reaction.ObserveHistoryMovement(virtualInput, virtualNow, units);
+                    if (wake.TryQueue(virtualNow, reaction.NeedsPriorityHistoryFrame(virtualNow)))
+                        panels.Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+                        {
+                            if (!wake.TryTake(virtualNow, reaction.NeedsPriorityHistoryFrame(virtualNow))) return;
+                            ++prioritySamples;
+                            wake.NoteSample(virtualNow);
+                            var sampled = reaction.Sample(virtualNow);
+                            firstRapid ??= sampled;
+                        }));
+                }
+                void FeedInput(bool historyWheel)
+                {
+                    routes.Add(historyWheel);
+                    reaction.ObservePanelInput(lastInput, historyWheel);
+                }
+                void ClearMovement() => reaction.ResetHistoryMovement();
+                panels.HistoryMovementCommitted += FeedMovement;
+                panels.HistoryMovementReset += ClearMovement;
+                panels.PanelWheelInput += FeedInput;
+                try
+                {
+                    for (int notch=0; notch<6; notch++)
+                    {
+                        var at = physicalOrigin + notch * 20;
+                        lastInput = virtualOrigin + at - physicalOrigin;
+                        panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, -120, new(at,generation));
+                    }
+                    Layout();
+                    var rapidTravel = observed.Skip(movementCount).Sum();
+                    Require(routes.Count == 6 && routes.All(history => history) &&
+                        observed.Count > movementCount && rapidTravel >= 5.99 &&
+                        Math.Abs(body.VerticalOffset / 48 - rapidTravel) < .02,
+                        "Six actual one-notch history commands without an idle dispatcher drain must confirm only real visible traversal and the history route.");
+                    Require(prioritySamples == 1, "Real WPF movement must wake exactly one shared Input-priority sample.");
+                    if (readerAlreadyOpen)
+                    {
+                        var firstStow=WorkActivityCells.Path(WorkActivityCells.Cell.ReadDown,WorkActivityCells.Cell.Idle)[0];
+                        Require(firstRapid is { Pose: ReactionPose.WorkActivity } && firstRapid.Value.ArtworkCell==(int)firstStow,
+                            "An active Reader receives the same causal wake and enters its authored return, not a direct confusion pose.");
+                    }
+                    else
+                    {
+                        Require(firstRapid is { Pose: ReactionPose.Confusion, ArtworkCell: 0 } &&
+                            reaction.Sample(lastInput+121).Pose == ReactionPose.Confusion,
+                            "Real WPF confirmed movement selects during rapid operation despite upward gaze, not after quiet.");
+                        Require(reaction.Sample(lastInput+741).Pose == ReactionPose.Look,
+                            "Neutral return restores ordinary gaze without a delayed second response.");
+                    }
+                }
+                finally
+                {
+                    panels.HistoryMovementCommitted -= FeedMovement;
+                    panels.HistoryMovementReset -= ClearMovement;
+                    panels.PanelWheelInput -= FeedInput;
+                }
+            }
+
             var reaction = new CharacterReactionState(false, (min, _) => min, _ => true);
             reaction.ObserveStartup(true, true, 0);
             reaction.Sample(1020);
             reaction.ObserveCursor((0, -1));
             Require(reaction.Sample(1500).Pose == ReactionPose.Look, "Fixture has active ordinary upward gaze.");
-            // Replay a known rapid physical input interval; actual WPF
-            // committed offsets remain genuine. This isolates the fixture
-            // from different CPU speeds while retaining the delivery path.
-            var physicalOrigin = Environment.TickCount64 - 200;
-            const long virtualOrigin = 1800;
-            long lastInput = virtualOrigin;
-            void FeedMovement(long inputAt, long committedAt, double units) => reaction.ObserveHistoryMovement(
-                virtualOrigin + inputAt - physicalOrigin, virtualOrigin + committedAt - physicalOrigin, units);
-            void ClearMovement() => reaction.ResetHistoryMovement();
-            panels.HistoryMovementCommitted += FeedMovement;
-            panels.HistoryMovementReset += ClearMovement;
-            try
+            RunActualRapid(reaction,1500,1800,102,readerAlreadyOpen:false);
+
+            // Same physical layout route, this time while the reader really
+            // holds the shared prop. Core checks its complete safe exit;
+            // this WPF test detects a missing causal wake while occupied.
+            body.ScrollToHome();
+            Layout();
+            panels.ResetWheelJourney();
+            var reader = new CharacterReactionState(false,(min,_)=>min,_=>true);
+            reader.ObserveStartup(true,true,0); reader.Sample(1020);
+            reader.ObserveReaderActivity("fixture-reader",15000,1100);
+            long readerAt=2100;
+            var readerFrame=reader.Sample(readerAt);
+            var readerCell=WorkActivityCells.Cell.ReachStart;
+            Require(readerFrame.Pose==ReactionPose.WorkActivity && readerFrame.ArtworkCell==(int)readerCell,
+                "Reader fixture begins its real authored entry.");
+            foreach(var cell in WorkActivityCells.Path(readerCell,WorkActivityCells.Cell.ReadDown))
             {
-                for (int notch=0; notch<6; notch++)
-                {
-                    var at = physicalOrigin + notch * 20;
-                    lastInput = virtualOrigin + at - physicalOrigin;
-                    reaction.ObservePanelInput(lastInput);
-                    panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, -120, new(at,102));
-                }
-                Layout();
-                var rapidTravel = observed.Skip(movementCount).Sum();
-                Require(observed.Count > movementCount && rapidTravel >= 5.99 &&
-                    Math.Abs(body.VerticalOffset / 48 - rapidTravel) < .02,
-                    "Six actual one-notch history commands without an idle dispatcher drain must confirm only real visible traversal.");
-                Require(reaction.Sample(lastInput+349).Pose == ReactionPose.Still &&
-                    reaction.Sample(lastInput+350).Pose == ReactionPose.Confusion &&
-                    reaction.Sample(lastInput+570).Pose == ReactionPose.Confusion,
-                    "Real WPF movement owns selection: neutral while scrolling, confusion at the safe quiet boundary despite upward gaze.");
-                Require(reaction.Sample(lastInput+1090).Pose == ReactionPose.Look,
-                    "Neutral return restores ordinary gaze.");
+                readerAt+=WorkActivityCells.Duration(readerCell);
+                readerFrame=reader.Sample(readerAt);
+                Require(readerFrame.Pose==ReactionPose.WorkActivity && readerFrame.ArtworkCell==(int)cell,
+                    "Reader fixture moves through authored entry to the open scroll.");
+                readerCell=cell;
             }
-            finally
-            {
-                panels.HistoryMovementCommitted -= FeedMovement;
-                panels.HistoryMovementReset -= ClearMovement;
-            }
+            Require(readerCell==WorkActivityCells.Cell.ReadDown,"Reader fixture holds the open scroll.");
+            reader.ObserveCursor((0,-1),direct:false);
+            RunActualRapid(reader,readerAt,readerAt+70,104,readerAlreadyOpen:true);
             ShowGiant();
             body = Body(giant.Id);
             max = body.ExtentHeight - body.ViewportHeight;

@@ -12,6 +12,36 @@ internal readonly record struct ReactionFrame(ReactionPose Pose, long ElapsedMs,
     public int SamplingIntervalMs => PreferredIntervalMs ?? (AllowsGaze ? 100 : 50);
 }
 
+// A causal observation may need a sample before a Background dispatcher
+// timer gets a turn. This fence shares the normal sampling path, bounds
+// additional work to one pending request, and prevents a stale wake after
+// a normal render already serviced the latest state.
+internal sealed class ReactionFrameWake
+{
+    internal const long MinimumIntervalMs = 30;
+    private long? _lastSample;
+    private bool _pending;
+
+    internal void NoteSample(long now) => _lastSample = now;
+
+    private bool Ready(long now, bool needed) =>
+        needed && (_lastSample is not long last || now - last >= MinimumIntervalMs);
+
+    internal bool TryQueue(long now, bool needed)
+    {
+        if (_pending || !Ready(now, needed)) return false;
+        _pending = true;
+        return true;
+    }
+
+    internal bool TryTake(long now, bool needed)
+    {
+        if (!_pending) return false;
+        _pending = false;
+        return Ready(now, needed);
+    }
+}
+
 // Local actions select complete individually drawn cells, never transforms of
 // the standing artwork. Durations also drive the shared playback boundaries.
 internal static class LocalMotionCells
@@ -310,7 +340,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")]),
             new(ReactionPose.Confusion, LocalMotionCells.Confusion, ConfusionTimeline,
                 Context: ContextualReactionKind.Confusion, PreferredIntervalMs: 30,
-                Preview: [new("confusion", "高速な動きに慌てる", "実際の高速履歴スクロールや複数の配信済み回答待ちが続いて一息ついたとき")]),
+                Preview: [new("confusion", "高速な動きに慌てる", "実際の高速履歴スクロール中、または複数の配信済み回答待ちが継続したとき")]),
             new(ReactionPose.WorkActivity, WorkActivityCells.Artwork, WorkActivityCells.ResearchPreview(),
                 Preview: [new("work-research", "巻物で調査する", "確認済みの初回一覧や明示履歴の実照合が一定時間続くとき")], PreferredIntervalMs: 30)
         }.ToDictionary(motion => motion.Pose);
@@ -385,13 +415,39 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         EndContextual(now);
     }
     private long? _contextYieldRequestedAt;
+    private readonly HashSet<ContextualReactionKind> _observedUnavailableContextArtwork = [];
 
     // Only these short-lived observations enter the selector. The ordinary
     // waiting pose continues to use its existing local acceptance bookkeeping.
     public void ObserveHistoryMovement(long inputAt, long committedAt, double signedUnits)
     {
-        if (_enabled && !_stopped && !IsClosing && _suspension == Suspension.None)
+        if (_enabled && !_stopped && !IsClosing && _suspension == Suspension.None && !_panelInputHeld &&
+            (_lastProtectedPanelInputAt is not long protectedAt || inputAt > protectedAt))
             _contextSelection.ObserveMovement(inputAt, committedAt, signedUnits);
+    }
+
+    // During a confirmed rapid-history response, sampling must not depend
+    // on the dispatcher becoming idle. This is a read-only request for the
+    // existing player, never a separate pose or synchronous render on input.
+    internal bool NeedsPriorityHistoryFrame(long nowMs)
+    {
+        if (!_enabled || _stopped || IsClosing || _suspension != Suspension.None ||
+            customArtwork || !_contextSelection.RapidMovementActive(nowMs))
+            return false;
+        // A reader may already be holding the scroll when input becomes
+        // rapid. Service its authored stowing path through the same bounded
+        // frame wake before any new response can be considered. Do not
+        // replace the prop instantly or queue a confusion until it ends.
+        if (_workPlayback.Active || _playingContextFeatures.HasFlag(ContextualFeature.RapidVisibleHistory))
+            return true;
+        return _contextSelection.Propose(nowMs, _startupObserved && !_menuOpen && !_panelInputHeld &&
+            !_unread && nowMs >= _protectedPanelInputUntil,
+            _idleSelection.SharedReady(nowMs),
+            // Availability validation may lazily load an atlas. Never invoke
+            // it from the wheel/layout callback; let the shared player check
+            // the first time, then avoid extra wakes for known-missing art.
+            kind => !_observedUnavailableContextArtwork.Contains(kind),
+            ContextualFeature.RapidVisibleHistory) is not null;
     }
 
     public void ResetHistoryMovement() => _contextSelection.ResetMovement();
@@ -418,22 +474,43 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         // Missing/unsupported artwork remains a no-op, never a substituted
         // pose or a consumed cooldown.
         var motion = Motions.Values.SingleOrDefault(definition => definition.Context == kind);
-        return motion is not null && !customArtwork && LocalMotionCells.Contains(motion.Artwork) &&
-            idleArtworkAvailable?.Invoke(motion.Artwork) == true ? motion : null;
+        if (motion is not null && !customArtwork && LocalMotionCells.Contains(motion.Artwork) &&
+            idleArtworkAvailable?.Invoke(motion.Artwork) == true)
+        {
+            _observedUnavailableContextArtwork.Remove(kind);
+            return motion;
+        }
+        _observedUnavailableContextArtwork.Add(kind);
+        return null;
     }
     private Playing? _idleGesture;
     private long? _idleYieldRequestedAt;
-    private long _panelInputUntil;
+    private long _panelInputUntil, _protectedPanelInputUntil;
+    private long? _lastProtectedPanelInputAt;
     private bool _panelInputHeld;
     private ReactionPose? _idleContext;
 
-    public void ObservePanelInput(long nowMs)
+    public void ObservePanelInput(long nowMs, bool historyWheel = false)
     {
-        _panelInputUntil = nowMs + PanelInputGraceMs;
+        _panelInputUntil = Math.Max(_panelInputUntil, nowMs + PanelInputGraceMs);
+        if (!historyWheel)
+        {
+            _protectedPanelInputUntil = Math.Max(_protectedPanelInputUntil, nowMs + PanelInputGraceMs);
+            _lastProtectedPanelInputAt = nowMs;
+            _contextSelection.ResetMovement();
+        }
         _contextInference.Discard();
     }
-    public void ObservePanelInputHeld(bool active)
+
+    public void ObservePanelInputHeld(bool active, long nowMs)
     {
+        if (active != _panelInputHeld)
+        {
+            // Held input/IME never creates or resurrects a rapid-scroll
+            // offer from a wheel whose deferred layout committed late.
+            _contextSelection.ResetMovement();
+            _lastProtectedPanelInputAt = nowMs;
+        }
         _panelInputHeld = active;
         if (active) _contextInference.Discard();
     }
@@ -576,6 +653,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         {
             _idleSelection.Leave();
             EndIdleGesture(nowMs);
+            _contextSelection.ResetMovement();
+            _lastProtectedPanelInputAt = nowMs;
             _suspendedAt = nowMs;
             if (next == Suspension.Hold && _workPlayback.Active)
                 _heldFrame = _workPlayback.Frame(nowMs);
@@ -602,6 +681,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         }
         else if (next == Suspension.None)
         {
+            _contextSelection.ResetMovement();
+            _lastProtectedPanelInputAt = nowMs;
             var duration = nowMs - _suspendedAt;
             var resume = _suspension == Suspension.Hold && duration <= HoldLimitMs && _heldFrame.HasValue;
             if (!resume) { EndWork(nowMs); EndContextual(nowMs); }
@@ -761,11 +842,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     {
         if (_menuOpen) return ReactionPose.Still;
         // A rapidly moving history is not a request to look at the pointer.
-        // The operator keeps scrolling; use the existing neutral pose until
-        // the real movement and input grace settle. Do not start Confusion
-        // during protected input or override unread/new arrival/drag/OFF.
-        if (!customArtwork && !_panelInputHeld && (_cursor.HasValue || WaitingForReply) &&
-            _contextSelection.RapidMovementActive(nowMs, _panelInputUntil) &&
+        // A finite response may begin during the confirmed movement; use
+        // neutral in its safe-boundary wait, cooldown, and recovery rather
+        // than switching repeatedly between ordinary gaze and the response.
+        if (!customArtwork && !_panelInputHeld && nowMs >= _protectedPanelInputUntil &&
+            (_cursor.HasValue || WaitingForReply) && _contextSelection.RapidMovementActive(nowMs) &&
             ResolveContextualMotion(ContextualReactionKind.Confusion) is not null)
             return _unread ? ReactionPose.Unread : ReactionPose.Still;
         if (_cursor is { } cursor)
@@ -820,7 +901,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         if (_workPlayback.Active)
         {
             var priority = eligible >= 0 || !allowIdle || _menuOpen || _panelInputHeld || nowMs < _panelInputUntil ||
-                _directCursor || _unread || _contextSelection.RapidMovementActive(nowMs, _panelInputUntil) ||
+                _directCursor || _unread || _contextSelection.RapidMovementActive(nowMs) ||
                 (WaitingForReply && _windowMoved is long moved && nowMs - moved < WindowGazeHoldMs + GazeIntroMs);
             if (WorkArtworkAvailable())
                 _workPlayback.Advance(nowMs, _contextSelection.IsReaderCurrent(nowMs), priority);
@@ -836,9 +917,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 // An ordinary gaze is passive demand, not an input event. A
                 // confirmed rapid-history gesture owns that passive gaze until
                 // its natural end or an actual protected input/arrival.
-                var gazeYields = _cursor.HasValue &&
-                    !_playingContextFeatures.HasFlag(ContextualFeature.RapidVisibleHistory);
-                if (_menuOpen || _panelInputHeld || nowMs < _panelInputUntil || _unread || gazeYields || eligible >= 0)
+                var scrollResponse = _playingContextFeatures.HasFlag(ContextualFeature.RapidVisibleHistory);
+                var gazeYields = _cursor.HasValue && !scrollResponse;
+                // Wheel continuation is the cause of a scroll response,
+                // not a competing protected operation. A click/key/drag,
+                // IME, unread or arrival still requests a natural yield.
+                var panelYields = nowMs < (scrollResponse ? _protectedPanelInputUntil : _panelInputUntil);
+                if (_menuOpen || _panelInputHeld || panelYields || _unread || gazeYields || eligible >= 0)
                     _contextYieldRequestedAt ??= nowMs;
                 var yieldForContext = _contextYieldRequestedAt is long requestedAt &&
                     current.CanYieldBetween(requestedAt, nowMs);
@@ -858,10 +943,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         // A proposal is evaluated at the existing priority/boundary, never
         // enqueued. Arrival/operation win, and an unavailable candidate
         // leaves the old idle lottery and its cadence unchanged.
-        var quiet = allowIdle && !customArtwork && _startupObserved
-            && eligible < 0 && !_menuOpen && !_panelInputHeld && nowMs >= _panelInputUntil;
+        var safe = allowIdle && !customArtwork && _startupObserved
+            && eligible < 0 && !_menuOpen && !_panelInputHeld && nowMs >= _protectedPanelInputUntil;
+        var quiet = safe && nowMs >= _panelInputUntil;
         var readerQuiet = quiet && !_unread && demand != ReactionPose.Unread &&
-            !_contextSelection.RapidMovementActive(nowMs, _panelInputUntil) &&
+            !_contextSelection.RapidMovementActive(nowMs) &&
             (demand != ReactionPose.Look || !_directCursor && !WaitingForReply);
         bool ReaderArtworkReady() => readerQuiet && _contextSelection.IsReaderCurrent(nowMs) && WorkArtworkAvailable();
         bool readerPriority = false;
@@ -869,10 +955,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         {
             var reader = _contextSelection.ProposeReader(nowMs, readerQuiet, _idleSelection.SharedReady(nowMs), ReaderArtworkReady());
             readerPriority = reader.HasValue;
-            // Priority is a local authority boundary, not a model preference.
-            // Reader abstention cannot admit a lower-priority confusion offer.
-            var candidate = reader ?? _contextSelection.Propose(nowMs, quiet && !_unread && demand != ReactionPose.Unread,
-                _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null);
+            // Reader keeps its authority over quiet contextual causes, including
+            // abstention. Only actual rapid-history movement can bypass ordinary
+            // wheel grace, and no Reader candidate is admitted during it.
+            var allowedFeatures = ContextualFeature.RapidVisibleHistory |
+                (quiet ? ContextualFeature.MultipleConfirmedReplies : ContextualFeature.None);
+            var candidate = reader ?? _contextSelection.Propose(nowMs, safe && !_unread && demand != ReactionPose.Unread,
+                _idleSelection.SharedReady(nowMs), kind => ResolveContextualMotion(kind) is not null, allowedFeatures);
             // History navigation normally leaves the cursor over the history
             // panel. Do not require moving the cursor away after the gesture.
             // Other contextual evidence retains its existing gaze priority.

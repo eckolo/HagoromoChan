@@ -8,13 +8,14 @@ internal enum ContextualFeature { None = 0, RapidVisibleHistory = 1, MultipleCon
 
 internal sealed class ContextualReactionSelection
 {
-    internal const long MovementWindowMs = 1000, QuietMs = 350, MovementExpiryMs = 1500,
+    internal const long MovementWindowMs = 1000, QuietMs = ScrollGestureLease.QuietMs,
+        MovementStartFreshnessMs = 150, MovementExpiryMs = 1500,
         AwaitingDwellMs = 2000, AwaitingExpiryMs = 5000,
         SharedCooldownMs = 10000, IndividualCooldownMs = 30000;
     internal const double MovementThreshold = 6, BodyUnitDip = 48;
     internal readonly record struct Offer(ContextualReactionKind Kind, long Version, long EligibleAt, long ValidUntil, ContextualFeature Features = ContextualFeature.None);
     private readonly Queue<(long At, double Units)> _moves = new();
-    private long? _lastMove;
+    private long? _lastMove, _lastCommit, _rapidSince;
     private int _direction;
     private bool _movementConsumed, _awaitingConsumed;
     private long? _awaitingSince, _awaitingRequestedAt, _lastAwaitingObservation, _awaitingInvalidatedAt;
@@ -32,14 +33,18 @@ internal sealed class ContextualReactionSelection
     {
         if (inputAt < 0 || committedAt < inputAt || committedAt - inputAt >= MovementExpiryMs ||
             !double.IsFinite(signedUnits) || Math.Abs(signedUnits) <= .01 ||
-            _lastMove is long prior && inputAt < prior)
+            _lastMove is long prior && inputAt < prior ||
+            _lastCommit is long previousCommit && committedAt < previousCommit)
             return;
 
         var direction = Math.Sign(signedUnits);
         if (_lastMove is not long last || inputAt - last >= QuietMs || direction != _direction)
             ResetMovement();
+        else if (inputAt - last >= MovementStartFreshnessMs)
+            _rapidSince = null; // new onset window; never borrow a boundary from a dormant offer
         _direction = direction;
         _lastMove = inputAt;
+        _lastCommit = committedAt;
         // Bound retained evidence to the current rolling second. Capping a
         // single input to 16 units follows the existing malformed-wheel guard;
         // even 16 units are only counted after actual movement is confirmed.
@@ -47,13 +52,19 @@ internal sealed class ContextualReactionSelection
             _moves.Dequeue();
         if (_moves.Count >= 128) _moves.Dequeue();
         _moves.Enqueue((inputAt, Math.Min(Math.Abs(signedUnits), 16)));
+        // The reaction's onset is causal: the qualifying travel is known
+        // only after presentation commits, not at the first wheel command.
+        if (_moves.Sum(move => move.Units) >= MovementThreshold)
+            _rapidSince ??= committedAt;
+        else
+            _rapidSince = null;
         ++_version;
     }
 
     public void ResetMovement()
     {
         _moves.Clear();
-        _lastMove = null;
+        _lastMove = _lastCommit = _rapidSince = null;
         _direction = 0;
         _movementConsumed = false;
         ++_version;
@@ -154,21 +165,36 @@ internal sealed class ContextualReactionSelection
         _readerOperation = null;
     }
 
-    // Active visual scroll is distinct from a playable contextual offer.
-    // Confirmation may arrive before the operation grace has elapsed. Only
-    // the actual observed travel, not the wheel's magnitude, can suppress
-    // ordinary gaze during that episode; cooldown still governs playback.
-    internal bool RapidMovementActive(long now, long operationUntil = 0) =>
-        !_movementConsumed && _lastMove is long last && now >= last && now < last + MovementExpiryMs &&
-        now < Math.Max(last + QuietMs, operationUntil) &&
-        _moves.Sum(move => move.Units) >= MovementThreshold;
+    // A rapid episode is visible travel, not a queued gesture. Keep the
+    // neutral gaze preference through continued rapid movement even after
+    // its finite acting response was consumed. The lease quiet interval
+    // models the end of operation; no unrelated input extends it.
+    internal bool RapidMovementActive(long now) =>
+        _rapidSince is long since && _lastCommit is long committed &&
+        _lastMove is long last && now >= since && now >= committed &&
+        now < last + QuietMs &&
+        _moves.Where(move => now - move.At < MovementWindowMs).Sum(move => move.Units) >= MovementThreshold;
 
     private (long EligibleAt, long Until)? Movement(long now)
     {
-        if (_movementConsumed || _lastMove is not long last || now < last + QuietMs ||
-            now >= last + MovementExpiryMs || _moves.Sum(move => move.Units) < MovementThreshold)
+        if (_movementConsumed || !RapidMovementActive(now) ||
+            _lastMove is not long last || _rapidSince is not long since ||
+            now >= last + MovementStartFreshnessMs)
             return null;
-        return (last + QuietMs, last + MovementExpiryMs);
+        // Give a regular render tick (up to 100 ms) a short start window,
+        // never wait for quiet. A deferred safe boundary or an alternative
+        // inference answer arriving after that window is skipped. Include
+        // the rolling threshold's own exact expiry, not only the last input.
+        double units = 0;
+        foreach (var move in _moves.Reverse())
+        {
+            if (now - move.At >= MovementWindowMs) break;
+            units += move.Units;
+            if (units >= MovementThreshold)
+                return (since,
+                    Math.Min(last + MovementStartFreshnessMs, move.At + MovementWindowMs));
+        }
+        return null;
     }
 
     private (long EligibleAt, long Until)? Awaiting(long now)
@@ -181,17 +207,21 @@ internal sealed class ContextualReactionSelection
 
     // All caller gates, availability and cooldowns must be satisfied. This is
     // a read-only offer; neither missing art nor a missed boundary consumes it.
-    public Offer? Propose(long now, bool safeContext, bool sharedReady, Func<ContextualReactionKind,bool> available)
+    public Offer? Propose(long now, bool safeContext, bool sharedReady, Func<ContextualReactionKind,bool> available,
+        ContextualFeature allowedFeatures = ContextualFeature.RapidVisibleHistory | ContextualFeature.MultipleConfirmedReplies)
     {
         var kind = ContextualReactionKind.Confusion;
         if (_playing.HasValue || !safeContext || !sharedReady || _lastEnd is long end && now - end < SharedCooldownMs ||
             _lastEndByKind.TryGetValue(kind, out var prior) && now - prior < IndividualCooldownMs)
             return null;
-        var movement = Movement(now);
-        var waiting = Awaiting(now);
+        var movement = allowedFeatures.HasFlag(ContextualFeature.RapidVisibleHistory) ? Movement(now) : null;
+        var waiting = allowedFeatures.HasFlag(ContextualFeature.MultipleConfirmedReplies) ? Awaiting(now) : null;
         if (movement is null && waiting is null || !available(kind)) return null;
         var eligibleAt = Math.Min(movement?.EligibleAt ?? long.MaxValue, waiting?.EligibleAt ?? long.MaxValue);
-        var until = Math.Max(movement?.Until ?? long.MinValue, waiting?.Until ?? long.MinValue);
+        // An offer carrying two causes cannot retain a rapid scroll tag
+        // after that cause expires. The next observation may independently
+        // propose still-valid waiting evidence.
+        var until = Math.Min(movement?.Until ?? long.MaxValue, waiting?.Until ?? long.MaxValue);
         return new(kind, _version, eligibleAt, until,
             (movement is not null ? ContextualFeature.RapidVisibleHistory : ContextualFeature.None) |
             (waiting is not null ? ContextualFeature.MultipleConfirmedReplies : ContextualFeature.None));
@@ -208,7 +238,8 @@ internal sealed class ContextualReactionSelection
             return false;
         var movement = Movement(now) is not null;
         var waiting = Awaiting(now) is not null;
-        if (!movement && !waiting) return false;
+        if ((!movement || !offer.Features.HasFlag(ContextualFeature.RapidVisibleHistory)) &&
+            (!waiting || !offer.Features.HasFlag(ContextualFeature.MultipleConfirmedReplies))) return false;
         _movementConsumed |= movement;
         _awaitingConsumed |= waiting;
         _playing = offer.Kind;

@@ -19,6 +19,9 @@ internal sealed partial class DesktopPanels
     internal Func<bool>? DesktopShortcutBlocked { private get; set; }
     internal Func<ScrollGestureTarget, Window, ScrollGestureInput?>? OwnedWheelStarted { private get; set; }
     internal Action? OwnedWheelCanceled { private get; set; }
+    // Use the actual owned route, rather than independently guessing from
+    // cursor position after a wheel-triggered layout or surface change.
+    internal event Action<bool>? PanelWheelInput;
 
     internal bool OwnedWheelAllowed => !VerticalShortcutBlocked;
 
@@ -152,16 +155,25 @@ internal sealed partial class DesktopPanels
 
     private void HandleConversationShortcutWheel(MouseWheelEventArgs e)
     {
-        if (e.Handled || e.Delta == 0 || VerticalShortcutBlocked)
-            return;
-        if (_draftAttachmentList.IsVisible && IsWheelOver(_draftAttachmentList, e))
+        var allowed = !e.Handled && e.Delta != 0 && !VerticalShortcutBlocked;
+        var draftAttachments = allowed && _draftAttachmentList.IsVisible && IsWheelOver(_draftAttachmentList, e);
+        var overDraft = allowed && ComposerOpen && IsWheelOver(MessageInput, e);
+        var surface = !allowed ? (WheelSurface?)null :
+            IsWheelOver(_navFrame, e) ? WheelSurface.Navigation :
+            _composerBubble is { IsVisible: true } composer && IsWheelOver(composer, e) ? WheelSurface.Composer :
+            _historyStack.IsVisible && (IsWheelOver(_historyStack, e) || IsWheelOver(_historyScrollBar, e)) ? WheelSurface.History : null;
+        // Even consumed/blocked wheels retain the ordinary panel-input gate.
+        // Only an unblocked wheel on the history route can be the cause of
+        // a rapid-history response, and actual movement still must commit.
+        PanelWheelInput?.Invoke(allowed && !draftAttachments && !overDraft && surface == WheelSurface.History);
+        if (!allowed) return;
+        if (draftAttachments)
         {
             OwnedWheelStarted?.Invoke(ScrollGestureTarget.DraftAttachments, Conversation);
             ResetWheelJourney();
             RecordConversationInput();
             return; // The native attachment scroller owns the initial event.
         }
-        var overDraft = ComposerOpen && IsWheelOver(MessageInput, e);
         ScrollGestureInput? input = overDraft ? OwnedWheelStarted?.Invoke(ScrollGestureTarget.DraftEditor, Conversation) : null;
         if (overDraft && ScrollBody(MessageInput, e.Delta))
         {
@@ -172,9 +184,6 @@ internal sealed partial class DesktopPanels
         }
         if (overDraft && !HistoryOpen)
             return;
-        var surface = IsWheelOver(_navFrame, e) ? WheelSurface.Navigation :
-            _composerBubble is { IsVisible: true } composer && IsWheelOver(composer, e) ? WheelSurface.Composer :
-            _historyStack.IsVisible && (IsWheelOver(_historyStack, e) || IsWheelOver(_historyScrollBar, e)) ? WheelSurface.History : (WheelSurface?)null;
         if (surface is { } actual)
         {
             if (!overDraft)
@@ -196,7 +205,10 @@ internal sealed partial class DesktopPanels
 
     internal void ContinueOwnedWheelAt(ScrollGestureTarget target, int delta, ScrollGestureInput input)
     {
-        if (delta == 0 || VerticalShortcutBlocked) return;
+        var allowed = delta != 0 && !VerticalShortcutBlocked;
+        if (target != ScrollGestureTarget.Mascot)
+            PanelWheelInput?.Invoke(allowed && target == ScrollGestureTarget.History);
+        if (!allowed) return;
         if (target == ScrollGestureTarget.DraftAttachments)
         {
             if (!ComposerOpen || !_draftAttachmentList.IsVisible) return;

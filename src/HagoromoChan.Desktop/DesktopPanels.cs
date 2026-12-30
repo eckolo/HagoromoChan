@@ -508,11 +508,11 @@ internal sealed partial class DesktopPanels
             if (!_activatingComposer && HistoryOpen)
                 QueueHistoryRead(HistoryReadGesture.Activation, [], ignoreComposerFocus: false);
         };
-        Conversation.PreviewMouseWheel += (_, e) =>
+        Conversation.AddHandler(Mouse.PreviewMouseWheelEvent, new MouseWheelEventHandler((_, e) =>
         {
-            _historyCardClicks.Cancel();
+            if (!e.Handled) _historyCardClicks.Cancel();
             HandleConversationShortcutWheel(e);
-        };
+        }), true);
 
         var connectionRow = new DockPanel();
         DockPanel.SetDock(ConnectionIndicator, Dock.Left);

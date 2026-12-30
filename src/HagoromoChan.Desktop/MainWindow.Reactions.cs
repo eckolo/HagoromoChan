@@ -14,6 +14,7 @@ public partial class MainWindow
     private readonly CursorGaze _cursorGaze = new();
     private readonly CharacterReactionArtwork _reactionArtwork;
     private readonly DispatcherTimer _reactionTimer = new(DispatcherPriority.Background);
+    private readonly ReactionFrameWake _reactionFrameWake = new();
     private string? _reactionRequestId;
     private bool _animationUnavailable;
     private bool _gazeSampling;
@@ -88,14 +89,31 @@ public partial class MainWindow
         _gazeSampling = false;
     }
 
-    private void ObservePanelCursorActivity()
+    private void ObservePanelCursorActivity(bool historyWheel = false)
     {
         if (_reactionTimer.IsEnabled)
         {
             var now = Environment.TickCount64;
             _cursorGaze.NotePanelInteraction(now);
-            _reactions.ObservePanelInput(now);
+            _reactions.ObservePanelInput(now, historyWheel);
         }
+    }
+
+    private void ObserveConfirmedHistoryMovement(long inputAt, long committedAt, double signedUnits)
+    {
+        _reactions.ObserveHistoryMovement(inputAt, committedAt, signedUnits);
+        bool NeedFrame(long now) => _reactionTimer.IsEnabled && !_reactionsClosed &&
+            _reactions.NeedsPriorityHistoryFrame(now);
+        var now = Environment.TickCount64;
+        if (!_reactionFrameWake.TryQueue(now, NeedFrame(now))) return;
+        // A sustained input stream can defer a Background timer. Queue one
+        // asynchronous sample at Input priority after the confirmed movement,
+        // never render synchronously inside the wheel/layout callback.
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            var at = Environment.TickCount64;
+            if (_reactionFrameWake.TryTake(at, NeedFrame(at))) RenderReactions(this, EventArgs.Empty);
+        }));
     }
 
     private void NotifyLocalAcceptance()
@@ -113,6 +131,7 @@ public partial class MainWindow
         try
         {
             var now = Environment.TickCount64;
+            _reactionFrameWake.NoteSample(now);
             (double X, double Y)? target = null;
             (double X, double Y)? cursorDirection = null;
             var waiting = _reactions.WaitingForReply;
@@ -143,7 +162,7 @@ public partial class MainWindow
             var leftPressed = System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed;
             var historyHeld = leftPressed && System.Windows.Input.Mouse.Captured is DependencyObject capture &&
                 (Window.GetWindow(capture) == _panels.Conversation || Window.GetWindow(capture) == _panels.Status);
-            _reactions.ObservePanelInputHeld(_imeComposing || _compositionJustEnded || historyHeld);
+            _reactions.ObservePanelInputHeld(_imeComposing || _compositionJustEnded || historyHeld, now);
             var frame = _reactions.Sample(now);
             if (_localExitQueued && _reactions.ShutdownReady)
             {
