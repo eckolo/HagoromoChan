@@ -4675,15 +4675,19 @@ internal static class Program
             var standingWaist = ReadWaistPixels(standing);
             var standingEyeX = IrisCenterX(standing);
             foreach (var key in keys)
-            for (var cell = 0; cell < 3; cell++)
+            for (var cell = 0; cell < (key == "context-confusion" ? 6 : 3); cell++)
             {
                 var image = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                 Require(!ReferenceEquals(image, idle), $"unexpected fallback for {key}/{cell}");
                 var child = (ImageDrawing)((DrawingGroup)image.Drawing).Children[1];
                 var crop = (CroppedBitmap)child.ImageSource;
                 Require(crop.SourceRect == new Int32Rect(288 * cell, 0, 288, 368), $"wrong source cell {key}/{cell}");
-                Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
-                    $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
+                if (key != "context-confusion")
+                    Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
+                        $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
+                else
+                    Require(AlphaOverlap(standingWaist, ReadWaistPixels(crop)) >= .84,
+                        $"full-frame confusion redraw must preserve the lower-body footprint: {cell}");
                 if (cell == 1 && key is ("peek-left" or "peek-right"))
                 {
                     var shift = IrisCenterX(crop) - standingEyeX;
@@ -4708,7 +4712,7 @@ internal static class Program
                 var expected = RenderMascotPixels(neutral, original, height, dpiScale, lowerBodyOnly: true);
                 Require(expected.Any(value => value != 0), "the resting lower-body comparison is not blank");
                 foreach (var key in keys)
-                for (var cell = 0; cell < 3; cell++)
+                for (var cell = 0; cell < (key == "context-confusion" ? 6 : 3); cell++)
                 {
                     var gesture = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                     var neutralBody = (ImageDrawing)((DrawingGroup)neutral.Drawing).Children[1];
@@ -4718,8 +4722,13 @@ internal static class Program
                     Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - b.Y) < .001 &&
                         Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - b.Height) < .001,
                         $"rest/gesture drawing placement differs at {height}/{dpiScale}, {key}/{cell}");
-                    Require(expected.AsSpan().SequenceEqual(RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true)),
-                        $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
+                    var renderedLower = RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true);
+                    if (key != "context-confusion")
+                        Require(expected.AsSpan().SequenceEqual(renderedLower),
+                            $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
+                    else
+                        Require(AlphaOverlap(expected, renderedLower) >= .84,
+                            $"full-frame confusion rendered feet lose stable footprint at {height}/{dpiScale}, {cell}");
                 }
             }
         }
@@ -5110,101 +5119,98 @@ internal static class Program
         }
     }
 
-    private static bool ConfusionExpressionRegion(int x, int y) =>
-        (x >= 109 && x < 135 && y >= 101 && y < 125) ||
-        (x >= 157 && x < 187 && y >= 101 && y < 125) ||
-        (x >= 95 && x < 141 && y >= 125 && y < 167) ||
-        (x >= 151 && x < 201 && y >= 125 && y < 167) ||
-        (x >= 130 && x < 161 && y >= 159 && y < 183);
-
-    // Hands may occlude the side hair at the temple. Crown, central face,
-    // original head alpha, central torso/obi/skirt and feet stay registered.
-    private static bool ConfusionArmRegion(int x, int y) =>
-        (y >= 106 && y < 180 && (x >= 63 && x < 118 || x >= 182 && x < 234)) ||
-        (y >= 170 && y < 335 && (x < 136 || x >= 152));
-
-    private static (int Fixed, int ForbiddenAlpha, int Expression, int Arms) ConfusionDifferences(byte[] baseline, byte[] frame)
+    // Full-frame authored motion allows slight natural redraw/body sway.
+    // Test independently specified silhouette/centroid bounds, not exact RGBA
+    // equality, while all other motions retain the previous exact pixel checks.
+    private static double AlphaOverlap(byte[] first, byte[] second)
     {
-        const int width = 288, height = 368;
-        Require(baseline.Length == width * height * 4 && frame.Length == baseline.Length,
-            "Confusion registered grid must be exactly 288x368 BGRA.");
-        int fixedPixels = 0, alphaPixels = 0, expressionPixels = 0, armPixels = 0;
-        for (int pixel = 0; pixel < width * height; pixel++)
+        Require(first.Length == second.Length && first.Length % 4 == 0, "Alpha comparison dimensions changed.");
+        int intersection = 0, union = 0;
+        for (int i = 3; i < first.Length; i += 4)
         {
-            var i = pixel * 4;
-            var arm = ConfusionArmRegion(pixel % width, pixel / width);
-            if ((!arm || pixel / width < 170) && baseline[i + 3] != frame[i + 3]) alphaPixels++;
-            if (baseline.AsSpan(i, 4).SequenceEqual(frame.AsSpan(i, 4))) continue;
-            if (ConfusionExpressionRegion(pixel % width, pixel / width)) expressionPixels++;
-            else if (arm) armPixels++;
-            else fixedPixels++;
+            bool a = first[i] >= 128, b = second[i] >= 128;
+            if (a && b) intersection++;
+            if (a || b) union++;
         }
-        return (fixedPixels, alphaPixels, expressionPixels, armPixels);
+        return union == 0 ? 0 : (double)intersection / union;
     }
 
-    // Changed skin pixels in side regions exclude unchanged face/hair. The
-    // asymmetric middle frame reaches the left temple first; peak reaches both.
-    private static int ConfusionHandMedian(byte[] baseline, byte[] frame, int x0, int x1)
+    private static (int Count, double X, double Y, int Bottom) ConfusionRegion(byte[] pixels,
+        int x0, int x1, int y0, int y1, Func<int,int,int,int,bool> predicate)
     {
-        var ys = new List<int>();
-        for (var y = 108; y < 246; y++)
-            for (var x = x0; x < x1; x++)
-            {
-                var i = (y * 288 + x) * 4;
-                int b = frame[i], g = frame[i + 1], r = frame[i + 2], a = frame[i + 3];
-                if (!baseline.AsSpan(i,4).SequenceEqual(frame.AsSpan(i,4)) &&
-                    a > 200 && r > 205 && g > 145 && b > 112 && r - g > 15 &&
-                    r - b > 20 && g - b < 65)
-                    ys.Add(y);
-            }
-        Require(ys.Count >= 120, "Confusion hand skin missing from an independent side region.");
-        return ys[ys.Count / 2];
+        int n = 0, sx = 0, sy = 0, bottom = -1;
+        for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x)
+        {
+            int i = (y * 288 + x) * 4;
+            if (!predicate(pixels[i+2], pixels[i+1], pixels[i], pixels[i+3])) continue;
+            n++; sx += x; sy += y; bottom = Math.Max(bottom, y);
+        }
+        return (n, n == 0 ? 0 : (double)sx/n, n == 0 ? 0 : (double)sy/n, bottom);
     }
 
     private static void CheckConfusionPoseAnchors(BitmapSource neutral)
     {
         var full = new Int32Rect(0, 0, 288, 368);
+        var head = new Int32Rect(0,0,288,200);
+        var feet = new Int32Rect(0,325,288,43);
         var baseline = PoseRegionPixels(neutral, full);
-        var changed = (byte[])baseline.Clone();
-        changed[(75 * 288 + 144) * 4] ^= 1;
-        Require(ConfusionDifferences(baseline, changed) == (1, 0, 0, 0),
-            "Confusion fixed-hair negative control failed.");
-        changed = (byte[])baseline.Clone();
-        changed[(148 * 288 + 117) * 4 + 3] ^= 1;
-        Require(ConfusionDifferences(baseline, changed) == (0, 1, 1, 0),
-            "Confusion expression-alpha negative control failed.");
-        changed = (byte[])baseline.Clone();
-        changed[(265 * 288 + 144) * 4] ^= 1;
-        Require(ConfusionDifferences(baseline, changed) == (1, 0, 0, 0),
-            "Confusion central torso negative control failed.");
+        var originalHead = PoseRegionPixels(neutral, head);
+        var originalFeet = PoseRegionPixels(neutral, feet);
+        var empty = new byte[baseline.Length];
+        Require(AlphaOverlap(baseline, baseline) == 1 && AlphaOverlap(baseline, empty) == 0,
+            "Continuity overlap controls must reject empty artwork.");
+        bool Opaque(int r,int g,int b,int a) => a >= 128;
+        bool Iris(int r,int g,int b,int a) => a >= 128 && g > 80 && g-r >= 8 && g-b >= 20 && r-b >= 8 && g < 240;
+        bool Skin(int r,int g,int b,int a) => a >= 128 && r > 205 && g > 145 && b > 112 && r-g > 15 && r-b > 20 && g-b < 65;
+        var baseHead = ConfusionRegion(baseline, 0,288,0,200,Opaque);
+        var baseFeet = ConfusionRegion(baseline, 0,288,325,368,Opaque);
         var atlas = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap("LocalActions/context-confusion.png"),
             PixelFormats.Pbgra32, null, 0);
-        Require(atlas.PixelWidth == 864 && atlas.PixelHeight == 368,
-            "Confusion atlas must contain exactly three registered cells.");
-        byte[]? prior = null;
-        var handBounds = new[] { (LeftMin:180, LeftMax:240, RightMin:180, RightMax:240),
-            (LeftMin:125, LeftMax:175, RightMin:178, RightMax:230),
-            (LeftMin:125, LeftMax:179, RightMin:125, RightMax:179) };
-        foreach (var cell in new[] { 0, 1, 2 })
+        Require(atlas.PixelWidth == 1728 && atlas.PixelHeight == 368,
+            "Confusion atlas must contain six separately drawn registered cells.");
+        byte[] prior = baseline;
+        var leftEyes = new List<double>(); var rightEyes = new List<double>();
+        var leftHands = new List<double>(); var rightHands = new List<double>();
+        var headPositions = new List<double>();
+        for (int cell = 0; cell < 6; cell++)
         {
             var frame = new CroppedBitmap(atlas, new Int32Rect(cell * 288, 0, 288, 368));
             var actual = PoseRegionPixels(frame, full);
-            var difference = ConfusionDifferences(baseline, actual);
-            var left = ConfusionHandMedian(baseline, actual, 75, 113);
-            var right = ConfusionHandMedian(baseline, actual, 183, 224);
-            var expected = handBounds[cell];
-            Require(difference.Fixed == 0 && difference.ForbiddenAlpha == 0 &&
-                difference.Expression > 0 && difference.Arms > 4000,
-                $"Confusion fixed registration or moving arm/face lost: cell {cell}; {difference}.");
-            Require(left >= expected.LeftMin && left <= expected.LeftMax &&
-                right >= expected.RightMin && right <= expected.RightMax &&
-                (prior is null || !prior.AsSpan().SequenceEqual(actual)),
-                $"Confusion hands must rise asymmetrically then steady both temples: cell {cell}; left={left}, right={right}.");
+            var headRegion = ConfusionRegion(actual,0,288,0,200,Opaque);
+            var feetRegion = ConfusionRegion(actual,0,288,325,368,Opaque);
+            var leftEye = ConfusionRegion(actual,85,145,120,175,Iris);
+            var rightEye = ConfusionRegion(actual,150,208,120,175,Iris);
+            var leftHand = ConfusionRegion(actual,62,137,195,285,Skin);
+            var rightHand = ConfusionRegion(actual,152,225,195,285,Skin);
+            Require(AlphaOverlap(prior,actual) >= .88 && !prior.AsSpan().SequenceEqual(actual),
+                $"Confusion adjacent silhouettes or distinct full drawing lost: cell {cell}.");
+            Require(AlphaOverlap(originalHead,PoseRegionPixels(frame,head)) >= .90 &&
+                AlphaOverlap(originalFeet,PoseRegionPixels(frame,feet)) >= .88 && feetRegion.Bottom == 359 &&
+                Math.Abs(headRegion.X-baseHead.X) <= 4.0 && Math.Abs(headRegion.Y-baseHead.Y) <= 3.0 &&
+                Math.Abs(feetRegion.X-baseFeet.X) <= 2.0 && Math.Abs(feetRegion.Y-baseFeet.Y) <= 2.0,
+                $"Confusion head/neck registration or foot placement jumped: cell {cell}.");
+            Require(cell == 4 ? leftEye.Count <= 5 && rightEye.Count <= 5 :
+                leftEye.Count >= 20 && rightEye.Count >= 20,
+                $"Confusion normal green eyes must be present except for brief closed frame: {cell}.");
+            Require(leftHand.Count >= 120 && rightHand.Count >= 120,
+                $"Confusion both hands lost: {cell}.");
+            leftEyes.Add(leftEye.Y); rightEyes.Add(rightEye.Y);
+            leftHands.Add(leftHand.Y); rightHands.Add(rightHand.Y);
+            headPositions.Add(headRegion.X);
             prior = actual;
-            Console.WriteLine($"INFORMATION confusion cell {cell}: fixed={difference.Fixed}, " +
-                $"forbiddenAlpha={difference.ForbiddenAlpha}, arms={difference.Arms}, " +
-                $"expression={difference.Expression}, hands={left}/{right}");
+            Console.WriteLine($"INFORMATION confusion {cell}: head={headRegion.X:F1}/{headRegion.Y:F1}; " +
+                $"foot={feetRegion.X:F1}/{feetRegion.Bottom}; eyes={leftEye.Count}/{rightEye.Count} " +
+                $"at {leftEye.Y:F1}/{rightEye.Y:F1}; hands={leftHand.Y:F1}/{rightHand.Y:F1}");
         }
+        Require(leftEyes[2] - leftEyes[1] >= 7 && rightEyes[2] - rightEyes[1] >= 7 &&
+            leftEyes[2] - leftEyes[3] >= 7 && rightEyes[2] - rightEyes[3] >= 7,
+            "Confusion eyes must look up, down, up using distinct normal-irised drawings.");
+        Require(leftHands[0]-leftHands[1] >= 15 && rightHands[0]-rightHands[1] >= 15 &&
+            leftHands[4]-leftHands[3] >= 12 && rightHands[4]-rightHands[3] >= 12,
+            "Confusion both hands must lift toward chest then relax before returning.");
+        Require(headPositions.Max()-headPositions.Min() >= 2 && AlphaOverlap(prior,baseline) >= .90,
+            "Confusion restrained sway and final transition to exact neutral must both remain.");
     }
 
     private static void CheckPreviewPoseAnchors()
