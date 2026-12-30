@@ -1,0 +1,1333 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "M81 phase 1 one synthetic partner round trip only. No newspaper, events, scheduler, or permanent service.",
+  "Parameters": {
+    "PilotApproved": {
+      "Type": "String",
+      "Description": "YES only after separate account, spending, OAuth, duration and retention approval.",
+      "AllowedValues": [
+        "NO",
+        "YES"
+      ],
+      "Default": "NO"
+    },
+    "MetadataEnabled": {
+      "Type": "String",
+      "AllowedValues": [
+        "NO",
+        "YES"
+      ],
+      "Default": "NO",
+      "Description": "Allow only exact public role protected-resource metadata GET. Data routes separately gated."
+    },
+    "IngressEnabled": {
+      "Type": "String",
+      "AllowedValues": [
+        "NO",
+        "YES"
+      ],
+      "Default": "NO",
+      "Description": "Enable role-authenticated MCP paths only after separate connection approval."
+    },
+    "DispatchEnabled": {
+      "Type": "String",
+      "AllowedValues": [
+        "NO",
+        "YES"
+      ],
+      "Default": "NO",
+      "Description": "One approved synthetic round trip; request creation prohibited until YES."
+    },
+    "FeedId": {
+      "Type": "String",
+      "AllowedPattern": "^m81-partner-[a-z0-9-]{1,40}$",
+      "MinLength": 13,
+      "MaxLength": 52,
+      "Description": "Dedicated one-shot feed; permanent ledger sentinel until stack deleted."
+    },
+    "PilotStartEpoch": {
+      "Type": "Number",
+      "MinValue": 1,
+      "MaxValue": 2147483647,
+      "Description": "UTC integer epoch seconds; <=7 days checked in handler."
+    },
+    "PilotEndEpoch": {
+      "Type": "Number",
+      "MinValue": 1,
+      "MaxValue": 2147483647,
+      "Description": "UTC integer epoch seconds; function cutoff is not physical API removal."
+    },
+    "ArtifactBucket": {
+      "Type": "String",
+      "Description": "Approved Tokyo versioned artifact bucket, not created here.",
+      "AllowedPattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+      "MinLength": 3,
+      "MaxLength": 63
+    },
+    "ArtifactKey": {
+      "Type": "String",
+      "Description": "Dedicated content-addressed pilot ZIP object.",
+      "AllowedPattern": "^m81-partner/[0-9a-f]{64}\\.zip$",
+      "MinLength": 80,
+      "MaxLength": 80
+    },
+    "ArtifactVersion": {
+      "Type": "String",
+      "Description": "Exact non-null S3 object VersionId.",
+      "AllowedPattern": "^(?!null$)[A-Za-z0-9_+./=-]+$",
+      "MinLength": 1,
+      "MaxLength": 1024
+    },
+    "DotIssuer": {
+      "Type": "String",
+      "Description": "Exact Dot OAuth access-token issuer; no credentials.",
+      "AllowedPattern": "^https://[^\\s?#]+$",
+      "MinLength": 9,
+      "MaxLength": 512
+    },
+    "DotAudience": {
+      "Type": "String",
+      "Description": "Exact Dot OAuth access-token audience; no credentials.",
+      "AllowedPattern": "^[^\\s,]+$",
+      "MinLength": 1,
+      "MaxLength": 512
+    },
+    "DotSubject": {
+      "Type": "String",
+      "Description": "Exact Dot OAuth access-token subject; no credentials.",
+      "AllowedPattern": "^[^\\s,]+$",
+      "MinLength": 1,
+      "MaxLength": 512,
+      "NoEcho": true
+    },
+    "DotScope": {
+      "Type": "String",
+      "Description": "Exact Dot OAuth access-token scope; no credentials.",
+      "AllowedPattern": "^[A-Za-z0-9_:/.~-]+$",
+      "MinLength": 1,
+      "MaxLength": 128
+    },
+    "BotIssuer": {
+      "Type": "String",
+      "Description": "Exact Bot OAuth access-token issuer; no credentials.",
+      "AllowedPattern": "^https://[^\\s?#]+$",
+      "MinLength": 9,
+      "MaxLength": 512
+    },
+    "BotAudience": {
+      "Type": "String",
+      "Description": "Exact Bot OAuth access-token audience; no credentials.",
+      "AllowedPattern": "^[^\\s,]+$",
+      "MinLength": 1,
+      "MaxLength": 512
+    },
+    "BotSubject": {
+      "Type": "String",
+      "Description": "Exact Bot OAuth access-token subject; no credentials.",
+      "AllowedPattern": "^[^\\s,]+$",
+      "MinLength": 1,
+      "MaxLength": 512,
+      "NoEcho": true
+    },
+    "BotScope": {
+      "Type": "String",
+      "Description": "Exact Bot OAuth access-token scope; no credentials.",
+      "AllowedPattern": "^[A-Za-z0-9_:/.~-]+$",
+      "MinLength": 1,
+      "MaxLength": 128
+    }
+  },
+  "Rules": {
+    "SeparateRoles": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "DotAudience"
+                  },
+                  {
+                    "Ref": "BotAudience"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Dot and Bot audience must differ."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "DotSubject"
+                  },
+                  {
+                    "Ref": "BotSubject"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Dot and Bot subject must differ."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "DotScope"
+                  },
+                  {
+                    "Ref": "BotScope"
+                  }
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Dot and Bot scope must differ."
+        }
+      ]
+    },
+    "IngressRequiresApproval": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "IngressEnabled"
+          },
+          "YES"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "PilotApproved"
+              },
+              "YES"
+            ]
+          },
+          "AssertDescription": "Ingress requires explicit pilot approval."
+        }
+      ]
+    },
+    "MetadataRequiresApproval": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "MetadataEnabled"
+          },
+          "YES"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "PilotApproved"
+              },
+              "YES"
+            ]
+          },
+          "AssertDescription": "Public metadata requires explicit pilot approval."
+        }
+      ]
+    },
+    "DispatchRequiresIngress": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "DispatchEnabled"
+          },
+          "YES"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::And": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "PilotApproved"
+                  },
+                  "YES"
+                ]
+              },
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "IngressEnabled"
+                  },
+                  "YES"
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Dispatch requires explicitly enabled pilot and ingress."
+        }
+      ]
+    }
+  },
+  "Conditions": {
+    "PilotResourcesEnabled": {
+      "Fn::And": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "PilotApproved"
+            },
+            "YES"
+          ]
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "AWS::Region"
+            },
+            "ap-northeast-1"
+          ]
+        }
+      ]
+    },
+    "PilotApiEnabled": {
+      "Fn::And": [
+        {
+          "Condition": "PilotResourcesEnabled"
+        },
+        {
+          "Fn::Or": [
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "MetadataEnabled"
+                },
+                "YES"
+              ]
+            },
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "IngressEnabled"
+                },
+                "YES"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "PilotIngressEnabled": {
+      "Fn::And": [
+        {
+          "Condition": "PilotApiEnabled"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "IngressEnabled"
+            },
+            "YES"
+          ]
+        }
+      ]
+    },
+    "PilotMetadataEnabled": {
+      "Fn::And": [
+        {
+          "Condition": "PilotApiEnabled"
+        },
+        {
+          "Fn::Or": [
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "MetadataEnabled"
+                },
+                "YES"
+              ]
+            },
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "IngressEnabled"
+                },
+                "YES"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "PilotDispatchEnabled": {
+      "Fn::And": [
+        {
+          "Condition": "PilotIngressEnabled"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "DispatchEnabled"
+            },
+            "YES"
+          ]
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "Ledger": {
+      "Type": "AWS::DynamoDB::Table",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "BillingMode": "PAY_PER_REQUEST",
+        "TableClass": "STANDARD",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "pk",
+            "AttributeType": "S"
+          },
+          {
+            "AttributeName": "sk",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "pk",
+            "KeyType": "HASH"
+          },
+          {
+            "AttributeName": "sk",
+            "KeyType": "RANGE"
+          }
+        ],
+        "DeletionProtectionEnabled": false,
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-partner-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "FeedId"
+            }
+          }
+        ],
+        "TableName": {
+          "Fn::Sub": "${AWS::StackName}-ledger"
+        }
+      }
+    },
+    "Api": {
+      "Type": "AWS::ApiGatewayV2::Api",
+      "Condition": "PilotApiEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-m81-partner"
+        },
+        "ProtocolType": "HTTP",
+        "Tags": {
+          "Purpose": "M81-partner-pilot",
+          "Feed": {
+            "Ref": "FeedId"
+          }
+        },
+        "Description": "One synthetic partner handshake. Exact role MCP and metadata paths only."
+      }
+    },
+    "DotLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${AWS::StackName}-dot"
+        },
+        "RetentionInDays": 7,
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-partner-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "FeedId"
+            }
+          }
+        ]
+      }
+    },
+    "DotRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "RoleName": {
+          "Fn::Sub": "${AWS::StackName}-dot"
+        },
+        "Path": "/m81-partner/",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "DedicatedPartnerFeed",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "FeedOnly",
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Ledger",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "ForAllValues:StringEquals": {
+                      "dynamodb:LeadingKeys": [
+                        {
+                          "Fn::Sub": "partner#${FeedId}"
+                        }
+                      ]
+                    },
+                    "Null": {
+                      "dynamodb:LeadingKeys": "false"
+                    }
+                  }
+                },
+                {
+                  "Sid": "DedicatedLogStreams",
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DotLogs}:log-stream:*"
+                  }
+                },
+                {
+                  "Sid": "OneWebhookSecret",
+                  "Effect": "Allow",
+                  "Action": "ssm:GetParameter",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/m81-partner/${FeedId}/webhook"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-partner-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "FeedId"
+            }
+          }
+        ]
+      }
+    },
+    "DotFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${AWS::StackName}-dot"
+        },
+        "Runtime": "python3.12",
+        "Architectures": [
+          "arm64"
+        ],
+        "MemorySize": 128,
+        "Timeout": 15,
+        "ReservedConcurrentExecutions": 1,
+        "Handler": "receiver.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "DotRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          },
+          "S3ObjectVersion": {
+            "Ref": "ArtifactVersion"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "ROLE": "dot",
+            "TABLE_NAME": {
+              "Ref": "Ledger"
+            },
+            "FEED_ID": {
+              "Ref": "FeedId"
+            },
+            "PILOT_START_EPOCH": {
+              "Ref": "PilotStartEpoch"
+            },
+            "PILOT_EXPIRES_AT": {
+              "Ref": "PilotEndEpoch"
+            },
+            "JWT_ISSUER": {
+              "Ref": "DotIssuer"
+            },
+            "JWT_AUDIENCE": {
+              "Ref": "DotAudience"
+            },
+            "JWT_SUBJECT": {
+              "Ref": "DotSubject"
+            },
+            "JWT_SCOPE": {
+              "Ref": "DotScope"
+            },
+            "RESOURCE_URL": {
+              "Fn::If": [
+                "PilotApiEnabled",
+                {
+                  "Fn::Sub": "${Api.ApiEndpoint}/mcp/dot"
+                },
+                ""
+              ]
+            },
+            "PILOT_DISPATCH_ENABLED": {
+              "Fn::If": [
+                "PilotDispatchEnabled",
+                "YES",
+                "NO"
+              ]
+            },
+            "WEBHOOK_HOST": "api2.cursor.sh",
+            "WEBHOOK_SECRET_PARAMETER": {
+              "Fn::Sub": "/m81-partner/${FeedId}/webhook"
+            }
+          }
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "ApplicationLogLevel": "ERROR",
+          "SystemLogLevel": "INFO",
+          "LogGroup": {
+            "Ref": "DotLogs"
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-partner-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "FeedId"
+            }
+          }
+        ]
+      }
+    },
+    "DotIntegration": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Condition": "PilotApiEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationMethod": "POST",
+        "PayloadFormatVersion": "2.0",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "DotFunction",
+            "Arn"
+          ]
+        },
+        "TimeoutInMillis": 17000
+      }
+    },
+    "DotAuthorizer": {
+      "Type": "AWS::ApiGatewayV2::Authorizer",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "Name": "DotJwt",
+        "AuthorizerType": "JWT",
+        "IdentitySource": [
+          "$request.header.Authorization"
+        ],
+        "JwtConfiguration": {
+          "Audience": [
+            {
+              "Ref": "DotAudience"
+            }
+          ],
+          "Issuer": {
+            "Ref": "DotIssuer"
+          }
+        }
+      }
+    },
+    "DotPostRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "POST /mcp/dot",
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "DotAuthorizer"
+        },
+        "AuthorizationScopes": [
+          {
+            "Ref": "DotScope"
+          }
+        ],
+        "Target": {
+          "Fn::Sub": "integrations/${DotIntegration}"
+        }
+      }
+    },
+    "DotPostInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "DotFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/POST/mcp/dot"
+        }
+      }
+    },
+    "DotGetRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "GET /mcp/dot",
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "DotAuthorizer"
+        },
+        "AuthorizationScopes": [
+          {
+            "Ref": "DotScope"
+          }
+        ],
+        "Target": {
+          "Fn::Sub": "integrations/${DotIntegration}"
+        }
+      }
+    },
+    "DotGetInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "DotFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/GET/mcp/dot"
+        }
+      }
+    },
+    "DotMetadataRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotMetadataEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "GET /.well-known/oauth-protected-resource/mcp/dot",
+        "AuthorizationType": "NONE",
+        "Target": {
+          "Fn::Sub": "integrations/${DotIntegration}"
+        }
+      }
+    },
+    "DotMetadataInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotMetadataEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "DotFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/GET/.well-known/oauth-protected-resource/mcp/dot"
+        }
+      }
+    },
+    "BotLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${AWS::StackName}-bot"
+        },
+        "RetentionInDays": 7,
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-partner-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "FeedId"
+            }
+          }
+        ]
+      }
+    },
+    "BotRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "RoleName": {
+          "Fn::Sub": "${AWS::StackName}-bot"
+        },
+        "Path": "/m81-partner/",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "DedicatedPartnerFeed",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "FeedOnly",
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:ConditionCheckItem"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Ledger",
+                      "Arn"
+                    ]
+                  },
+                  "Condition": {
+                    "ForAllValues:StringEquals": {
+                      "dynamodb:LeadingKeys": [
+                        {
+                          "Fn::Sub": "partner#${FeedId}"
+                        }
+                      ]
+                    },
+                    "Null": {
+                      "dynamodb:LeadingKeys": "false"
+                    }
+                  }
+                },
+                {
+                  "Sid": "DedicatedLogStreams",
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BotLogs}:log-stream:*"
+                  }
+                },
+                {
+                  "Sid": "NoWebhookSecret",
+                  "Effect": "Deny",
+                  "Action": [
+                    "ssm:GetParameter",
+                    "ssm:GetParameters",
+                    "ssm:GetParametersByPath",
+                    "ssm:GetParameterHistory",
+                    "kms:Decrypt"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-partner-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "FeedId"
+            }
+          }
+        ]
+      }
+    },
+    "BotFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Condition": "PilotResourcesEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${AWS::StackName}-bot"
+        },
+        "Runtime": "python3.12",
+        "Architectures": [
+          "arm64"
+        ],
+        "MemorySize": 128,
+        "Timeout": 15,
+        "ReservedConcurrentExecutions": 1,
+        "Handler": "receiver.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "BotRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucket"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          },
+          "S3ObjectVersion": {
+            "Ref": "ArtifactVersion"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "ROLE": "bot",
+            "TABLE_NAME": {
+              "Ref": "Ledger"
+            },
+            "FEED_ID": {
+              "Ref": "FeedId"
+            },
+            "PILOT_START_EPOCH": {
+              "Ref": "PilotStartEpoch"
+            },
+            "PILOT_EXPIRES_AT": {
+              "Ref": "PilotEndEpoch"
+            },
+            "JWT_ISSUER": {
+              "Ref": "BotIssuer"
+            },
+            "JWT_AUDIENCE": {
+              "Ref": "BotAudience"
+            },
+            "JWT_SUBJECT": {
+              "Ref": "BotSubject"
+            },
+            "JWT_SCOPE": {
+              "Ref": "BotScope"
+            },
+            "RESOURCE_URL": {
+              "Fn::If": [
+                "PilotApiEnabled",
+                {
+                  "Fn::Sub": "${Api.ApiEndpoint}/mcp/bot"
+                },
+                ""
+              ]
+            },
+            "PILOT_DISPATCH_ENABLED": "NO"
+          }
+        },
+        "LoggingConfig": {
+          "LogFormat": "JSON",
+          "ApplicationLogLevel": "ERROR",
+          "SystemLogLevel": "INFO",
+          "LogGroup": {
+            "Ref": "BotLogs"
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "M81-partner-pilot"
+          },
+          {
+            "Key": "Feed",
+            "Value": {
+              "Ref": "FeedId"
+            }
+          }
+        ]
+      }
+    },
+    "BotIntegration": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Condition": "PilotApiEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationMethod": "POST",
+        "PayloadFormatVersion": "2.0",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "BotFunction",
+            "Arn"
+          ]
+        },
+        "TimeoutInMillis": 17000
+      }
+    },
+    "BotAuthorizer": {
+      "Type": "AWS::ApiGatewayV2::Authorizer",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "Name": "BotJwt",
+        "AuthorizerType": "JWT",
+        "IdentitySource": [
+          "$request.header.Authorization"
+        ],
+        "JwtConfiguration": {
+          "Audience": [
+            {
+              "Ref": "BotAudience"
+            }
+          ],
+          "Issuer": {
+            "Ref": "BotIssuer"
+          }
+        }
+      }
+    },
+    "BotPostRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "POST /mcp/bot",
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "BotAuthorizer"
+        },
+        "AuthorizationScopes": [
+          {
+            "Ref": "BotScope"
+          }
+        ],
+        "Target": {
+          "Fn::Sub": "integrations/${BotIntegration}"
+        }
+      }
+    },
+    "BotPostInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "BotFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/POST/mcp/bot"
+        }
+      }
+    },
+    "BotGetRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "GET /mcp/bot",
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "BotAuthorizer"
+        },
+        "AuthorizationScopes": [
+          {
+            "Ref": "BotScope"
+          }
+        ],
+        "Target": {
+          "Fn::Sub": "integrations/${BotIntegration}"
+        }
+      }
+    },
+    "BotGetInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotIngressEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "BotFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/GET/mcp/bot"
+        }
+      }
+    },
+    "BotMetadataRoute": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Condition": "PilotMetadataEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "RouteKey": "GET /.well-known/oauth-protected-resource/mcp/bot",
+        "AuthorizationType": "NONE",
+        "Target": {
+          "Fn::Sub": "integrations/${BotIntegration}"
+        }
+      }
+    },
+    "BotMetadataInvoke": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "PilotMetadataEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "BotFunction",
+            "Arn"
+          ]
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/GET/.well-known/oauth-protected-resource/mcp/bot"
+        }
+      }
+    },
+    "ApiStage": {
+      "Type": "AWS::ApiGatewayV2::Stage",
+      "Condition": "PilotApiEnabled",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "ApiId": {
+          "Ref": "Api"
+        },
+        "StageName": "$default",
+        "AutoDeploy": true,
+        "DefaultRouteSettings": {
+          "DetailedMetricsEnabled": false,
+          "ThrottlingRateLimit": 1,
+          "ThrottlingBurstLimit": 2
+        },
+        "Tags": {
+          "Purpose": "M81-partner-pilot",
+          "Feed": {
+            "Ref": "FeedId"
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "DotUrl": {
+      "Condition": "PilotApiEnabled",
+      "Value": {
+        "Fn::Sub": "${Api.ApiEndpoint}/mcp/dot"
+      }
+    },
+    "DotMetadataUrl": {
+      "Condition": "PilotMetadataEnabled",
+      "Value": {
+        "Fn::Sub": "${Api.ApiEndpoint}/.well-known/oauth-protected-resource/mcp/dot"
+      }
+    },
+    "DotFunction": {
+      "Condition": "PilotResourcesEnabled",
+      "Value": {
+        "Ref": "DotFunction"
+      }
+    },
+    "DotLogGroup": {
+      "Condition": "PilotResourcesEnabled",
+      "Value": {
+        "Ref": "DotLogs"
+      }
+    },
+    "BotUrl": {
+      "Condition": "PilotApiEnabled",
+      "Value": {
+        "Fn::Sub": "${Api.ApiEndpoint}/mcp/bot"
+      }
+    },
+    "BotMetadataUrl": {
+      "Condition": "PilotMetadataEnabled",
+      "Value": {
+        "Fn::Sub": "${Api.ApiEndpoint}/.well-known/oauth-protected-resource/mcp/bot"
+      }
+    },
+    "BotFunction": {
+      "Condition": "PilotResourcesEnabled",
+      "Value": {
+        "Ref": "BotFunction"
+      }
+    },
+    "BotLogGroup": {
+      "Condition": "PilotResourcesEnabled",
+      "Value": {
+        "Ref": "BotLogs"
+      }
+    },
+    "LedgerName": {
+      "Condition": "PilotResourcesEnabled",
+      "Value": {
+        "Ref": "Ledger"
+      }
+    },
+    "ApiId": {
+      "Condition": "PilotApiEnabled",
+      "Value": {
+        "Ref": "Api"
+      }
+    },
+    "WebhookParameterName": {
+      "Condition": "PilotResourcesEnabled",
+      "Value": {
+        "Fn::Sub": "/m81-partner/${FeedId}/webhook"
+      }
+    }
+  }
+}
