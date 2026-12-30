@@ -1,0 +1,352 @@
+namespace HagoromoChan.Desktop;
+
+// Evidence is local and ephemeral. It contains no message text, thread ID,
+// window name, or external-provider work classification.
+internal enum ContextualReactionKind { Confusion }
+[Flags]
+internal enum ContextualFeature { None = 0, RapidVisibleHistory = 1, MultipleConfirmedReplies = 2 }
+
+internal sealed class ContextualReactionSelection
+{
+    internal const long MovementWindowMs = 1000, QuietMs = 350, MovementExpiryMs = 1500,
+        AwaitingDwellMs = 2000, AwaitingExpiryMs = 5000,
+        SharedCooldownMs = 10000, IndividualCooldownMs = 30000;
+    internal const double MovementThreshold = 6, BodyUnitDip = 48;
+    internal readonly record struct Offer(ContextualReactionKind Kind, long Version, long EligibleAt, long ValidUntil, ContextualFeature Features = ContextualFeature.None);
+    private readonly Queue<(long At, double Units)> _moves = new();
+    private long? _lastMove;
+    private int _direction;
+    private bool _movementConsumed, _awaitingConsumed;
+    private long? _awaitingSince, _awaitingRequestedAt, _lastAwaitingObservation, _awaitingInvalidatedAt;
+    private long _version;
+    private long? _lastEnd;
+    private ContextualReactionKind? _playing;
+    private readonly Dictionary<ContextualReactionKind, long> _lastEndByKind = [];
+
+    // Positive signed units mean a newer card or larger actual body offset.
+    // Reject invalid/late confirmation, not merely a raw wheel or requested offset.
+    public void ObserveMovement(long inputAt, long committedAt, double signedUnits)
+    {
+        if (inputAt < 0 || committedAt < inputAt || committedAt - inputAt >= MovementExpiryMs ||
+            !double.IsFinite(signedUnits) || Math.Abs(signedUnits) <= .01 ||
+            _lastMove is long prior && inputAt < prior)
+            return;
+
+        var direction = Math.Sign(signedUnits);
+        if (_lastMove is not long last || inputAt - last >= QuietMs || direction != _direction)
+            ResetMovement();
+        _direction = direction;
+        _lastMove = inputAt;
+        // Bound retained evidence to the current rolling second. Capping a
+        // single input to 16 units follows the existing malformed-wheel guard;
+        // even 16 units are only counted after actual movement is confirmed.
+        while (_moves.TryPeek(out var first) && inputAt - first.At >= MovementWindowMs)
+            _moves.Dequeue();
+        if (_moves.Count >= 128) _moves.Dequeue();
+        _moves.Enqueue((inputAt, Math.Min(Math.Abs(signedUnits), 16)));
+        ++_version;
+    }
+
+    public void ResetMovement()
+    {
+        _moves.Clear();
+        _lastMove = null;
+        _direction = 0;
+        _movementConsumed = false;
+        ++_version;
+    }
+
+    public void ObserveAwaiting(int? confirmedCount, long requestedAt, long receivedAt)
+    {
+        if (requestedAt < 0 || receivedAt < requestedAt ||
+            _lastAwaitingObservation is long latest && requestedAt < latest ||
+            _awaitingInvalidatedAt is long invalidated && requestedAt <= invalidated)
+            return;
+        _lastAwaitingObservation = requestedAt;
+        if (confirmedCount is null or < 2 || receivedAt - requestedAt >= AwaitingExpiryMs)
+        {
+            ResetAwaiting();
+            return;
+        }
+        // An observed gap of five seconds means there was no continuous
+        // confirmed count, even if the next response happens to be >= 2.
+        if (_awaitingRequestedAt is not long previous || receivedAt - previous >= AwaitingExpiryMs)
+        {
+            ResetAwaiting();
+            _awaitingSince = receivedAt;
+        }
+        _awaitingRequestedAt = requestedAt;
+        ++_version;
+    }
+
+    // A newly confirmed reply makes the previous authoritative count
+    // insufficient, even if it was still within the freshness TTL. A later
+    // request must observe the count again; never infer a decremented value.
+    public void InvalidateAwaitingAfterReply(long now)
+    {
+        if (now < 0 || _awaitingInvalidatedAt is long previous && now < previous) return;
+        _awaitingInvalidatedAt = now;
+        ResetAwaiting();
+    }
+
+    private void ResetAwaiting()
+    {
+        _awaitingRequestedAt = _awaitingSince = null;
+        _awaitingConsumed = false;
+        ++_version;
+    }
+
+    public void Reset()
+    {
+        ResetMovement();
+        ResetAwaiting();
+        _lastAwaitingObservation = null;
+        _awaitingInvalidatedAt = null;
+        _playing = null;
+    }
+
+    // Active visual scroll is distinct from a playable contextual offer.
+    // Confirmation may arrive before the operation grace has elapsed. Only
+    // the actual observed travel, not the wheel's magnitude, can suppress
+    // ordinary gaze during that episode; cooldown still governs playback.
+    internal bool RapidMovementActive(long now, long operationUntil = 0) =>
+        !_movementConsumed && _lastMove is long last && now >= last && now < last + MovementExpiryMs &&
+        now < Math.Max(last + QuietMs, operationUntil) &&
+        _moves.Sum(move => move.Units) >= MovementThreshold;
+
+    private (long EligibleAt, long Until)? Movement(long now)
+    {
+        if (_movementConsumed || _lastMove is not long last || now < last + QuietMs ||
+            now >= last + MovementExpiryMs || _moves.Sum(move => move.Units) < MovementThreshold)
+            return null;
+        return (last + QuietMs, last + MovementExpiryMs);
+    }
+
+    private (long EligibleAt, long Until)? Awaiting(long now)
+    {
+        if (_awaitingConsumed || _awaitingSince is not long since || _awaitingRequestedAt is not long at ||
+            now < since + AwaitingDwellMs || now >= at + AwaitingExpiryMs)
+            return null;
+        return (since + AwaitingDwellMs, at + AwaitingExpiryMs);
+    }
+
+    // All caller gates, availability and cooldowns must be satisfied. This is
+    // a read-only offer; neither missing art nor a missed boundary consumes it.
+    public Offer? Propose(long now, bool safeContext, bool sharedReady, Func<ContextualReactionKind,bool> available)
+    {
+        var kind = ContextualReactionKind.Confusion;
+        if (_playing.HasValue || !safeContext || !sharedReady || _lastEnd is long end && now - end < SharedCooldownMs ||
+            _lastEndByKind.TryGetValue(kind, out var prior) && now - prior < IndividualCooldownMs)
+            return null;
+        var movement = Movement(now);
+        var waiting = Awaiting(now);
+        if (movement is null && waiting is null || !available(kind)) return null;
+        var eligibleAt = Math.Min(movement?.EligibleAt ?? long.MaxValue, waiting?.EligibleAt ?? long.MaxValue);
+        var until = Math.Max(movement?.Until ?? long.MinValue, waiting?.Until ?? long.MinValue);
+        return new(kind, _version, eligibleAt, until,
+            (movement is not null ? ContextualFeature.RapidVisibleHistory : ContextualFeature.None) |
+            (waiting is not null ? ContextualFeature.MultipleConfirmedReplies : ContextualFeature.None));
+    }
+
+    // Recheck version and time, as two conditions may converge into one
+    // candidate. Start consumes only currently eligible source episodes.
+    public bool TryStart(Offer offer, long now)
+    {
+        if (_playing.HasValue || offer.Version != _version || offer.Kind != ContextualReactionKind.Confusion ||
+            now < offer.EligibleAt || now >= offer.ValidUntil ||
+            _lastEnd is long end && now - end < SharedCooldownMs ||
+            _lastEndByKind.TryGetValue(offer.Kind, out var prior) && now - prior < IndividualCooldownMs)
+            return false;
+        var movement = Movement(now) is not null;
+        var waiting = Awaiting(now) is not null;
+        if (!movement && !waiting) return false;
+        _movementConsumed |= movement;
+        _awaitingConsumed |= waiting;
+        _playing = offer.Kind;
+        ++_version;
+        return true;
+    }
+
+    public void End(ContextualReactionKind kind, long endedAt)
+    {
+        if (_playing != kind) return;
+        _playing = null;
+        _lastEnd = endedAt;
+        _lastEndByKind[kind] = endedAt;
+        ++_version;
+    }
+}
+
+// Pure validation used by the actual WPF observation path. A requested
+// navigation, synthetic layout, or unconfirmed offset cannot create evidence.
+internal static class HistoryMotionConfirmation
+{
+    public static double CardUnits(int before, int requested, int actual, bool actuallyPresented) =>
+        actuallyPresented && before >= 0 && actual >= 0 && requested == actual &&
+        Math.Abs((long)requested - before) == 1 ? actual - before : 0;
+}
+
+// Tracks local body-scroll commands until the real, laid-out viewport reports
+// one of their requested offsets. Multiple WPF commands and notifications may
+// coalesce: never sum raw wheel requests or require the final event's change
+// to be relative to the last command. Count only actual navigation since the
+// last confirmed visible offset, exactly once. Geometry/surface/identity are
+// additionally guarded by DesktopPanels before each observation.
+internal sealed class HistoryBodyMotionLedger
+{
+    internal readonly record struct Confirmation(long InputAt, double Units);
+    private const int MaxRequests = 32;
+    private const double Epsilon = .01;
+    private readonly List<(long At, double Offset)> _requests = [];
+    private double _before;
+    private int _direction;
+    internal bool Pending => _requests.Count > 0;
+
+    internal void Clear() => _requests.Clear();
+
+    internal void Request(long at, double before, double requested)
+    {
+        if (at < 0 || !double.IsFinite(before) || !double.IsFinite(requested) ||
+            Math.Abs(requested-before) <= Epsilon)
+            return;
+        var direction = Math.Sign(requested-before);
+        if (Pending && (at < _requests[^1].At || at - _requests[0].At >= ContextualReactionSelection.MovementExpiryMs ||
+            at - _requests[^1].At >= ContextualReactionSelection.QuietMs || direction != _direction ||
+            Math.Abs(before - _before) > Epsilon && !_requests.Any(r => Math.Abs(r.Offset-before) <= Epsilon)))
+            Clear();
+        if (!Pending) { _before = before; _direction = direction; }
+        // Multiple notches may submit the same offset before layout. Its one
+        // actual traversal remains one observation. A later matching request
+        // gives the physical end of this burst, not additional movement.
+        _requests.Add((at, requested));
+        if (_requests.Count > MaxRequests) Clear(); // bounded, fail closed
+    }
+
+    internal Confirmation? Observe(double actual, long now)
+    {
+        if (!Pending) return null;
+        if (!double.IsFinite(actual) || now < _requests[0].At ||
+            now - _requests[0].At >= ContextualReactionSelection.MovementExpiryMs)
+        { Clear(); return null; }
+        if (Math.Abs(actual-_before) <= Epsilon) return null; // not moved yet
+        int matched = _requests.FindLastIndex(r => Math.Abs(r.Offset-actual) <= Epsilon);
+        if (matched < 0 || Math.Sign(actual-_before) != _direction || now < _requests[matched].At)
+        { Clear(); return null; } // unrelated offset or impossible time
+        var observed = new Confirmation(_requests[matched].At,
+            (actual-_before)/ContextualReactionSelection.BodyUnitDip);
+        _before = actual;
+        _requests.RemoveRange(0, matched+1);
+        // An earlier target that is no longer traversed must not be counted
+        // again if WPF coalesces or drops queued requests.
+        _requests.RemoveAll(r => Math.Sign(r.Offset-actual) != _direction || Math.Abs(r.Offset-actual) <= Epsilon);
+        return observed;
+    }
+}
+
+// The inference contract contains only bounded meaning-level features and local
+// candidate identities. No message, thread, operation or window identifiers,
+// UI components, raw evidence, artwork or action execution are exposed.
+internal readonly record struct ContextualInferenceSnapshot(long RequestId, long Version,
+    long Deadline, IReadOnlyList<ContextualReactionSelection.Offer> Candidates);
+internal readonly record struct ContextualInferenceDecision(long RequestId, long Version,
+    ContextualReactionKind? Choice);
+internal interface IContextualInference
+{
+    ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken);
+}
+
+// The local default is synchronous, deterministic, and follows the already
+// gated priority order. Alternative inference is isolated from the UI thread;
+// at most one unresolved call is retained and no work queue is created.
+internal sealed class ContextualInferenceBoundary(IContextualInference? alternative = null, int budgetMs = ContextualInferenceBoundary.DefaultBudgetMs)
+{
+    internal const int DefaultBudgetMs = 100, MaximumBudgetMs = 2000;
+    private readonly int _budgetMs = budgetMs is >= 1 and <= MaximumBudgetMs ? budgetMs :
+        throw new ArgumentOutOfRangeException(nameof(budgetMs));
+    private Task<ContextualInferenceDecision>? _flight;
+    private CancellationTokenSource? _cancellation;
+    private Task? _cancelling;
+    private ContextualInferenceSnapshot? _snapshot;
+    private long _requestId;
+    private bool _resolved;
+    private ContextualReactionKind? _choice;
+    internal bool HasCompletedInference => _flight?.IsCompleted == true;
+
+    public ContextualReactionSelection.Offer? Select(long now, params ContextualReactionSelection.Offer[] candidates)
+    {
+        if (candidates.Length == 0 || candidates.Any(c => now < c.EligibleAt || now >= c.ValidUntil || c.Version != candidates[0].Version) ||
+            candidates.Select(c => c.Kind).Distinct().Count() != candidates.Length)
+        { Discard(); return null; }
+        var fallback = candidates[0];
+        if (alternative is null) return fallback;
+        if (_snapshot is not { } old || !old.Candidates.SequenceEqual(candidates))
+        {
+            Discard();
+            // Old unfinished work may hang forever. Never queue a second call,
+            // never use its result for different evidence, and fall back now.
+            if (_flight is not null) return fallback;
+            ObserveCompleted();
+            var deadline = now + Math.Min((long)_budgetMs, candidates.Min(c => c.ValidUntil) - now);
+            if (deadline <= now) return fallback;
+            var snapshot = new ContextualInferenceSnapshot(++_requestId, fallback.Version, deadline,
+                Array.AsReadOnly(candidates.ToArray()));
+            _snapshot = snapshot;
+            _cancellation = new();
+            var token = _cancellation.Token;
+            _flight = Task.Run(async () =>
+            {
+                token.ThrowIfCancellationRequested();
+                return await alternative.InferAsync(snapshot, token).ConfigureAwait(false);
+            });
+            return null;
+        }
+        if (!_resolved)
+        {
+            // Expiry wins even if a late answer arrived just before this tick.
+            if (now >= old.Deadline)
+            { _choice = fallback.Kind; _resolved = true; CancelPending(); ObserveCompleted(); }
+            else if (_flight is { IsCompleted: true } completed)
+            {
+                _choice = fallback.Kind;
+                if (completed.IsCompletedSuccessfully)
+                {
+                    var decision = completed.Result;
+                    if (decision.RequestId == old.RequestId && decision.Version == old.Version &&
+                        (decision.Choice is null || candidates.Any(c => c.Kind == decision.Choice)))
+                        _choice = decision.Choice;
+                }
+                _resolved = true;
+                ObserveCompleted();
+            }
+            else return null;
+        }
+        return _choice is { } kind ? candidates.Single(c => c.Kind == kind) : null;
+    }
+
+    public void Discard()
+    {
+        _snapshot = null;
+        _resolved = false;
+        CancelPending();
+        ObserveCompleted();
+    }
+
+    // Cancellation callbacks supplied by an adapter must never execute on the
+    // UI thread. Retain the one-flight fence even if cancellation is ignored.
+    private void CancelPending()
+    {
+        if (_flight is { IsCompleted: false } && _cancellation is not null && _cancelling is null)
+            _cancelling = _cancellation.CancelAsync();
+    }
+
+    private void ObserveCompleted()
+    {
+        if (_flight is not { IsCompleted: true } completed || _cancelling is { IsCompleted: false }) return;
+        _ = completed.Exception; // observe fault without leaking provider text
+        _ = _cancelling?.Exception;
+        _cancellation?.Dispose();
+        _flight = null;
+        _cancellation = null;
+        _cancelling = null;
+    }
+}

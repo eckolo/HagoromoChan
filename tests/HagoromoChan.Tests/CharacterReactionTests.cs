@@ -3,6 +3,390 @@ using HagoromoChan.Desktop;
 
 internal static class CharacterReactionTests
 {
+    public static void ContextualSelection()
+    {
+        // Explicit independent expected kind set. New kinds require review.
+        Check(Enum.GetNames<ContextualReactionKind>().SequenceEqual(new[] { "Confusion" }), "context kind coverage");
+        ContextualReactionSelection.Offer? Offer(ContextualReactionSelection selector, long at,
+            bool gate = true, bool shared = true, bool available = true) =>
+            selector.Propose(at, gate, shared, _ => available);
+        ContextualReactionSelection Scroll(int count = 6, int stride = 80, double units = 1)
+        {
+            var selection = new ContextualReactionSelection();
+            for (var i = 0; i < count; i++) selection.ObserveMovement(100 + i * stride, 101 + i * stride, units);
+            return selection;
+        }
+
+        Check(HistoryMotionConfirmation.CardUnits(4, 5, 5, true) == 1 &&
+              HistoryMotionConfirmation.CardUnits(5, 4, 4, true) == -1, "committed adjacent visible rows count");
+        Check(HistoryMotionConfirmation.CardUnits(4, 5, 4, true) == 0 &&
+              HistoryMotionConfirmation.CardUnits(4, 5, 5, false) == 0 &&
+              HistoryMotionConfirmation.CardUnits(4, 9, 9, true) == 0, "no-op, hidden or unrelated jump rejected");
+
+        // Deferred and coalesced WPF callbacks are not raw wheel counts.
+        // Six commands against an unchanged actual offset can only yield
+        // one real 48-DIP step; a final offset that committed across several
+        // successive requests is counted from the last confirmed anchor.
+        var body = new HistoryBodyMotionLedger();
+        body.Request(10,20,0);
+        Check(body.Observe(0,11) is { Units: var edge } && Math.Abs(edge + 20d/48) < .0001,
+            "clamped body travel contributes only actual displacement");
+        body.Request(20,0,48);
+        Check(body.Observe(double.NaN,21) is null && !body.Pending, "nonfinite actual body observation rejects pending");
+        for(int i=0;i<6;i++) body.Request(100+i*10,0,48);
+        Check(body.Observe(0,160) is null, "uncommitted input is not history evidence");
+        Check(body.Observe(48,161) is { InputAt:150, Units:1 } &&
+              body.Observe(48,162) is null, "coalesced duplicate requests count only actual observed offset once");
+        body.Request(200,0,48); body.Request(210,48,96); body.Request(220,96,144);
+        Check(body.Observe(144,230) is { InputAt:220, Units:3 }, "coalesced different offsets retain earliest actual anchor");
+        body.Request(300,0,48); body.Request(310,48,96); body.Request(320,96,144);
+        Check(body.Observe(48,330) is { InputAt:300, Units:1 } &&
+            body.Observe(144,340) is { InputAt:320, Units:2 } &&
+            body.Observe(144,341) is null,"intermediate and coalesced final actual offsets are counted once");
+        body.Request(500,0,48);
+        Check(body.Observe(97,510) is null && !body.Pending && body.Observe(48,511) is null,
+            "unrelated actual offset invalidates pending evidence");
+        body.Request(600,0,48);body.Clear();
+        Check(body.Observe(48,610) is null,"surface reset prevents programmatic offset evidence");
+        body.Request(700,0,48);
+        Check(body.Observe(48,2200) is null,"late observation expires without confirmation");
+        body.Request(2300,0,48);body.Request(2310,48,0);
+        Check(body.Observe(0,2320) is { InputAt:2310, Units:-1 }, "reversal begins with its own actual anchor");
+
+        var source = Scroll();
+        Check(Offer(source, 849) is null && Offer(source, 850) is not null, "350 ms quiet boundary");
+        Check(source.RapidMovementActive(500) && source.RapidMovementActive(849) &&
+            !source.RapidMovementActive(850) && source.RapidMovementActive(850,900) &&
+            !source.RapidMovementActive(900,900) && !Scroll(5).RapidMovementActive(500),
+            "rapid visible context suppresses gaze only during movement/operation grace; no raw or low-travel trigger");
+        Check(Offer(source, 1999) is not null && Offer(source, 2000) is null, "absolute movement expiry");
+        Check(Offer(Scroll(5), 850) is null, "five moves insufficient");
+        Check(Offer(Scroll(12, 70, .5), 1220) is not null, "partial body offsets accumulate");
+        Check(Offer(Scroll(6, 201), 1455) is null, "rolling second, not six cumulative moves");
+        Check(Offer(Scroll(6, 350), 2300) is null, "separate slow bursts do not accumulate");
+        source.ObserveMovement(600, 601, -1);
+        Check(Offer(source, 950) is null, "direction reversal resets burst");
+        source = Scroll();
+        source.ResetMovement();
+        Check(Offer(source, 850) is null, "thread/surface reset discards evidence");
+        source = new();
+        source.ObserveMovement(100, 1600, 6);
+        source.ObserveMovement(200, 199, 6);
+        source.ObserveMovement(300, 300, double.PositiveInfinity);
+        Check(Offer(source, 1850) is null, "late, future and nonfinite samples ignored");
+
+        var wait = new ContextualReactionSelection();
+        wait.ObserveAwaiting(2, 100, 200);
+        Check(Offer(wait, 2199) is null && Offer(wait, 2200) is not null, "fresh confirmed two-second dwell");
+        wait.ObserveAwaiting(2, 2100, 2200);
+        Check(Offer(wait, 3099) is not null, "fresh update preserves dwell");
+        Check(Offer(wait, 7099) is not null && Offer(wait, 7100) is null, "request-time absolute freshness");
+        wait.ObserveAwaiting(2, 7200, 7201);
+        Check(Offer(wait, 7201) is null && Offer(wait, 9201) is not null, "gap restarts dwell");
+        wait.ObserveAwaiting(null, 9300, 9300);
+        wait.ObserveAwaiting(3, 9200, 9301);
+        Check(Offer(wait, 9500) is null, "unknown invalidates and stale data cannot resurrect");
+        wait.ObserveAwaiting(3, 9400, 14400);
+        Check(Offer(wait, 16500) is null, "late response does not create a fresh interval");
+        wait.ObserveAwaiting(1, 16600, 16600);
+        Check(Offer(wait, 19000) is null, "one reply waiting does not trigger");
+
+        source = Scroll();
+        source.ObserveAwaiting(2, 0, 0);
+        // A suppressed candidate never consumes evidence or cooldown.
+        Check(Offer(source, 850, gate: false) is null &&
+              Offer(source, 850, shared: false) is null &&
+              Offer(source, 850, available: false) is null &&
+              Offer(source, 850) is not null, "priority, shared cooldown and missing art are read-only gates");
+        var stale = Offer(source, 850)!.Value;
+        source.ObserveAwaiting(2, 1300, 1400);
+        Check(!source.TryStart(stale, 1400), "version change rejects old offer");
+        // Make both eligible at the same decision, never play twice.
+        source = Scroll();
+        source.ObserveAwaiting(2, 0, 0);
+        source.ObserveMovement(510, 511, 1);
+        var candidate = Offer(source, 2000)!.Value;
+        Check(source.TryStart(candidate, 2000) && !source.TryStart(candidate, 2000) && Offer(source, 2000) is null,
+            "coincident causes produce one selection");
+        source.End(candidate.Kind, 2400);
+        source.ObserveAwaiting(1, 2500, 2500);
+        source.ObserveAwaiting(2, 29000, 29000);
+        source.ObserveAwaiting(2, 31000, 31000);
+        source.ObserveAwaiting(2, 32300, 32300);
+        Check(Offer(source, 32399) is null && Offer(source, 32400) is not null, "thirty seconds from actual end");
+        var ended = Offer(source, 32400)!.Value;
+        Check(!source.TryStart(ended, 37300), "deferred expired offer cannot replay");
+
+        // Require the actual state to preserve idle, waiting, gaze,
+        // arrivals, OFF and custom if the new art is unavailable.
+        foreach (var custom in new[] { false, true })
+        {
+            var state = new CharacterReactionState(custom, (min, max) => min,
+                artwork => custom || artwork != LocalMotionCells.Confusion);
+            state.ObserveStartup(true, true, 0);
+            state.Sample(1000);
+            state.ObserveAwaitingReplies(2, 1100, 1110);
+            for (int i = 0; i < 6; i++) state.ObserveHistoryMovement(2500 + i * 70, 2501 + i * 70, 1);
+            state.ObservePanelInput(2850);
+            Check(state.Sample(3199).Pose == ReactionPose.Idle && state.Sample(3200).Pose == ReactionPose.Idle,
+                "missing confusion art retains prior background, not a guessed waiting state");
+            state.ObserveCursor((1, 0));
+            Check(state.Sample(3300).Pose == ReactionPose.Look, "gaze has priority");
+            state.Receive([Row(1, "new")], 3400);
+            Check(state.Sample(3500).Pose == ReactionPose.Jump, "arrival has priority over evidence");
+            state.SetEnabled(false, 3600);
+            Check(state.Sample(3601).Pose == ReactionPose.Still, "OFF remains authoritative");
+        }
+    }
+
+    private sealed class InferenceDouble(Func<ContextualInferenceSnapshot, ContextualInferenceDecision> decide) : IContextualInference
+    {
+        public ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken) => new(decide(snapshot));
+    }
+
+    private sealed class ControlledInference : IContextualInference
+    {
+        public readonly TaskCompletionSource<ContextualInferenceSnapshot> Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<ContextualInferenceDecision> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Calls;
+        public async ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Calls);
+            using var registration = cancellationToken.Register(() => Cancelled.TrySetResult());
+            Started.TrySetResult(snapshot);
+            return await Result.Task.ConfigureAwait(false);
+        }
+        public ContextualInferenceSnapshot WaitStarted()
+        {
+            Check(Started.Task.Wait(5000), "inference started signal");
+            return Started.Task.Result;
+        }
+        public void Complete(ContextualReactionKind? choice)
+        {
+            var s = WaitStarted(); Result.TrySetResult(new(s.RequestId,s.Version,choice));
+        }
+    }
+
+    public static void ContextualInferenceBudget()
+    {
+        var candidate = new ContextualReactionSelection.Offer(ContextualReactionKind.Confusion, 7, 1000, 4000, ContextualFeature.MultipleConfirmedReplies);
+        var extended = new ControlledInference();
+        var gate = new ContextualInferenceBoundary(extended, 1500);
+        Check(gate.Select(1000,candidate) is null && extended.WaitStarted().Deadline == 2500, "configuration extends only optional inference budget");
+        Check(gate.Select(1300,candidate) is null, "300ms is within configured budget");
+        extended.Complete(null);
+        Check(SpinWait.SpinUntil(() => gate.HasCompletedInference,5000), "controlled optional completion");
+        Check(gate.Select(1400,candidate) is null && gate.Select(2500,candidate) is null, "valid later result accepted and retained");
+        var slow = new ControlledInference();
+        var capped = new ContextualInferenceBoundary(slow,2000);
+        var shortLived = candidate with {ValidUntil = 1400};
+        Check(capped.Select(1000,shortLived) is null && slow.WaitStarted().Deadline == 1400, "absolute evidence expires before configured budget");
+        Check(capped.Select(1400,shortLived) is null && slow.Cancelled.Task.Wait(5000), "expired evidence cancelled and never reused");
+        Check(capped.Select(1401,candidate with {Version=8}) is not null && slow.Calls==1, "uncooperative cancellation does not permit a second call");
+        slow.Complete(ContextualReactionKind.Confusion);
+        Check(SpinWait.SpinUntil(() => capped.HasCompletedInference,5000), "old call completes");
+        var timeout = new ControlledInference();
+        var defaultGate = new ContextualInferenceBoundary(timeout);
+        Check(defaultGate.Select(1000,candidate) is null && timeout.WaitStarted().Deadline==1100, "default budget remains 100ms");
+        Check(defaultGate.Select(1100,candidate)==candidate && timeout.Cancelled.Task.Wait(5000), "timeout cancels and returns current local default");
+        timeout.Complete(null);
+        var playbackAdapter = new ControlledInference();
+        var state = new CharacterReactionState(false,(a,b)=>a,_=>true,playbackAdapter,1500);
+        state.ObserveStartup(true,true,0);state.ObserveAwaitingReplies(2,0,100);state.Sample(2100);
+        Check(playbackAdapter.WaitStarted().Deadline == 3600, "actual player accepts budget through configuration only");
+        Check(state.Sample(2400).Pose != ReactionPose.Confusion, "optional inference still pending beyond old default");
+        state.Receive([Row(1,"arrival")],2401);
+        Check(state.Sample(2401).Pose == ReactionPose.Jump && playbackAdapter.Cancelled.Task.Wait(5000), "arrival is immediate and cancels extended inference");
+        playbackAdapter.Complete(ContextualReactionKind.Confusion);
+        foreach(var invalid in new[]{0,2001})
+        {
+            bool rejected=false;try { _=new ContextualInferenceBoundary(null,invalid); }catch(ArgumentOutOfRangeException){rejected=true;}
+            Check(rejected,"unbounded budget rejected");
+        }
+    }
+
+    public static void ContextualInferenceContract()
+    {
+        var candidate = new ContextualReactionSelection.Offer(ContextualReactionKind.Confusion, 3, 1000, 2000,
+            ContextualFeature.RapidVisibleHistory);
+        Check(new ContextualInferenceBoundary().Select(1000, candidate) == candidate, "default unchanged");
+        Check(new ContextualInferenceBoundary().Select(2000, candidate) is null &&
+              new ContextualInferenceBoundary().Select(1000, candidate, candidate) is null, "expired and duplicate candidates cannot enter inference");
+        ContextualReactionSelection.Offer? Evaluate(Func<ContextualInferenceSnapshot, ContextualInferenceDecision> decide)
+        {
+            var gate = new ContextualInferenceBoundary(new InferenceDouble(decide));
+            Check(gate.Select(1000, candidate) is null, "optional inference is not synchronous");
+            // Wait only in the test harness, never on the playback thread.
+            Check(SpinWait.SpinUntil(() => gate.HasCompletedInference, 5000), "test inference finished");
+            return gate.Select(1050, candidate);
+        }
+        Check(Evaluate(s => new(s.RequestId, s.Version, null)) is null, "replace inference only to abstain");
+        Check(Evaluate(s => new(s.RequestId, s.Version, (ContextualReactionKind)999)) == candidate, "unknown candidate fallback");
+        Check(Evaluate(s => new(s.RequestId, s.Version - 1, null)) == candidate, "stale version fallback");
+        Check(Evaluate(s => new(s.RequestId - 1, s.Version, null)) == candidate, "old request fallback");
+        Check(Evaluate(_ => throw new InvalidOperationException()) == candidate, "fault fallback");
+        var controlledSlow = new ControlledInference();
+        var slow = new ContextualInferenceBoundary(controlledSlow);
+        Check(slow.Select(1000, candidate) is null, "blocked worker does not block caller");
+        controlledSlow.WaitStarted();
+        Check(slow.Select(1100, candidate) == candidate, "absolute decision deadline fallback");
+        var updated = candidate with { Version = 4 };
+        Check(slow.Select(1101, updated) == updated && slow.Select(1102) is null, "new evidence and losing safety gate cannot wait for stale work");
+        controlledSlow.Complete(null);
+        var playback = new CharacterReactionState(false, (a,b) => a, _ => true, new InferenceDouble(s => new(s.RequestId,s.Version,null)));
+        playback.ObserveStartup(true,true,0);
+        playback.ObserveAwaitingReplies(2,0,100);
+        playback.Sample(2100);
+        Check(SpinWait.SpinUntil(() => playback.ContextualInferenceCompleted, 5000), "actual playback inference completed");
+        Check(playback.Sample(2150).Pose != ReactionPose.Confusion && playback.Sample(2200).Pose != ReactionPose.Confusion, "actual playback uses durable replaceable abstention beyond deadline");
+        playback.Receive([Row(1,"arrived")],2201);
+        Check(playback.Sample(2201).Pose == ReactionPose.Jump, "arrival never waits on inference");
+    }
+
+    public static void ContextualPlayback()
+    {
+        CharacterReactionState New() => new(false, (min, max) => min, _ => true);
+        void StartUp(CharacterReactionState state)
+        {
+            state.ObserveStartup(true, true, 0);
+            Check(state.Sample(0).Pose == ReactionPose.StartupBow, "startup is the existing finite opener");
+        }
+        void EndArrival(CharacterReactionState state)
+        {
+            Check(state.Sample(1020).Pose == ReactionPose.Jump, "new arrival waits only for existing startup boundary");
+            Check(state.Sample(1670).Pose == ReactionPose.Idle, "arrival completes, legacy waiting state stays intact");
+        }
+
+        // A confirmed reply can arrive between a status response and the
+        // next poll. The old count is not known to remain >=2.
+        var state = New();
+        StartUp(state);
+        state.ObserveAwaitingReplies(2, 0, 100);
+        state.Receive([Row(1, "reply", "request")], 700);
+        EndArrival(state);
+        state.ObserveAwaitingReplies(2, 500, 1800); // requested before reply
+        state.ObserveAwaitingReplies(2, 700, 1900); // same-tick uncertain ordering
+        Check(state.Sample(2100).Pose != ReactionPose.Confusion &&
+            state.Sample(2400).Pose != ReactionPose.Confusion,
+            "confirmed reply invalidates the old count until a fresh observation");
+        state.ObserveAwaitingReplies(2, 2401, 2500);
+        Check(state.Sample(4499).Pose != ReactionPose.Confusion &&
+            state.Sample(4500) is { Pose: ReactionPose.Confusion, Artwork: LocalMotionCells.Confusion, ArtworkCell: 0 },
+            "a newly confirmed count of two restarts dwell and can render the gesture");
+        Check(state.Sample(4599).ArtworkCell == 0 && state.Sample(4600).ArtworkCell == 1 &&
+            state.Sample(4709).ArtworkCell == 1 && state.Sample(4710).ArtworkCell == 2 &&
+            state.Sample(4819).ArtworkCell == 2 && state.Sample(4820).ArtworkCell == 3 &&
+            state.Sample(4929).ArtworkCell == 3 && state.Sample(4930).ArtworkCell == 4 &&
+            state.Sample(5059).ArtworkCell == 4 && state.Sample(5060).ArtworkCell == 5 &&
+            state.Sample(5179).ArtworkCell == 5 && state.Sample(5180).Pose == ReactionPose.Still &&
+            state.Sample(5240).Pose == ReactionPose.Idle,
+            "registered six gaze/raise/relax cells and exact neutral use actual shared playback");
+        Check(state.Sample(5300).Pose == ReactionPose.Idle, "same waiting episode is consumed only once");
+
+        var unrelated = New();
+        StartUp(unrelated);
+        unrelated.ObserveAwaitingReplies(2, 0, 100);
+        unrelated.Receive([Row(1, "proactive")], 700);
+        EndArrival(unrelated);
+        Check(unrelated.Sample(2100).Pose == ReactionPose.Confusion,
+            "unrelated proactive arrival does not invalidate confirmed count");
+        unrelated.Receive([Row(2, "urgent")], 2150);
+        Check(unrelated.Sample(2779).Pose == ReactionPose.Confusion &&
+              unrelated.Sample(2780).Pose == ReactionPose.Jump, "arrival is queued without cutting raised hands; starts at neutral return boundary");
+
+        var scroll = New();
+        StartUp(scroll);
+        scroll.Sample(1020);
+        for (int i = 0; i < 6; i++) scroll.ObserveHistoryMovement(1500 + i * 70, 1501 + i * 70, 1);
+        scroll.ObservePanelInput(1900);
+        Check(scroll.Sample(2249).Pose == ReactionPose.Idle &&
+            scroll.Sample(2250).Pose == ReactionPose.Confusion, "actual scroll evidence waits for operation grace");
+        scroll.ObservePanelInput(2260);
+        Check(scroll.Sample(2369).Pose == ReactionPose.Confusion &&
+              scroll.Sample(2929).Pose == ReactionPose.Confusion &&
+              scroll.Sample(2930).Pose == ReactionPose.Idle, "panel operation releases contextual display at neutral return");
+        // Start an independent new movement episode within the end-based
+        // cooldown: neither visual effect nor a second idle-selection timer starts.
+        for (int i = 0; i < 6; i++) scroll.ObserveHistoryMovement(2600 + i * 70, 2601 + i * 70, 1);
+        Check(scroll.Sample(3300).Pose != ReactionPose.Confusion, "interruption starts real cooldown");
+
+        var gaze = New();
+        StartUp(gaze);
+        gaze.Sample(1020);
+        gaze.ObserveCursor((1, 0));
+        Check(gaze.Sample(1500).Pose == ReactionPose.Look, "passive cursor is active");
+        for (int i = 0; i < 6; i++) gaze.ObserveHistoryMovement(1500 + i * 70, 1501 + i * 70, 1);
+        gaze.ObservePanelInput(1900);
+        Check(gaze.Sample(2000).Pose == ReactionPose.Still && gaze.Sample(2249).Pose == ReactionPose.Still &&
+            gaze.Sample(2250).Pose == ReactionPose.Confusion,
+            "confirmed rapid movement suppresses ordinary gaze during operation and selects confusion after grace");
+        gaze.ObserveCursor((0, 1));
+        Check(gaze.Sample(2370).Pose == ReactionPose.Confusion &&
+            gaze.Sample(2849).Pose == ReactionPose.Confusion,
+            "ordinary cursor demand cannot immediately yield the contextual hold");
+        Check(gaze.Sample(2990).Pose == ReactionPose.Look, "ordinary cursor demand resumes after natural return");
+
+        var gazeInput = New();
+        StartUp(gazeInput);
+        gazeInput.Sample(1020);
+        gazeInput.ObserveCursor((1, 0));
+        gazeInput.Sample(1500);
+        for (int i = 0; i < 6; i++) gazeInput.ObserveHistoryMovement(1500 + i * 70, 1501 + i * 70, 1);
+        gazeInput.ObservePanelInputHeld(true);
+        Check(gazeInput.Sample(2250).Pose == ReactionPose.Look, "actual held input blocks the offer");
+        gazeInput.ObservePanelInputHeld(false);
+        Check(gazeInput.Sample(2300).Pose == ReactionPose.Confusion, "input release restores valid offer");
+        gazeInput.Receive([Row(3, "urgent")], 2310);
+        Check(gazeInput.Sample(2980).Pose == ReactionPose.Jump, "arrival still preempts at neutral return boundary");
+
+        var slowGaze = New();
+        StartUp(slowGaze); slowGaze.Sample(1020); slowGaze.ObserveCursor((0,-1));
+        for(int i=0;i<5;i++) slowGaze.ObserveHistoryMovement(1500+i*70,1501+i*70,1);
+        slowGaze.ObservePanelInput(1800);
+        Check(slowGaze.Sample(1870).Pose == ReactionPose.Look && slowGaze.Sample(2150).Pose == ReactionPose.Look,
+            "ordinary nearby gaze remains when actual traversal is not rapid");
+
+        var unreadScroll = New();
+        StartUp(unreadScroll); unreadScroll.Sample(1020); unreadScroll.ObserveCursor((0,-1));
+        unreadScroll.SetUnread(true,1500);
+        for(int i=0;i<6;i++) unreadScroll.ObserveHistoryMovement(1500+i*70,1501+i*70,1);
+        unreadScroll.ObservePanelInput(1900);
+        Check(unreadScroll.Sample(2000).Pose == ReactionPose.Unread &&
+            unreadScroll.Sample(2250).Pose != ReactionPose.Confusion,
+            "pending unread owns posture instead of passive cursor even during rapid history, and blocks new confusion");
+
+        var waitingScroll = New();
+        StartUp(waitingScroll); waitingScroll.Sample(1020);
+        waitingScroll.SendAccepted("pending", 1100);
+        waitingScroll.Sample(1900);
+        for(int i=0;i<6;i++) waitingScroll.ObserveHistoryMovement(1900+i*70,1901+i*70,1);
+        waitingScroll.ObservePanelInput(2300);
+        // The real response-wait state remains true; it is not rewritten to
+        // a guessed task status just because its visual looking-up is held.
+        Check(waitingScroll.WaitingForReply && waitingScroll.Sample(2649).Pose == ReactionPose.Still &&
+            waitingScroll.Sample(2650).Pose == ReactionPose.Confusion,
+            "rapid visible reading suppresses passive upward thinking but keeps actual reply state");
+
+        var gazeWaiting = New();
+        StartUp(gazeWaiting);
+        gazeWaiting.Sample(1020);
+        gazeWaiting.ObserveCursor((1, 0));
+        gazeWaiting.ObserveAwaitingReplies(2, 1100, 1100);
+        Check(gazeWaiting.Sample(3100).Pose == ReactionPose.Look,
+            "multiple-reply evidence alone retains ordinary cursor precedence");
+
+        var ended = New();
+        StartUp(ended);
+        ended.Sample(1020);
+        ended.ObserveAwaitingReplies(2, 1100, 1100);
+        Check(ended.Sample(3100).Pose == ReactionPose.Confusion, "valid fresh waiting episode");
+        ended.SetEnabled(false, 3110);
+        Check(ended.Sample(3110).Pose == ReactionPose.Still, "OFF cancels contextual display immediately");
+        ended.SetEnabled(true, 3120);
+        Check(ended.Sample(3120).Pose == ReactionPose.Idle, "OFF/ON cannot revive old contextual action");
+    }
+
     public static void MotionPreferences()
     {
         var directory = Directory.CreateTempSubdirectory("hagoromo-motion-");
