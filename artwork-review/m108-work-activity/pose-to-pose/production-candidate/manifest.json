@@ -1,0 +1,908 @@
+{
+  "schema": 1,
+  "cell": [
+    288,
+    368
+  ],
+  "foot_anchor": [
+    144,
+    360
+  ],
+  "neck_anchor": [
+    145,
+    188
+  ],
+  "atlases": {
+    "takeout": [
+      "reach_start",
+      "reach_sleeve",
+      "extract",
+      "lift_scroll",
+      "closed_scroll",
+      "half_open",
+      "open_scroll"
+    ],
+    "reading": [
+      "read_down",
+      "gaze_left",
+      "gaze_right",
+      "gaze_up",
+      "blink"
+    ],
+    "onehand": [
+      "release_start",
+      "release_extend",
+      "point",
+      "think_entry",
+      "think_apex",
+      "think_return"
+    ],
+    "writing": [
+      "brush_reach",
+      "brush_lift",
+      "brush_ready",
+      "brush_touch",
+      "brush_stroke"
+    ],
+    "magic": [
+      "spell_hand",
+      "spell_form",
+      "spell_hold",
+      "spell_disperse"
+    ],
+    "bridges": [
+      "center_scroll",
+      "glance_left_bridge",
+      "glance_right_bridge",
+      "spell_raise_bridge"
+    ]
+  },
+  "plan": {
+    "reach_start": [
+      "front",
+      -0.8,
+      -0.7,
+      0,
+      0
+    ],
+    "reach_sleeve": [
+      "pitch_right",
+      -2.0,
+      -1.2,
+      0,
+      0
+    ],
+    "extract": [
+      "pitch_right",
+      -1.8,
+      0.5,
+      0,
+      0
+    ],
+    "lift_scroll": [
+      "pitch_mid",
+      -1.1,
+      0.5,
+      0,
+      0
+    ],
+    "closed_scroll": [
+      "pitch_mid",
+      -0.2,
+      0.0,
+      0,
+      0
+    ],
+    "half_open": [
+      "pitch_mid",
+      0.3,
+      0.0,
+      0,
+      0
+    ],
+    "open_scroll": [
+      "pitch_mid",
+      0.0,
+      0.0,
+      0,
+      0
+    ],
+    "read_down": [
+      "pitch_down",
+      0.4,
+      0.0,
+      0,
+      0
+    ],
+    "gaze_left": [
+      "pitch_left",
+      0.8,
+      1.3,
+      -1,
+      0
+    ],
+    "gaze_right": [
+      "pitch_right",
+      -0.2,
+      -1.3,
+      1,
+      0
+    ],
+    "gaze_up": [
+      "pitch_return",
+      0.0,
+      0,
+      0,
+      0
+    ],
+    "blink": [
+      "pitch_blink",
+      0.4,
+      0,
+      0,
+      0
+    ],
+    "release_start": [
+      "pitch_down",
+      0.0,
+      0.3,
+      0,
+      0
+    ],
+    "release_extend": [
+      "pitch_down",
+      0.8,
+      1.0,
+      -1,
+      0
+    ],
+    "point": [
+      "pitch_down",
+      1.3,
+      1.8,
+      -1,
+      0
+    ],
+    "think_entry": [
+      "pitch_mid",
+      0.6,
+      2.0,
+      -1,
+      0
+    ],
+    "think_apex": [
+      "pitch_return",
+      0.2,
+      4.0,
+      -1,
+      0
+    ],
+    "think_return": [
+      "pitch_mid",
+      0.1,
+      1.0,
+      0,
+      0
+    ],
+    "brush_reach": [
+      "pitch_down",
+      1.8,
+      1.5,
+      -1,
+      0
+    ],
+    "brush_lift": [
+      "pitch_mid",
+      1.2,
+      0.8,
+      4,
+      -3
+    ],
+    "brush_ready": [
+      "pitch_mid",
+      0.6,
+      0.5,
+      3,
+      -3
+    ],
+    "brush_touch": [
+      "pitch_mid",
+      0.9,
+      1.2,
+      3,
+      -2
+    ],
+    "brush_stroke": [
+      "pitch_mid",
+      0.7,
+      -0.4,
+      3,
+      -2
+    ],
+    "spell_hand": [
+      "pitch_mid",
+      1.0,
+      2.0,
+      -1,
+      0
+    ],
+    "spell_form": [
+      "pitch_left",
+      1.4,
+      1.2,
+      1,
+      0
+    ],
+    "spell_hold": [
+      "pitch_left",
+      1.1,
+      0.8,
+      1,
+      0
+    ],
+    "spell_disperse": [
+      "pitch_down",
+      0.5,
+      0.8,
+      0,
+      1
+    ],
+    "spell_raise_bridge": [
+      "pitch_mid",
+      0.7,
+      1.2,
+      0,
+      0
+    ],
+    "center_scroll": [
+      "pitch_mid",
+      -0.6,
+      0.25,
+      0,
+      0
+    ],
+    "glance_left_bridge": [
+      "pitch_down",
+      0.6,
+      0.7,
+      0,
+      0
+    ],
+    "glance_right_bridge": [
+      "pitch_down",
+      0.0,
+      -0.7,
+      0,
+      0
+    ]
+  },
+  "body_registration": {
+    "reach_start": {
+      "source": "draft-body-takeout.png",
+      "crop": [
+        64,
+        46,
+        505,
+        456
+      ],
+      "scale": 0.475,
+      "translation": [
+        38,
+        169
+      ],
+      "foot_source": [
+        222.27437141596823,
+        401
+      ]
+    },
+    "reach_sleeve": {
+      "source": "draft-body-takeout.png",
+      "crop": [
+        560,
+        45,
+        975,
+        457
+      ],
+      "scale": 0.475,
+      "translation": [
+        41,
+        168
+      ],
+      "foot_source": [
+        216.2557038312527,
+        402
+      ]
+    },
+    "lift_scroll": {
+      "source": "draft-body-takeout.png",
+      "crop": [
+        1062,
+        45,
+        1463,
+        457
+      ],
+      "scale": 0.475,
+      "translation": [
+        47,
+        168
+      ],
+      "foot_source": [
+        203.75181236673774,
+        402
+      ]
+    },
+    "closed_scroll": {
+      "source": "draft-body-takeout.png",
+      "crop": [
+        63,
+        530,
+        488,
+        954
+      ],
+      "scale": 0.475,
+      "translation": [
+        41,
+        162
+      ],
+      "foot_source": [
+        216.61338448422848,
+        415
+      ]
+    },
+    "half_open": {
+      "source": "draft-body-takeout.png",
+      "crop": [
+        543,
+        530,
+        984,
+        954
+      ],
+      "scale": 0.475,
+      "translation": [
+        37,
+        162
+      ],
+      "foot_source": [
+        224.8274526678141,
+        415
+      ]
+    },
+    "unused_open_takeout": {
+      "source": "draft-body-takeout.png",
+      "crop": [
+        1029,
+        530,
+        1495,
+        954
+      ],
+      "scale": 0.475,
+      "translation": [
+        32,
+        162
+      ],
+      "foot_source": [
+        235.46321642429427,
+        415
+      ]
+    },
+    "extract": {
+      "source": "draft-body-bridges.png",
+      "crop": [
+        50,
+        35,
+        858,
+        815
+      ],
+      "scale": 0.245,
+      "translation": [
+        45,
+        170
+      ],
+      "foot_source": [
+        405.41362530413625,
+        770
+      ]
+    },
+    "center_scroll": {
+      "source": "draft-body-bridges.png",
+      "crop": [
+        915,
+        35,
+        1700,
+        815
+      ],
+      "scale": 0.245,
+      "translation": [
+        47,
+        170
+      ],
+      "foot_source": [
+        396.44570446735395,
+        770
+      ]
+    },
+    "spell_raise_bridge": {
+      "source": "draft-body-spell-bridge.png",
+      "crop": [
+        153,
+        582,
+        963,
+        1347
+      ],
+      "scale": 0.25,
+      "translation": [
+        41,
+        170
+      ],
+      "foot_source": [
+        411.3595158700753,
+        756
+      ]
+    },
+    "read_down": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        43,
+        47,
+        398,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        166
+      ],
+      "foot_source": [
+        183.35294117647058,
+        321
+      ]
+    },
+    "gaze_left": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        458,
+        47,
+        811,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        33,
+        166
+      ],
+      "foot_source": [
+        185.7946741415557,
+        321
+      ]
+    },
+    "gaze_right": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        874,
+        48,
+        1228,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        167
+      ],
+      "foot_source": [
+        184.0363766048502,
+        320
+      ]
+    },
+    "release_start": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        48,
+        435,
+        402,
+        766
+      ],
+      "scale": 0.6,
+      "translation": [
+        37,
+        166
+      ],
+      "foot_source": [
+        178.4701388888889,
+        321
+      ]
+    },
+    "release_extend": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        459,
+        435,
+        818,
+        766
+      ],
+      "scale": 0.6,
+      "translation": [
+        33,
+        166
+      ],
+      "foot_source": [
+        185.32868672046956,
+        322
+      ]
+    },
+    "point": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        873,
+        435,
+        1238,
+        766
+      ],
+      "scale": 0.6,
+      "translation": [
+        32,
+        166
+      ],
+      "foot_source": [
+        187.03864734299518,
+        321
+      ]
+    },
+    "think_entry": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        44,
+        827,
+        407,
+        1169
+      ],
+      "scale": 0.6,
+      "translation": [
+        31,
+        160
+      ],
+      "foot_source": [
+        187.63328729281767,
+        332
+      ]
+    },
+    "think_apex": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        461,
+        827,
+        823,
+        1169
+      ],
+      "scale": 0.6,
+      "translation": [
+        32,
+        159
+      ],
+      "foot_source": [
+        186.95690284879475,
+        333
+      ]
+    },
+    "think_return": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        875,
+        827,
+        1240,
+        1169
+      ],
+      "scale": 0.6,
+      "translation": [
+        29,
+        160
+      ],
+      "foot_source": [
+        191.06592643997223,
+        332
+      ]
+    },
+    "brush_reach": {
+      "source": "draft-body-gestures.png",
+      "crop": [
+        43,
+        49,
+        397,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        167
+      ],
+      "foot_source": [
+        182.86383285302594,
+        320
+      ]
+    },
+    "brush_lift": {
+      "source": "draft-body-gestures.png",
+      "crop": [
+        460,
+        28,
+        818,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        33,
+        154
+      ],
+      "foot_source": [
+        184.475,
+        341
+      ]
+    },
+    "brush_ready": {
+      "source": "draft-body-gestures.png",
+      "crop": [
+        874,
+        48,
+        1229,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        166
+      ],
+      "foot_source": [
+        182.74226061915047,
+        321
+      ]
+    },
+    "brush_touch": {
+      "source": "draft-body-gestures.png",
+      "crop": [
+        46,
+        436,
+        400,
+        767
+      ],
+      "scale": 0.6,
+      "translation": [
+        36,
+        166
+      ],
+      "foot_source": [
+        179.68929889298894,
+        322
+      ]
+    },
+    "brush_stroke": {
+      "source": "draft-body-gestures.png",
+      "crop": [
+        461,
+        437,
+        821,
+        769
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        166
+      ],
+      "foot_source": [
+        183.18021978021977,
+        322
+      ]
+    },
+    "spell_hand": {
+      "source": "draft-body-gestures.png",
+      "crop": [
+        874,
+        435,
+        1233,
+        767
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        165
+      ],
+      "foot_source": [
+        183.75956678700362,
+        323
+      ]
+    },
+    "spell_form": {
+      "source": "draft-body-gestures.png",
+      "crop": [
+        29,
+        795,
+        405,
+        1169
+      ],
+      "scale": 0.6,
+      "translation": [
+        22,
+        140
+      ],
+      "foot_source": [
+        203.9115300942712,
+        365
+      ]
+    },
+    "spell_hold": {
+      "source": "draft-body-gestures.png",
+      "crop": [
+        428,
+        771,
+        823,
+        1169
+      ],
+      "scale": 0.6,
+      "translation": [
+        10,
+        126
+      ],
+      "foot_source": [
+        222.73168963016678,
+        389
+      ]
+    },
+    "spell_disperse": {
+      "source": "draft-body-gestures.png",
+      "crop": [
+        863,
+        796,
+        1242,
+        1170
+      ],
+      "scale": 0.6,
+      "translation": [
+        20,
+        141
+      ],
+      "foot_source": [
+        206.5625,
+        364
+      ]
+    },
+    "open_scroll": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        43,
+        47,
+        398,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        166
+      ],
+      "foot_source": [
+        183.35294117647058,
+        321
+      ]
+    },
+    "gaze_up": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        43,
+        47,
+        398,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        166
+      ],
+      "foot_source": [
+        183.35294117647058,
+        321
+      ]
+    },
+    "blink": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        43,
+        47,
+        398,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        166
+      ],
+      "foot_source": [
+        183.35294117647058,
+        321
+      ]
+    },
+    "glance_left_bridge": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        43,
+        47,
+        398,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        166
+      ],
+      "foot_source": [
+        183.35294117647058,
+        321
+      ]
+    },
+    "glance_right_bridge": {
+      "source": "draft-body-reading.png",
+      "crop": [
+        43,
+        47,
+        398,
+        378
+      ],
+      "scale": 0.6,
+      "translation": [
+        34,
+        166
+      ],
+      "foot_source": [
+        183.35294117647058,
+        321
+      ]
+    }
+  },
+  "source_sha256": {
+    "draft-head-only.png": "3ee923dbe04912b9ea65ab0c79fdfec6e0da5abce04e1e872a73b22ea7bd792d",
+    "draft-pitch-blink.png": "7d41e19d818f6ee741751cb02627db1792330780583a39f2dc17f44a4ae7df99",
+    "draft-body-takeout.png": "b003a9c89e995cd21d0bc6b44737e87f2596c0f405e2bd75918207614a171b3c",
+    "draft-body-bridges.png": "5cc8b0007a0157a879f0dea386ecb86e941c18c581b9ee7b57b8743e6ad137e3",
+    "draft-body-reading.png": "6567154f897e14b75f90e8db04fe10dc8e3f3b25bcd33327d70d3c881b4ab5fa",
+    "draft-body-gestures.png": "de91c4769475296b75e613ae9d23930f15a8b32ea140fe9efcc90fca34258312",
+    "draft-body-spell-bridge.png": "571d53326afe32bf578f58a517dc896ef6b39f08c57f809b9904bc70ce9d0f5a"
+  },
+  "atlas_sha256": {
+    "takeout": "6b28b5d9a077fa12c700d6bf1182bc949bcdec33ef4592bbd9fb06d827868a4a",
+    "reading": "aa0e3753b4e8d8ef5a07fc39739eceda9092b0e926e294420613107d057af945",
+    "onehand": "a26510d71815a77c9cd832ff5f2e4aadba1d873c476e9464d328f5dc4ed972a4",
+    "writing": "fae3c3214c383609e0d2d7f794a0754692ce2e9e4142f24d92679c9298f4e9f0",
+    "magic": "660d28ea4667f6731d636b70b1c967c66dc2d0910d5ec66edb322e411d25503f",
+    "bridges": "30e8a05982f24bb05ad41653ffa3896badadf57d45cfb956a104c240882e446e"
+  },
+  "cel_rgba_sha256": {
+    "idle": "855a29ed6f1633b3e820689228a2664c640bafd3e175a23ad0c225b9b3ed9d81",
+    "reach_start": "688927e833f250998913b5b12b35bf24f27e3859283d45725fe16d4cf46d7dcd",
+    "reach_sleeve": "01b01993813f10738e75943fafb3fa095eab4802ce6a59bb8b109c190d1a403a",
+    "extract": "fbd5907e5066e234ba1fadf4e8663125b877d0942f63a870cbaaf43c71fda21d",
+    "lift_scroll": "edb0cdf871a1625d6716b120580db089a4ebda4f070aabd88709e74f5ab46195",
+    "closed_scroll": "6f6fae3745cb5809b78cd0d89f74d977fb7821c01c3ddb6746cd75ed4c542cdc",
+    "half_open": "b7dd924bf23d895f24a46136d00d7805b465a4fa78da0e41364a20947848d22e",
+    "open_scroll": "be6e42235a3db9c56c08c1e7769d6fa7808f72413ecc2e4e9981288ca865af7b",
+    "read_down": "45c7675a6ee35f21f63e62f85d62eaf25d7726b397e164e67f922e923b2d19c4",
+    "gaze_left": "1c1dea868bc9e1a09b57dea5335be26de14ad0f1420f43bcde2b352650c5ab44",
+    "gaze_right": "ae46018420bf9fbc153bba8a429762bb2464619f2d3fc2bfa4b89204400a57fb",
+    "gaze_up": "b03e4b240307a9c45af19b2c09aaa40536a015b2ae7d6ba09d056e51208582be",
+    "blink": "b9a9a39679e3be6c043609bd6ab78dc14afdfa15af899ae85e57dbc7eee32337",
+    "release_start": "6b4b9f69c884786998aa8ef725bfac765672342d0ffc8582598dd1206f605102",
+    "release_extend": "570dc6d5ea4c6897fd61a6a04e626c9b947acbeeee245c847cfb81e834ac0a96",
+    "point": "a3fe325b0dacfe599ac5afaf65f2baf2c06dc4bffa79afe8e0c586ec0cdb20e6",
+    "think_entry": "01c2d1c5fa7e1261d552b5d07cc04720b06dc93d3b82e927add464cad2fe5cdf",
+    "think_apex": "93865a62f2e7705bf3458af1bbbdf610261d2576a524bb9a59ae936601e4b5c0",
+    "think_return": "733f2f5c28a3724480855ffa55ea6b6d2fd4703fa3a313b970fdce2eddd60576",
+    "brush_reach": "fd113c7c4c2d0d07c1116ac8de42776e7f52c43a91ff39405855432fd533bdb2",
+    "brush_lift": "08f0821875229f5c8a568ff0bdf84f6016a1472de5cc8ba77ce6d7f4b769e39f",
+    "brush_ready": "d1dd3638a1b5d5c3adfcb84ff9764a041883c24460d69fbec36bf23a8ecb3134",
+    "brush_touch": "f96de0d2f40cfb33c8085b088ecc255fe3078d26ca2f943eb359e6c71a76a20d",
+    "brush_stroke": "b8f3e482fc0caf8ee6be2420fd2717b2633638a2298fffde41c1ac17cd9f5e80",
+    "spell_hand": "b071243f09372c9736bfae545732e11fdb6176532817c1c48c1d17950cf9ab6c",
+    "spell_form": "db47a67d483b90786d65e02344ee157d870dd0e96aa0a4f5063f633d45365598",
+    "spell_hold": "73ac8844773611cafac5f469a257254647d16f6c43f55fd92bd715073b92dd0c",
+    "spell_disperse": "82efdd20a9814beb76afde41e952a1af5bf2dc93e97c72e88a9a684d1808030c",
+    "center_scroll": "b7530266b51283218dbc45aceb536c9fb58b62bab7f5e58e1ba88672389fd928",
+    "glance_left_bridge": "81de754269fdbb96c8392d4997ef0280b44b49aef350a9323d9fa35c528543c0",
+    "glance_right_bridge": "eee5b35a1141ed783bd86508001a631434b49f9db5950bc03f23771416bd0249",
+    "spell_raise_bridge": "fe3f0608a7cf165fa68536da0ab0f5918c1d89fc203b0841f499e252cb723a96"
+  }
+}

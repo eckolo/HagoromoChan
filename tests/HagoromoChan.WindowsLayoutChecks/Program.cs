@@ -4704,7 +4704,7 @@ internal static class Program
         // Independent expected group sizes and authored geometry.
         var expectedGroups = new (string Key, int Count)[]
         {
-            ("takeout", 7), ("reading", 5), ("onehand", 6), ("writing", 5), ("magic", 4)
+            ("takeout", 7), ("reading", 5), ("onehand", 6), ("writing", 5), ("magic", 4), ("bridges", 4)
         };
         using (var resource = typeof(App).Assembly.GetManifestResourceStream("HagoromoChan.Desktop.g.resources"))
         {
@@ -4712,18 +4712,16 @@ internal static class Program
             using var reader = new System.Resources.ResourceReader(resource!);
             var names = reader.Cast<System.Collections.DictionaryEntry>().Select(e => e.Key).OfType<string>()
                 .Where(k => k.StartsWith("assets/workactivity/") && k.EndsWith(".png")).Select(k => k[20..^4]);
-            Require(MotionPatternCoverage.CoversExactly(names, expectedGroups.Select(g => g.Key)), "exact five work atlases");
+            Require(MotionPatternCoverage.CoversExactly(names, expectedGroups.Select(g => g.Key)), "exact six work atlases");
         }
         var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
         var neutral = new FormatConvertedBitmap(new CroppedBitmap(BundledReactionDrawing.LoadBitmap("MascotReactions.png"),
             new Int32Rect(0,0,288,368)), PixelFormats.Pbgra32, null, 0);
         var artwork = new BundledReactionDrawing(original);
         artwork.SetDisplayScale(260d / original.PixelHeight);
-        var fixedAreas = new Int32Rect[] { new(72,216,11,10), new(209,216,11,10),
-            new(0,320,288,48), new(117,285,55,35) };
-        var grip = new Int32Rect(181,217,39,65);
         var images = new List<BitmapSource> { neutral };
         var painted = new List<byte[]> { RenderMascotPixels(artwork.RestingImage, original, 260, 1) };
+        var landmarks = new List<(double X,double Y,int Area)> { (139.18,115.55,25235) };
         var cell = 1;
         foreach (var (key, count) in expectedGroups)
         {
@@ -4737,99 +4735,81 @@ internal static class Program
                 Require(crop.SourceRect == new Int32Rect(column * 288,0,288,368), $"work cell mapping {cell}");
                 var native = new FormatConvertedBitmap(crop, PixelFormats.Pbgra32, null, 0);
                 images.Add(native);
-                foreach (var area in fixedAreas)
-                    Require(PoseRegionDifferences(neutral, native, area) == 0, $"work clothing/foot {cell}/{area}");
-                // All 28 work cells use the identical crown and outside hair/head.
-                // Eye/hand action pixels in the interior cannot hide a resized
-                // or independently redrawn head; no exception for thinking.
-                foreach (var area in new Int32Rect[] { new(0,0,288,123), new(0,123,90,57), new(200,123,88,57) })
-                    Require(PoseRegionDifferences(neutral,native,area)==0,
-                        $"work fixed head geometry {cell}/{area}");
+                // Registration is geometric, not pixel identity. Head pitch,
+                // hair overlap, sleeves and body lean are deliberately animated.
                 var rgba = PoseRegionPixels(native, new Int32Rect(0,0,288,368));
-                int bottom = -1;
+                int bottom = -1, headMin=288, headMax=-1, headCount=0, headX=0, headY=0, footCount=0, footX=0;
+                int support=0;
                 for (int y=0; y<368; y++) for (int x=0; x<288; x++)
                 {
-                    var alpha = rgba[(y*288+x)*4+3];
-                    if (alpha>=128) bottom=y;
+                    int at=(y*288+x)*4;
+                    var alpha=rgba[at+3];
+                    if (alpha>=128)
+                    {
+                        bottom=y;
+                        if(y<180){headMin=Math.Min(headMin,x); headMax=Math.Max(headMax,x);headCount++;headX+=x;headY+=y;}
+                        if(y>=350){footCount++;footX+=x;}
+                        if(x>=65 && x<120 && y>=225 && y<267 &&
+                            rgba[at+2]<190 && rgba[at+1]>180 && rgba[at]>190 &&
+                            rgba[at+1]-rgba[at+2]>30) support++;
+                    }
                     if (x==0 || y==0 || x==287 || y==367) Require(alpha==0,$"work transparent border {cell}");
                 }
-                Require(bottom==359, $"work fixed foot {cell}");
+                Require(bottom>=357 && bottom<=361 && footCount>0 && Math.Abs((double)footX/footCount-144)<=3,
+                    $"work planted foot/root {cell}");
+                Require(headCount>=23800 && headCount<=26500 && headMax-headMin+1>=216 && headMax-headMin+1<=240,
+                    $"work head model silhouette {cell}");
+                landmarks.Add(((double)headX/headCount,(double)headY/headCount,headCount));
+                bool usesSupport=cell is >=13 and <=27 or 31;
+                Require(usesSupport ? support>=24 : support==0,$"work free roller support {cell}/{support}");
                 var scale = body.Rect.Width/288;
                 Require(Math.Abs(body.Rect.X+144*scale-original.PixelWidth/2d)<.001 &&
                     Math.Abs(body.Rect.Y+360*scale-(original.PixelHeight-8*scale))<.001,
                     $"work shared drawing anchor {cell}");
                 var pixels = RenderMascotPixels(drawing,original,260,1);
                 Require(pixels.Any(b=>b!=0),"work rendered output nonblank");
-                // Actual WPF 260 DIP rendering uses original 530x780 canvas,
-                // not a 288x368 image stretched to 260. Verify the crown pixels
-                // and the outer hair slices against real rendered standing.
-                var displayWidth=(int)Math.Floor(original.PixelWidth*260d/original.PixelHeight);
-                for(int y=0;y<105;y++)
-                    Require(pixels.AsSpan(y*displayWidth*4,displayWidth*4).SequenceEqual(
-                        painted[0].AsSpan(y*displayWidth*4,displayWidth*4)), $"work rendered crown {cell}/{y}");
-                for(int y=105;y<140;y++)
-                foreach (var (x,w) in new[]{(0,50),(128,displayWidth-128)})
-                    Require(pixels.AsSpan((y*displayWidth+x)*4,w*4).SequenceEqual(
-                        painted[0].AsSpan((y*displayWidth+x)*4,w*4)), $"work rendered outer head {cell}/{x}/{y}");
                 painted.Add(pixels);
             }
         }
-        Require(cell==28,"work cell inventory exact");
-        for(int i=7;i<28;i++)
-            Require(PoseRegionDifferences(images[7],images[i],grip)==0,$"shared scroll grip {i}");
-        // The back of the opened scroll faces the viewer. Every action keeps the
-        // paper in front of the moving right hand/brush, while the left grip stays.
-        var outsidePaper = new Int32Rect(120,213,58,24);
-        var freeRollerRegion = new Int32Rect(82,231,37,23);
-        for (int i = 7; i < 28; i++)
+        Require(cell==32,"work cell inventory exact");
+        // Body and face must move where the performance calls for it.
+        Require(PoseRegionDifferences(images[1],images[2],new(0,201,288,129))>300 &&
+            PoseRegionDifferences(images[7],images[8],new(0,0,288,190))>1000,
+            "reach/body and reading head pitch deliberately animate");
+        var blinkArea = new Int32Rect(90,150,116,43);
+        var before=PoseRegionPixels(images[8],new(0,0,288,368));
+        var after=PoseRegionPixels(images[12],new(0,0,288,368));
+        int changed=0;
+        for(int i=0;i<before.Length;i+=4)
         {
-            Require(PoseRegionDifferences(images[7],images[i],outsidePaper)==0,
-                $"work outward paper occludes moving hand/tool {i}");
-            var pixels = PoseRegionPixels(images[i], freeRollerRegion);
-            int supportPixels=0;
-            for(int k=0;k<pixels.Length;k+=4)
-            {
-                var b=pixels[k];var g=pixels[k+1];var r=pixels[k+2];
-                if(r<185 && g>185 && b>200 && g-r>40) supportPixels++;
-            }
-            Require(i>=13 ? supportPixels>=24 : supportPixels==0,
-                $"work free roller magical support {i}/{supportPixels}");
+            if(before.AsSpan(i,4).SequenceEqual(after.AsSpan(i,4)))continue;
+            var px=(i/4)%288;var py=(i/4)/288;
+            Require(px>=blinkArea.X && px<blinkArea.X+blinkArea.Width &&
+                py>=blinkArea.Y && py<blinkArea.Y+blinkArea.Height,
+                "blink deliberately retains the already settled read pose");
+            changed++;
         }
-        // Directly verify both missing directions in actual rendered artwork.
-        Require(!painted[8].AsSpan().SequenceEqual(painted[7]) &&
-            !painted[7].AsSpan().SequenceEqual(painted[11]),"read/hold/up are distinct");
-        var observedEye = new Int32Rect(107,134,78,26);
-        foreach(var (a,b) in new[]{(8,7),(7,11)})
-        {
-            var before=PoseRegionPixels(images[a],new(0,0,288,368));
-            var after=PoseRegionPixels(images[b],new(0,0,288,368));
-            int changed=0;
-            for(int i=0;i<before.Length;i+=4)
-            {
-                if(before.AsSpan(i,4).SequenceEqual(after.AsSpan(i,4)))continue;
-                var x=(i/4)%288;var y=(i/4)/288;
-                Require(x>=observedEye.X&&x<observedEye.X+observedEye.Width&&y>=observedEye.Y&&y<observedEye.Y+observedEye.Height,
-                    "read/hold/up retain outline and scroll");
-                changed++;
-            }
-            Require(changed>0,"read/hold/up actual eye change");
-        }
+        Require(changed>0,"blink genuine action");
         // Every approved direction uses the same real drawable frame mapping.
         foreach(var key in new[]{"work-research","work-transitions"})
         {
             var motion=CharacterReactionState.PreviewMotions[key];
-            int previous=-2;
+            int previous=0;
             for(long time=0;time<motion.Timeline.Duration;time++)
             {
                 var index=motion.Timeline.Cell(time);
                 if(index==previous)continue;
-                previous=index;
-                if(motion.Timeline.ShowsResting(time))continue;
+                var next=motion.Timeline.ShowsResting(time)?0:index;
+                var prev=landmarks[Math.Max(0,previous)]; var current=landmarks[next];
+                Require(Math.Abs(prev.X-current.X)<=13 && Math.Abs(prev.Y-current.Y)<=5 &&
+                    Math.Abs(prev.Area-current.Area)<=1600,$"work consecutive head registration {key}/{previous}->{next}");
+                previous=next;
+                if(motion.Timeline.ShowsResting(time))break;
                 var rendered=RenderMascotPixels(artwork.Frame(motion.Artwork,motion.Timeline.Progress(time),0,0,index),original,260,1);
                 Require(rendered.AsSpan().SequenceEqual(painted[index]),$"work preview maps real cell {key}/{index}");
             }
         }
-        Console.WriteLine("PASS work activity atlas mapping, fixed body/grip, directed transitions and 260-height preview frames");
+        Console.WriteLine("PASS work activity atlas mapping, model/root registration, continuous poses, directed transitions and 260-height preview frames");
     }
 
     private static void CheckConversationRestFrames(CharacterReactionArtwork artwork, DrawingImage resting, BitmapSource original)

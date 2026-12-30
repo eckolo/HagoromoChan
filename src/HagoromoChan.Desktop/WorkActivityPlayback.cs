@@ -1,6 +1,6 @@
 namespace HagoromoChan.Desktop;
 
-// One logical motion, five immutable authored atlases. No dynamic prop transform.
+// One logical motion, six immutable authored atlases. No dynamic prop transform.
 internal static class WorkActivityCells
 {
     public const string Artwork = "work-activity";
@@ -10,18 +10,19 @@ internal static class WorkActivityCells
         ReadDown, GazeLeft, GazeRight, GazeUp, Blink,
         ReleaseStart, ReleaseExtend, Point, ThinkEntry, ThinkApex, ThinkReturn,
         BrushReach, BrushLift, BrushReady, BrushTouch, BrushStroke,
-        SpellHand, SpellForm, SpellHold, SpellDisperse
+        SpellHand, SpellForm, SpellHold, SpellDisperse,
+        CenterScroll, GlanceLeftBridge, GlanceRightBridge, SpellRaiseBridge
     }
     internal readonly record struct Atlas(string File, Cell First, int Count);
     public static IReadOnlyList<Atlas> Atlases { get; } = Array.AsReadOnly(new Atlas[]
     {
         new("takeout", Cell.ReachStart, 7), new("reading", Cell.ReadDown, 5),
         new("onehand", Cell.ReleaseStart, 6), new("writing", Cell.BrushReach, 5),
-        new("magic", Cell.SpellHand, 4)
+        new("magic", Cell.SpellHand, 4), new("bridges", Cell.CenterScroll, 4)
     });
-    public const int Count = 28;
+    public const int Count = 32;
     private static readonly int[] Exposure =
-        [1,105,115,140,130,140,140,160,1000,220,200,220,120,120,120,380,120,260,140,120,130,180,140,180,160,200,550,200];
+        [1,105,115,140,130,140,140,160,1000,220,200,220,120,120,120,380,120,260,140,120,130,180,140,180,160,200,550,200,90,80,80,100];
 
     public static int Duration(Cell cell) => Exposure[(int)cell];
     public static bool CanYield(Cell c) => c is Cell.Idle or Cell.OpenScroll or Cell.ReadDown or Cell.GazeLeft or
@@ -33,18 +34,18 @@ internal static class WorkActivityCells
     public static ReactionTimeline LivePhase(Cell cell) => LivePhases[(int)cell];
 
     private static readonly Cell[] Takeout =
-        [Cell.Idle, Cell.ReachStart, Cell.ReachSleeve, Cell.Extract, Cell.LiftScroll, Cell.ClosedScroll, Cell.HalfOpen, Cell.OpenScroll, Cell.ReadDown];
+        [Cell.Idle, Cell.ReachStart, Cell.ReachSleeve, Cell.Extract, Cell.LiftScroll, Cell.CenterScroll, Cell.ClosedScroll, Cell.HalfOpen, Cell.OpenScroll, Cell.ReadDown];
     private static readonly Cell[][] Chains =
     [
         Takeout, Takeout.Reverse().ToArray(),
         [Cell.OpenScroll, Cell.ReleaseStart, Cell.ReleaseExtend, Cell.Point],
-        [Cell.Point, Cell.ReleaseStart, Cell.OpenScroll], [Cell.ReleaseExtend, Cell.ReleaseStart],
-        [Cell.ReadDown, Cell.GazeLeft, Cell.ReadDown, Cell.GazeRight, Cell.ReadDown, Cell.Blink, Cell.ReadDown],
-        [Cell.OpenScroll, Cell.GazeUp, Cell.ReadDown], [Cell.GazeUp, Cell.OpenScroll],
+        [Cell.Point, Cell.ReleaseExtend, Cell.ReleaseStart, Cell.OpenScroll], [Cell.ReleaseExtend, Cell.ReleaseStart],
+        [Cell.ReadDown, Cell.GlanceLeftBridge, Cell.GazeLeft, Cell.GlanceLeftBridge, Cell.ReadDown, Cell.GlanceRightBridge, Cell.GazeRight, Cell.GlanceRightBridge, Cell.ReadDown, Cell.Blink, Cell.ReadDown],
+        [Cell.OpenScroll, Cell.GazeUp, Cell.OpenScroll],
         [Cell.ReleaseStart, Cell.ThinkEntry, Cell.ThinkApex, Cell.ThinkReturn, Cell.ReleaseStart],
         [Cell.ReleaseStart, Cell.BrushReach, Cell.BrushLift, Cell.BrushReady, Cell.BrushTouch, Cell.BrushStroke, Cell.BrushReady],
         [Cell.BrushReady, Cell.BrushLift, Cell.BrushReach, Cell.ReleaseStart],
-        [Cell.ReleaseStart, Cell.SpellHand, Cell.SpellForm, Cell.SpellHold, Cell.SpellDisperse, Cell.SpellHand, Cell.ReleaseStart]
+        [Cell.ReleaseStart, Cell.SpellRaiseBridge, Cell.SpellHand, Cell.SpellForm, Cell.SpellHold, Cell.SpellDisperse, Cell.SpellHand, Cell.SpellRaiseBridge, Cell.ReleaseStart]
     ];
     // SpellHand is reused by entry & exit. Formation / contact are directed.
     private static readonly Dictionary<Cell, Cell[]> Links = Chains.SelectMany(c => c.Zip(c.Skip(1)))
