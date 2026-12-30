@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "M81 phase 1 one synthetic partner round trip only. No newspaper, events, scheduler, or permanent service.",
+  "Description": "Assistant bridge phase 1 one synthetic partner round trip only. No newspaper, events, scheduler, or permanent service.",
   "Parameters": {
     "PilotApproved": {
       "Type": "String",
@@ -40,8 +40,8 @@
     },
     "FeedId": {
       "Type": "String",
-      "AllowedPattern": "^m81-partner-[a-z0-9-]{1,40}$",
-      "MinLength": 13,
+      "AllowedPattern": "^assistant-bridge-p1-[a-z0-9-]{1,32}$",
+      "MinLength": 21,
       "MaxLength": 52,
       "Description": "Dedicated one-shot feed; permanent ledger sentinel until stack deleted."
     },
@@ -67,9 +67,9 @@
     "ArtifactKey": {
       "Type": "String",
       "Description": "Dedicated content-addressed pilot ZIP object.",
-      "AllowedPattern": "^m81-partner/[0-9a-f]{64}\\.zip$",
-      "MinLength": 80,
-      "MaxLength": 80
+      "AllowedPattern": "^assistant-bridge/[0-9a-f]{64}\\.zip$",
+      "MinLength": 85,
+      "MaxLength": 85
     },
     "ArtifactVersion": {
       "Type": "String",
@@ -135,6 +135,13 @@
       "AllowedPattern": "^[A-Za-z0-9_:/.~-]+$",
       "MinLength": 1,
       "MaxLength": 128
+    },
+    "ApiId": {
+      "Type": "String",
+      "AllowedPattern": "^[a-z0-9]{8,32}$",
+      "MinLength": 8,
+      "MaxLength": 32,
+      "Description": "Exact precreated dedicated closed HTTP API identifier; created and enabled only by bootstrap administrator."
     }
   },
   "Rules": {
@@ -414,7 +421,7 @@
         "Tags": [
           {
             "Key": "Purpose",
-            "Value": "M81-partner-pilot"
+            "Value": "AssistantBridge"
           },
           {
             "Key": "Feed",
@@ -426,25 +433,6 @@
         "TableName": {
           "Fn::Sub": "${AWS::StackName}-ledger"
         }
-      }
-    },
-    "Api": {
-      "Type": "AWS::ApiGatewayV2::Api",
-      "Condition": "PilotApiEnabled",
-      "DeletionPolicy": "Delete",
-      "UpdateReplacePolicy": "Delete",
-      "Properties": {
-        "Name": {
-          "Fn::Sub": "${AWS::StackName}-m81-partner"
-        },
-        "ProtocolType": "HTTP",
-        "Tags": {
-          "Purpose": "M81-partner-pilot",
-          "Feed": {
-            "Ref": "FeedId"
-          }
-        },
-        "Description": "One synthetic partner handshake. Exact role MCP and metadata paths only."
       }
     },
     "DotLogs": {
@@ -460,7 +448,7 @@
         "Tags": [
           {
             "Key": "Purpose",
-            "Value": "M81-partner-pilot"
+            "Value": "AssistantBridge"
           },
           {
             "Key": "Feed",
@@ -480,7 +468,7 @@
         "RoleName": {
           "Fn::Sub": "${AWS::StackName}-dot"
         },
-        "Path": "/m81-partner/",
+        "Path": "/assistant-bridge/",
         "AssumeRolePolicyDocument": {
           "Version": "2012-10-17",
           "Statement": [
@@ -542,7 +530,28 @@
                   "Effect": "Allow",
                   "Action": "ssm:GetParameter",
                   "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/m81-partner/${FeedId}/webhook"
+                    "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/assistant-bridge/${FeedId}/webhook"
+                  }
+                },
+                {
+                  "Sid": "WebhookViaSsmDecrypt",
+                  "Effect": "Allow",
+                  "Action": "kms:Decrypt",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+                  },
+                  "Condition": {
+                    "StringEquals": {
+                      "kms:ViaService": {
+                        "Fn::Sub": "ssm.${AWS::Region}.${AWS::URLSuffix}"
+                      },
+                      "kms:EncryptionContext:PARAMETER_ARN": {
+                        "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/assistant-bridge/${FeedId}/webhook"
+                      }
+                    },
+                    "ForAnyValue:StringEquals": {
+                      "kms:ResourceAliases": "alias/aws/ssm"
+                    }
                   }
                 }
               ]
@@ -552,7 +561,7 @@
         "Tags": [
           {
             "Key": "Purpose",
-            "Value": "M81-partner-pilot"
+            "Value": "AssistantBridge"
           },
           {
             "Key": "Feed",
@@ -560,7 +569,10 @@
               "Ref": "FeedId"
             }
           }
-        ]
+        ],
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/assistant-bridge/${AWS::StackName}-dot-boundary"
+        }
       }
     },
     "DotFunction": {
@@ -628,7 +640,7 @@
               "Fn::If": [
                 "PilotApiEnabled",
                 {
-                  "Fn::Sub": "${Api.ApiEndpoint}/mcp/dot"
+                  "Fn::Sub": "https://${ApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/mcp/dot"
                 },
                 ""
               ]
@@ -642,7 +654,7 @@
             },
             "WEBHOOK_HOST": "api2.cursor.sh",
             "WEBHOOK_SECRET_PARAMETER": {
-              "Fn::Sub": "/m81-partner/${FeedId}/webhook"
+              "Fn::Sub": "/assistant-bridge/${FeedId}/webhook"
             }
           }
         },
@@ -657,7 +669,7 @@
         "Tags": [
           {
             "Key": "Purpose",
-            "Value": "M81-partner-pilot"
+            "Value": "AssistantBridge"
           },
           {
             "Key": "Feed",
@@ -675,7 +687,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "IntegrationType": "AWS_PROXY",
         "IntegrationMethod": "POST",
@@ -696,7 +708,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "Name": "DotJwt",
         "AuthorizerType": "JWT",
@@ -722,7 +734,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "RouteKey": "POST /mcp/dot",
         "AuthorizationType": "JWT",
@@ -757,7 +769,7 @@
           "Ref": "AWS::AccountId"
         },
         "SourceArn": {
-          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/POST/mcp/dot"
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/$default/POST/mcp/dot"
         }
       }
     },
@@ -768,7 +780,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "RouteKey": "GET /mcp/dot",
         "AuthorizationType": "JWT",
@@ -803,7 +815,7 @@
           "Ref": "AWS::AccountId"
         },
         "SourceArn": {
-          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/GET/mcp/dot"
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/$default/GET/mcp/dot"
         }
       }
     },
@@ -814,7 +826,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "RouteKey": "GET /.well-known/oauth-protected-resource/mcp/dot",
         "AuthorizationType": "NONE",
@@ -841,7 +853,7 @@
           "Ref": "AWS::AccountId"
         },
         "SourceArn": {
-          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/GET/.well-known/oauth-protected-resource/mcp/dot"
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/$default/GET/.well-known/oauth-protected-resource/mcp/dot"
         }
       }
     },
@@ -858,7 +870,7 @@
         "Tags": [
           {
             "Key": "Purpose",
-            "Value": "M81-partner-pilot"
+            "Value": "AssistantBridge"
           },
           {
             "Key": "Feed",
@@ -878,7 +890,7 @@
         "RoleName": {
           "Fn::Sub": "${AWS::StackName}-bot"
         },
-        "Path": "/m81-partner/",
+        "Path": "/assistant-bridge/",
         "AssumeRolePolicyDocument": {
           "Version": "2012-10-17",
           "Statement": [
@@ -954,7 +966,7 @@
         "Tags": [
           {
             "Key": "Purpose",
-            "Value": "M81-partner-pilot"
+            "Value": "AssistantBridge"
           },
           {
             "Key": "Feed",
@@ -962,7 +974,10 @@
               "Ref": "FeedId"
             }
           }
-        ]
+        ],
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/assistant-bridge/${AWS::StackName}-bot-boundary"
+        }
       }
     },
     "BotFunction": {
@@ -1030,7 +1045,7 @@
               "Fn::If": [
                 "PilotApiEnabled",
                 {
-                  "Fn::Sub": "${Api.ApiEndpoint}/mcp/bot"
+                  "Fn::Sub": "https://${ApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/mcp/bot"
                 },
                 ""
               ]
@@ -1049,7 +1064,7 @@
         "Tags": [
           {
             "Key": "Purpose",
-            "Value": "M81-partner-pilot"
+            "Value": "AssistantBridge"
           },
           {
             "Key": "Feed",
@@ -1067,7 +1082,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "IntegrationType": "AWS_PROXY",
         "IntegrationMethod": "POST",
@@ -1088,7 +1103,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "Name": "BotJwt",
         "AuthorizerType": "JWT",
@@ -1114,7 +1129,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "RouteKey": "POST /mcp/bot",
         "AuthorizationType": "JWT",
@@ -1149,7 +1164,7 @@
           "Ref": "AWS::AccountId"
         },
         "SourceArn": {
-          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/POST/mcp/bot"
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/$default/POST/mcp/bot"
         }
       }
     },
@@ -1160,7 +1175,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "RouteKey": "GET /mcp/bot",
         "AuthorizationType": "JWT",
@@ -1195,7 +1210,7 @@
           "Ref": "AWS::AccountId"
         },
         "SourceArn": {
-          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/GET/mcp/bot"
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/$default/GET/mcp/bot"
         }
       }
     },
@@ -1206,7 +1221,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "RouteKey": "GET /.well-known/oauth-protected-resource/mcp/bot",
         "AuthorizationType": "NONE",
@@ -1233,7 +1248,7 @@
           "Ref": "AWS::AccountId"
         },
         "SourceArn": {
-          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/GET/.well-known/oauth-protected-resource/mcp/bot"
+          "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/$default/GET/.well-known/oauth-protected-resource/mcp/bot"
         }
       }
     },
@@ -1244,7 +1259,7 @@
       "UpdateReplacePolicy": "Delete",
       "Properties": {
         "ApiId": {
-          "Ref": "Api"
+          "Ref": "ApiId"
         },
         "StageName": "$default",
         "AutoDeploy": true,
@@ -1254,7 +1269,7 @@
           "ThrottlingBurstLimit": 2
         },
         "Tags": {
-          "Purpose": "M81-partner-pilot",
+          "Purpose": "AssistantBridge",
           "Feed": {
             "Ref": "FeedId"
           }
@@ -1266,13 +1281,13 @@
     "DotUrl": {
       "Condition": "PilotApiEnabled",
       "Value": {
-        "Fn::Sub": "${Api.ApiEndpoint}/mcp/dot"
+        "Fn::Sub": "https://${ApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/mcp/dot"
       }
     },
     "DotMetadataUrl": {
       "Condition": "PilotMetadataEnabled",
       "Value": {
-        "Fn::Sub": "${Api.ApiEndpoint}/.well-known/oauth-protected-resource/mcp/dot"
+        "Fn::Sub": "https://${ApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/.well-known/oauth-protected-resource/mcp/dot"
       }
     },
     "DotFunction": {
@@ -1290,13 +1305,13 @@
     "BotUrl": {
       "Condition": "PilotApiEnabled",
       "Value": {
-        "Fn::Sub": "${Api.ApiEndpoint}/mcp/bot"
+        "Fn::Sub": "https://${ApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/mcp/bot"
       }
     },
     "BotMetadataUrl": {
       "Condition": "PilotMetadataEnabled",
       "Value": {
-        "Fn::Sub": "${Api.ApiEndpoint}/.well-known/oauth-protected-resource/mcp/bot"
+        "Fn::Sub": "https://${ApiId}.execute-api.${AWS::Region}.${AWS::URLSuffix}/.well-known/oauth-protected-resource/mcp/bot"
       }
     },
     "BotFunction": {
@@ -1318,15 +1333,15 @@
       }
     },
     "ApiId": {
-      "Condition": "PilotApiEnabled",
+      "Condition": "PilotResourcesEnabled",
       "Value": {
-        "Ref": "Api"
+        "Ref": "ApiId"
       }
     },
     "WebhookParameterName": {
       "Condition": "PilotResourcesEnabled",
       "Value": {
-        "Fn::Sub": "/m81-partner/${FeedId}/webhook"
+        "Fn::Sub": "/assistant-bridge/${FeedId}/webhook"
       }
     }
   }
