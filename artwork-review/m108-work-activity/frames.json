@@ -543,7 +543,7 @@
       ]
     ]
   },
-  "notes": "Draft review candidate; use existing runtime rules for true work status, wait, input priority and no animation delay; no production integration or Windows test yet.",
+  "notes": "Existing runtime rules unchanged. Think frames reuse the fixed neutral head/neck and independent authored hand and eye layers; blink uses two feathered eye regions. All cells retain one head and foot scale.",
   "layers": {
     "brush-0-layer": {
       "file": "layers.png",

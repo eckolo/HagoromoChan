@@ -6,15 +6,16 @@ Optional --apng stores preview files; default decodes all of them in memory.
 from pathlib import Path
 import argparse, hashlib, io, json, numpy as np
 from PIL import Image, ImageDraw, ImageFont
+from display_geometry import render
 pa=argparse.ArgumentParser();pa.add_argument('--source',type=Path,default=Path(__file__).resolve().parent.parent);pa.add_argument('--out',type=Path,default=Path(__file__).parent);pa.add_argument('--neutral',type=Path,default=Path(__file__).resolve().parents[3]/'src/HagoromoChan.Desktop/Assets/MascotReactions.png');pa.add_argument('--apng',action='store_true');args=pa.parse_args()
 src,out=args.source,args.out;out.mkdir(exist_ok=True,parents=True)
 fixed={
- 'frames.json':'8a52fd034a85b76c6689825e936219ab8f6ab9df',
- 'qa.json':'cd172ecc79c484f8c1f2d316a64e306294feaa5f',
+ 'frames.json':'7e83cac759bfd3935258f38a39ced4243fb3e914',
+ 'qa.json':'f2b6cc3b8aa808f19702e38fc4cd3b1ca0d23bcc',
  'layers.png':'cb3eee3dece2292080861f7b96110f775fe2e248',
  'magic.png':'a55f7dde889025b74054a61fe72f6f0cc2f1d170',
- 'onehand.png':'e304690c3ab7b80cac5a588a38f7a3b0b506b313',
- 'reading.png':'563fdf50760ac1ad71301d09d315187f8530b754',
+ 'onehand.png':'b91cd8e54effa31e77a98f758e59f12251abff8d',
+ 'reading.png':'62e6ad26124aa0cb5826df60adeab453f7a0d01f',
  'takeout.png':'a4694d731a5b2206ee25322da74b09138f287ca3',
  'writing.png':'1c1356daa731de250182d771991f232d7fa3dc6f'}
 for k,v in fixed.items():
@@ -42,7 +43,9 @@ def metric(im,base,bbox):
 base=frames['idle'];rows=[]
 for k,im in frames.items():
  a=np.array(im);b=a[:,:,3];change={name:metric(im,base,r) for name,r in Q['fixed_rectangles'].items()}
- assert sum(change[n] for n in change if n!='head_top')==0
+ assert sum(change.values())==0
+ assert metric(im,base,(0,0,288,123))==0
+ assert metric(im,base,(0,0,90,180))==0 and metric(im,base,(200,0,288,180))==0
  assert np.nonzero(b>=128)[0].max()==359 and np.nonzero(b)[0].max()==362
  assert np.count_nonzero(b[0,:])+np.count_nonzero(b[-1,:])+np.count_nonzero(b[:,0])+np.count_nonzero(b[:,-1])==0
  assert np.count_nonzero(a[b==0,:3])==0
@@ -91,6 +94,7 @@ paths['09_magic_stow']=[('spell_hold',550)]+spell_stow+scroll_stow
 paths['10_point_think_stow']=[('open_scroll',200),('release_start',120),('release_extend',120),('point',380),('release_start',220),('think_entry',120),('think_apex',260),('think_return',140),('release_start',300)]+scroll_stow
 font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',12)
 def sprite(k,h,bg):
+ if h==260:return render(frames[k],h,bg)
  w=round(288*h/368);canvas=Image.new('RGB',(w,h),bg);pic=frames[k].resize((w,h),Image.Resampling.LANCZOS);canvas.paste(pic,(0,0),pic);return canvas
 # Missing two directions, exact native pixels on both light and dark.
 directions=[('read_down',550),('open_scroll',180),('gaze_up',220)]
@@ -118,7 +122,7 @@ apngstats={}
 for key,items in paths.items():
  pics=[];times=[]
  for frame,ms in items:
-  pic=Image.new('RGB',(408,280),'#20242a');pic.paste(sprite(frame,260,'#eeeeee'),(0,0));pic.paste(sprite(frame,260,'#20242a'),(204,0))
+  pic=Image.new('RGB',(352,280),'#20242a');pic.paste(sprite(frame,260,'#eeeeee'),(0,0));pic.paste(sprite(frame,260,'#20242a'),(176,0))
   ImageDraw.Draw(pic).text((5,262),f'{key[:2]}  {frame}  {ms} ms',font=font,fill='#eeeeee');pics.append(pic);times.append(ms)
  target=io.BytesIO();pics[0].save(target,format='PNG',save_all=True,append_images=pics[1:],duration=times,loop=0,disposal=0,blend=0);target.seek(0)
  reopened=Image.open(target);assert reopened.n_frames==len(items)
@@ -126,7 +130,7 @@ for key,items in paths.items():
   reopened.seek(i);assert reopened.info['duration']==ms and np.array_equal(np.array(reopened.convert('RGB')),np.array(pic))
  if args.apng:(out/(key+'.png')).write_bytes(target.getvalue())
  apngstats[key]={'frames':len(items),'duration_ms':sum(times),'decoded_frames_and_durations_exact':True}
-results={'recomposition_base_commit':'2e9caf9a44c3a338b8e960cf24d37cb71a26c3ee','recomposition_base_tree':'7acd7cbb5b5158d73b07bbe6f51ba57def800002','neutral_atlas_blob':'7d19bc5be95ea1f796d057370ae47c362b62ead9','fixed_source_blobs':fixed,'frames':rows,'atlas_group_sizes':{k:list(A[k+'.png'].size)for k in F['groups']},'layers':34,'layer_nonempty_distinct_rectangles':34,'fixed_pixels_negative_control':True,'border_alpha_negative_control':True,'additional_directions':diffs,'paths':paths,'apng':apngstats,'total_preview_frames':sum(v['frames']for v in apngstats.values()),'note':'Independent actual-cell visual review paths, not measured runtime nor final safety-boundary implementation.'}
+results={'recomposition_base_commit':'ea885e2c6664aaf1b18937d588a3e67850d35317','recomposition_base_tree':'bab9fadd61f1077f5b206ab925af1c5b4634641b','neutral_atlas_blob':'7d19bc5be95ea1f796d057370ae47c362b62ead9','fixed_source_blobs':fixed,'frames':rows,'atlas_group_sizes':{k:list(A[k+'.png'].size)for k in F['groups']},'layers':34,'layer_nonempty_distinct_rectangles':34,'fixed_pixels_negative_control':True,'border_alpha_negative_control':True,'additional_directions':diffs,'paths':paths,'apng':apngstats,'total_preview_frames':sum(v['frames']for v in apngstats.values()),'note':'Independent actual-cell visual review paths, not measured runtime nor final safety-boundary implementation.'}
 (out/'path-review.json').write_text(json.dumps(results,indent=2)+'\n')
 print('PASS',len(frames),'cells; shared left grip',sum('fixed_left_grip_and_sleeve_diff'in x for x in rows),'cells; layers',len(F['layers']),'preview frames',results['total_preview_frames'])
 for k,v in apngstats.items():print(k,v)

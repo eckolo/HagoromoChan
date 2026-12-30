@@ -4739,6 +4739,12 @@ internal static class Program
                 images.Add(native);
                 foreach (var area in fixedAreas)
                     Require(PoseRegionDifferences(neutral, native, area) == 0, $"work clothing/foot {cell}/{area}");
+                // All 28 work cells use the identical crown and outside hair/head.
+                // Eye/hand action pixels in the interior cannot hide a resized
+                // or independently redrawn head; no exception for thinking.
+                foreach (var area in new Int32Rect[] { new(0,0,288,123), new(0,123,90,57), new(200,123,88,57) })
+                    Require(PoseRegionDifferences(neutral,native,area)==0,
+                        $"work fixed head geometry {cell}/{area}");
                 var rgba = PoseRegionPixels(native, new Int32Rect(0,0,288,368));
                 int bottom = -1;
                 for (int y=0; y<368; y++) for (int x=0; x<288; x++)
@@ -4754,6 +4760,17 @@ internal static class Program
                     $"work shared drawing anchor {cell}");
                 var pixels = RenderMascotPixels(drawing,original,260,1);
                 Require(pixels.Any(b=>b!=0),"work rendered output nonblank");
+                // Actual WPF 260 DIP rendering uses original 530x780 canvas,
+                // not a 288x368 image stretched to 260. Verify the crown pixels
+                // and the outer hair slices against real rendered standing.
+                var displayWidth=(int)Math.Floor(original.PixelWidth*260d/original.PixelHeight);
+                for(int y=0;y<105;y++)
+                    Require(pixels.AsSpan(y*displayWidth*4,displayWidth*4).SequenceEqual(
+                        painted[0].AsSpan(y*displayWidth*4,displayWidth*4)), $"work rendered crown {cell}/{y}");
+                for(int y=105;y<140;y++)
+                foreach (var (x,w) in new[]{(0,50),(128,displayWidth-128)})
+                    Require(pixels.AsSpan((y*displayWidth+x)*4,w*4).SequenceEqual(
+                        painted[0].AsSpan((y*displayWidth+x)*4,w*4)), $"work rendered outer head {cell}/{x}/{y}");
                 painted.Add(pixels);
             }
         }

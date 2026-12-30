@@ -1,14 +1,14 @@
 {
-  "recomposition_base_commit": "2e9caf9a44c3a338b8e960cf24d37cb71a26c3ee",
-  "recomposition_base_tree": "7acd7cbb5b5158d73b07bbe6f51ba57def800002",
+  "recomposition_base_commit": "ea885e2c6664aaf1b18937d588a3e67850d35317",
+  "recomposition_base_tree": "bab9fadd61f1077f5b206ab925af1c5b4634641b",
   "neutral_atlas_blob": "7d19bc5be95ea1f796d057370ae47c362b62ead9",
   "fixed_source_blobs": {
-    "frames.json": "8a52fd034a85b76c6689825e936219ab8f6ab9df",
-    "qa.json": "cd172ecc79c484f8c1f2d316a64e306294feaa5f",
+    "frames.json": "7e83cac759bfd3935258f38a39ced4243fb3e914",
+    "qa.json": "f2b6cc3b8aa808f19702e38fc4cd3b1ca0d23bcc",
     "layers.png": "cb3eee3dece2292080861f7b96110f775fe2e248",
     "magic.png": "a55f7dde889025b74054a61fe72f6f0cc2f1d170",
-    "onehand.png": "e304690c3ab7b80cac5a588a38f7a3b0b506b313",
-    "reading.png": "563fdf50760ac1ad71301d09d315187f8530b754",
+    "onehand.png": "b91cd8e54effa31e77a98f758e59f12251abff8d",
+    "reading.png": "62e6ad26124aa0cb5826df60adeab453f7a0d01f",
     "takeout.png": "a4694d731a5b2206ee25322da74b09138f287ca3",
     "writing.png": "1c1356daa731de250182d771991f232d7fa3dc6f"
   },
@@ -200,13 +200,13 @@
     },
     {
       "frame": "blink",
-      "sha256_rgba": "27f968229aa701ee4f020d5e88eea6467d1f846756384323622d6f8db2757c57",
+      "sha256_rgba": "44465896af0921beb5f033df83f3864a66f2d509031eaafcc373794eee75e4ed",
       "anchor_differences": {
         "shoulder_view_left": 0,
         "shoulder_view_right": 0,
         "feet_and_hem": 0,
         "lower_crane_front": 0,
-        "head_top": 6
+        "head_top": 0
       },
       "opaque_bottom_y": 359,
       "nonzero_alpha_bottom_y": 362,
@@ -270,13 +270,13 @@
     },
     {
       "frame": "think_entry",
-      "sha256_rgba": "b4765afea5fedeb766032b7bf17a1e1fc727d5be94c1226a7927804450816bb1",
+      "sha256_rgba": "1b5d9a0ef426ac63b01a03e1f5216afee613cf7d2408e556cdf3a71f884b7716",
       "anchor_differences": {
         "shoulder_view_left": 0,
         "shoulder_view_right": 0,
         "feet_and_hem": 0,
         "lower_crane_front": 0,
-        "head_top": 16114
+        "head_top": 0
       },
       "opaque_bottom_y": 359,
       "nonzero_alpha_bottom_y": 362,
@@ -288,13 +288,13 @@
     },
     {
       "frame": "think_apex",
-      "sha256_rgba": "12def10f42a158e768908fd810e21bea10b79fa42e71edccbffe76aead2ce3ba",
+      "sha256_rgba": "c2f7758f8858588b273fd92919a1cf0cd80e31df91198e08d0e6dcad15d253d6",
       "anchor_differences": {
         "shoulder_view_left": 0,
         "shoulder_view_right": 0,
         "feet_and_hem": 0,
         "lower_crane_front": 0,
-        "head_top": 16739
+        "head_top": 0
       },
       "opaque_bottom_y": 359,
       "nonzero_alpha_bottom_y": 362,
@@ -306,13 +306,13 @@
     },
     {
       "frame": "think_return",
-      "sha256_rgba": "09324808c3f755922c7323d3e50c12de580e6b116d1602288f8c1f906d1a9bb1",
+      "sha256_rgba": "c392992cb5c3eba7a97491df24df64b010f68d6555e5361333622e684f8eea88",
       "anchor_differences": {
         "shoulder_view_left": 0,
         "shoulder_view_right": 0,
         "feet_and_hem": 0,
         "lower_crane_front": 0,
-        "head_top": 15937
+        "head_top": 0
       },
       "opaque_bottom_y": 359,
       "nonzero_alpha_bottom_y": 362,
