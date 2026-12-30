@@ -2299,6 +2299,35 @@ internal static class Program
             ShowGiant();
             body = Body(giant.Id);
             max = body.ExtentHeight - body.ViewportHeight;
+            // Real WPF wheel movement drives the same selection state, with
+            // a persistent gaze and no need to move the cursor away. Use a
+            // virtual playback clock only after the actual event confirmed
+            // the physical offset; layout timing must not make this test flaky.
+            Require(max >= 288, "Fixture must fit six real body units.");
+            body.ScrollToHome();
+            Layout();
+            panels.ResetWheelJourney();
+            var movementCount = observed.Count;
+            Wheel(-720, Environment.TickCount64, 102);
+            Require(observed.Count == movementCount + 1 && observed[^1] >= 6 &&
+                Math.Abs(body.VerticalOffset / 48 - observed[^1]) < .02,
+                "Actual rapid multi-notch wheel changes visible history by six confirmed units.");
+            var reaction = new CharacterReactionState(false, (min, _) => min, _ => true);
+            reaction.ObserveStartup(true, true, 0);
+            reaction.Sample(1020);
+            reaction.ObserveCursor((1, 0));
+            Require(reaction.Sample(1500).Pose == ReactionPose.Look, "Fixture has active ordinary gaze.");
+            reaction.ObserveHistoryMovement(1800, 1801, observed[^1]);
+            reaction.ObservePanelInput(1800);
+            Require(reaction.Sample(2149).Pose == ReactionPose.Look &&
+                reaction.Sample(2150).Pose == ReactionPose.Confusion &&
+                reaction.Sample(2370).Pose == ReactionPose.Confusion,
+                "Confirmed WPF movement activates the complete confusion pose despite ordinary gaze.");
+            Require(reaction.Sample(2890).Pose == ReactionPose.Look,
+                "Neutral return restores the ordinary gaze.");
+            ShowGiant();
+            body = Body(giant.Id);
+            max = body.ExtentHeight - body.ViewportHeight;
             // Real body movement reaches the upper endpoint; a further same
             // physical lease previously selected the preceding card instead.
             body.ScrollToVerticalOffset(20);
@@ -5088,65 +5117,89 @@ internal static class Program
         (x >= 151 && x < 201 && y >= 125 && y < 167) ||
         (x >= 130 && x < 161 && y >= 159 && y < 183);
 
-    private static (int Fixed, int Alpha, int Expression) ConfusionDifferences(byte[] baseline, byte[] frame)
+    // Independently declared movable side regions. The crown/face outline,
+    // central torso/obi/skirt and feet are not permitted to follow arm art.
+    private static bool ConfusionArmRegion(int x, int y) =>
+        y >= 170 && y < 335 && (x < 125 || x >= 163);
+
+    private static (int Fixed, int ForbiddenAlpha, int Expression, int Arms) ConfusionDifferences(byte[] baseline, byte[] frame)
     {
         const int width = 288, height = 368;
         Require(baseline.Length == width * height * 4 && frame.Length == baseline.Length,
-            "Confusion fixed-pose grid must be exactly 288x368 BGRA.");
-        int fixedPixels = 0, alphaPixels = 0, expressionPixels = 0;
+            "Confusion registered grid must be exactly 288x368 BGRA.");
+        int fixedPixels = 0, alphaPixels = 0, expressionPixels = 0, armPixels = 0;
         for (int pixel = 0; pixel < width * height; pixel++)
         {
             var i = pixel * 4;
-            if (baseline[i + 3] != frame[i + 3]) alphaPixels++;
+            var arm = ConfusionArmRegion(pixel % width, pixel / width);
+            if (!arm && baseline[i + 3] != frame[i + 3]) alphaPixels++;
             if (baseline.AsSpan(i, 4).SequenceEqual(frame.AsSpan(i, 4))) continue;
             if (ConfusionExpressionRegion(pixel % width, pixel / width)) expressionPixels++;
+            else if (arm) armPixels++;
             else fixedPixels++;
         }
-        return (fixedPixels, alphaPixels, expressionPixels);
+        return (fixedPixels, alphaPixels, expressionPixels, armPixels);
+    }
+
+    // Hand skin in the independently specified left/right arm regions,
+    // excluding hair by the red/green/blue relationship. The robust median
+    // tolerates antialiasing and gold trim, but each step must visibly rise.
+    private static int ConfusionHandMedian(byte[] frame, int x0, int x1)
+    {
+        var ys = new List<int>();
+        for (var y = 176; y < 270; y++)
+            for (var x = x0; x < x1; x++)
+            {
+                var i = (y * 288 + x) * 4;
+                int b = frame[i], g = frame[i + 1], r = frame[i + 2], a = frame[i + 3];
+                if (a > 200 && r > 205 && g > 145 && b > 112 && r - g > 15 &&
+                    r - b > 20 && g - b < 65)
+                    ys.Add(y);
+            }
+        Require(ys.Count >= 120, "Confusion hand skin missing from an independent side region.");
+        return ys[ys.Count / 2];
     }
 
     private static void CheckConfusionPoseAnchors(BitmapSource neutral)
     {
         var full = new Int32Rect(0, 0, 288, 368);
         var baseline = PoseRegionPixels(neutral, full);
-        // Independent negative controls: a fixed hair color and alpha change
-        // within an allowed face patch must be rejected, not learned from art.
         var changed = (byte[])baseline.Clone();
         changed[(75 * 288 + 144) * 4] ^= 1;
-        Require(ConfusionDifferences(baseline, changed) == (1, 0, 0),
+        Require(ConfusionDifferences(baseline, changed) == (1, 0, 0, 0),
             "Confusion fixed-hair negative control failed.");
         changed = (byte[])baseline.Clone();
         changed[(148 * 288 + 117) * 4 + 3] ^= 1;
-        Require(ConfusionDifferences(baseline, changed) == (0, 1, 1),
+        Require(ConfusionDifferences(baseline, changed) == (0, 1, 1, 0),
             "Confusion expression-alpha negative control failed.");
+        changed = (byte[])baseline.Clone();
+        changed[(265 * 288 + 144) * 4] ^= 1;
+        Require(ConfusionDifferences(baseline, changed) == (1, 0, 0, 0),
+            "Confusion torso negative control failed.");
         var atlas = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap("LocalActions/context-confusion.png"),
             PixelFormats.Pbgra32, null, 0);
         Require(atlas.PixelWidth == 864 && atlas.PixelHeight == 368,
             "Confusion atlas must contain exactly three registered cells.");
-        byte[]? entry = null, hold = null;
+        byte[]? prior = null;
+        int priorLeft = 270, priorRight = 270;
         foreach (var cell in new[] { 0, 1, 2 })
         {
             var frame = new CroppedBitmap(atlas, new Int32Rect(cell * 288, 0, 288, 368));
             var actual = PoseRegionPixels(frame, full);
             var difference = ConfusionDifferences(baseline, actual);
-            var leftBrow = PoseRegionDifferences(neutral, frame, new Int32Rect(112, 103, 20, 20));
-            var rightBrow = PoseRegionDifferences(neutral, frame, new Int32Rect(160, 103, 24, 22));
-            var leftEye = PoseRegionDifferences(neutral, frame, new Int32Rect(95, 125, 45, 34));
-            var rightEye = PoseRegionDifferences(neutral, frame, new Int32Rect(151, 125, 50, 34));
-            var mouth = PoseRegionDifferences(neutral, frame, new Int32Rect(130, 164, 31, 19));
-            Require(difference.Fixed == 0 && difference.Alpha == 0 && difference.Expression > 0 &&
-                leftBrow > 0 && rightBrow > 0 && leftEye > 0 && rightEye > 0 && mouth > 0,
-                $"Confusion fixed silhouette, all five face regions, or alpha lost: cell {cell}; {difference}; " +
-                $"brows={leftBrow}/{rightBrow}; eyes={leftEye}/{rightEye}; mouth={mouth}.");
-            if (cell == 0) entry = actual;
-            else if (cell == 1)
-            {
-                hold = actual;
-                Require(!entry!.AsSpan().SequenceEqual(hold), "Confusion hold must differ from the entry.");
-            }
-            else Require(entry!.AsSpan().SequenceEqual(actual), "Confusion return must retrace the entry drawing.");
-            Console.WriteLine($"INFORMATION confusion cell {cell}: fixed={difference.Fixed}, alpha={difference.Alpha}, " +
-                $"expression={difference.Expression}, brows={leftBrow}/{rightBrow}, eyes={leftEye}/{rightEye}, mouth={mouth}");
+            var left = ConfusionHandMedian(actual, 53, 115);
+            var right = ConfusionHandMedian(actual, 175, 245);
+            Require(difference.Fixed == 0 && difference.ForbiddenAlpha == 0 &&
+                difference.Expression > 0 && difference.Arms > 4000,
+                $"Confusion fixed registration or moving arm/face lost: cell {cell}; {difference}.");
+            Require(priorLeft - left >= 8 && priorRight - right >= 8 &&
+                (prior is null || !prior.AsSpan().SequenceEqual(actual)),
+                $"Confusion staged hands must rise together: cell {cell}; left={left}, right={right}.");
+            prior = actual;
+            priorLeft = left; priorRight = right;
+            Console.WriteLine($"INFORMATION confusion cell {cell}: fixed={difference.Fixed}, " +
+                $"forbiddenAlpha={difference.ForbiddenAlpha}, arms={difference.Arms}, " +
+                $"expression={difference.Expression}, hands={left}/{right}");
         }
     }
 

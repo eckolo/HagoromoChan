@@ -80,11 +80,14 @@ internal static class MotionPreviewChecks
         var confusion = motion["confusion"];
         if (confusion.Artwork != LocalMotionCells.Confusion || confusion.DurationMs != 740 ||
             confusion.Timeline.Cell(119) != 0 || confusion.Timeline.Cell(120) != 1 ||
-            confusion.Timeline.Cell(599) != 1 || confusion.Timeline.Cell(600) != 2 ||
-            confusion.Timeline.Cell(739) != 2 || confusion.Timeline.Cell(740) != -1 ||
-            confusion.Timeline.CanYieldAt(119) || !confusion.Timeline.CanYieldAt(120) ||
-            !confusion.Timeline.CanYieldAt(599) || confusion.Timeline.CanYieldAt(600))
-            throw new InvalidOperationException("The contextual gesture must use drawn entry, interruptible short hold and return.");
+            confusion.Timeline.Cell(219) != 1 || confusion.Timeline.Cell(220) != 2 ||
+            confusion.Timeline.Cell(479) != 2 || confusion.Timeline.Cell(480) != 1 ||
+            confusion.Timeline.Cell(579) != 1 || confusion.Timeline.Cell(580) != 0 ||
+            confusion.Timeline.Cell(679) != 0 || !confusion.Timeline.ShowsResting(680) ||
+            confusion.Timeline.Cell(740) != -1 ||
+            confusion.Timeline.CanYieldAt(119) || confusion.Timeline.CanYieldAt(120) ||
+            confusion.Timeline.CanYieldAt(679) || !confusion.Timeline.CanYieldAt(680))
+            throw new InvalidOperationException("The contextual gesture must use drawn staged raise, hold, return and neutral yield.");
         foreach (var (key, definition) in motion)
         {
             if (!MotionPreviewSpec.TryParse(["--preview-motion", key], out var spec) ||
