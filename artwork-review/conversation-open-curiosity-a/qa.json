@@ -1,0 +1,201 @@
+{
+  "neutral": {
+    "head_center_x": 139.384,
+    "iris_center_x": 146.058,
+    "iris_pixels": 223,
+    "alpha_bbox": [
+      21,
+      12,
+      254,
+      360
+    ],
+    "rgba_sha256": "855a29ed6f1633b3e820689228a2664c640bafd3e175a23ad0c225b9b3ed9d81"
+  },
+  "left": [
+    {
+      "head_center_x": 139.811,
+      "iris_center_x": 139.237,
+      "iris_pixels": 169,
+      "alpha_bbox": [
+        31,
+        12,
+        249,
+        360
+      ],
+      "rgba_sha256": "076102eae593df2299839674c0104ccc335ead240592c8ee5dbca6586e290c11",
+      "source_box": [
+        0,
+        0,
+        724,
+        724
+      ],
+      "scaled_size": [
+        362,
+        362
+      ],
+      "registration": [
+        -38,
+        10
+      ],
+      "head_registration_x": -4,
+      "neutral_below": 210
+    },
+    {
+      "head_center_x": 142.622,
+      "iris_center_x": 141.862,
+      "iris_pixels": 174,
+      "alpha_bbox": [
+        35,
+        12,
+        251,
+        360
+      ],
+      "rgba_sha256": "817369f180fa95b93c75d0e99f62effaea01aa1236d27c1eb1237ea4beefcac8",
+      "source_box": [
+        724,
+        0,
+        1448,
+        724
+      ],
+      "scaled_size": [
+        362,
+        362
+      ],
+      "registration": [
+        -36,
+        9
+      ],
+      "head_registration_x": 0,
+      "neutral_below": 326
+    },
+    {
+      "head_center_x": 139.631,
+      "iris_center_x": 146.325,
+      "iris_pixels": 243,
+      "alpha_bbox": [
+        30,
+        12,
+        248,
+        360
+      ],
+      "rgba_sha256": "2acf7ffeef1ed85dd422b49dfd6616dce029b35f16dd6f8ff0b8414bd54ccf3f",
+      "source_box": [
+        1448,
+        0,
+        2172,
+        724
+      ],
+      "scaled_size": [
+        362,
+        362
+      ],
+      "registration": [
+        -38,
+        10
+      ],
+      "head_registration_x": -4,
+      "neutral_below": 210
+    }
+  ],
+  "left_atlas_sha256": "0eef8c12121362905fdc95a61ebf6581ad1df52ac914a86b459b172857f4e5a6",
+  "right": [
+    {
+      "head_center_x": 139.807,
+      "iris_center_x": 152.758,
+      "iris_pixels": 207,
+      "alpha_bbox": [
+        30,
+        14,
+        251,
+        360
+      ],
+      "rgba_sha256": "563634d3cf32fa9976fdf059c5d3de341513cb18531ae12cc87e7d08e8305f20",
+      "source_box": [
+        0,
+        0,
+        724,
+        724
+      ],
+      "scaled_size": [
+        362,
+        362
+      ],
+      "registration": [
+        -50,
+        10
+      ],
+      "head_registration_x": -1,
+      "neutral_below": 210
+    },
+    {
+      "head_center_x": 135.883,
+      "iris_center_x": 149.18,
+      "iris_pixels": 228,
+      "alpha_bbox": [
+        28,
+        14,
+        249,
+        360
+      ],
+      "rgba_sha256": "92134d88c3f684fa05c6d14cf901eda33941decfb86bed7ea308f28f3e10833f",
+      "source_box": [
+        724,
+        0,
+        1448,
+        724
+      ],
+      "scaled_size": [
+        362,
+        362
+      ],
+      "registration": [
+        -44,
+        10
+      ],
+      "head_registration_x": 0,
+      "neutral_below": 326
+    },
+    {
+      "head_center_x": 139.214,
+      "iris_center_x": 145.412,
+      "iris_pixels": 250,
+      "alpha_bbox": [
+        28,
+        13,
+        251,
+        360
+      ],
+      "rgba_sha256": "6bd095a3c0a4d1889250eb9433f4f92321b72257e53838d7824e92257beb51b9",
+      "source_box": [
+        1448,
+        0,
+        2172,
+        724
+      ],
+      "scaled_size": [
+        362,
+        362
+      ],
+      "registration": [
+        -28,
+        10
+      ],
+      "head_registration_x": -3,
+      "neutral_below": 210
+    }
+  ],
+  "right_atlas_sha256": "a5c0abc1b797b2cb544196d05b1d915a5866003ffd7610ad0b5f31b0fd61c347",
+  "preview": {
+    "width_per_side": 176,
+    "height": 260,
+    "cell_height": 225,
+    "durations_ms": [
+      500,
+      115,
+      400,
+      120,
+      500
+    ],
+    "method": "Pillow approximate WPF geometry; durations match production definitions; Windows WPF not executed"
+  }
+}
