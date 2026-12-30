@@ -65,3 +65,9 @@ python -m unittest discover -v
 本人最新指示で08:30既存日次を朝刊へ発展。受領と送信を分離し、当日朝刊の正規schema/独立出典確認が完了したものを既存日次へ要点＋原本参照として追加。未着・検証未完・遅着は定例を止めず区別して記載。号外や合成手紙は別。原本は既存権限の参照を優先し、検証済み抽出添付とは区別。新規共有は行わない。既存の送達UUID・本文・private ledgerが正本で、受領側はreport claimを先に持たない。別のreceipt確認失敗は日次送信を止めない。事後ackは確認済みvariant/claim/ledgerの相関のみで、捏造・再送は禁止。
 
 daily_bridge.py と run_post.py のop=daily_ready/daily_statusは、当日朝刊のprivate ready記録、時刻/日付、役割、source/digest、選別項目、およびreceipt不明でも日次待機を要求しない境界を検査する。ready記録やCLIは送信権限を持たず、真の出典独立確認や同日版競合の識別を自動化したものではない。実際の配信は既存日次の台帳で行う。合成40/40 PASS（従来34＋日次6、実CLI含む）。詳しくは設計と羽衣受信契約。
+
+## 試験後の正式手紙運用
+
+初回朝刊・合成手紙往復合格および旧試験停止確認後、本人の条件付き承認に従って [一回の文鳩正式化手渡し](PRODUCTION-PUBLISHER-HANDOFF.md) と [羽衣正式運用](PRODUCTION-DOT-AUTOMATION.md) を適用する。本人PC非依存のクラウド公式Dropbox、急ぎのみ本人中継、同一意味の目的を二経路で再送しない。実発行/定期登録はこのオフライン候補の対象外。
+
+letter_policy.py は新規親手紙（reply_to=null）ごとの安定UUIDv5返信ID（訂正版でも同じ）、24h期限、返信への返信禁止、条件未達/範囲外/不要、既存・未知・以前の試行・台帳不明のobserve-only、自発手紙の公開目的hashによる安定IDを検査する。run_post.py のop=letter_reply_plan、letter_initiative_planは純粋な計画だけ。production_enabled等のフラグは実運用側が独立に確認する条件であり外部送信許可ではない。private ledger固定とexact不存在観測を必ず送信前に行う。確認できない場合は手紙を止め、新聞/日次は維持。正式版の実入口には post_core.py,connector_v2.py,daily_bridge.py,letter_policy.py,run_post.py の5ファイルを同一SHAで使用。初回済みの4ファイル固定版で初回試験を続けてもよい。合成47/47 PASS（従来40＋letter7、実CLI試験含む）。

@@ -5,7 +5,7 @@
 ## 正規プラグイン境界
 
 - 公式Dropboxだけ。既存root /久乃銑泉/HagoromoChanExchange/FumibatoNews/posts、受取はhagoromo/inboxと自分のreceipt hagoromo/receipts、送信新規のみfumibato/inbox。相手への既存送信の正確なreadback以外に相手箱を閲覧しない。相手receiptsを読む必要がある初回の合意済み試験では指定IDのみ、又は文鳩報告で代替。他フォルダ/旧V1/pilot/共有/認証変更なし。
-- Git固定版 experiments/fumibato-news/v2/{post_core.py,connector_v2.py,daily_bridge.py,run_post.py} の正確な内容を羽衣のコンピュータの一時領域でPython標準機能により実行。実Dropboxへのアクセスはコードで行わない。受信箱/receiptを各々 list_folder(recursive=false,max_results<=600) で最大8ページ完了まで読み、既存cursor使い回し禁止。正規候補名のみ。失敗を不存在としない。metadataの新しさ・既知ID・時刻・当日範囲から候補を絞り、古い未処理原稿は自動バックフィルしない。ページ限界は安全側停止。
+- Git固定版 experiments/fumibato-news/v2/{post_core.py,connector_v2.py,daily_bridge.py,letter_policy.py,run_post.py} の正確な内容を羽衣のコンピュータの一時領域でPython標準機能により実行。実Dropboxへのアクセスはコードで行わない。受信箱/receiptを各々 list_folder(recursive=false,max_results<=600) で最大8ページ完了まで読み、既存cursor使い回し禁止。正規候補名のみ。失敗を不存在としない。metadataの新しさ・既知ID・時刻・当日範囲から候補を絞り、古い未処理原稿は自動バックフィルしない。ページ限界は安全側停止。
 - 一覧のexact IDを get_file_metadata→fetch(id=ID)→get_file_metadata。同ID/rev/path/server_modified前後、UTF8抽出サイズ、厳密schema、rawでないcanonical content_sha256を検査。各ツールの実測 structuredContent を入力する。readback前後の違い、上書き、権限・有限一覧/サイズ超過・抽出不完全・型不一致は停止。API返値を推測、認証回避しない。
 - CLI stdin JSON：op=list（role= hagoromo、box= inbox/receipts、pages実測）、op=validate（role、now UTC、post={before,fetch,after}、号外はprevious_evaluation_at実測）、op=assess（上記にprevious/previous_post_evaluation_at、reply_target、decision/claim/ackのexact snapshotを必要に応じ追加）。訂正前版/自分の送信した手紙への返信相関は私的記録の原本exact IDのみ照合。古い版はhistorical=trueで検証し、その状態から新規送信を許可しない。
 
@@ -38,3 +38,5 @@
 原本は既存権限で開けるexact既存リンク（共有リンク新規作成/公開なし）を使用、不可なら検証済み抽出Markdown添付として明示し、raw byte同一性を一般に主張しない。対応チャネルで添付不可ならexact path/file_id/revを示す。未確認のリンクを作らない。
 
 重要：日次の既存不変UUID・本文・送達台帳だけが送達所有と重複排除の正本。受入側でreport claimを先に作らない。日次の新聞取り込みと日次自身の送付をDropbox receipt書込失敗で阻害しない（状態は別に記録）。日次送達前に整合するreport claimを作るなら同一日次処理だけ。失敗や未知は日次を遅延させず、独立receiptは未確認／failed/unknown。日次送達確認後にのみ対応する出典・variant・有効claimを確認したackを作る。確認不能なら嘘のack/claimや新規配信で埋め合わせない。元日次UUID/本文/送達経路を変更せず、既送/未知は同一記録で観測。初回朝刊が読取合格ならこの日次統合を適用、合成手紙往復はM81受入結果だけ。手紙失敗によって日次を止めない。既存文鳩07:30/11:30の予約に変更を加えない。
+
+正式導入の条件と実行契約は [正式運用専用文書](PRODUCTION-DOT-AUTOMATION.md)。初回は既に固定した4ファイル版 01526adb…で検証継続可能。本最新版のrun_post.pyを使う場合に限り同一SHAの5ファイルを揃える。
