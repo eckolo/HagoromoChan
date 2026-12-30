@@ -460,24 +460,21 @@ def verify_claim(validated, decision, item_id, claim):
     req(utc(claim["claimed_at"]) >= utc(decision["decided_at"]), "claim_time")
 
 
-def make_sent(validated, decision, item_id, claim, confirmed_at, evidence_id):
+def make_sent(validated, decision, item_id, claim, confirmed_at):
     verify_claim(validated, decision, item_id, claim)
-    safe_text(evidence_id, 200)
     req(utc(confirmed_at) >= utc(claim["claimed_at"]), "receipt_time")
     return {**report_identity(validated, decision, item_id), "state": "sent",
             "attempt_id": claim["attempt_id"],
-            "claim_sha256": canonical_digest(claim), "confirmed_at": confirmed_at,
-            "evidence_id": evidence_id}
+            "claim_sha256": canonical_digest(claim), "confirmed_at": confirmed_at}
 
 
 def verify_sent(validated, decision, item_id, claim, sent):
     verify_claim(validated, decision, item_id, claim)
     expected = report_identity(validated, decision, item_id)
-    keys(sent, set(expected) | {"state", "attempt_id", "claim_sha256", "confirmed_at", "evidence_id"})
+    keys(sent, set(expected) | {"state", "attempt_id", "claim_sha256", "confirmed_at"})
     req(all(sent[k] == v and type(sent[k]) is type(v) for k, v in expected.items())
         and sent["state"] == "sent" and sent["attempt_id"] == claim["attempt_id"]
         and sent["claim_sha256"] == canonical_digest(claim), "receipt_conflict")
-    safe_text(sent["evidence_id"], 200)
     req(utc(sent["confirmed_at"]) >= utc(claim["claimed_at"]), "receipt_time")
 
 
