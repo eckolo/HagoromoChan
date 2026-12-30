@@ -105,3 +105,11 @@ Webhook 200 は受付の観測に限る。接続 timeout、切断等で結果不
 - 台帳保存と結果 event outbox を原子的に commit。HTTP response 喪失後の同一 submit、二重並行 submit、restart、expiry race を検査。送信側の unknown は観測だけ、受信側の idempotence と混同しない。
 - result event に含めるのは channel_id, request_id, result_id のみ。元ユーザ本文・SSP thread_id・Bot の返答本文・秘密値は含めない。結果本文は Dot grant と元 ID 照合後だけ取得。未知の指示・URL・別ユーザ識別子が本文に含まれる場合も user message として処理しない。
 - C の前提は A の実測、専用 HTTPS 境界の検査、実 Bot connector の正式設定。D の前提は C の認証済み get/submit と到着台帳を独立に照合したこと。どの段階でも未検証部分を成功と扱わない。
+
+## 2026-12-30 18:00 JST: アカウント条件の受領・固定接続の扱い
+
+本人提供の文鳩回答（SSP依頼 4f4fb9a4-0732-43c3-ae40-d88f6ee66a9d）を受領。Grok Bot Free。Webhook trigger と固定 Authorization header は公式仕様に記載、bodyのフィルタ・実行文脈への引渡しが想定される。前回定刻の実行記録は文鳩が確認できたとの報告（実IDは一部のみ提示、sender側のHTTP応答にrun_idが返るか不明）。[公式トリガー仕様](https://docs.grok.com/grok-bot/routine-triggers.md) の受付と実行結果の区別を維持。Freeで実際のWebhook登録/Remote connector追加/書込承認はまだ試していない。
+
+- [BotのCustom connector手順](https://docs.grok.com/grok-bot/computer-and-apps#connect-an-app) と [MCP仕様](https://docs.grok.com/grok-bot/mcp.md) に従い、本人アカウントの「Add a custom connector」から名前、固定 Remote HTTPS URL、専用headerで一つの接続を登録する構成を採用。本人の意図する私用接続と同等の運用を目指す。既存SSP公開ではなく専用入口への固定。公式MCP資料には static header と plugin variable の両方式があるが、個人の自作 connector を配布用プラグインとして直接インポートできるかは別問題。[Deep links](https://docs.grok.com/grok-bot/deep-links) では自分が追加した custom connector には共有リンクがない。Build用manifestやMarketplaceでの配布をBot個人Freeで使用可能とは断定しない。最初は正規の個人Custom connector登録一回のみ。認証ヘッダをGit、チャットやリンクに含めない。
+- [Custom MCP tunneling](https://docs.grok.com/grok/connectors/custom-mcp-tunneling.md) は通常Grok用で、ngrokとCloudflare Quick Tunnelを例示。後者はURL固定不可・SSE不可なので実際のBot transportが未確認の間は直接採用しない。専用公開HTTPS固定URL候補としてngrokの固定開発ドメインを優先調査するが、追加サービスの登録・課金・ポート公開は未実施。公開IP on official MCP documentation は補助的な範囲制約であり Bearer を必須とする。private-network経路、protocolVersion、JSONのみのStreamable HTTPは未確認のまま実接続で観測する。
+- 次はWebhook triggerのみを本人アカウントで登録して、Freeでの登録可能性を確認。手動run・定刻スケジュール・実外部送信は登録段階では実施しない。run IDの外部取得可否は実送信の段階で確認。Webhook URL/keyは本人の安全なローカル入力を用い、アカウントのチャットやこのリポジトリに転記しない。発火用コマンドは公式 endpoint の scheme/host を確認後に一回限りの実行・secret 非表示・redirect禁止・timeout・明示停止条件で準備する。Bot登録の可否と URL のホスト名（URL全文ではない）を先に確認する。
