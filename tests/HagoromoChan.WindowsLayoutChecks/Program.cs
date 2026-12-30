@@ -1033,6 +1033,118 @@ internal static class Program
                 Require(Equals(Field("_anchorId"), beforeAnchor), "Returning must restore the original list position.");
             }
 
+            // Same-title, different-ID prior thread reproduces the reported
+            // error. The real Button Click used by keyboard accessibility is
+            // a negative control for the old ReturnFromBookmarks path.
+            bool FilterOpen() => (bool)type.GetProperty("BookmarkViewOpen", Flags)!.GetValue(panels)!;
+            var bookmarkControls = (Button)Field("_bookmarkMode")!;
+            panels.SetBookmarks([grouped.Id]);
+            panels.UpdateHistory(all, []);
+            Invoke("OpenThread", "mark-single-thread", true, null!);
+            Layout();
+            Click(bookmarkControls);
+            Layout();
+            Require(FilterOpen() && Offered().Contains(grouped.Id) &&
+                Equals(opened.GetValue(panels), "mark-single-thread"), "Bookmark fixture retains a distinct prior thread.");
+            Click(CardButton(grouped.Id, "HeaderAction"));
+            Layout();
+            Require(!FilterOpen() && Equals(opened.GetValue(panels), "mark-group") &&
+                panels.DraftDestination.ThreadId == "mark-group" && Equals(EndAnchor(), grouped.Id),
+                "Bookmark title activation must open clicked canonical ID, not restore the distinct prior thread.");
+            Invoke("CloseThread");
+            Layout();
+
+            // Match the actual initial detail projection and subsequent
+            // navigation for both list origins, including same-prior-thread.
+            panels.RevealMessage(grouped.Id);
+            Layout();
+            var ordinary = Target(grouped.Id);
+            GestureClick(ordinary, Metadata(grouped.Id, ordinary), 1);
+            tracker.FlushSingle();
+            Layout();
+            string[] DetailRows() => ((HistoryRow[])Field("_history")!).Select(row => row.Id).ToArray();
+            var expectedDetail = DetailRows();
+            var expectedWindow = Offered();
+            var next = (RepeatButton)Field("_newer")!;
+            var previous = (RepeatButton)Field("_older")!;
+            void ScrollButton(RepeatButton button)
+            {
+                Require(button.IsEnabled, "The anchored fixture must have a neighboring row.");
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+                Layout();
+            }
+            ScrollButton(next);
+            var expectedDown = Offered();
+            ScrollButton(previous);
+            var expectedUp = Offered();
+            Invoke("CloseThread");
+            Layout();
+            foreach (var prior in new string?[] { null, "mark-single-thread", "mark-group" })
+            foreach (var surface in new[] { "title", "metadata", "header", "paper", "body" })
+            {
+                panels.SetBookmarks([grouped.Id]);
+                panels.UpdateHistory(all, []);
+                if (prior is not null) Invoke("OpenThread", prior, true, null!);
+                Layout();
+                Click(bookmarkControls);
+                Layout();
+                var target = Target(grouped.Id);
+                Require(FilterOpen() && target.GroupedThread() == "mark-group" && target.IsOffered(),
+                    "Bookmark list must resolve its currently offered canonical row.");
+                var heading = target.Header.Children.OfType<DockPanel>().Last();
+                var titleRight = target.Title.TranslatePoint(new Point(target.Title.ActualWidth, 0), heading).X;
+                var blank = heading.TranslatePoint(new Point((titleRight + heading.ActualWidth) / 2, heading.ActualHeight / 2), target.Bubble);
+                var titlePoint = target.Title.TranslatePoint(new Point(target.Title.ActualWidth / 2,
+                    target.Title.ActualHeight / 2), target.Bubble);
+                if (surface == "header") Require(heading.ActualWidth - titleRight > 1, "Bookmark fixture needs noncontrol header gap.");
+                var actualBody = (TextBox)Card(grouped.Id).GetType().GetProperty("Body")!.GetValue(Card(grouped.Id))!;
+                (object Source, Point Position) point = surface switch
+                {
+                    "title" => (target.Bubble.InputHitTest(titlePoint)!, titlePoint),
+                    "metadata" => Metadata(grouped.Id, target),
+                    "header" => (target.Bubble.InputHitTest(blank)!, blank),
+                    "paper" => Paper(target),
+                    _ => BodyHit(actualBody, target, CharacterPoint(actualBody.GetRectFromCharacterIndex(1)))
+                };
+                Require(HistoryCardClickTracker.Classify(target, CardButton(grouped.Id, "Bookmark")) ==
+                    HistoryCardClickTracker.Region.Excluded, "Explicit bookmark button keeps its own hit target.");
+                GestureClick(target, point, 1, ModifierKeys.Control);
+                tracker.FlushSingle();
+                Press(target, point, 1);
+                tracker.Move(target, new Point(point.Position.X + SystemParameters.MinimumHorizontalDragDistance + 1, point.Position.Y), true);
+                Release(target, point);
+                tracker.FlushSingle();
+                Require(FilterOpen() && Equals(opened.GetValue(panels), prior),
+                    "Modified clicks and drag must not open from bookmarks.");
+                var handled = Press(target, point, 1);
+                Release(target, point);
+                if (surface == "title") Require(handled, "Bookmark title uses the same single/double lease as the ordinary list.");
+                tracker.FlushSingle();
+                Layout();
+                Require(!FilterOpen() && Equals(opened.GetValue(panels), "mark-group") &&
+                    panels.DraftDestination.ThreadId == "mark-group" && Equals(EndAnchor(), grouped.Id) &&
+                    DetailRows().SequenceEqual(expectedDetail) && Offered().SequenceEqual(expectedWindow),
+                    "Bookmark and ordinary entry must produce the same actual rows and anchor: " + prior + "/" + surface);
+                ScrollButton(next);
+                Require(Offered().SequenceEqual(expectedDown) && EndAnchor() is null, "Down uses actual offered rows regardless of entry origin.");
+                ScrollButton(previous);
+                Require(Offered().SequenceEqual(expectedUp) && EndAnchor() is null, "Up uses the same ordinary navigation.");
+                Invoke("CloseThread");
+                Layout();
+            }
+            panels.SetBookmarks([grouped.Id]);
+            Invoke("OpenThread", "mark-single-thread", true, null!);
+            Layout();
+            var beforeBookmark = Offered();
+            Click(bookmarkControls);
+            Layout();
+            Click(bookmarkControls);
+            Layout();
+            Require(!FilterOpen() && Equals(opened.GetValue(panels), "mark-single-thread") &&
+                Offered().SequenceEqual(beforeBookmark), "Explicit bookmark return remains distinct from title activation.");
+            Invoke("CloseThread");
+            Layout();
+
             // Initial clicked-end positioning remains separate from subsequent
             // ordinary navigation. The actual offered first row is the common
             // progression origin, regardless of which entry opened the detail.
@@ -1290,10 +1402,14 @@ internal static class Program
             var requests = new List<(string Thread, string? Before)>();
             panels.CloudHistoryRequested += (thread, before) => requests.Add((thread, before));
             panels.UpdateCloudHistoryWithBookmarks(1, "chatgpt", "mark-owner", [cloud], [], [], [], [], [cached], []);
-            panels.RevealMessage(remoteMark);
+            Invoke("OpenThread", "mark-single-thread", true, null!);
+            Layout();
+            Click((Button)Field("_bookmarkMode")!);
             Layout();
             var cachedTarget = Target(remoteMark);
-            Require(cachedTarget.GroupedThread() == cloudId, "Authorized cache-only mark must be an offered grouped card.");
+            Require(FilterOpen() && cachedTarget.GroupedThread() == cloudId &&
+                Equals(opened.GetValue(panels), "mark-single-thread"),
+                "Authorized cache-only mark must be offered in bookmarks with a distinct prior thread.");
             var subtitle = (TextBlock)Card(remoteMark).GetType().GetProperty("CloudSubtitle")!.GetValue(Card(remoteMark))!;
             var subPoint = subtitle.TranslatePoint(new Point(subtitle.ActualWidth / 2, subtitle.ActualHeight / 2), cachedTarget.Bubble);
             GestureClick(cachedTarget, (cachedTarget.Bubble.InputHitTest(subPoint)!, subPoint), 1);
