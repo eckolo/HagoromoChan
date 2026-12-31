@@ -41,7 +41,7 @@
 | MGMT-30 | 継続指示の記録・再確認と動作確認の依頼ルール | 管理 | MGMT-25 | `milestone/MGMT-30-record-standing-verification-rules` | [MGMT-30](milestones/MGMT-30.md) |
 | MGMT-31 | 購読窓の表示調整と履歴ブックマークの登録 | 管理 | MGMT-30、M06 | `milestone/MGMT-31-register-status-and-bookmarks` | [MGMT-31](milestones/MGMT-31.md) |
 | M32 | 会話履歴のブックマークと呼び出し（読書中の保護を含む） | 優先度は着手時に確認 | M03・M14・M26・M47・M58・M89。外部会話はM05確定版と整合 | `milestone/M32-history-bookmarks` | [M32](milestones/M32.md) |
-| M33 | 状況に応じたキャラクターアクションの選択 | 優先度は着手時に確認 | M21（再生・中断）、移動の統合にはM10 | `milestone/M33-contextual-action-selection` | [M33](milestones/M33.md) |
+| M33 | 状況判断・キャラクターアクション選定ロジックの刷新 | 低（余力時、素材と独立に再開） | M21（再生・中断）、M128（定義分離）を利用。M10は移動候補のみ、M108は確認済み作業状態のみ。M132の作画を待たない | `milestone/M33-contextual-action-selection` | [M33](milestones/M33.md) |
 | MGMT-34 | M21の範囲変更と状況に応じた動作選択の登録 | 管理 | M21、MGMT-31 | `milestone/MGMT-34-split-action-selection` | [MGMT-34](milestones/MGMT-34.md) |
 | M35 | 長文の会話窓の高さ調整と全文表示 | 優先度は着手時に確認 | M03・M22（既存UI・左右位置） | `milestone/M35-bubble-text-fit` | [M35](milestones/M35.md) |
 | MGMT-36 | 長文の会話窓の再発対応を登録 | 管理 | M22、MGMT-34 | `milestone/MGMT-36-register-bubble-text-fit` | [MGMT-36](milestones/MGMT-36.md) |
@@ -137,6 +137,8 @@
 | MGMT-129 | M128の登録・全体設計文書の整備 | 管理 | 採番・M126との範囲照合 | `milestone/MGMT-129-register-motion-data-trigger-separation` | [MGMT-129](milestones/MGMT-129.md) |
 | MGMT-130 | モーションの作画・速度評価基準の補正 | 管理 | M126の実機所見・M128のデータ分離設計 | `milestone/MGMT-130-motion-authoring-criteria` | [MGMT-130](milestones/MGMT-130.md) |
 | MGMT-131 | Windows実機確認コマンドの案内形式統一 | 管理 | M128実機確認、既存AGENTSの確認依頼規約 | `milestone/MGMT-131-windows-confirmation-command-format` | [MGMT-131](milestones/MGMT-131.md) |
+| M132 | 混乱モーションの作画・再生受入 | 保留（既存の本人保留を継承） | M21・M53・M128の再生・定義、M33の適格候補／安全境界。M33の選定検証は待たせない | `milestone/M132-confusion-motion-artwork` | [M132](milestones/M132.md) |
+| MGMT-133 | M33の選定ロジックと素材工程の分離 | 管理 | M33・M108・M10・M128・M132の範囲照合 | `milestone/MGMT-133-separate-motion-selection-and-artwork` | [MGMT-133](milestones/MGMT-133.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
@@ -162,6 +164,8 @@
 - MGMT-48: 頭上窓の「新着」を明示選択した場合の履歴配置をM47に追加する。最古の新着を表示し、その範囲で新しい新着を優先し、最後に選択前の表示との差を抑える。返信導線は最下部の操作窓の「話しかける」アイコンとし、自動受信とM14の既読判定は変更しない。
 
 - MGMT-49: 通常待機の瞬きと回答待ちモーションをゆったりさせる調整をM33に追加する。状況別の選択方式、Work連携や自律移動を待たず、既存のローカル動作の調整として検討できる。
+
+- MGMT-133: M33の本来の選定ロジックと新規作画の受入を分離。混乱素材の残工程をM132へ移管し、既存の自動演技保留を継承する。M33は既存素材・見送り・合成候補で選定の検証を先行し、ローカルモデル比較も独立して進める。移動候補だけM10、実作業通知・作業演技はM108の責務とする。選定の安全境界は維持し、未承認素材の発火・統合はしない。M128の統合済み定義分離を土台とし、機能名・共通検査の責務分割はしない。
 
 ## 更新方針
 
