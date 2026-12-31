@@ -60,7 +60,7 @@ internal static class LocalMotionCells
             [PeekLeft] = "menu-peek-left", [PeekRight] = "menu-peek-right", [TiltLeft] = "conversation-open"
         };
     public static bool Contains(string key) => Keys.Contains(key, StringComparer.Ordinal);
-    public static int CountFor(string key) => key switch { Confusion => 6, PeekLeft or PeekRight => 5, _ => Count };
+    public static int CountFor(string key) => key switch { Confusion => 6, PeekLeft or PeekRight => 4, _ => Count };
 }
 
 // ReadMessagesAsync passes the sequence-ordered desktop history after its last page succeeds.
@@ -252,18 +252,19 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
     // Two authored performances, composed by the existing event timeline.
     // Notice: questioning expression, glance toward the actual window,
-    // deliberate hold and return of the eyes before the hand rises.
-    // Greeting: front-facing eyes, gentle neck tilt and smile with chest
+    // straight head; give the questioning expression its own hold, then
+    // return the eyes promptly before the hand rises.
+    // Greeting: front-facing eyes and the preferred left-inclined smile with chest
     // hand, then release. Keep the meaningful holds, not additional poses.
-    private const int ConversationOpenReturnStartMs = 160 + 440;
-    private const int ConversationOpenReturnMs = 140;
+    private const int ConversationOpenReturnStartMs = 420;
+    private const int ConversationOpenReturnMs = 100;
     private const int ConversationOpenGreetingStartMs = ConversationOpenReturnStartMs + ConversationOpenReturnMs;
-    private const int ConversationOpenDrawnMs = ConversationOpenGreetingStartMs + 640 + 200;
+    private const int ConversationOpenDrawnMs = ConversationOpenGreetingStartMs + 640 + 140;
     private static readonly ReactionTimeline.Part[] ConversationNoticeMotion =
-        [new(160, false, 0, 0, 0), new(440, false, 0, 0, 3),
+        [new(ConversationOpenReturnStartMs, false, 0, 0, 0),
          new(ConversationOpenReturnMs, false, 0, 0, 2)];
     private static readonly ReactionTimeline.Part[] ConversationGreetingMotion =
-        [new(640, false, 0, 0, 1), new(200, false, 0, 0, 4)];
+        [new(640, false, 0, 0, 1), new(140, false, 0, 0, 3)];
     private static readonly ReactionTimeline ConversationOpenTimeline = new(false,
         [.. ConversationNoticeMotion, .. ConversationGreetingMotion,
          new(500, true, 0, 0, ShowResting: true)]);
@@ -1001,7 +1002,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 current.Pose == ReactionPose.ConversationOpen;
             // A closed window no longer warrants the long questioning hold.
             // Advance only this still-eligible explicit close to the existing
-            // standing return pose, giving it its full 140ms. No new general
+            // standing return pose, giving it its full 100ms. No new general
             // yield point, no head/chest snap, and no queue reorder.
             if (closeBeforeGreeting && current.Elapsed(nowMs) < ConversationOpenReturnStartMs)
             {
