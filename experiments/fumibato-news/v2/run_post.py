@@ -7,8 +7,11 @@ import connector_v2 as c
 import post_core as p
 import daily_bridge as daily
 import letter_policy as letters
+import archive_policy as archive
 
-def validated(snapshot,role,now,previous_evaluation_at=None,historical=False):
+def validated(snapshot,role,now,previous_evaluation_at=None,historical=False,receive_record=None):
+    if receive_record is not None:
+        return archive.archived_post(snapshot,receive_record,role,now,previous_evaluation_at=previous_evaluation_at,historical=historical)
     raw,b,a=c.capture(snapshot,role)
     return p.validate_post(raw,b,a,now,expected_recipient=role,previous_evaluation_at=previous_evaluation_at,historical=historical)
 
@@ -21,22 +24,39 @@ def run(q):
     op=q["op"];role=q["role"]
     if op=="list":return c.scan_pages(q["pages"],role,q.get("box","inbox"))
     now=c.time(q["now"])
+    prior_eval=q.get("previous_evaluation_at")
+    if op=="outbound_lookup":
+        return archive.outbound_lookup(role=role,kind=q["kind"],post_id=q["post_id"],revision=q["revision"],observations=q["observations"])
+    if op=="archive_reject_record":
+        return archive.reject_record(q["post"],role,q["at"],now,previous_evaluation_at=prior_eval)
+    if op=="archive_plan":
+        return archive.archive_plan(q["post"],q["archive_record"],role=role,now=now,destination=q["destination"],attempt=q["attempt"],previous_evaluation_at=prior_eval)
+    if op=="archive_reconcile":
+        return archive.archive_reconcile(q["archive_record"],role=role,now=now,source=q["source"],destination=q["destination"],previous_evaluation_at=prior_eval)
     if op=="letter_initiative_plan":
-        return letters.plan_initiative(role=role,purpose=q["purpose"],purpose_key=q["purpose_key"],production_enabled=q["production_enabled"],within_scope=q["within_scope"],meaningful=q["meaningful"],observation=q["observation"],ledger=q["ledger"])
-    if op=="daily_status":return daily.daily_status(q.get("ready_record"),day=q["edition_date"],now=now,source_observation=q["source_observation"])
-    v=validated(q["post"],role,now,q.get("previous_evaluation_at"),q.get("historical",False))
-    if op=="validate":return v
+        return letters.plan_initiative(role=role,purpose=q["purpose"],purpose_key=q["purpose_key"],production_enabled=q["production_enabled"],within_scope=q["within_scope"],meaningful=q["meaningful"],observation=q["observation"],ledger=q["ledger"],outbound_observations=q.get("outbound_observations"),require_lookup=q.get("require_lookup",False))
+    if op=="daily_status":return daily.daily_status(q.get("ready_record"),day=q["edition_date"],now=now,source_observation=q["source_observation"],cutoff_jst=q.get("cutoff_jst","08:30"))
+    if op=="evening_status":return daily.evening_status(q.get("ready_record"),day=q["edition_date"],now=now,source_observation=q["source_observation"])
+    # archive receipt creation explicitly permits old content, but not stale
+    # report claims/autonomous replies. The historical flag stays true there.
+    v=validated(q["post"],role,now,prior_eval,True if op=="archive_receive_record" else q.get("historical",False),q.get("receive_record"))
+    if op=="validate":
+        if q.get("box") is not None:c.require(q["box"]==("received" if q.get("receive_record") is not None else "inbox"),"scope")
+        return v
+    previous=validated(q["previous"],role,now,q.get("previous_post_evaluation_at"),True,q.get("previous_receive_record")) if q.get("previous") is not None else None
+    other="fumibato" if role=="hagoromo" else "hagoromo"
+    target=validated(q["reply_target"],other,now,historical=True,receive_record=q.get("reply_target_receive_record")) if q.get("reply_target") is not None else None
+    if op=="archive_receive_record":
+        return archive.receive_record(v,role,q["at"],now,previous=previous,reply_target=target)
     if op=="letter_reply_plan":
-        previous=validated(q["previous"],role,now,historical=True) if q.get("previous") is not None else None
-        return letters.plan_reply(v,role=role,now=now,purpose=q["purpose"],production_enabled=q["production_enabled"],within_scope=q["within_scope"],meaningful=q["meaningful"],observation=q["observation"],ledger=q["ledger"],previous=previous)
-    if op=="daily_ready":
-        previous=validated(q["previous"],role,now,historical=True) if q.get("previous") is not None else None
-        return daily.ready_record(v,day=q["edition_date"],completed_at=q["completed_at"],validator_ref=q["validator_ref"],selected_item_ids=q["selected_item_ids"],receipt_health=q["receipt_health"],previous=previous)
+        return letters.plan_reply(v,role=role,now=now,purpose=q["purpose"],production_enabled=q["production_enabled"],within_scope=q["within_scope"],meaningful=q["meaningful"],observation=q["observation"],ledger=q["ledger"],previous=previous,require_labels=q.get("require_labels",False),outbound_observations=q.get("outbound_observations"),require_lookup=q.get("require_lookup",False))
+    if op in ("daily_ready","evening_ready"):
+        p.req(p.utc(q["completed_at"])<=now,"future_completion")
+        common={"day":q["edition_date"],"completed_at":q["completed_at"],"validator_ref":q["validator_ref"],"selected_item_ids":q["selected_item_ids"],"receipt_health":q["receipt_health"],"previous":previous}
+        if op=="daily_ready":return daily.ready_record(v,**common,cutoff_jst=q.get("cutoff_jst","08:30"))
+        return daily.evening_ready_record(v,**common,earlier_published_items=q["earlier_published_items"])
     h=v["header"]
     def path(s):return p.receipt_path(role,h["kind"],h["post_id"],h["revision"],s)
-    previous=validated(q["previous"],role,now,q.get("previous_post_evaluation_at"),True) if q.get("previous") is not None else None
-    other="fumibato" if role=="hagoromo" else "hagoromo"
-    target=validated(q["reply_target"],other,now,historical=True) if q.get("reply_target") is not None else None
     d=receipt(q.get("decision"),role,path("decision"))
     claim=receipt(q.get("claim"),role,path("claim"))
     ack=receipt(q.get("ack"),role,path("ack"))

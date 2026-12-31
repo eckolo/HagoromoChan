@@ -14,7 +14,7 @@ MAX_ENTRIES=600
 UUID=r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 STEM=r"(?:morning|evening|extra|letter)-"+UUID+r"-r(?:0[1-9]|[1-9][0-9])"
 POST=re.compile(STEM+r"\.md\Z")
-RECEIPT=re.compile(STEM+r"-(?:decision|claim|ack)\.json\Z")
+RECEIPT=re.compile(STEM+r"-(?:decision|claim|ack|received|rejected)\.json\Z")
 FID=re.compile(r"id:[A-Za-z0-9_-]{1,128}\Z")
 REV=re.compile(r"[a-fA-F0-9]{8,128}\Z")
 NS=re.compile(r"ns:[0-9]+//.+\Z")
@@ -26,11 +26,11 @@ def require(ok,code):
     if not ok:raise BoundaryError(code)
 
 def folder(role,box):
-    require(role in ROLES and box in ("inbox","receipts"),"scope")
+    require(role in ROLES and box in ("inbox","received","rejected","receipts"),"scope")
     return ROOT+"/"+role+"/"+box
 
 def regex(box):
-    return POST if box=="inbox" else RECEIPT
+    return RECEIPT if box=="receipts" else POST
 
 def is_id(s):return isinstance(s,str) and FID.fullmatch(s) is not None
 def check_path(path,role,box):
@@ -77,7 +77,7 @@ def capture(snapshot,role,box="inbox",*,_receipt_extra_lf=False):
     # additionally requires the closed schema and concrete identity verification
     # at the designated call sites; generic JSON capture remains strict.
     if len(raw)==a["size"]+1 and raw.endswith(b"\n") and not raw.endswith(b"\r\n"):
-        if box=="inbox":
+        if box in ("inbox","received","rejected"):
             raw=raw[:-1]
         elif box=="receipts" and _receipt_extra_lf:
             raw=raw[:-1]
@@ -95,6 +95,12 @@ def _check_normalized_receipt(raw,path,role):
     """
     obj=p.parse(raw)
     require(type(obj) is dict,"receipt_shape")
+    if path.endswith(("-received.json","-rejected.json")):
+        import archive_policy as archive
+        archive.check_record_shape(obj,role,expected_path=path)
+        compact=json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8")
+        require(raw in (compact,compact+b"\n"),"receipt_extraction_shape")
+        return
     common={"schema_version","post_id","revision","kind","sender","recipient",
             "source_file_id","source_rev","source_server_modified","content_sha256","delivery_id"}
     extras={

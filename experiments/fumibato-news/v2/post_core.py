@@ -202,6 +202,10 @@ MAX_SOURCES = 5
 MAX_HEADER_BYTES = 98304
 MAX_BODY_BYTES = 65536
 MAX_AGE = dt.timedelta(hours=24)
+LETTER_MAX_AGE = dt.timedelta(days=7)
+
+def post_age(kind):
+    return LETTER_MAX_AGE if kind == "letter" else MAX_AGE
 
 
 def inbox_path(recipient, kind, post_id, revision):
@@ -412,7 +416,7 @@ def validate_post(raw, metadata_before, metadata_after, now, *,
     created = utc(h["created_at"])
     req(created <= now, "future")
     if not historical:
-        req(now-created <= MAX_AGE, "stale")
+        req(now-created <= post_age(h["kind"]), "stale")
     if revision == 1:
         req(h["supersedes"] is None, "correction")
     else:
@@ -577,7 +581,7 @@ def intake_decision(v, *, now, previous=None, reply_target=None, decision=None,
     verify_previous(v, previous)
     verify_reply(v, reply_target)
     fresh = (not v["historical"] and utc(v["header"]["created_at"]) <= now.astimezone(UTC)
-             <= utc(v["header"]["created_at"])+MAX_AGE)
+             <= utc(v["header"]["created_at"])+post_age(v["header"]["kind"]))
     if decision is None:
         req(claim is None and ack is None and not fresh_claim_verified and local_attempt_id is None,
             "receipt_conflict")
