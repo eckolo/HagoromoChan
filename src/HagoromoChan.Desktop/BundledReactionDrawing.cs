@@ -173,12 +173,12 @@ internal sealed class BundledReactionDrawing
             void LoadCells(string path, int first, int length)
             {
                 var sheet = LoadBitmap(path);
-                if (sheet.PixelWidth != LocalMotionCells.Width * length || sheet.PixelHeight != LocalMotionCells.Height)
+                if (sheet.PixelWidth != LocalMotionCells.Width * length || sheet.PixelHeight != LocalMotionCells.HeightFor(key))
                     throw new InvalidDataException($"同梱の個別動作素材 {path} のセル寸法が不正です。");
                 for (var i = 0; i < length; ++i)
                 {
                     var cell = new CroppedBitmap(sheet, new Int32Rect(i * LocalMotionCells.Width, 0,
-                        LocalMotionCells.Width, LocalMotionCells.Height));
+                        LocalMotionCells.Width, LocalMotionCells.HeightFor(key)));
                     cell.Freeze();
                     cells[first + i] = cell;
                 }
@@ -199,9 +199,9 @@ internal sealed class BundledReactionDrawing
         // The canvas and the sole baseline are identical to the bundled idle;
         // cell coordinates are never reflected, tilted or stretched.
         var anchor = new Point(_canvas.Width / 2,
-            _canvas.Bottom - (image.PixelHeight - LocalMotionCells.FootY) * scale);
+            _canvas.Bottom - (image.PixelHeight - LocalMotionCells.FootYFor(key)) * scale);
         var bounds = new Rect(anchor.X - LocalMotionCells.FootX * scale,
-            anchor.Y - LocalMotionCells.FootY * scale,
+            anchor.Y - LocalMotionCells.FootYFor(key) * scale,
             image.PixelWidth * scale, image.PixelHeight * scale);
         var drawing = new DrawingGroup();
         using (var context = drawing.Open())
@@ -253,7 +253,6 @@ internal sealed class BundledReactionDrawing
             "review" => Draw(Pose.Down),
             "failed" => Draw(Pose.Concerned),
             "farewell" => Draw(Pose.Farewell, (int)Math.Round(9 * arc * arc)),
-            "jumping" => Draw(Pose.Jump, (int)Math.Round(12 * arc)),
             _ => RestingImage
         };
     }
@@ -283,7 +282,7 @@ internal sealed class BundledReactionDrawing
         var width = cell.PixelWidth * scale;
         var height = cell.PixelHeight * scale;
         var left = (_canvas.Width - width) / 2;
-        var lift = pose == Pose.Jump ? step * _canvas.Height / 200 : 0;
+        var lift = 0d; // wave and jump now carry their movement in authored cells.
         var top = Math.Max(0, _canvas.Height - height - lift);
         var drawing = new DrawingGroup();
         if (pose is Pose.Thinking or Pose.Farewell)
