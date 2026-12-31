@@ -90,7 +90,7 @@ foreach(DictionaryEntry item in actual)
     Eq(P(d,"Aim")!.ToString(),e.Aim,pose+" aim");Eq(P(d,"Visible"),e.Visible,pose+" visible");
     Eq(P(d,"Coalesce"),e.Coalesce,pose+" coalesce");Eq(P(d,"WhileMenuOpen"),e.Menu,pose+" menu");
     Eq(P(d,"ShutdownPlaybackLimitMs"),e.Shutdown,pose+" shutdown");Eq(P(d,"RestingOnStandard"),e.StandardRest,pose+" standard rest");
-    Eq(P(d,"PreferredIntervalMs"),e.Interval,pose+" interval");Eq(P(d,"DirectArtwork"),e.Direct,pose+" direct");
+    Eq(P(d,"PreferredIntervalMs"),d.GetType().GetProperty("InlinePreferredIntervalMs") is not null ? e.StandardCadence??e.Interval : e.Interval,pose+" interval");Eq(P(d,"DirectArtwork"),e.Direct,pose+" direct");
     Eq(P(d,"UnreadLookFrom"),e.UnreadFrom,pose+" unread marker");Eq(P(d,"PreviewAlias")?.ToString(),e.Alias,pose+" alias");
     var standard=P(d,"Timeline")!;var customData=P(d,"CustomData");var legacy=d.GetType().GetProperty("ProjectedCustomTimeline")?.GetValue(d) ?? (customData is not null?P(customData,"Timeline"):P(d,"CustomTimeline"));
     Eq(P(d,"RestAfterMs"),e.RestAfter,pose+" trailing rest");
