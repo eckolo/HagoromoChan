@@ -30,6 +30,7 @@ internal static class LocalMotionCells
             [PeekLeft] = "menu-peek-left", [PeekRight] = "menu-peek-right", [TiltLeft] = "conversation-open"
         };
     public static bool Contains(string key) => Keys.Contains(key, StringComparer.Ordinal);
+    public static int CountFor(string key) => key is PeekLeft or PeekRight ? 4 : Count;
 }
 
 // ReadMessagesAsync passes the sequence-ordered desktop history after its last page succeeds.
@@ -193,7 +194,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         bool Coalesce = false, string? DirectArtwork = null, double? UnreadLookFrom = null,
         bool WhileMenuOpen = false, string? LeftArtwork = null, int? ShutdownPlaybackLimitMs = null,
         PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null, bool RestingOnStandard = false, int? PreferredIntervalMs = null);
-    private readonly record struct Queued(MotionDefinition Definition, long At, bool FaceLeft);
+    private readonly record struct Queued(MotionDefinition Definition, long At, bool FaceLeft, bool SkipUnstartedConversationGreeting = false);
     private readonly record struct Playing(MotionDefinition Definition, ReactionTimeline Timeline, long Started, string Artwork, long? EligibleAfter = null)
     {
         public ReactionPose Pose => Definition.Pose;
@@ -215,6 +216,25 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             new(returnMs, false, 0, 0, 2)];
         return new(false, restMs == 0 ? drawings : [.. drawings, new(restMs, true, 0, 0, ShowResting: true)]);
     }
+
+    // Two authored performances, composed by the existing event timeline.
+    // Notice: questioning expression, glance toward the actual window,
+    // straight head; give the questioning expression its own hold, then
+    // return the eyes promptly before the hand rises.
+    // Greeting: front-facing eyes and the preferred left-inclined smile with chest
+    // hand, then release. Keep the meaningful holds, not additional poses.
+    private const int ConversationOpenReturnStartMs = 420;
+    private const int ConversationOpenReturnMs = 100;
+    private const int ConversationOpenGreetingStartMs = ConversationOpenReturnStartMs + ConversationOpenReturnMs;
+    private const int ConversationOpenDrawnMs = ConversationOpenGreetingStartMs + 640 + 140;
+    private static readonly ReactionTimeline.Part[] ConversationNoticeMotion =
+        [new(ConversationOpenReturnStartMs, false, 0, 0, 0),
+         new(ConversationOpenReturnMs, false, 0, 0, 2)];
+    private static readonly ReactionTimeline.Part[] ConversationGreetingMotion =
+        [new(640, false, 0, 0, 1), new(140, false, 0, 0, 3)];
+    private static readonly ReactionTimeline ConversationOpenTimeline = new(false,
+        [.. ConversationNoticeMotion, .. ConversationGreetingMotion,
+         new(500, true, 0, 0, ShowResting: true)]);
 
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
@@ -284,10 +304,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580,
                 Preview: [new("head-tilt", "右の首傾げ", "右クリックメニューを開いたときの右向きの首傾げ"),
                     new("head-tilt-left", "左の首傾げ", "右クリックメニューを開いたときの左向きの首傾げ", FaceLeft: true)]),
-            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
+            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, ConversationOpenTimeline,
+                CustomTimeline: DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
                 Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440,
-                Preview: [new("peek-right", "右の会話窓を見る", "キャラクターをクリックして右側の会話窓を開くとき", LengthMs: 635),
-                    new("peek-left", "左の会話窓を見る", "キャラクターをクリックして左側の会話窓を開くとき", FaceLeft: true, LengthMs: 635)]),
+                Preview: [new("peek-right", "右の会話窓を見る", "キャラクターをクリックして右側の会話窓を開くとき", LengthMs: ConversationOpenDrawnMs),
+                    new("peek-left", "左の会話窓を見る", "キャラクターをクリックして左側の会話窓を開くとき", FaceLeft: true, LengthMs: ConversationOpenDrawnMs)]),
             new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
                 Visible: false, ShutdownPlaybackLimitMs: 450,
                 Preview: [new("conversation-close", "会話窓を閉じる仕草", "キャラクターをクリックして会話窓を閉じるとき", LengthMs: 635)]),
@@ -672,7 +693,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             if (greeting < 0) return;
             _pending.RemoveAt(greeting);
         }
-        _pending.Add(new Queued(spec, nowMs, faceLeft));
+        // Remember the stage at the actual explicit close observation, not
+        // its timestamp recalculated after later input holds. Only a not-yet
+        // started standard M124 greeting may be omitted. A reopened window
+        // removes this queued close through the existing visibility pruning.
+        var observedAt = _suspension == Suspension.Hold ? _suspendedAt : nowMs;
+        var skipUnstartedGreeting = !customArtwork && pose == ReactionPose.ConversationClose &&
+            _finite is { Pose: ReactionPose.ConversationOpen } opening &&
+            opening.Elapsed(observedAt) < ConversationOpenGreetingStartMs;
+        _pending.Add(new Queued(spec, nowMs, faceLeft, skipUnstartedGreeting));
         Advance(nowMs);
     }
 
@@ -691,9 +720,31 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         Prune(nowMs);
         if (_suspension != Suspension.None) return;
         var eligible = _pending.FindIndex(item => item.Definition.WhileMenuOpen == _menuOpen);
-        if (_finite is { } current && current.Elapsed(nowMs) < current.Timeline.Duration &&
-            (eligible < 0 || !current.CanYieldBetween(_pending[eligible].At, nowMs)))
-            return;
+        if (_finite is { } current && current.Elapsed(nowMs) < current.Timeline.Duration)
+        {
+            // For this one explicit close, finish the head/eye return but do
+            // not begin a new chest greeting towards an already closed window.
+            // No general yield boundary is added: earlier queued events,
+            // unrelated gestures, custom packs and already-started greetings
+            // retain their existing protected playback and queue order.
+            var closeBeforeGreeting = eligible >= 0 &&
+                _pending[eligible].SkipUnstartedConversationGreeting && !_visible &&
+                current.Pose == ReactionPose.ConversationOpen;
+            // A closed window no longer warrants the long questioning hold.
+            // Advance only this still-eligible explicit close to the existing
+            // standing return pose, giving it its full 100ms. No new general
+            // yield point, no head/chest snap, and no queue reorder.
+            if (closeBeforeGreeting && current.Elapsed(nowMs) < ConversationOpenReturnStartMs)
+            {
+                current = current with { Started = nowMs - ConversationOpenReturnStartMs };
+                _finite = current;
+            }
+            var skipUnstartedGreeting = closeBeforeGreeting &&
+                current.Elapsed(nowMs) >= ConversationOpenGreetingStartMs;
+            var yieldForEvent = eligible >= 0 &&
+                (current.CanYieldBetween(_pending[eligible].At, nowMs) || skipUnstartedGreeting);
+            if (!yieldForEvent) return;
+        }
         _finite = null;
 
         var demand = Demand(nowMs);
