@@ -48,8 +48,11 @@ internal sealed class CharacterReactionArtwork
         if (_idleArtwork.TryGetValue(action, out var available)) return available;
         try
         {
-            // Loading an indexed frame validates the entire atlas. Probe the final
-            // closed-eye frame for the shared single/double-blink definition.
+            // An indexed atlas is validated on load. The standard blink also
+            // has an independently drawn half lid; prepare both poses before
+            // an idle/unread blink can be scheduled.
+            if (action is CharacterReactionState.EyeBlinkArtwork or CharacterReactionState.UnreadBlinkArtwork)
+                _ = Frame(action, 0, cell: 0);
             _ = Frame(action, 0, cell: 1);
             available = true;
         }
@@ -63,9 +66,9 @@ internal sealed class CharacterReactionArtwork
         return _idleArtwork[action] = available;
     }
 
-    // Optional idle-time preparation on the owning dispatcher. Atlas decode
-    // and all indexed DrawingImages are created before a time-critical
-    // contextual presentation whenever idle startup permits it.
+    // Prepare on the owning dispatcher before a time-critical gesture.
+    // Startup decoding and indexed Drawings precede the playback clock;
+    // contextual artwork can be prepared later during idle startup.
     internal void PrepareStandardLocalMotion(string action)
     {
         if (!LocalMotionCells.Contains(action) || !HasStandardIdleArtwork(action)) return;

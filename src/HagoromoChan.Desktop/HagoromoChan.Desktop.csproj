@@ -19,6 +19,7 @@
     <Resource Include="Assets/LocalActions/*.png" />
     <Resource Include="Assets/WorkActivity/*.png" />
     <Resource Include="Assets/MascotReactions.png" />
+    <Resource Include="Assets/MascotHalfBlink.png" />
     <Resource Include="Assets/MascotThinkingBody.png" />
     <Resource Include="Assets/MascotThinkingHead.png" />
     <Resource Include="Assets/MascotThinkingEyes.png" />

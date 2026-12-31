@@ -1,0 +1,73 @@
+"""Reproduce the experimental six-drawing startup bow sheet; not a runtime transform.
+Run from repository root: python artwork-review/startup-bow/continuity/register.py
+Requires Pillow, numpy, scipy. Generated drawings are preserved as source.
+"""
+from pathlib import Path
+from PIL import Image
+import numpy as np
+import scipy.ndimage as ndi
+ROOT=Path(__file__).resolve().parents[3]
+HERE=Path(__file__).resolve().parent
+ASSETS=ROOT/'src/HagoromoChan.Desktop/Assets'
+source=Image.open(HERE/'source.png').convert('RGBA')
+neutral=Image.open(ASSETS/'MascotReactions.png').convert('RGBA').crop((0,0,288,368))
+base=np.array(neutral); H,W=base.shape[:2]; Y=np.arange(H)[:,None]
+assert source.size==(1536,1024)
+scale=234/298
+# Common image scale for all drawings. Register translations by the source
+# feet first, then the sagittal face landmark. No per-pose scaling or warping.
+moves=[(-1,7),(-2,6),(-1,5),(-4,9),(-1,6),(-1,7)]
+def color_body_mask(a):
+    r,g,b,al=a.transpose(2,0,1).astype(int)
+    cold=(b>=r*.99)&(b>=g*.98)&(al>20)&(Y>=178)
+    cold[225:]=al[225:]>0
+    cold=ndi.binary_fill_holes(ndi.binary_closing(cold,iterations=1))
+    labels,_=ndi.label(cold); ids=np.unique(labels[225:]); ids=ids[ids!=0]
+    cold=np.isin(labels,ids); top=np.full(W,225)
+    for x in range(W):
+        ys=np.where(cold[:,x])[0]
+        if len(ys):top[x]=ys.min()
+    top=ndi.median_filter(np.minimum(top,225),size=5)
+    return Y>=top[None,:]
+def feather_mask(a,mask):
+    # Antialias only the spatial cut of a drawn layer, not between poses.
+    # Blend alpha over one source pixel at the contour; retain interior.
+    coverage=ndi.gaussian_filter(mask.astype(float),sigma=.45)
+    a=a.copy(); a[:,:,3]=np.rint(a[:,:,3]*coverage).astype(np.uint8)
+    a[a[:,:,3]==0]=0
+    return a
+def rgba_crop(i):
+    z=source.crop((i%3*512,i//3*512,(i%3+1)*512,(i//3+1)*512))
+    a=np.array(z);m=a[:,:,3]>=128; y,x=np.where(m&(np.indices(m.shape)[0]>=438))
+    cx=(x.min()+x.max())/2;cy=y.max()
+    a[a[:,:,3]==0]=0; a[:,:,3]=np.minimum(255,np.rint(a[:,:,3].astype(float)*255/254)).astype(np.uint8)
+    z=Image.fromarray(a)
+    inv=1/scale; dx=cx-143/scale; dy=cy-359/scale
+    z=z.transform((W,H),Image.Transform.AFFINE,(inv,0,dx,0,inv,dy),Image.Resampling.BICUBIC)
+    a=np.array(z);a[a[:,:,3]==0]=0
+    return a
+def make_cells():
+    # The pose-specific face, fringe, eyes, ornament and chin are actual
+    # independently drawn cells. Preserve the accepted original outfit/body.
+    # Hair is in front of the collar; its changing occlusion is retained.
+    body=feather_mask(base,color_body_mask(base));body[225:]=base[225:]
+    cells=[]
+    for i,(dx,dy) in enumerate(moves):
+        a=rgba_crop(i)
+        mask=~color_body_mask(a);mask[222:]=False
+        a=feather_mask(a,mask)
+        h=Image.new('RGBA',(W,H));h.alpha_composite(Image.fromarray(a),(dx,dy))
+        z=Image.fromarray(body);z.alpha_composite(h)
+        zz=np.array(z)
+        # This scene is a standing head/upper-body bow; the belt and legs do
+        # not move. Remove cut-edge remnants on the fixed lower garment.
+        zz[222:]=base[222:]
+        zz[zz[:,:,3]==0]=0
+        cells.append(Image.fromarray(zz))
+    return cells
+if __name__=='__main__':
+    cells=make_cells()
+    out=Image.new('RGBA',(W*len(cells),H))
+    for i,c in enumerate(cells):
+        out.paste(c,(i*W,0))
+    out.save(HERE/'candidate.png')

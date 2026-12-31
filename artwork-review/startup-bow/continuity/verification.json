@@ -1,0 +1,130 @@
+{
+  "geometry": [
+    {
+      "top": 11,
+      "width": 234,
+      "hairCenter": 137.5,
+      "faceCenter": [
+        145.9652152152152,
+        164.58633633633633
+      ],
+      "petalCenter": [
+        80.92964824120602,
+        100.48743718592965
+      ],
+      "beltDiff": 0,
+      "feetDiff": 0
+    },
+    {
+      "top": 13,
+      "width": 234,
+      "hairCenter": 140.5,
+      "faceCenter": [
+        144.61255924170615,
+        165.7244075829384
+      ],
+      "petalCenter": [
+        81.04406779661016,
+        110.37288135593221
+      ],
+      "beltDiff": 0,
+      "feetDiff": 0
+    },
+    {
+      "top": 23,
+      "width": 234,
+      "hairCenter": 140.5,
+      "faceCenter": [
+        143.80700822936024,
+        174.9508893018317
+      ],
+      "petalCenter": [
+        76.76981132075471,
+        119.5320754716981
+      ],
+      "beltDiff": 0,
+      "feetDiff": 0
+    },
+    {
+      "top": 37,
+      "width": 231,
+      "hairCenter": 141.0,
+      "faceCenter": [
+        144.25411334552103,
+        179.1491250979368
+      ],
+      "petalCenter": [
+        74.48178137651821,
+        131.04048582995952
+      ],
+      "beltDiff": 0,
+      "feetDiff": 0
+    },
+    {
+      "top": 43,
+      "width": 232,
+      "hairCenter": 142.5,
+      "faceCenter": [
+        144.05505909484,
+        182.03228596137217
+      ],
+      "petalCenter": [
+        74.63786008230453,
+        140.70781893004116
+      ],
+      "beltDiff": 0,
+      "feetDiff": 0
+    },
+    {
+      "top": 22,
+      "width": 235,
+      "hairCenter": 142.0,
+      "faceCenter": [
+        144.60502692998205,
+        171.97127468581687
+      ],
+      "petalCenter": [
+        77.52836879432624,
+        115.83687943262412
+      ],
+      "beltDiff": 0,
+      "feetDiff": 0
+    },
+    {
+      "top": 13,
+      "width": 237,
+      "hairCenter": 141.0,
+      "faceCenter": [
+        143.77904040404042,
+        166.86944444444444
+      ],
+      "petalCenter": [
+        79.01980198019803,
+        112.74587458745874
+      ],
+      "beltDiff": 0,
+      "feetDiff": 0
+    }
+  ],
+  "order": [
+    0,
+    1,
+    2,
+    3,
+    2,
+    4,
+    5
+  ],
+  "exposure": [
+    60,
+    65,
+    75,
+    600,
+    65,
+    85,
+    70
+  ],
+  "negativeControls": 5,
+  "apngDecoded": "native/dark/light exact pixels and duration",
+  "spriteSha256": "28d7ce305a5f4e91bd50c8754d00866e15afb4e2902fc8540cf92f3296463170"
+}
