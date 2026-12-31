@@ -133,6 +133,8 @@
 | MGMT-125 | M124の登録 | 管理 | M41・採番照合 | `milestone/MGMT-125-register-conversation-open-curiosity` | [MGMT-125](milestones/MGMT-125.md) |
 | M126 | 既存モーションの作画・再生連続性改善 | 中高（起動時お辞儀は優先、他は段階） | M09・M21・M41・M53の既存演出、M33通常待機の回帰。M108・M124候補は各担当で別途管理 | `milestone/M126-motion-continuity` | [M126](milestones/M126.md) |
 | MGMT-127 | M126の調査結果・改善範囲登録 | 管理 | 採番・既存演出との範囲照合 | `milestone/MGMT-127-register-motion-continuity` | [MGMT-127](milestones/MGMT-127.md) |
+| M128 | モーションデータと起動タイミング定義の分離 | 高（M126の作画修正と競合しない段階で実装） | M21・M41・M53の既存再生/発動規則、M126共通bowの先行例、M108・M124の既存候補 | `milestone/M128-motion-data-trigger-separation` | [M128](milestones/M128.md) |
+| MGMT-129 | M128の登録・全体設計文書の整備 | 管理 | 採番・M126との範囲照合 | `milestone/MGMT-129-register-motion-data-trigger-separation` | [MGMT-129](milestones/MGMT-129.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
