@@ -19,10 +19,18 @@ public partial class MainWindow
     private bool _gazeSampling;
     private bool _reactionsClosed;
     private bool _mascotFirstFrame;
+    private bool _startupArtworkPrepared;
 
     private void ObserveInitialMascotFrame()
     {
         if (!_initialized || !_mascotFirstFrame) return;
+        if (!_startupArtworkPrepared)
+        {
+            _startupArtworkPrepared = true;
+            if (AnimationsEnabled) _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Startup);
+        }
+        // Date the gesture after the standard atlas has been decoded, never
+        // spend the first authored exposure on cold preparation.
         _reactions.ObserveStartup(_initialized, _mascotFirstFrame, Environment.TickCount64);
         RenderReactions(this, EventArgs.Empty);
     }

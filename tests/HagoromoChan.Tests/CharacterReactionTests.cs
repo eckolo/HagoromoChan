@@ -202,12 +202,25 @@ internal static class CharacterReactionTests
         startup.ObserveStartup(initialized: true, firstFrameRendered: false, 0);
         Check(startup.Sample(1).Pose == ReactionPose.Idle, "a loaded but not yet painted mascot never bows");
         startup.ObserveStartup(initialized: true, firstFrameRendered: true, 2);
-        Check(startup.Sample(201) is { ArtworkCell: 0, DurationMs: 1020 }, "the bow enters in 200 ms");
-        var bow = startup.Sample(202);
-        Check(bow is { Pose: ReactionPose.StartupBow, Artwork: LocalMotionCells.Startup, ArtworkCell: 1 },
-            "startup bows with a body change rather than gaze alone");
-        Check(startup.Sample(801).ArtworkCell == 1 && startup.Sample(802).ArtworkCell == 2 && startup.Sample(1021).ArtworkCell == 2,
-            "the bow holds 600 ms at the apex and returns in 220 ms");
+        // Independent expected sequence and every inclusive/exclusive boundary.
+        // The standard bow gains true in-betweens while keeping the old protected duration.
+        var expectedBow = new (int Start, int End, int Cell)[]
+        { (0,60,0), (60,125,1), (125,200,2), (200,800,3), (800,865,2), (865,950,4), (950,1020,5) };
+        foreach (var (start, end, cell) in expectedBow)
+        {
+            foreach (var at in new[] { start, end - 1 })
+                Check(startup.Sample(2 + at) is { Pose: ReactionPose.StartupBow, Artwork: LocalMotionCells.Startup,
+                    DurationMs: 1020, SamplingIntervalMs: 30 } frame && frame.ArtworkCell == cell,
+                    $"Standard bow at {at}ms must show the independently expected cell {cell}");
+        }
+        Check(CharacterReactionState.PreviewMotions["startup-bow"].DurationMs == 1020,
+            "single preview retains whole updated standard bow");
+        var customBow = new CharacterReactionState(customArtwork: true);
+        customBow.ObserveStartup(true, true, 0);
+        Check(customBow.Sample(199).ArtworkCell == 0 && customBow.Sample(200).ArtworkCell == 1 &&
+              customBow.Sample(799).ArtworkCell == 1 && customBow.Sample(800).ArtworkCell == 2 &&
+              customBow.Sample(1019).ArtworkCell == 2 && customBow.Sample(1020).Pose == ReactionPose.Idle,
+              "custom pack retains its three-cell bow timeline");
         startup.ObserveStartup(initialized: true, firstFrameRendered: true, 1022);
         Check(startup.Sample(1022).Pose == ReactionPose.Idle && !startup.WaitingForReply,
             "repeated first-frame callbacks do not bow or mutate the relay");
@@ -352,31 +365,62 @@ internal static class CharacterReactionTests
             var motion = new CharacterReactionState();
             start(motion);
             Check(motion.Sample(0).DurationMs == drawnMs + restMs, $"complete motion duration: {key}");
-            var exposures = new int[3];
+            var exposures = new int[key == LocalMotionCells.Startup ? 6 : 3];
             for (var ms = 0; ms < drawnMs; ms++)
             {
                 var frame = motion.Sample(ms);
-                Check(frame.Artwork == key && frame.ArtworkCell is >= 0 and < 3, "gesture has three authored cells");
+                Check(frame.Artwork == key && frame.ArtworkCell >= 0 && frame.ArtworkCell < exposures.Length, "gesture has its expected authored cells");
                 exposures[frame.ArtworkCell]++;
             }
-            Check(exposures[0] is >= 100 and <= 220 && exposures[2] is >= 100 and <= 220 &&
-                  exposures[1] >= 400 && exposures[1] > Math.Max(exposures[0], exposures[2]),
-                $"moving drawings remain brief but visible, with a distinct held pose: {key}");
+            if (key == LocalMotionCells.Startup)
+                Check(exposures.SequenceEqual(new[] { 60,65,140,600,85,70 }),
+                    "bow has all six authored drawings, one reused adjacent return pose, and separate hold");
+            else
+                Check(exposures[0] is >= 100 and <= 220 && exposures[2] is >= 100 and <= 220 &&
+                      exposures[1] >= 400 && exposures[1] > Math.Max(exposures[0], exposures[2]),
+                    $"moving drawings remain brief but visible, with a distinct held pose: {key}");
         }
+        // Observe every possible nominal 30 ms timer offset, including one missed
+        // tick (60 ms maximum gap). A Background-priority dispatcher can stall
+        // longer than that; this proves the schedule, not actual WPF presentation.
+        for (int offset = 0; offset < 30; ++offset)
+        for (int missed = -1; missed < 35; ++missed)
+        {
+            var motion = new CharacterReactionState(); motion.ObserveStartup(true,true,0);
+            var observed = new List<int>(); int n = 0;
+            for (int t = offset; t < 1020; t += 30, ++n)
+            {
+                if (n == missed) continue;
+                var f = motion.Sample(t);
+                if (f.Artwork != LocalMotionCells.Startup) continue;
+                if (observed.Count == 0 || observed[^1] != f.ArtworkCell) observed.Add(f.ArtworkCell);
+            }
+            Check(observed.SequenceEqual(new[] {0,1,2,3,2,4,5}),
+                $"bow at nominal sampling offset {offset}, missed tick {missed}");
+        }
+        // Negative timing control: a required 20 ms intermediate pose at
+        // 25--45 ms is invisible at the old 0/50/100 ms sampling cadence.
+        var tooFast = new ReactionTimeline(false, new ReactionTimeline.Part(25,false,0,0,0),
+            new ReactionTimeline.Part(20,false,0,0,1),new ReactionTimeline.Part(55,false,0,0,2));
+        Check(new[] {0,50,100}.Select(t => tooFast.Cell(t)).Where(c=>c>=0).SequenceEqual(new[] {0,2}) &&
+              !new[] {0,50,100}.Select(t=>tooFast.Cell(t)).Contains(1),
+              "the skipped-20-ms intermediate timing counterexample must be detected");
         foreach (var (key, _, _, start) in definitions)
-        foreach (var skippedTick in Enumerable.Range(-1, 23))
+        foreach (var skippedTick in Enumerable.Range(-1, key == LocalMotionCells.Startup ? 37 : 23))
         {
             var motion = new CharacterReactionState();
             start(motion);
             var frames = new List<int>();
-            for (var tick = 0; tick <= 1050; tick += 50)
+            var interval = key == LocalMotionCells.Startup ? 30 : 50;
+            for (var tick = 0; tick <= 1050; tick += interval)
             {
-                if (tick / 50 == skippedTick) continue; // one 100 ms render gap
+                if (tick / interval == skippedTick) continue; // one missed nominal render
                 var frame = motion.Sample(tick);
                 if (frame.Artwork == key && (frames.Count == 0 || frames[^1] != frame.ArtworkCell))
                     frames.Add(frame.ArtworkCell);
             }
-            Check(frames.SequenceEqual(new[] { 0, 1, 2 }), $"all drawn phases remain visible in order: {key}");
+            var expected = key == LocalMotionCells.Startup ? new[] { 0,1,2,3,2,4,5 } : new[] { 0,1,2 };
+            Check(frames.SequenceEqual(expected), $"all drawn phases remain visible in order: {key}");
         }
     }
 

@@ -152,16 +152,17 @@ internal sealed class BundledReactionDrawing
 
     public ImageSource LocalFrame(string key, int index)
     {
-        if (!LocalMotionCells.Contains(key) || index < 0 || index >= LocalMotionCells.Count)
+        var count = LocalMotionCells.CountFor(key);
+        if (!LocalMotionCells.Contains(key) || index < 0 || index >= count)
             return RestingImage;
         if (_localDrawings.TryGetValue((key, index), out var artwork)) return artwork;
         if (!_localSheets.TryGetValue(key, out var cells))
         {
             var sheet = LoadBitmap($"LocalActions/{key}.png");
-            if (sheet.PixelWidth != LocalMotionCells.Width * LocalMotionCells.Count ||
+            if (sheet.PixelWidth != LocalMotionCells.Width * count ||
                 sheet.PixelHeight != LocalMotionCells.Height)
                 throw new InvalidDataException($"同梱の個別動作素材 {key} のセル寸法が不正です。");
-            cells = new BitmapSource[LocalMotionCells.Count];
+            cells = new BitmapSource[count];
             for (var i = 0; i < cells.Length; ++i)
             {
                 var cell = new CroppedBitmap(sheet, new Int32Rect(

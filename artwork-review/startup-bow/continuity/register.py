@@ -16,7 +16,7 @@ assert source.size==(1536,1024)
 scale=234/298
 # Common image scale for all drawings. Register translations by the source
 # feet first, then the sagittal face landmark. No per-pose scaling or warping.
-moves=[(1,7),(0,6),(1,5),(-2,9),(1,6),(1,7)]
+moves=[(-1,7),(-2,6),(-1,5),(-4,9),(-1,6),(-1,7)]
 def color_body_mask(a):
     r,g,b,al=a.transpose(2,0,1).astype(int)
     cold=(b>=r*.99)&(b>=g*.98)&(al>20)&(Y>=178)
@@ -58,7 +58,11 @@ def make_cells():
         a=feather_mask(a,mask)
         h=Image.new('RGBA',(W,H));h.alpha_composite(Image.fromarray(a),(dx,dy))
         z=Image.fromarray(body);z.alpha_composite(h)
-        zz=np.array(z);zz[zz[:,:,3]==0]=0
+        zz=np.array(z)
+        # This scene is a standing head/upper-body bow; the belt and legs do
+        # not move. Remove cut-edge remnants on the fixed lower garment.
+        zz[222:]=base[222:]
+        zz[zz[:,:,3]==0]=0
         cells.append(Image.fromarray(zz))
     return cells
 if __name__=='__main__':

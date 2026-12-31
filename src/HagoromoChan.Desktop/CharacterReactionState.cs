@@ -30,6 +30,9 @@ internal static class LocalMotionCells
             [PeekLeft] = "menu-peek-left", [PeekRight] = "menu-peek-right", [TiltLeft] = "conversation-open"
         };
     public static bool Contains(string key) => Keys.Contains(key, StringComparer.Ordinal);
+    // Existing/custom local sheets retain the default three cells. Standard
+    // artwork can independently provide additional individually drawn poses.
+    public static int CountFor(string key) => key == Startup ? 6 : Count;
 }
 
 // ReadMessagesAsync passes the sequence-ordered desktop history after its last page succeeds.
@@ -216,6 +219,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         return new(false, restMs == 0 ? drawings : [.. drawings, new(restMs, true, 0, 0, ShowResting: true)]);
     }
 
+    // Same 200/600/220 ms user-facing duration and protected boundary. The
+    // return leads with the adjacent drawn closed-eye pose, then two separate
+    // recovery drawings. The uneven position increments produce an ease.
+    private static readonly ReactionTimeline StartupBowTimeline = new(false,
+        new(60, false, 0, 0, 0), new(65, false, 0, 0, 1), new(75, false, 0, 0, 2),
+        new(600, false, 0, 0, 3), new(65, false, 0, 0, 2),
+        new(85, false, 0, 0, 4), new(70, false, 0, 0, 5));
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
         [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
@@ -278,8 +288,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true,
                 Preview: [new("jump", "跳ねる", "新しいアシスタント発言が届いたときに跳ねる")]),
             new(ReactionPose.Shutdown, "farewell", FarewellTimeline, PreviewAlias: ReactionPose.Farewell),
-            new(ReactionPose.StartupBow, LocalMotionCells.Startup, DrawnGesture(enterMs: 200, holdMs: 600, returnMs: 220),
-                ShutdownPlaybackLimitMs: 710, Preview: [new("startup-bow", "起動時のお辞儀", "アプリ起動後、最初の表示が整ったときの挨拶")]),
+            new(ReactionPose.StartupBow, LocalMotionCells.Startup, StartupBowTimeline,
+                DrawnGesture(enterMs: 200, holdMs: 600, returnMs: 220),
+                ShutdownPlaybackLimitMs: 710, PreferredIntervalMs: 30, Preview: [new("startup-bow", "起動時のお辞儀", "アプリ起動後、最初の表示が整ったときの挨拶")]),
             new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 480, returnMs: 140),
                 Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580,
                 Preview: [new("head-tilt", "右の首傾げ", "右クリックメニューを開いたときの右向きの首傾げ"),
