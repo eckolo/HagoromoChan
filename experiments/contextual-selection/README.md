@@ -33,3 +33,7 @@ python3 experiments/contextual-selection/evaluate.py --endpoint http://127.0.0.1
 [Qwen3-4B-GGUF 固定Q4_K_M](https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf): 2497280256 bytes、sha256 `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5`。
 
 測定は同じCPUエンジン、4スレッド、context 1024、parallel 1、非思考、温度0、固定seed 42、最大32出力トークン、選択肢をenumに限定するJSON schema。公開モデルのbyte検証と終了は作業側の一時環境で行う。CPU測定の結果は使用者のRTX 5050 Laptop実速度・空きVRAM・実アプリ負荷を表さない。
+
+## 品質の再照合と独立レビュー
+
+[目的・全Trigger分類・Hermes実行条件・比較の次工程](results/20270101-quality-scope.md)。先行24ケースは境界・実測の基礎のみ。速度や静止選好を選定品質と同一視しない。閉じたD2提案のオフラインレビューは `python3 policy_review.py --self-test`、`python3 policy_review.py --train-packet`、`python3 policy_review.py --proposal <file>`（任意の外部JSONは不信データとして検証）。ユーザーまたは本番の設定を変更しない。実Triggerの独立棚卸しは `python3 coverage_review.py ../../src/HagoromoChan.Desktop/MotionTriggerCatalog.cs ../../src/HagoromoChan.Desktop/MotionIdleCatalog.cs --self-test` をこのディレクトリで実行。これは実時間の選定品質ではない。
