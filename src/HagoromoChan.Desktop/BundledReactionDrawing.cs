@@ -238,7 +238,6 @@ internal sealed class BundledReactionDrawing
         return action switch
         {
             "review" => Draw(Pose.Down),
-            "failed" => Draw(Pose.Concerned),
             "waving" => Draw(Pose.Wave, (int)Math.Round(2 * arc)),
             "farewell" => Draw(Pose.Farewell, (int)Math.Round(9 * arc * arc)),
             "jumping" => Draw(Pose.Jump, (int)Math.Round(12 * arc)),

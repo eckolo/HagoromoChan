@@ -198,6 +198,57 @@ internal static class CharacterReactionTests
 
     public static void LocalMascotActions()
     {
+        // The failed-send entry and finite protected 800ms remain; standard
+        // cells are authored, with actual approach/contact/release.
+        var expectedFailure=new (int Start,int End,int Cell)[]
+        { (0,60,0),(60,120,1),(120,180,2),(180,250,3),(250,320,4),
+          (320,550,5),(550,615,6),(615,680,7),(680,740,8),(740,800,9) };
+        var failed=new CharacterReactionState();failed.Fail(100);
+        foreach(var (start,end,cell) in expectedFailure)
+        foreach(int at in new[]{start,end-1})
+        {
+            var f=failed.Sample(100+at);
+            Check(f is {Pose:ReactionPose.Failed,Artwork:"failed",DurationMs:800,SamplingIntervalMs:30}
+                && f.ArtworkCell==cell,$"failed at {at}ms uses independent cell {cell}");
+        }
+        Check(failed.Sample(900).Pose==ReactionPose.Idle,"failed original finite deadline");
+        var p=CharacterReactionState.PreviewMotions["failed"];
+        Check(p.DurationMs==800&&p.Artwork=="failed","failed preview duration and art");
+        foreach(var (start,end,cell) in expectedFailure)
+            Check(p.Timeline.Cell(p.TimelineTime(start))==cell&&p.Timeline.Cell(p.TimelineTime(end-1))==cell,
+                "actual failed preview phase");
+        var customFailed=new CharacterReactionState(customArtwork:true);customFailed.Fail(0);
+        Check(customFailed.Sample(0) is {Artwork:"failed",ArtworkCell:-1,SamplingIntervalMs:50} &&
+            customFailed.Sample(400).ArtworkProgress==.5 && customFailed.Sample(799).ArtworkCell==-1 &&
+            customFailed.Sample(800).Pose==ReactionPose.Idle,"legacy failed progress and timing unchanged");
+        for(int offset=0;offset<30;offset++)
+        for(int omitted=-1;omitted<27;omitted++)
+        {
+            var sampled=new CharacterReactionState();sampled.Fail(0);
+            var ticks=Enumerable.Range(0,27).Where(i=>i!=omitted)
+                .Select(i=>offset+i*30).Where(t=>t<800).ToArray();
+            foreach(var (start,end,cell) in expectedFailure)
+                Check(ticks.Any(t=>t>=start&&t<end&&sampled.Sample(t).ArtworkCell==cell),
+                    $"failed exposure {start}-{end}, offset {offset} one nominal skipped tick {omitted}");
+        }
+        var failedArrival=new CharacterReactionState();failedArrival.Fail(0);
+        failedArrival.Receive([Row(1,"arrival")],200);
+        Check(failedArrival.Sample(799).Pose==ReactionPose.Failed&&failedArrival.Sample(800).Pose==ReactionPose.Jump,
+            "incoming finite remains queued until existing failure boundary");
+        var heldFailure=new CharacterReactionState();heldFailure.Fail(0);
+        Check(heldFailure.Sample(320).ArtworkCell==5,"failure contact before input hold");
+        heldFailure.Suspend(true,350);Check(heldFailure.Sample(600).ArtworkCell==5,"held actual concerned contact");
+        heldFailure.Suspend(false,750);Check(heldFailure.Sample(949).ArtworkCell==5&&heldFailure.Sample(950).ArtworkCell==6&&
+            heldFailure.Sample(1200).Pose==ReactionPose.Idle,"hold preserves contact and return before finite deadline");
+        var disabledFailure=new CharacterReactionState();disabledFailure.Fail(0);disabledFailure.Sample(320);
+        disabledFailure.SetEnabled(false,330);Check(disabledFailure.Sample(330).Pose==ReactionPose.Still,"motion off immediate");
+        disabledFailure.SetEnabled(true,340);Check(disabledFailure.Sample(340).Pose==ReactionPose.Idle,"failure not replayed after off");
+        var exitingFailure=new CharacterReactionState();exitingFailure.Fail(0);exitingFailure.Sample(60);
+        exitingFailure.BeginShutdown(100,true);
+        Check(exitingFailure.Sample(799).Pose==ReactionPose.Failed&&exitingFailure.Sample(800).Pose==ReactionPose.Shutdown,
+            "shutdown still waits for original failure boundary");
+        exitingFailure.Sample(1500);Check(exitingFailure.ShutdownReady,"normal shutdown deadline retained");
+
         var startup = new CharacterReactionState();
         startup.ObserveStartup(initialized: true, firstFrameRendered: false, 0);
         Check(startup.Sample(1).Pose == ReactionPose.Idle, "a loaded but not yet painted mascot never bows");

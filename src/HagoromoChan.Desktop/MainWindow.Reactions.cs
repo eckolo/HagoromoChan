@@ -27,7 +27,11 @@ public partial class MainWindow
         if (!_startupArtworkPrepared)
         {
             _startupArtworkPrepared = true;
-            if (AnimationsEnabled) _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Startup);
+            if (AnimationsEnabled)
+            {
+                _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Startup);
+                _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Failed);
+            }
         }
         // Date the gesture after the standard atlas has been decoded, never
         // spend the first authored exposure on cold preparation.
@@ -113,6 +117,14 @@ public partial class MainWindow
             return;
         _reactions.SendAccepted(_reactionRequestId, Environment.TickCount64);
         _reactionRequestId = null;
+    }
+
+    private void PlaySendFailure()
+    {
+        // Prepare the local drawing before its playback clock, even if the
+        // failure arrives before first-render preparation or after DPI change.
+        if (AnimationsEnabled) _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Failed);
+        _reactions.Fail(Environment.TickCount64);
     }
 
     private void RenderReactions(object? sender, EventArgs e)

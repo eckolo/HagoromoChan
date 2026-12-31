@@ -337,7 +337,7 @@ public partial class MainWindow : Window
                         _attachmentReselect.Add(destination);
                     _pending = null;
                     _sendPresentation = null;
-                    _reactions.Fail(Environment.TickCount64);
+                    PlaySendFailure();
                     ShowSendFeedback((expiredAttachment
                         ? "未送信：添付の準備期限が切れました。添付メニューから選び直すか、添付なしにしてください。"
                         : "未送信：中継に拒否されました。下書きは全文残っています。") +
@@ -351,7 +351,7 @@ public partial class MainWindow : Window
             }
 
             if (_pending is null || error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict })
-                _reactions.Fail(Environment.TickCount64);
+                PlaySendFailure();
             var guidance = _pending is null
                 ? "送信内容を保存できませんでした。入力を残したまま、もう一度送信できます。"
                 : "送信結果を確認できません。「再試行」で同じメッセージの受付を確認します。";

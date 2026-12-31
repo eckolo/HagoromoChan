@@ -12,7 +12,7 @@ internal static class MotionPatternCoverage
     private static readonly string[] LocalKeys =
     [
         "startup-bow", "head-tilt-left", "head-tilt-right", "peek-left", "peek-right",
-        "conversation-close", "idle-glance-left", "idle-glance-right", "idle-breeze"
+        "conversation-close", "idle-glance-left", "idle-glance-right", "idle-breeze", "failed"
     ];
     private static readonly string[] PreviewKeys =
     [
@@ -41,7 +41,7 @@ internal static class MotionPatternCoverage
     internal static bool LocalPatternsMatch() =>
         CoversExactly(LocalMotionCells.Keys, LocalKeys) &&
         LocalMotionCells.Count == 3 &&
-        LocalKeys.All(key => LocalMotionCells.CountFor(key) == (key == "startup-bow" ? 6 : 3)) &&
+        LocalKeys.All(key => LocalMotionCells.CountFor(key) == (key switch { "startup-bow" => 6, "failed" => 10, _ => 3 })) &&
         LocalMotionCells.Width == 288 &&
         LocalMotionCells.Height == 368 && LocalMotionCells.FootX == 144 &&
         LocalMotionCells.FootY == 360;
