@@ -40,7 +40,11 @@ internal static class MotionPatternCoverage
 
     internal static bool LocalPatternsMatch() =>
         CoversExactly(LocalMotionCells.Keys, LocalKeys) &&
-        LocalMotionCells.Count == 3 && LocalKeys.All(k => LocalMotionCells.CountFor(k) == (k is "peek-left" or "peek-right" ? 4 : 3)) && LocalMotionCells.Width == 288 &&
+        LocalMotionCells.Count == 3 &&
+        LocalKeys.All(key => LocalMotionCells.CountFor(key) == (key is "startup-bow" or "conversation-close" ? 6 : key is "peek-left" or "peek-right" ? 4 : 3)) &&
+        CoversExactly(LocalMotionCells.StandardKeys, LocalKeys.Where(key => key != "conversation-close")) &&
+        LocalMotionCells.StandardKeyFor("conversation-close") == "startup-bow" &&
+        LocalMotionCells.Width == 288 &&
         LocalMotionCells.Height == 368 && LocalMotionCells.FootX == 144 &&
         LocalMotionCells.FootY == 360;
 
@@ -70,8 +74,22 @@ internal static class MotionPatternCoverage
             throw new InvalidCastException("The motion definition registry contains a non-pose key.");
         if (!CoversExactly(keys.Cast<ReactionPose>().Select(pose => pose.ToString()), PoseNames))
             throw new InvalidOperationException("Motion definition keys changed; review all independently expected poses, including preview aliases.");
+        // Bow activation entries must reference motion data IDs, with neither
+        // a duplicated inline standard nor a copied inline custom recipe.
+        var bow = dictionary[ReactionPose.StartupBow]!;
+        var close = dictionary[ReactionPose.ConversationClose]!;
+        object? Value(object obj,string name) => obj.GetType().GetProperty(name)!.GetValue(obj);
+        if (Value(bow,"DataId")?.ToString()!="Bow" || Value(close,"DataId")?.ToString()!="Bow" ||
+            Value(bow,"CustomDataId")?.ToString()!="CustomStartupBow" || Value(close,"CustomDataId")?.ToString()!="CustomCloseBow" ||
+            new[]{bow,close}.Any(x=>Value(x,"InlineArtwork") is not null || Value(x,"InlineTimeline") is not null || Value(x,"CustomTimeline") is not null))
+            throw new InvalidOperationException("Bow activations must reference IDs, not duplicate inline data.");
+        var dataField=typeof(CharacterReactionState).GetField("MotionDataRegistry",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+        if(dataField?.GetValue(null) is not System.Collections.IDictionary data ||
+           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow"}))
+            throw new InvalidOperationException("Independent motion data registry is not exact.");
+
     }
 
     internal static bool ResourcePatternsMatch(IEnumerable<string> keys) =>
-        CoversExactly(keys, LocalKeys);
+        CoversExactly(keys, LocalKeys.Where(key => key != "conversation-close"));
 }

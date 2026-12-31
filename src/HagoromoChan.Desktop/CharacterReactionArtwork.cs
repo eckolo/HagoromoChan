@@ -44,12 +44,16 @@ internal sealed class CharacterReactionArtwork
 
     public bool HasStandardIdleArtwork(string action)
     {
+        action = LocalMotionCells.StandardKeyFor(action);
         if (_bundled is null) return false;
         if (_idleArtwork.TryGetValue(action, out var available)) return available;
         try
         {
-            // Loading an indexed frame validates the entire atlas. Probe the final
-            // closed-eye frame for the shared single/double-blink definition.
+            // An indexed atlas is validated on load. The standard blink also
+            // has an independently drawn half lid; prepare both poses before
+            // an idle/unread blink can be scheduled.
+            if (action is CharacterReactionState.EyeBlinkArtwork or CharacterReactionState.UnreadBlinkArtwork)
+                _ = Frame(action, 0, cell: 0);
             _ = Frame(action, 0, cell: 1);
             available = true;
         }
@@ -61,6 +65,25 @@ internal sealed class CharacterReactionArtwork
             available = false;
         }
         return _idleArtwork[action] = available;
+    }
+
+    // Prepare on the owning dispatcher before a time-critical gesture starts.
+    // Atlas decoding and all indexed Drawings then precede the playback clock.
+    internal void PrepareStandardLocalMotion(string action)
+    {
+        action = LocalMotionCells.StandardKeyFor(action);
+        if (!LocalMotionCells.Contains(action) || !HasStandardIdleArtwork(action)) return;
+        try
+        {
+            for (var i = 0; i < LocalMotionCells.CountFor(action); ++i) _ = Frame(action, 0, cell: i);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or NotSupportedException or FormatException
+            or System.Runtime.InteropServices.COMException)
+        {
+            _idleArtwork[action] = false;
+            System.Diagnostics.Trace.TraceWarning("Local motion preparation unavailable: {0} ({1})",action,error.GetType().Name);
+        }
     }
 
     public void SetDisplayScale(double physicalPixelsPerArtworkPixel)
