@@ -198,6 +198,41 @@ internal static class CharacterReactionTests
 
     public static void LocalMascotActions()
     {
+        // Independent standard wave exposure and old progress-based custom
+        // pack expectations. Actual non-mascot conversation opening is used.
+        var waveOrder = new[] {0,6,1,2,3,2,4,6,5,7};
+        for (int offset=0;offset<30;++offset)
+        for (int missed=-1;missed<21;++missed)
+        {
+            var waveState=new CharacterReactionState();waveState.ConversationChanged(false,true,0,waveOnOpen:true,mascotClick:false);
+            var seen=new List<int>();int n=0;
+            for(int at=offset;at<600;at+=30,++n)
+            {
+                if(n==missed)continue;
+                var f=waveState.Sample(at);
+                Check(f.Pose==ReactionPose.Wave && f.Artwork=="waving" && f.DurationMs==600 && f.SamplingIntervalMs==30,
+                    "standard wave uses unchanged logical event/duration and its own cadence");
+                if(seen.Count==0||seen[^1]!=f.ArtworkCell)seen.Add(f.ArtworkCell);
+            }
+            Check(seen.SequenceEqual(waveOrder),$"wave cell coverage at offset {offset}, missed {missed}");
+            Check(waveState.Sample(600).Pose!=ReactionPose.Wave,"wave releases at exactly 600ms");
+        }
+        var customWave=new CharacterReactionState(customArtwork:true);
+        customWave.ConversationChanged(false,true,0,waveOnOpen:true,mascotClick:false);
+        foreach(int at in new[] {0,100,300,599})
+        {
+            var f=customWave.Sample(at);
+            Check(f.Pose==ReactionPose.Wave && f.Artwork=="waving" && f.ArtworkCell==-1 &&
+                f.DurationMs==600 && f.SamplingIntervalMs==50 && Math.Abs(f.ArtworkProgress-at/600d)<.00001,
+                "custom wave retains legacy key, normalized progress, duration and cadence");
+        }
+        Check(customWave.Sample(600).Pose!=ReactionPose.Wave,"custom wave ends at the old boundary");
+        var suppressedWave=new CharacterReactionState();suppressedWave.ConversationChanged(false,true,0,waveOnOpen:false,mascotClick:false);
+        Check(suppressedWave.Sample(0).Pose!=ReactionPose.Wave,"opening without a wave remains silent");
+        var previewWave=CharacterReactionState.PreviewMotions["wave"];
+        for(int i=0;i<waveOrder.Length;++i)
+            Check(previewWave.Timeline.Cell(previewWave.TimelineTime(i*60))==waveOrder[i],"preview matches independent wave sequence");
+
         var startup = new CharacterReactionState();
         startup.ObserveStartup(initialized: true, firstFrameRendered: false, 0);
         Check(startup.Sample(1).Pose == ReactionPose.Idle, "a loaded but not yet painted mascot never bows");

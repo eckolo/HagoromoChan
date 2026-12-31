@@ -107,7 +107,7 @@ internal sealed class CharacterReactionArtwork
             return (local ? _bundled?.LocalFrame(action, cell) :
                 _bundled?.Frame(action, progress, gazeX, gazeY, cell)) ?? _original;
 
-        var bitmap = local ? _pack.SelectLocalCell(action, cell) : _pack.Select(action, progress, gazeX, gazeY);
+        var bitmap = local && !LocalMotionCells.UsesLegacyPackProgress(action) ? _pack.SelectLocalCell(action, cell) : _pack.Select(action, progress, gazeX, gazeY);
         if (_packImages.TryGetValue(bitmap, out var result)) return result;
         double width = _original.PixelWidth, height = _original.PixelHeight;
         var size = Math.Min(1 / _displayScale, Math.Min(width / bitmap.PixelWidth, height / bitmap.PixelHeight));

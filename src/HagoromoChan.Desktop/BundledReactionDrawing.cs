@@ -160,6 +160,9 @@ internal sealed class BundledReactionDrawing
     public ImageSource LocalFrame(string key, int index)
     {
         var count = LocalMotionCells.CountFor(key);
+        // The converted old progress-based gestures still leave the previous
+        // direction selection just as their old draw path did.
+        if (LocalMotionCells.UsesLegacyPackProgress(key)) _lastLook = Pose.Neutral;
         if (!LocalMotionCells.Contains(key) || index < 0 || index >= count)
             return RestingImage;
         if (_localDrawings.TryGetValue((key, index), out var artwork)) return artwork;
@@ -239,7 +242,6 @@ internal sealed class BundledReactionDrawing
         {
             "review" => Draw(Pose.Down),
             "failed" => Draw(Pose.Concerned),
-            "waving" => Draw(Pose.Wave, (int)Math.Round(2 * arc)),
             "farewell" => Draw(Pose.Farewell, (int)Math.Round(9 * arc * arc)),
             "jumping" => Draw(Pose.Jump, (int)Math.Round(12 * arc)),
             _ => RestingImage
@@ -271,7 +273,7 @@ internal sealed class BundledReactionDrawing
         var width = cell.PixelWidth * scale;
         var height = cell.PixelHeight * scale;
         var left = (_canvas.Width - width) / 2;
-        var lift = pose is Pose.Jump or Pose.Wave ? step * _canvas.Height / 200 : 0;
+        var lift = pose == Pose.Jump ? step * _canvas.Height / 200 : 0;
         var top = Math.Max(0, _canvas.Height - height - lift);
         var drawing = new DrawingGroup();
         if (pose is Pose.Thinking or Pose.Farewell)

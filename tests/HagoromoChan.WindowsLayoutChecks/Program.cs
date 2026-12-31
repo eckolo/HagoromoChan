@@ -4851,8 +4851,12 @@ internal static class Program
                 var child = (ImageDrawing)((DrawingGroup)image.Drawing).Children[1];
                 var crop = (CroppedBitmap)child.ImageSource;
                 Require(crop.SourceRect == new Int32Rect(288 * cell, 0, 288, 368), $"wrong source cell {key}/{cell}");
-                Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
-                    $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
+                if (key == "waving")
+                    Require(WaveFixedBodyMatches(WavePixels(standing),WavePixels(crop)),
+                        $"wave must preserve fixed head, central belt/body and supporting feet: {key}/{cell}");
+                else
+                    Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
+                        $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
                 if (cell == 1 && key is ("peek-left" or "peek-right"))
                 {
                     var shift = IrisCenterX(crop) - standingEyeX;
@@ -4887,8 +4891,21 @@ internal static class Program
                     Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - b.Y) < .001 &&
                         Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - b.Height) < .001,
                         $"rest/gesture drawing placement differs at {height}/{dpiScale}, {key}/{cell}");
-                    Require(expected.AsSpan().SequenceEqual(RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true)),
-                        $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
+                    var rendered = RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true);
+                    if (key == "waving")
+                    {
+                        // The arm and sleeve legitimately move in the former
+                        // broad lower-body comparison. Maintain the independently
+                        // fixed native support region and exact rendered sole tail.
+                        var footTail = (int)Math.Floor(height*dpiScale*original.PixelWidth/original.PixelHeight)*4*
+                            (int)Math.Ceiling(height*dpiScale*.05);
+                        Require(footTail>0 && footTail<=expected.Length &&
+                            expected.AsSpan(expected.Length-footTail).SequenceEqual(rendered.AsSpan(rendered.Length-footTail)),
+                            $"wave rendered support differs at {height}/{dpiScale}/{cell}");
+                    }
+                    else
+                        Require(expected.AsSpan().SequenceEqual(rendered),
+                            $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
                 }
             }
         }
@@ -5474,12 +5491,154 @@ internal static class Program
         Console.WriteLine("PASS startup bow six drawings, pose landmarks, product sequence and negative controls");
     }
 
+    private static byte[] WavePixels(BitmapSource frame)
+    {
+        byte[] p=new byte[288*368*4];
+        new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0).CopyPixels(p,288*4,0);
+        return p;
+    }
+    private static bool WaveFixedBodyMatches(byte[] basis,byte[] frame)
+    {
+        if (!basis.AsSpan(0,150*288*4).SequenceEqual(frame.AsSpan(0,150*288*4)) ||
+            !basis.AsSpan(326*288*4).SequenceEqual(frame.AsSpan(326*288*4))) return false;
+        for(int y=222;y<326;++y)
+            if(!basis.AsSpan((y*288+125)*4,(288-125)*4).SequenceEqual(frame.AsSpan((y*288+125)*4,(288-125)*4))) return false;
+        return true;
+    }
+    private static int WaveRegionChanges(byte[] first,byte[] second,Int32Rect area)
+    {
+        int count=0;
+        for(int y=area.Y;y<area.Y+area.Height;++y)
+        for(int x=area.X;x<area.X+area.Width;++x)
+        { int index=(y*288+x)*4;if(!first.AsSpan(index,4).SequenceEqual(second.AsSpan(index,4)))++count; }
+        return count;
+    }
+    // Independent hand boxes observed from the actual pose source, not derived
+    // from the production mask/order. Largest connected skin island isolates
+    // the actual hand from hair highlights or the gold embroidery.
+    private static readonly Int32Rect[] WaveHands =
+        [new(70,232,42,40),new(65,174,47,44),new(63,150,49,54),new(72,153,46,53),
+         new(65,179,47,46),new(65,235,45,38),new(60,200,52,44),new(60,246,40,40)];
+    private static (double X,double Y,int Area) WaveHand(byte[] p,Int32Rect area)
+    {
+        var visited=new bool[area.Width,area.Height];int best=0;long bestX=0,bestY=0;
+        bool Skin(int x,int y)
+        { int i=(y*288+x)*4;int b=p[i],g=p[i+1],r=p[i+2];return r>215&&g>165&&b>132&&r-g<75&&g-b<64&&p[i+3]>150; }
+        for(int sy=0;sy<area.Height;++sy)
+        for(int sx=0;sx<area.Width;++sx)
+        {
+            if(visited[sx,sy])continue;visited[sx,sy]=true;
+            if(!Skin(sx+area.X,sy+area.Y))continue;
+            var queue=new Queue<(int X,int Y)>();queue.Enqueue((sx,sy));int n=0;long xx=0,yy=0;
+            while(queue.Count>0)
+            {
+                var (x,y)=queue.Dequeue();++n;xx+=x+area.X;yy+=y+area.Y;
+                foreach(var (a,b) in new[] {(x-1,y),(x+1,y),(x,y-1),(x,y+1)})
+                {
+                    if(a<0||b<0||a>=area.Width||b>=area.Height||visited[a,b])continue;
+                    visited[a,b]=true;if(Skin(a+area.X,b+area.Y))queue.Enqueue((a,b));
+                }
+            }
+            if(n>best){best=n;bestX=xx;bestY=yy;}
+        }
+        return best==0?(double.NaN,double.NaN,0):((double)bestX/best,(double)bestY/best,best);
+    }
+    private static bool WaveGeometryMatches(byte[][] frames,byte[] basis)
+    {
+        double[] x=[89.3,88.9,87.7,97.9,87.8,85.2,85.7,77.4];
+        double[] y=[252.4,203.8,184.1,187.0,209.1,252.7,219.5,268.0];
+        if(frames.Length!=8||frames.Any(f=>f.Length!=basis.Length))return false;
+        for(int i=0;i<frames.Length;++i)
+        {
+            var p=frames[i];var hand=WaveHand(p,WaveHands[i]);
+            if(!WaveFixedBodyMatches(basis,p)||hand.Area<150||!double.IsFinite(hand.X)||
+                Math.Abs(hand.X-x[i])>4||Math.Abs(hand.Y-y[i])>5)return false;
+            if(i<7&&(WaveRegionChanges(basis,p,new Int32Rect(40,196,85,39))<500||
+                WaveRegionChanges(basis,p,new Int32Rect(40,230,75,80))<500))return false;
+        }
+        var outward=WaveHand(frames[2],WaveHands[2]);var inward=WaveHand(frames[3],WaveHands[3]);
+        return inward.X-outward.X>=7 && Math.Abs(inward.Y-outward.Y)<=6 &&
+            WaveRegionChanges(frames[2],frames[3],new Int32Rect(40,196,85,39))>30 &&
+            WaveRegionChanges(frames[2],frames[3],new Int32Rect(40,230,75,80))>30 &&
+            frames[7].AsSpan().SequenceEqual(basis);
+    }
+    private static void CheckWavePackCompatibility(BitmapSource original)
+    {
+        var folder=Directory.CreateTempSubdirectory("wave-pack-");
+        try
+        {
+            var pack=Path.Combine(folder.FullName,"reactions","default");Directory.CreateDirectory(pack);
+            var atlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+            using(var outFile=File.Create(Path.Combine(pack,"atlas.png")))
+            {var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(atlas));encoder.Save(outFile);}
+            File.WriteAllText(Path.Combine(pack,"pack.json"),"""
+                {"version":1,"baseArtwork":"bundled","canvasWidth":288,"canvasHeight":368,"anchorX":144,"anchorY":360,
+                 "actions":{"idle":{"frames":[{"file":"atlas.png","x":0,"y":0,"durationMs":100}]},
+                 "waving":{"frames":[{"file":"atlas.png","x":0,"y":736,"durationMs":100},
+                 {"file":"atlas.png","x":576,"y":736,"durationMs":300},
+                 {"file":"atlas.png","x":576,"y":0,"durationMs":200}]}}}
+                """);
+            var artwork=new CharacterReactionArtwork(original,folder.FullName,bundledArtwork:true);
+            Require(artwork.UsesCustomPack,"legacy waving pack must load");
+            foreach(var (progress,expected) in new[] {(0d,new Int32Rect(0,736,288,368)),(.2,new Int32Rect(576,736,288,368)),(.8,new Int32Rect(576,0,288,368))})
+            {
+                var image=artwork.Frame("waving",progress,0,0,-1);
+                Require((BlinkSourceDrawing(image).ImageSource as CroppedBitmap)?.SourceRect==expected,
+                    "legacy waving key must select its original progress-based pack frames");
+            }
+        }
+        finally{folder.Delete(true);}
+    }
+    private static void CheckWaveContinuity()
+    {
+        var atlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var basis=WavePixels(new CroppedBitmap(atlas,new Int32Rect(0,0,288,368)));
+        var old=WavePixels(new CroppedBitmap(atlas,new Int32Rect(0,736,288,368)));
+        var source=BundledReactionDrawing.LoadBitmap("LocalActions/waving.png");
+        Require(source.PixelWidth==8*288&&source.PixelHeight==368,"eight standard wave cells, including original final rest");
+        var frames=Enumerable.Range(0,8).Select(i=>WavePixels(new CroppedBitmap(source,new Int32Rect(i*288,0,288,368)))).ToArray();
+        Require(WaveGeometryMatches(frames,basis),"wave actual arm path, lateral hand turn and fixed support geometry changed");
+        Require(!WaveGeometryMatches(frames[..3],basis),"missing wave cells passed guard");
+        var direct=Enumerable.Repeat(old,8).ToArray();direct[7]=basis;
+        Require(!WaveGeometryMatches(direct,basis),"old direct whole-body wave passed guard");
+        var bounce=frames.Select(f=>(byte[])f.Clone()).ToArray();Array.Clear(bounce[2]);
+        Array.Copy(frames[2],288*4,bounce[2],0,288*367*4);
+        Require(!WaveGeometryMatches(bounce,basis),"whole body vertical bounce passed support guard");
+        var noTurn=frames.ToArray();noTurn[3]=noTurn[2];Require(!WaveGeometryMatches(noTurn,basis),"missing lateral wrist turn passed guard");
+        var reordered=frames.ToArray();(reordered[0],reordered[1])=(reordered[1],reordered[0]);
+        Require(!WaveGeometryMatches(reordered,basis),"reordered lift cells passed guard");
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing=new BundledReactionDrawing(original);var preview=CharacterReactionState.PreviewMotions["wave"];
+        int[] order=[0,6,1,2,3,2,4,6,5,7];
+        foreach (var dpi in new double[] {1,1.25})
+        {
+            drawing.SetDisplayScale(Math.Min(1,260*dpi/original.PixelHeight));
+            var rest=RenderMascotPixels(drawing.RestingImage,original,260,dpi);
+            byte[]? previous=null;
+            for(int i=0;i<order.Length;++i)
+            {
+                int cell=preview.Timeline.Cell(preview.TimelineTime(i*60));
+                Require(cell==order[i],"wave preview uses independent authored phase order");
+                var frame=drawing.Frame(preview.Artwork,0,0,0,cell);
+                var photo=(BitmapSource)BlinkSourceDrawing(frame).ImageSource;
+                Require(WavePixels(photo).AsSpan().SequenceEqual(frames[cell]),"actual wave phase must use exact authored cell");
+                var pixels=RenderMascotPixels(frame,original,260,dpi);
+                if(previous is not null)Require(!previous.AsSpan().SequenceEqual(pixels),"adjacent wave frames cannot be identical at standard size");
+                if(i==order.Length-1)Require(rest.AsSpan().SequenceEqual(pixels),"wave settles to the exact original image");
+                previous=pixels;
+            }
+        }
+        CheckWavePackCompatibility(original);
+        Console.WriteLine("PASS wave authored lift, lateral wrist, stable support, actual preview and legacy custom pack");
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
         var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
             new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
         CheckStartupBowContinuity();
+        CheckWaveContinuity();
         var failures = new List<string>();
         var body = new Int32Rect(0, 220, 288, 148);
         var crown = new Int32Rect(0, 0, 288, 115);
