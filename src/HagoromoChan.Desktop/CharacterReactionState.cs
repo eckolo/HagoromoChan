@@ -270,6 +270,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next, contextualInference, contextualInferenceBudgetMs);
     internal bool ContextualInferenceCompleted => _idleSelection.ContextualInferenceCompleted;
     private readonly ContextualObservation _contextualObservation = new();
+    private readonly ContextualActionHistory _recentActions = new();
     internal ContextualEvidence CurrentContextualEvidence(long now) => _enabled && !_stopped && !IsClosing
         ? _contextualObservation.Snapshot(now) : ContextualEvidence.Empty;
 
@@ -534,6 +535,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private void ClearVisuals(long? nowMs = null)
     {
         _contextualObservation.Reset(nowMs ?? 0);
+        _recentActions.Clear();
         EndWork(nowMs ?? _readerObservedAt);
         _readerOperation = null;
         _readerExpiresAt = 0;
@@ -768,6 +770,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             if (!CanLeaveBackground(leading.At, nowMs)) return;
             _pending.RemoveAt(eligible);
             _finite = Start(leading.Activation, nowMs, leading.FaceLeft);
+            _recentActions.Started(leading.Activation.TriggerId, nowMs);
             _background = null;
         }
         else if (readerEligible && CanLeaveBackground(_readerObservedAt, nowMs) && ReaderCurrent(nowMs))
@@ -775,11 +778,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _playedReaderOperation = _readerOperation;
             _idleSelection.Leave();
             _workPlayback.Start(MotionTriggerId.ReaderObserved,_readerOperation!,nowMs);
+            _recentActions.Started(MotionTriggerId.ReaderObserved, nowMs);
             _background = null;
         }
         else if (_background is null ||
             _background.Value.Pose != demand && CanLeaveBackground(_wantedSince, nowMs))
+        {
             _background = demand==ReactionPose.Look ? Start(_lookTrigger,nowMs) : Start(demand,nowMs);
+            _recentActions.Started(_background.Value.TriggerId, nowMs);
+        }
         // Direct/passive target changes are inputs to the same running motion.
         // Preserve Started and the protected intro instead of restarting it.
         else if (demand==ReactionPose.Look && _background is { Pose:ReactionPose.Look } look &&
@@ -795,8 +802,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         var canStart = !unread || background.Timeline.PhaseTime(background.Elapsed(nowMs)) <=
             MotionCatalog.UnreadFrontMs - MotionCatalog.Resolve(MotionTriggerCatalog.Resolve(MotionTriggerId.UnreadBlink).Motion).Timeline.Duration;
         if (_idleSelection.Choose(nowMs, IsAvailable, unread, canStart,
-            CurrentContextualEvidence(nowMs)) is { } choice)
+            CurrentContextualEvidence(nowMs), _recentActions) is { } choice)
+        {
             _idleGesture = Start(MotionActivationCatalog.Resolve(choice.Trigger), nowMs, choice.FaceLeft);
+            _recentActions.Started(choice.Trigger, nowMs);
+        }
 
         string SelectedArtwork(IdleReactionSelection.Candidate choice) =>
             MotionActivationCatalog.Resolve(choice.Trigger).Data.ArtworkFor(choice.FaceLeft);
@@ -858,7 +868,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
     private readonly ContextualInferenceBoundary? _inference = contextualInferenceBudgetMs is < 1 or > ContextualInferenceBoundary.MaximumBudgetMs
         ? throw new ArgumentOutOfRangeException(nameof(contextualInferenceBudgetMs))
         : contextualInference is null ? null : new(contextualInference, contextualInferenceBudgetMs);
-    private sealed record Pending(long Version, long ValidUntil, bool Unread, Candidate? Fallback, Candidate[] Options, ContextualEvidence Evidence);
+    private sealed record Pending(long Version, long ValidUntil, bool Unread, Candidate? Fallback, Candidate[] Options, ContextualEvidence Evidence, IReadOnlyList<ContextualRecentAction> RecentActions);
     private Pending? _pending;
     internal bool ContextualInferenceCompleted => _inference?.HasCompletedInference == true;
 
@@ -885,7 +895,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
         _playing = null;
     }
 
-    public Candidate? Choose(long now, Func<Candidate, bool> available, bool unread = false, bool canStart = true, ContextualEvidence? evidence = null)
+    public Candidate? Choose(long now, Func<Candidate, bool> available, bool unread = false, bool canStart = true, ContextualEvidence? evidence = null, ContextualActionHistory? history = null)
     {
         if (_playing.HasValue) return null;
         _due ??= now + next(MotionIdleCatalog.QuietMinMs, MotionIdleCatalog.QuietMaxExclusiveMs);
@@ -905,6 +915,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
         }
 
         var currentEvidence = evidence ?? ContextualEvidence.Empty;
+        var recent = history?.Snapshot(now) ?? [];
         Candidate[] options = unread
             ? (available(MotionIdleCatalog.Unread) ? [MotionIdleCatalog.Unread] : [])
             : EligibleNormal(now, available);
@@ -912,7 +923,8 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
         {
             // No stale choice or redraw after a changed context, asset set,
             // cooldown, or expired evidence. Start a fresh quiet interval.
-            if (pending.Unread != unread || now >= pending.ValidUntil || pending.Evidence != currentEvidence || !pending.Options.SequenceEqual(options))
+            if (pending.Unread != unread || now >= pending.ValidUntil || pending.Evidence != currentEvidence || !pending.Options.SequenceEqual(options) ||
+                !pending.RecentActions.SequenceEqual(recent))
                 return Finish(now, null);
         }
         else
@@ -923,12 +935,12 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
                 ? next(0, MotionIdleCatalog.UnreadTotalWeight) < MotionIdleCatalog.Unread.Weight && options.Length != 0 ? options[0] : (Candidate?)null
                 : DrawNormal(options);
             if (options.Length == 0) return Finish(now, fallback);
-            _pending = new(++_version, Math.Min(currentEvidence.ValidUntil, now + ContextualInferenceBoundary.MaximumBudgetMs + 1), unread, fallback, options, currentEvidence);
+            _pending = new(++_version, Math.Min(currentEvidence.ValidUntil, now + ContextualInferenceBoundary.MaximumBudgetMs + 1), unread, fallback, options, currentEvidence, recent);
             pending = _pending;
         }
         var result = _inference.Select(now, pending.Version, pending.ValidUntil,
             unread ? ContextualSelectionContext.UnreadIdle : ContextualSelectionContext.NormalIdle,
-            pending.Fallback?.Trigger, options.Select(c => (MotionTriggerId?)c.Trigger).Append(null).ToArray(), pending.Evidence.Features);
+            pending.Fallback?.Trigger, options.Select(c => (MotionTriggerId?)c.Trigger).Append(null).ToArray(), pending.Evidence.Features, pending.RecentActions);
         if (!result.Resolved) return null;
         var selected = result.Choice is { } trigger ? options.Single(c => c.Trigger == trigger) : (Candidate?)null;
         return Finish(now, selected);

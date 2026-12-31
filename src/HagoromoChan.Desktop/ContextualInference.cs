@@ -3,8 +3,62 @@ namespace HagoromoChan.Desktop;
 // Meaning-level state and registered candidate identities only. No conversation
 // text, thread/window IDs, artwork, raw input or authority to execute a motion.
 internal enum ContextualSelectionContext { NormalIdle, UnreadIdle }
+internal enum ContextualActionAge { WithinTenSeconds, WithinThirtySeconds, WithinNinetySeconds }
+internal readonly record struct ContextualRecentAction(MotionTriggerId Trigger, ContextualActionAge Age);
+
+// In-memory history of actual started playbacks, not of offers or requested
+// events. No conversation IDs, exact wall-clock times, contents, or target coordinates
+// leave the local selector. Ages are evaluated at the selection opportunity.
+internal sealed class ContextualActionHistory
+{
+    internal const int Capacity = 8;
+    internal const long RetentionMs = 90000;
+    private readonly List<(MotionTriggerId Trigger, long At)> _started = [];
+
+    internal static bool IsMeaningful(MotionTriggerId id) =>
+        Enum.IsDefined(id) && id is not (MotionTriggerId.RestFallback or MotionTriggerId.IdleBackground);
+
+    public void Started(MotionTriggerId trigger, long now)
+    {
+        if (!IsMeaningful(trigger) || now < 0) return;
+        if (_started.Count > 0 && now < _started[^1].At) { Clear(); return; }
+        if (_started.Count > 0 && _started[^1] == (trigger, now)) return;
+        Prune(now);
+        _started.Add((trigger, now));
+        if (_started.Count > Capacity) _started.RemoveAt(0);
+    }
+
+    public IReadOnlyList<ContextualRecentAction> Snapshot(long now)
+    {
+        if (now < 0 || (_started.Count > 0 && now < _started[^1].At)) { Clear(); return []; }
+        Prune(now);
+        return Array.AsReadOnly(_started.AsEnumerable().Reverse().Select(item =>
+            new ContextualRecentAction(item.Trigger, (now - item.At) switch
+            {
+                < 10000 => ContextualActionAge.WithinTenSeconds,
+                < 30000 => ContextualActionAge.WithinThirtySeconds,
+                _ => ContextualActionAge.WithinNinetySeconds
+            })).ToArray());
+    }
+
+    private void Prune(long now) => _started.RemoveAll(item => now - item.At >= RetentionMs);
+    public void Clear() => _started.Clear();
+
+    internal static bool ValidSnapshot(IReadOnlyList<ContextualRecentAction> history)
+    {
+        if (history.Count > Capacity) return false;
+        ContextualActionAge last = ContextualActionAge.WithinTenSeconds;
+        foreach (var item in history)
+        {
+            if (!IsMeaningful(item.Trigger) || !Enum.IsDefined(item.Age) || (int)item.Age < (int)last) return false;
+            last = item.Age;
+        }
+        return true;
+    }
+}
 internal readonly record struct ContextualInferenceSnapshot(long RequestId, long Version,
-    long Deadline, ContextualSelectionContext Context, ContextualFeature Features, IReadOnlyList<MotionTriggerId?> Candidates);
+    long Deadline, ContextualSelectionContext Context, ContextualFeature Features, IReadOnlyList<MotionTriggerId?> Candidates,
+    IReadOnlyList<ContextualRecentAction> RecentActions);
 internal readonly record struct ContextualInferenceDecision(long RequestId, long Version, MotionTriggerId? Choice);
 internal interface IContextualInference
 {
@@ -32,8 +86,9 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
 
     public ContextualSelectionResult Select(long now, long version, long validUntil,
         ContextualSelectionContext context, MotionTriggerId? fallback, IReadOnlyList<MotionTriggerId?> candidates,
-        ContextualFeature features = ContextualFeature.None)
+        ContextualFeature features = ContextualFeature.None, IReadOnlyList<ContextualRecentAction>? recentActions = null)
     {
+        recentActions ??= [];
         // Candidate set is bounded and closed. A no-action choice is explicitly
         // provided by the local admission policy. Nothing reaches an adapter
         // when the evidence or supported candidate identities are invalid.
@@ -41,13 +96,13 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
             (features & ~(ContextualFeature.RapidVisibleHistory | ContextualFeature.MultipleConfirmedReplies)) != 0 ||
             candidates.Count is < 1 or > 32 || !candidates.Contains(null) || !candidates.Contains(fallback) ||
             candidates.Distinct().Count() != candidates.Count ||
-            candidates.Any(c => c.HasValue && !Enum.IsDefined(c.Value)))
+            candidates.Any(c => c.HasValue && !Enum.IsDefined(c.Value)) || !ContextualActionHistory.ValidSnapshot(recentActions))
         { Discard(); return new(true, null); }
 
         if (alternative is null) return new(true, fallback);
         if (_snapshot is not { } previous || previous.Version != version ||
             previous.Context != context || previous.Features != features || _validUntil != validUntil || _fallback != fallback ||
-            !previous.Candidates.SequenceEqual(candidates))
+            !previous.Candidates.SequenceEqual(candidates) || !previous.RecentActions.SequenceEqual(recentActions))
         {
             Discard();
             // A provider that ignores cancellation cannot create a queue or
@@ -55,7 +110,7 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
             if (_flight is not null) return new(true, fallback);
             var deadline = now + Math.Min((long)_budget, validUntil - now);
             var snapshot = new ContextualInferenceSnapshot(++_requestId, version, deadline, context, features,
-                Array.AsReadOnly(candidates.ToArray()));
+                Array.AsReadOnly(candidates.ToArray()), Array.AsReadOnly(recentActions.ToArray()));
             _snapshot = snapshot;
             _validUntil = validUntil;
             _fallback = fallback;

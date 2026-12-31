@@ -1216,6 +1216,117 @@ internal static class CharacterReactionTests
         Check(timeouts.Choose(10099,_=>true) is null && actualDraws==1,"timeout starts a fresh full quiet interval");
     }
 
+    private sealed class HistoryChoiceProbe : IContextualInference
+    {
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<ContextualInferenceSnapshot> Offers = new();
+        public ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken)
+        {
+            Offers.Enqueue(snapshot);
+            // Synthetic adapter: demonstrates distinct choices on the ordinary
+            // runtime path. This is not a claim about the naturalness of either.
+            MotionTriggerId? choice = snapshot.Context == ContextualSelectionContext.UnreadIdle
+                ? MotionTriggerId.UnreadBlink
+                : snapshot.RecentActions.FirstOrDefault().Trigger == MotionTriggerId.IdleBlink
+                    ? MotionTriggerId.IdleBreeze : MotionTriggerId.IdleBlink;
+            if (!snapshot.Candidates.Contains(choice)) choice = null;
+            return ValueTask.FromResult(new ContextualInferenceDecision(snapshot.RequestId,snapshot.Version,choice));
+        }
+    }
+
+    public static void ContextualRecentPlaybackHistory()
+    {
+        var history = new ContextualActionHistory();
+        history.Started(MotionTriggerId.InitialReady,0);
+        history.Started(MotionTriggerId.IdleBlink,10000);
+        history.Started(MotionTriggerId.IdleBreeze,30000);
+        history.Started(MotionTriggerId.IdleBreeze,30000); // duplicate observation
+        history.Started(MotionTriggerId.IdleBackground,31000);
+        history.Started(MotionTriggerId.RestFallback,32000);
+        history.Started((MotionTriggerId)999,33000);
+        var snapshot = history.Snapshot(40000);
+        Check(snapshot.SequenceEqual(new ContextualRecentAction[] {
+            new(MotionTriggerId.IdleBreeze,ContextualActionAge.WithinThirtySeconds),
+            new(MotionTriggerId.IdleBlink,ContextualActionAge.WithinNinetySeconds),
+            new(MotionTriggerId.InitialReady,ContextualActionAge.WithinNinetySeconds) }),
+            "history is newest first with coarse age boundaries, no duplicate/fallback/background noise");
+        Check(history.Snapshot(90000).Count==2 && history.Snapshot(120000).Count==0,
+            "90s retention expires exactly, prior immutable snapshot remains intact");
+        Check(snapshot.Count==3,"published snapshot must not change on expiry");
+        for(int i=0;i<10;i++)history.Started(i%2==0?MotionTriggerId.IdleBlink:MotionTriggerId.IdleDoubleBlink,130000+i);
+        Check(history.Snapshot(130009).Count==8 && history.Snapshot(130009)[0].Trigger==MotionTriggerId.IdleDoubleBlink,
+            "bounded recent starts retain most recent eight");
+        Check(history.Snapshot(129999).Count==0,"clock reversal fences all prior starts");
+
+        var invalid = new ContextualTestProvider();
+        MotionTriggerId?[] options=[MotionTriggerId.IdleBlink,MotionTriggerId.IdleBreeze,null];
+        var gate = new ContextualInferenceBoundary(invalid);
+        foreach(var bad in new IReadOnlyList<ContextualRecentAction>[] {
+            new ContextualRecentAction[]{new(MotionTriggerId.RestFallback,ContextualActionAge.WithinTenSeconds)},
+            new ContextualRecentAction[]{new(MotionTriggerId.IdleBlink,(ContextualActionAge)99)},
+            new ContextualRecentAction[]{new(MotionTriggerId.IdleBlink,ContextualActionAge.WithinNinetySeconds),new(MotionTriggerId.IdleBreeze,ContextualActionAge.WithinTenSeconds)},
+            Enumerable.Repeat(new ContextualRecentAction(MotionTriggerId.IdleBlink,ContextualActionAge.WithinTenSeconds),9).ToArray() })
+            Check(gate.Select(100,1,1000,ContextualSelectionContext.NormalIdle,MotionTriggerId.IdleBlink,options,
+                recentActions:bad)==new ContextualSelectionResult(true,null),"malformed history cannot start an inference");
+        Check(invalid.Calls==0,"invalid evidence did not call provider");
+
+        var held = new ContextualTestProvider();
+        var selector = new IdleReactionSelection((min,_)=>min,held);
+        history.Clear();
+        history.Started(MotionTriggerId.IdleBlink,100);
+        selector.Choose(100,_=>true,history:history);
+        selector.Choose(5100,_=>true,history:history);
+        var offer=held.WaitStarted();
+        Check(offer.RecentActions.SequenceEqual(new ContextualRecentAction[]{new(MotionTriggerId.IdleBlink,ContextualActionAge.WithinTenSeconds)}),
+            "model sees actual prior playback even with unchanged allowed candidates");
+        history.Started(MotionTriggerId.AssistantArrival,5101);
+        held.Complete(offer,MotionTriggerId.IdleBreeze);
+        Check(SpinWait.SpinUntil(()=>selector.ContextualInferenceCompleted,5000),"old inference completes in test");
+        Check(selector.Choose(5101,_=>true,history:history)==null && offer.RecentActions.Count==1,
+            "changed history rejects old response, immutable prior message does not grow");
+
+        // A real ordinary runtime trajectory, not a direct call to the policy,
+        // with the same normal candidates but a different actual recent action.
+        var probe=new HistoryChoiceProbe();
+        var state=new CharacterReactionState(nextRandom:(min,_)=>min,contextualInference:probe);
+        ContextualInferenceSnapshot FinishOffer(long due, ReactionPose before, ReactionPose after)
+        {
+            Check(state.Sample(due).Pose==before,"prior visual state remains ready while evaluating");
+            Check(SpinWait.SpinUntil(()=>state.ContextualInferenceCompleted,5000),"history-aware probe completed");
+            Check(probe.Offers.TryDequeue(out var result),"probe recorded exactly one offer");
+            Check(state.Sample(due+1).Pose==after,"probe choice reaches ordinary playback");
+            return result;
+        }
+        state.ObserveStartup(true,true,60000);state.Sample(60000);state.Sample(61020);
+        var first=FinishOffer(66020,ReactionPose.Idle,ReactionPose.EyeBlink);
+        Check(first.RecentActions.Select(x=>x.Trigger).SequenceEqual(new[]{MotionTriggerId.InitialReady}),
+            "startup recorded once, repeated sample and idle base not counted");
+        state.Sample(66201);
+        var second=FinishOffer(71201,ReactionPose.Idle,ReactionPose.Breeze);
+        Check(second.Candidates.SequenceEqual(first.Candidates) && second.Context==first.Context &&
+            second.RecentActions.SequenceEqual(new ContextualRecentAction[] {
+                new(MotionTriggerId.IdleBlink,ContextualActionAge.WithinTenSeconds),
+                new(MotionTriggerId.InitialReady,ContextualActionAge.WithinThirtySeconds) }),
+            "same candidates, same context, different playback history produces distinct valid choice");
+        state.Sample(72182);
+        state.SetUnread(true,73000);state.Receive([Row(1,"incoming")],73000);
+        Check(state.Sample(73001).Pose==ReactionPose.Jump,"arrival remains actual mandatory event");
+        state.Sample(73650);
+        var third=FinishOffer(78650,ReactionPose.Unread,ReactionPose.EyeBlink);
+        Check(third.Context==ContextualSelectionContext.UnreadIdle &&
+            third.Candidates.SequenceEqual(new MotionTriggerId?[]{MotionTriggerId.UnreadBlink,null}) &&
+            third.RecentActions[0].Trigger==MotionTriggerId.UnreadBackground &&
+            third.RecentActions.Any(x=>x.Trigger==MotionTriggerId.AssistantArrival) &&
+            third.RecentActions.Any(x=>x.Trigger==MotionTriggerId.IdleBreeze),
+            "real state transition records meaningful activity while restricting unread choices");
+        state.SetEnabled(false,79000);
+        Check(state.Sample(79001).Pose==ReactionPose.Still,"OFF stays authoritative");
+        state.SetUnread(false,79002);
+        state.SetEnabled(true,79003);
+        var afterOff=FinishOffer(84003,ReactionPose.Idle,ReactionPose.EyeBlink);
+        Check(afterOff.RecentActions.Count==0,"OFF resets optional history, does not rehydrate old activity");
+        Check(probe.Offers.IsEmpty,"no extra unsolicited offers");
+    }
+
     public static void StandardIdlePlayback()
     {
         static CharacterReactionState Setup(int slot, Func<string, bool>? available = null)
