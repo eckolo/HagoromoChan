@@ -1,0 +1,123 @@
+{
+  "cells": [
+    {
+      "handX": 89.33118971061093,
+      "handY": 252.42122186495178,
+      "handSkinArea": 311,
+      "head": 0,
+      "beltRight": 0,
+      "feet": 0,
+      "shoulder": 1657,
+      "sleeve": 5751
+    },
+    {
+      "handX": 88.93771043771044,
+      "handY": 203.7996632996633,
+      "handSkinArea": 594,
+      "head": 0,
+      "beltRight": 0,
+      "feet": 0,
+      "shoulder": 2401,
+      "sleeve": 5768
+    },
+    {
+      "handX": 87.70028818443804,
+      "handY": 184.05907780979828,
+      "handSkinArea": 694,
+      "head": 0,
+      "beltRight": 0,
+      "feet": 0,
+      "shoulder": 2471,
+      "sleeve": 5753
+    },
+    {
+      "handX": 97.87758620689655,
+      "handY": 187.03620689655173,
+      "handSkinArea": 580,
+      "head": 0,
+      "beltRight": 0,
+      "feet": 0,
+      "shoulder": 2436,
+      "sleeve": 5765
+    },
+    {
+      "handX": 87.79900332225914,
+      "handY": 209.08305647840533,
+      "handSkinArea": 602,
+      "head": 0,
+      "beltRight": 0,
+      "feet": 0,
+      "shoulder": 2365,
+      "sleeve": 5745
+    },
+    {
+      "handX": 85.19169329073482,
+      "handY": 252.66134185303514,
+      "handSkinArea": 313,
+      "head": 0,
+      "beltRight": 0,
+      "feet": 0,
+      "shoulder": 1655,
+      "sleeve": 5767
+    },
+    {
+      "handX": 85.66159695817491,
+      "handY": 219.50570342205324,
+      "handSkinArea": 263,
+      "head": 0,
+      "beltRight": 0,
+      "feet": 0,
+      "shoulder": 2023,
+      "sleeve": 5719
+    },
+    {
+      "handX": 77.35204081632654,
+      "handY": 268.0204081632653,
+      "handSkinArea": 196,
+      "head": 0,
+      "beltRight": 0,
+      "feet": 0,
+      "shoulder": 0,
+      "sleeve": 0
+    }
+  ],
+  "order": [
+    0,
+    6,
+    1,
+    2,
+    3,
+    2,
+    4,
+    6,
+    5,
+    7
+  ],
+  "exposure": [
+    60,
+    60,
+    60,
+    60,
+    60,
+    60,
+    60,
+    60,
+    60,
+    60
+  ],
+  "negativeControls": 6,
+  "oldReviewDurations": [
+    1060,
+    60,
+    90,
+    210,
+    120,
+    30,
+    30
+  ],
+  "apngDecoded": {
+    "new": 11,
+    "old": 7
+  },
+  "spriteSha256": "73bdbb7553545d11a9600f9492670796d0e7732532409eb8b3441e1b4cda05cb"
+}

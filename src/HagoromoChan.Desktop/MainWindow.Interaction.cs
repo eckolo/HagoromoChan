@@ -229,6 +229,10 @@ public partial class MainWindow : Window
             if (target.Width > 0 && mascot.Width > 0)
                 conversationOffsetX = (target.X + target.Width / 2.0) - (mascot.X + mascot.Width / 2.0);
         }
+        // Prepare the small indexed standard greeting before dating its start;
+        // the user action has already changed the conversation surface.
+        if (visible && waveOnOpen && !mascotClick && AnimationsEnabled)
+            _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Wave);
         _reactions.ConversationChanged(wasVisible, visible, Environment.TickCount64, waveOnOpen, mascotClick,
             conversationOffsetX);
     }

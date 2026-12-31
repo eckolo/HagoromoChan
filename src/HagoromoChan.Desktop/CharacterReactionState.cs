@@ -49,9 +49,9 @@ internal static class LocalMotionCells
     public const int Width = 288, Height = 368, Count = 3, FootX = 144, FootY = 360;
     public const string Startup = "startup-bow", PeekLeft = "peek-left", PeekRight = "peek-right",
         TiltLeft = "head-tilt-left", TiltRight = "head-tilt-right", Close = "conversation-close";
-    public const string GlanceLeft = "idle-glance-left", GlanceRight = "idle-glance-right", Breeze = "idle-breeze", Confusion = "context-confusion";
+    public const string GlanceLeft = "idle-glance-left", GlanceRight = "idle-glance-right", Breeze = "idle-breeze", Confusion = "context-confusion", Wave = "waving";
     public static IReadOnlyList<string> Keys { get; } = Array.AsReadOnly(new[] {
-        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze, Confusion
+        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze, Confusion, Wave
     });
     // Existing custom packs can continue providing cells under the old keys.
     public static IReadOnlyDictionary<string, string> LegacyPackKeys { get; } =
@@ -62,7 +62,10 @@ internal static class LocalMotionCells
     public static bool Contains(string key) => Keys.Contains(key, StringComparer.Ordinal);
     // Existing/custom local sheets retain the default three cells. Standard
     // artwork can independently provide additional individually drawn poses.
-    public static int CountFor(string key) => key switch { Startup or Confusion => 6, PeekLeft or PeekRight => 5, _ => Count };
+    public static int CountFor(string key) => key switch { Startup or Confusion => 6, PeekLeft or PeekRight => 5, Wave => 8, _ => Count };
+    // A standard-only indexed conversion of a historical progress-based
+    // action must not change that key's existing custom-pack playback mode.
+    public static bool UsesLegacyPackProgress(string key) => key == Wave;
 }
 
 // ReadMessagesAsync passes the sequence-ordered desktop history after its last page succeeds.
@@ -272,6 +275,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         new(60, false, 0, 0, 0), new(65, false, 0, 0, 1), new(75, false, 0, 0, 2),
         new(600, false, 0, 0, 3), new(65, false, 0, 0, 2),
         new(85, false, 0, 0, 4), new(70, false, 0, 0, 5));
+    // Ten 60 ms exposures include real drawn intermediate raises/lowers,
+    // a repeat of the outward wrist pose, and the exact normal image. The
+    // whole old 600 ms greeting remains protected, including its final rest.
+    private static readonly ReactionTimeline WaveTimeline = new(false,
+        new(60, false, 0, 0, 0), new(60, false, 0, 0, 6), new(60, false, 0, 0, 1),
+        new(60, false, 0, 0, 2), new(60, false, 0, 0, 3), new(60, false, 0, 0, 2),
+        new(60, false, 0, 0, 4), new(60, false, 0, 0, 6), new(60, false, 0, 0, 5),
+        new(60, false, 0, 0, 7));
 
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
@@ -328,7 +339,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                     new("look-up", "上への視線追従", "上側のカーソルや周囲のウィンドウを目で追う", Y: -1),
                     new("look-down", "下への視線追従", "下側のカーソルや周囲のウィンドウを目で追う", Y: 1)
                 ]),
-            new(ReactionPose.Wave, "waving", Clip(600), Visible: true,
+            new(ReactionPose.Wave, LocalMotionCells.Wave, WaveTimeline, Clip(600), Visible: true, PreferredIntervalMs: 30,
                 Preview: [new("wave", "手振り", "キャラクターのクリック以外で会話窓を開いたときの挨拶")]),
             new(ReactionPose.Farewell, "farewell", FarewellTimeline, Visible: false,
                 Preview: [new("farewell", "お別れ", "キャラクターのクリック以外で会話窓を閉じるとき、または通常終了時")]),
@@ -880,8 +891,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         var span = play.Timeline;
         var elapsed = play.Elapsed(now);
         var phase = span.PhaseTime(elapsed);
+        var interval = customArtwork && LocalMotionCells.UsesLegacyPackProgress(play.Artwork)
+            ? null : play.Definition.PreferredIntervalMs;
         if (span.ShowsResting(elapsed))
-            return new(ReactionPose.Still, phase, span.Duration, PreferredIntervalMs: play.Definition.PreferredIntervalMs);
+            return new(ReactionPose.Still, phase, span.Duration, PreferredIntervalMs: interval);
         var definition = play.Definition;
         var aim = definition.Aim;
         var gaze = aim switch
@@ -895,7 +908,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         return new(play.Pose, phase, span.Duration, gaze.Item1, gaze.Item2,
             background && !_menuOpen, progress, direct,
             direct ? definition.DirectArtwork ?? play.Artwork : play.Artwork,
-            definition.UnreadLookFrom is double from && progress >= from && progress < 1, span.Cell(elapsed), definition.PreferredIntervalMs);
+            definition.UnreadLookFrom is double from && progress >= from && progress < 1, span.Cell(elapsed), interval);
     }
 
     private (double, double) CursorDirection(long elapsed)
