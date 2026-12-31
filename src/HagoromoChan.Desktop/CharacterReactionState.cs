@@ -203,43 +203,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     internal const int ClosingDeadlineMs = 1600;
 
     private enum Suspension { None, Hold, Drag }
-    private sealed record PreviewBinding(string Key, string JapaneseName, string Purpose,
-        bool FaceLeft = false, int StartMs = 0, int? LengthMs = null, double X = 0, double Y = 0);
-    // Motion data (the reusable drawing and timing recipe) is a separate
-    // registry from event activation, which owns visibility, priority,
-    // queue, rest and interruption rules. This legacy compatibility adapter
-    // resolves migrated trigger references; remaining recipes stay inline.
-    private sealed record MotionDefinition(ReactionPose Pose, string? InlineArtwork = null, ReactionTimeline? InlineTimeline = null,
-        ReactionTimeline? CustomTimeline = null, MotionAim InlineAim = MotionAim.None, bool? Visible = null,
-        bool Coalesce = false, string? InlineDirectArtwork = null, double? InlineUnreadLookFrom = null,
-        bool WhileMenuOpen = false, string? InlineLeftArtwork = null, int? ShutdownPlaybackLimitMs = null,
-        PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null, bool RestingOnStandard = false, int? InlinePreferredIntervalMs = null,
-        MotionId? DataId = null, MotionId? CustomDataId = null, int RestAfterMs = 0, MotionTriggerId? TriggerId = null,
-        ReactionTimeline? ProjectedTimeline = null, ReactionTimeline? ProjectedCustomTimeline = null, MotionRef? StandardRuntimeMotion = null)
-    {
-        private MotionData? SharedData => DataId is MotionId id
-            ? InlineArtwork is null && InlineTimeline is null && InlineLeftArtwork is null && InlinePreferredIntervalMs is null && InlineAim == MotionAim.None && InlineUnreadLookFrom is null && InlineDirectArtwork is null
-                ? MotionDataRegistry[id] : throw new InvalidOperationException("Referenced motion data cannot also supply inline artwork, timing or cadence.")
-            : null;
-        public string? DirectArtwork => SharedData?.DirectArtwork ?? InlineDirectArtwork;
-        public MotionAim Aim => SharedData?.Aim ?? InlineAim;
-        public int? PreferredIntervalMs => SharedData?.PreferredIntervalMs ?? InlinePreferredIntervalMs;
-        public double? UnreadLookFrom => SharedData?.UnreadFrontMs is int front
-            ? (double)front/SharedData.Timeline.Duration : InlineUnreadLookFrom;
-        public string Artwork => SharedData?.Artwork ?? InlineArtwork ?? throw new InvalidOperationException("Motion artwork is not defined.");
-        public string? LeftArtwork => SharedData?.LeftArtwork ?? InlineLeftArtwork;
-        public ReactionTimeline Timeline => ProjectedTimeline ?? SharedData?.Timeline ?? InlineTimeline ?? throw new InvalidOperationException("Motion timeline is not defined.");
-        public MotionData? CustomData => CustomDataId is MotionId id
-            ? CustomTimeline is null ? MotionDataRegistry[id] : throw new InvalidOperationException("Referenced custom motion data cannot also supply an inline timeline.")
-            : null;
-        public int? SamplingInterval(bool custom) => (custom ? CustomData?.PreferredIntervalMs : null) ?? SharedData?.PreferredIntervalMs ?? PreferredIntervalMs;
-    }
     private readonly record struct ResolvedHandoff(MotionRef Source, int TrimMs, int YieldMs);
-    private readonly record struct Queued(MotionDefinition Definition, long At, bool FaceLeft, ResolvedHandoff? EarlyHandoff = null);
-    private readonly record struct Playing(MotionDefinition Definition, ReactionTimeline Timeline, long Started, string Artwork, long? EligibleAfter = null,
-        MotionRef? ResolvedMotion = null, MotionTriggerId? TriggerId = null, int? SamplingIntervalMs = null, WaitingGazeProfile? WaitingGaze = null)
+    private readonly record struct Queued(ResolvedActivation Activation, long At, bool FaceLeft, ResolvedHandoff? EarlyHandoff = null);
+    private readonly record struct Playing(ResolvedActivation Activation, ReactionTimeline Timeline, long Started, string Artwork, MotionRef ResolvedMotion, long? EligibleAfter = null,
+        int? SamplingIntervalMs = null, WaitingGazeProfile? WaitingGaze = null)
     {
-        public ReactionPose Pose => Definition.Pose;
+        public ReactionPose Pose => Activation.Pose;
+        public MotionTriggerId TriggerId => Activation.TriggerId;
         public long Elapsed(long now) => Math.Max(0, now - Started);
         public bool InProtectedPhase(long now) => !Timeline.CanYieldAt(Elapsed(now));
         public bool CanYieldBetween(long from, long now) =>
@@ -249,130 +219,51 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             this with { Started = Started + duration, EligibleAfter = now };
     }
 
-    // Read-only compatibility view: the actual data has one owner.
-    private static readonly IReadOnlyDictionary<MotionId,MotionData> MotionDataRegistry = MotionCatalog.Data;
-
-    private static MotionDefinition FromTrigger(MotionTriggerId id)
-    {
-        var trigger = MotionTriggerCatalog.Resolve(id);
-        var data = MotionCatalog.Resolve(trigger.Motion);
-        var bindings = data.PreviewBindings.Where(p=>trigger.PreviewKey is null || p.Key==trigger.PreviewKey).ToArray();
-        if (trigger.PreviewKey is not null && bindings.Length!=1)
-            throw new InvalidOperationException("Trigger preview binding does not resolve exactly once.");
-        // The old M124 preview observed a shared event timeline, clipped before
-        // the neutral rest. Preserve that adapter view without declaring the
-        // rest in the authored data or repeating its numeric value.
-        var projected = trigger.LegacyPreviewIncludesRest ? data.Timeline.WithRest(trigger.RestAfterMs) : null;
-        var projectedCustom = trigger.LegacyPreviewIncludesRest && trigger.CustomMotion is MotionRef custom
-            ? MotionCatalog.Resolve(custom).Timeline.WithRest(trigger.RestAfterMs) : null;
-        return new(trigger.CompatibilityPose, Visible:trigger.Visible, Coalesce:trigger.Coalesce,
-            WhileMenuOpen:trigger.WhileMenuOpen, ShutdownPlaybackLimitMs:trigger.ShutdownPlaybackLimitMs,
-            Preview: trigger.LegacyPreviewAlias is null ? bindings.Select(b=>
-                new PreviewBinding(b.Key,b.JapaneseName,b.Purpose,b.FaceLeft,b.StartMs,
-                    b.LengthMs ?? (trigger.LegacyPreviewIncludesRest ? data.Timeline.Duration-b.StartMs : null),b.X,b.Y)).ToArray() : null,
-            PreviewAlias:trigger.LegacyPreviewAlias, DataId:trigger.Motion.Id,CustomDataId:trigger.CustomMotion?.Id,
-            RestAfterMs:trigger.LegacyPreviewIncludesRest ? 0 : trigger.RestAfterMs,TriggerId:trigger.Id,
-            ProjectedTimeline:projected,ProjectedCustomTimeline:projectedCustom,
-            RestingOnStandard:trigger.StandardRuntimeMotion.HasValue,StandardRuntimeMotion:trigger.StandardRuntimeMotion);
-    }
-
-    private static readonly IReadOnlyDictionary<MotionTriggerId,MotionDefinition> TriggerDefinitions =
-        MotionTriggerCatalog.Triggers.Keys.ToDictionary(id=>id,FromTrigger);
-
-    // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
-    private static readonly IReadOnlyDictionary<ReactionPose, MotionDefinition> Motions =
-        new MotionDefinition[]
-        {
-            TriggerDefinition(MotionTriggerId.RestFallback),
-            TriggerDefinition(MotionTriggerId.IdleBackground),
-            TriggerDefinition(MotionTriggerId.ThinkingBackground),
-            TriggerDefinition(MotionTriggerId.UnreadBackground),
-            TriggerDefinition(MotionTriggerId.CursorLook),
-            TriggerDefinition(MotionTriggerId.ConversationOpened),
-            TriggerDefinition(MotionTriggerId.ConversationClosed),
-            TriggerDefinition(MotionTriggerId.SendAccepted),
-            TriggerDefinition(MotionTriggerId.SendFailed),
-            TriggerDefinition(MotionTriggerId.AssistantArrival),
-            TriggerDefinition(MotionTriggerId.AppShutdown),
-            TriggerDefinition(MotionTriggerId.InitialReady),
-            TriggerDefinition(MotionTriggerId.MenuOpened),
-            TriggerDefinition(MotionTriggerId.MascotConversationOpened),
-            TriggerDefinition(MotionTriggerId.MascotConversationClosed),
-            TriggerDefinition(MotionTriggerId.IdleBlink),
-            TriggerDefinition(MotionTriggerId.IdleGlanceRight),
-            TriggerDefinition(MotionTriggerId.IdleDoubleBlink),
-            TriggerDefinition(MotionTriggerId.IdleBreeze),
-            TriggerDefinition(MotionTriggerId.ReaderObserved)
-        }.ToDictionary(motion => motion.Pose);
-
     internal static readonly IReadOnlyDictionary<string, PreviewMotion> PreviewMotions = BuildPreviewCatalog();
 
     private static IReadOnlyDictionary<string, PreviewMotion> BuildPreviewCatalog()
     {
         var catalog = new Dictionary<string, PreviewMotion>(StringComparer.Ordinal);
-        foreach (var definition in Motions.Values)
+        MotionActivationCatalog.ValidateAll();
+        void Add(MotionData data,MotionPreviewBinding binding,ReactionTimeline timeline,int? lengthOverride=null)
         {
-            if (definition.PreviewAlias is { } alias)
-            {
-                var canonical = Motions[alias];
-                if (definition.Preview is not null || canonical.Preview is not { Length: > 0 } ||
-                    definition.Artwork != canonical.Artwork || definition.Timeline != canonical.Timeline ||
-                    definition.LeftArtwork != canonical.LeftArtwork)
-                    throw new InvalidOperationException("An aliased preview must share the same rendering definition.");
-                continue;
-            }
-            if (definition.Preview is not { Length: > 0 } bindings)
-                throw new InvalidOperationException($"Motion {definition.Pose} has no preview definition.");
-            foreach (var binding in bindings)
-            {
-                var length = binding.LengthMs ?? definition.Timeline.Duration - binding.StartMs;
-                if (binding.StartMs < 0 || length <= 0 || length > definition.Timeline.Duration - binding.StartMs ||
-                    string.IsNullOrWhiteSpace(binding.JapaneseName) || string.IsNullOrWhiteSpace(binding.Purpose))
-                    throw new InvalidOperationException($"Invalid one-shot preview metadata: {binding.Key}");
-                var artwork = binding.FaceLeft ? definition.LeftArtwork ?? throw new InvalidOperationException(
-                    $"Missing left artwork for {binding.Key}") : definition.Artwork;
-                if (!catalog.TryAdd(binding.Key, new(binding.Key, binding.JapaneseName, binding.Purpose, artwork,
-                    definition.Timeline, binding.StartMs, length, binding.X, binding.Y)))
-                    throw new InvalidOperationException($"Duplicate preview key: {binding.Key}");
-            }
+            var length=binding.LengthMs??lengthOverride??timeline.Duration-binding.StartMs;
+            if(binding.StartMs<0 || length<=0 || length>timeline.Duration-binding.StartMs ||
+                string.IsNullOrWhiteSpace(binding.JapaneseName)||string.IsNullOrWhiteSpace(binding.Purpose)||
+                (binding.FaceLeft && data.LeftArtwork is null))
+                throw new InvalidOperationException($"Invalid preview metadata: {binding.Key}");
+            if(!catalog.TryAdd(binding.Key,new(binding.Key,binding.JapaneseName,binding.Purpose,
+                data.ArtworkFor(binding.FaceLeft),timeline,binding.StartMs,length,binding.X,binding.Y)))
+                throw new InvalidOperationException($"Duplicate preview key: {binding.Key}");
         }
-        // Independent inspection-only definitions do not have an activation.
+        foreach(var activation in MotionActivationCatalog.Canonical.Values)
+            foreach(var binding in activation.Bindings)
+                Add(activation.Data,binding,activation.Timeline,
+                    activation.Trigger.LegacyPreviewIncludesRest?activation.Data.Timeline.Duration-binding.StartMs:null);
         foreach(var data in MotionCatalog.Data.Values.Where(d=>d.InspectionOnly))
-            foreach(var binding in data.PreviewBindings)
-                if(!catalog.TryAdd(binding.Key,new(binding.Key,binding.JapaneseName,binding.Purpose,
-                    data.ArtworkFor(binding.FaceLeft),data.Timeline,binding.StartMs,
-                    binding.LengthMs??data.Timeline.Duration-binding.StartMs,binding.X,binding.Y)))
-                    throw new InvalidOperationException("Duplicate inspection-only preview key.");
+            foreach(var binding in data.PreviewBindings) Add(data,binding,data.Timeline);
         return new System.Collections.ObjectModel.ReadOnlyDictionary<string, PreviewMotion>(catalog);
     }
 
-    private static string ArtworkOf(MotionDefinition motion, bool faceLeft) =>
-        faceLeft ? motion.LeftArtwork ?? motion.Artwork : motion.Artwork;
-
-    private Playing Start(MotionDefinition motion, long now, bool faceLeft = false)
+    private Playing Start(ResolvedActivation motion, long now, bool faceLeft = false)
     {
         // Standard rest is a reusable MotionRef, not a redundant timeline.
         if (!customArtwork && motion.StandardRuntimeMotion is MotionRef standardRuntime)
         {
             var rest = MotionCatalog.Resolve(standardRuntime);
             return new(motion, rest.Timeline, now, rest.Artwork, ResolvedMotion:standardRuntime,
-                TriggerId:motion.TriggerId, SamplingIntervalMs:motion.SamplingInterval(customArtwork));
+                SamplingIntervalMs:motion.SamplingInterval(customArtwork));
         }
-        var selectedId = customArtwork ? motion.CustomDataId ?? motion.DataId : motion.DataId;
-        var timeline = customArtwork ? motion.ProjectedCustomTimeline ?? motion.CustomData?.Timeline ?? motion.CustomTimeline ?? motion.Timeline : motion.Timeline;
-        var art = customArtwork ? motion.CustomData?.ArtworkFor(faceLeft) ?? ArtworkOf(motion,faceLeft) : ArtworkOf(motion,faceLeft);
-        MotionRef? resolved = selectedId is MotionId id ? new MotionRef(id) : null;
-        return new(motion,timeline.WithRest(motion.RestAfterMs),now,art,ResolvedMotion:resolved,
-            TriggerId:motion.TriggerId,SamplingIntervalMs:motion.SamplingInterval(customArtwork),
-            WaitingGaze:resolved is MotionRef reference ? MotionCatalog.Resolve(reference).WaitingGaze : null);
+        var selected = customArtwork ? motion.Trigger.CustomMotion ?? motion.Trigger.Motion : motion.Trigger.Motion;
+        var timeline = customArtwork ? motion.ProjectedCustomTimeline ?? motion.CustomData?.Timeline ?? motion.Timeline : motion.Timeline;
+        var art = customArtwork ? motion.CustomData?.ArtworkFor(faceLeft) ?? motion.Data.ArtworkFor(faceLeft) : motion.Data.ArtworkFor(faceLeft);
+        return new(motion,timeline.WithRest(motion.RestAfterMs),now,art,ResolvedMotion:selected,
+            SamplingIntervalMs:motion.SamplingInterval(customArtwork),
+            WaitingGaze:MotionCatalog.Resolve(selected).WaitingGaze);
     }
 
-    private static MotionDefinition TriggerDefinition(MotionTriggerId id) =>
-        TriggerDefinitions.TryGetValue(id,out var definition) && definition.TriggerId==id ? definition :
-            throw new InvalidOperationException("Activation adapter does not match its trigger.");
-
-    private Playing Start(ReactionPose pose, long now) => Start(Motions[pose], now);
-    private Playing Start(MotionTriggerId id, long now) => Start(TriggerDefinition(id), now);
+    private Playing Start(ReactionPose pose,long now) => Start(MotionActivationCatalog.Canonical[pose],now);
+    private Playing Start(MotionTriggerId id,long now) => Start(MotionActivationCatalog.Resolve(id),now);
 
     // The selector owns frequencies and recent selections, not artwork or playback.
     private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next);
@@ -495,10 +386,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         _visible = visible;
         var entry = (visible, mascotClick) switch
         {
-            (true, true) => TriggerDefinition(MotionTriggerId.MascotConversationOpened),
-            (false, true) => TriggerDefinition(MotionTriggerId.MascotConversationClosed),
-            (true, false) => TriggerDefinition(MotionTriggerId.ConversationOpened),
-            _ => TriggerDefinition(MotionTriggerId.ConversationClosed)
+            (true, true) => MotionActivationCatalog.Resolve(MotionTriggerId.MascotConversationOpened),
+            (false, true) => MotionActivationCatalog.Resolve(MotionTriggerId.MascotConversationClosed),
+            (true, false) => MotionActivationCatalog.Resolve(MotionTriggerId.ConversationOpened),
+            _ => MotionActivationCatalog.Resolve(MotionTriggerId.ConversationClosed)
         };
         var pose = entry.Pose;
         if (visible && !waveOnOpen && !mascotClick)
@@ -674,7 +565,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         var span = play.Timeline;
         var elapsed = play.Elapsed(now);
         var phase = span.PhaseTime(elapsed);
-        var definition = play.Definition;
+        var definition = play.Activation;
         var interval = play.SamplingIntervalMs;
         if (span.ShowsResting(elapsed))
             return new(ReactionPose.Still, phase, span.Duration, PreferredIntervalMs: interval);
@@ -733,17 +624,17 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     }
 
     private void Request(MotionTriggerId id, long nowMs, bool faceLeft = false) =>
-        Request(TriggerDefinition(id), nowMs, faceLeft);
+        Request(MotionActivationCatalog.Resolve(id), nowMs, faceLeft);
 
-    private void Request(MotionDefinition spec, long nowMs, bool faceLeft = false)
+    private void Request(ResolvedActivation spec, long nowMs, bool faceLeft = false)
     {
         if (!_enabled || _stopped || IsClosing) return;
         Prune(nowMs);
         var pose = spec.Pose;
-        if (spec.Coalesce && _pending.Any(item => item.Definition.Pose == pose)) return;
+        if (spec.Coalesce && _pending.Any(item => item.Activation.Pose == pose)) return;
         if (_pending.Count >= MaxPending)
         {
-            var greeting = _pending.FindIndex(item => item.Definition.Visible.HasValue);
+            var greeting = _pending.FindIndex(item => item.Activation.Visible.HasValue);
             if (greeting < 0) return;
             _pending.RemoveAt(greeting);
         }
@@ -753,8 +644,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         // removes this queued close through the existing visibility pruning.
         var observedAt = _suspension == Suspension.Hold ? _suspendedAt : nowMs;
         ResolvedHandoff? earlyHandoff = null;
-        if (!customArtwork && spec.TriggerId is MotionTriggerId trigger &&
-            MotionTriggerCatalog.Resolve(trigger).EarlyHandoff is { } rule &&
+        if (!customArtwork && spec.Trigger.EarlyHandoff is { } rule &&
             _finite is { } opening && opening.ResolvedMotion == rule.YieldAt.Motion &&
             opening.Elapsed(observedAt) < MotionCatalog.ResolveMarker(rule.YieldAt))
             earlyHandoff = new(rule.YieldAt.Motion, MotionCatalog.ResolveMarker(rule.TrimTo), MotionCatalog.ResolveMarker(rule.YieldAt));
@@ -763,8 +653,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     }
 
     private void Prune(long nowMs) => _pending.RemoveAll(item =>
-        (item.Definition.WhileMenuOpen ? !_menuOpen : nowMs - item.At >= QueueLifetimeMs) ||
-        item.Definition.Visible is bool desired && desired != _visible);
+        (item.Activation.WhileMenuOpen ? !_menuOpen : nowMs - item.At >= QueueLifetimeMs) ||
+        item.Activation.Visible is bool desired && desired != _visible);
 
     private void Advance(long nowMs, bool allowIdle = true)
     {
@@ -776,7 +666,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         }
         Prune(nowMs);
         if (_suspension != Suspension.None) return;
-        var eligible = _pending.FindIndex(item => item.Definition.WhileMenuOpen == _menuOpen);
+        var eligible = _pending.FindIndex(item => item.Activation.WhileMenuOpen == _menuOpen);
         if (_workPlayback.Active)
         {
             // Existing intentional input and finite event priorities must not
@@ -848,7 +738,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             var leading = _pending[eligible];
             if (!CanLeaveBackground(leading.At, nowMs)) return;
             _pending.RemoveAt(eligible);
-            _finite = Start(leading.Definition, nowMs, leading.FaceLeft);
+            _finite = Start(leading.Activation, nowMs, leading.FaceLeft);
             _background = null;
         }
         else if (readerEligible && CanLeaveBackground(_readerObservedAt, nowMs) && ReaderCurrent(nowMs))
@@ -865,7 +755,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         // Preserve Started and the protected intro instead of restarting it.
         else if (demand==ReactionPose.Look && _background is { Pose:ReactionPose.Look } look &&
             look.TriggerId!=_lookTrigger)
-            _background=look with { Definition=TriggerDefinition(_lookTrigger), TriggerId=_lookTrigger };
+            _background=look with { Activation=MotionActivationCatalog.Resolve(_lookTrigger) };
 
         if (!idleEligible || _finite is not null || _background is not { } background || background.Pose != demand)
             return;
@@ -876,10 +766,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         var canStart = !unread || background.Timeline.PhaseTime(background.Elapsed(nowMs)) <=
             MotionCatalog.UnreadFrontMs - MotionCatalog.Resolve(MotionTriggerCatalog.Resolve(MotionTriggerId.UnreadBlink).Motion).Timeline.Duration;
         if (_idleSelection.Choose(nowMs, IsAvailable, unread, canStart) is { } choice)
-            _idleGesture = Start(TriggerDefinition(choice.Trigger), nowMs, choice.FaceLeft);
+            _idleGesture = Start(MotionActivationCatalog.Resolve(choice.Trigger), nowMs, choice.FaceLeft);
 
         string SelectedArtwork(IdleReactionSelection.Candidate choice) =>
-            ArtworkOf(TriggerDefinition(choice.Trigger), choice.FaceLeft);
+            MotionActivationCatalog.Resolve(choice.Trigger).Data.ArtworkFor(choice.FaceLeft);
         bool IsAvailable(IdleReactionSelection.Candidate choice) =>
             idleArtworkAvailable?.Invoke(SelectedArtwork(choice)) ?? true;
     }
@@ -910,7 +800,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         }
         if (nowMs - requested < ClosingWaitMs &&
             ((_finite is { } current && current.Elapsed(nowMs) <
-              Math.Min(current.Timeline.Duration, current.Definition.ShutdownPlaybackLimitMs ?? int.MaxValue)) ||
+              Math.Min(current.Timeline.Duration, current.Activation.ShutdownPlaybackLimitMs ?? int.MaxValue)) ||
              !CanLeaveBackground(requested, nowMs)))
             return;
 

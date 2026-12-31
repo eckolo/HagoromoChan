@@ -56,40 +56,39 @@ internal static class MotionPatternCoverage
 
     internal static void AssertMotionDefinitions()
     {
-        // Preview enumeration alone cannot detect removal of an aliased
-        // definition (such as Shutdown). The full registry is private, so
-        // inspect its structure without invoking a method or changing production visibility.
-        var field = typeof(CharacterReactionState).GetField("Motions",
-            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic |
-            System.Reflection.BindingFlags.DeclaredOnly)
-            ?? throw new MissingFieldException("The motion definition registry field no longer exists.");
-        if (!field.FieldType.IsGenericType ||
-            field.FieldType.GetGenericTypeDefinition() != typeof(IReadOnlyDictionary<,>) ||
-            field.FieldType.GetGenericArguments()[0] != typeof(ReactionPose) ||
-            field.GetValue(null) is not System.Collections.IDictionary dictionary)
-            throw new InvalidCastException("The motion definition registry is no longer a readable pose dictionary.");
-
-        var keys = dictionary.Keys.Cast<object>().ToArray();
-        if (keys.Any(key => key is not ReactionPose))
-            throw new InvalidCastException("The motion definition registry contains a non-pose key.");
-        if (!CoversExactly(keys.Cast<ReactionPose>().Select(pose => pose.ToString()), PoseNames))
-            throw new InvalidOperationException("Motion definition keys changed; review all independently expected poses, including preview aliases.");
-        // Bow activation entries must reference motion data IDs, with neither
-        // a duplicated inline standard nor a copied inline custom recipe.
-        var bow = dictionary[ReactionPose.StartupBow]!;
-        var close = dictionary[ReactionPose.ConversationClose]!;
+        // No old inline recipe or pose-owned definition inventory survives.
+        MotionActivationCatalog.ValidateAll();
+        var dictionary=MotionActivationCatalog.Canonical;
+        var data=MotionCatalog.Data;
+        var activationMap=MotionActivationCatalog.ByTrigger;
         object? Value(object obj,string name) => obj.GetType().GetProperty(name)!.GetValue(obj);
-        if (Value(bow,"DataId")?.ToString()!="Bow" || Value(close,"DataId")?.ToString()!="Bow" ||
-            Value(bow,"CustomDataId")?.ToString()!="CustomStartupBow" || Value(close,"CustomDataId")?.ToString()!="CustomCloseBow" ||
-            new[]{bow,close}.Any(x=>Value(x,"InlineArtwork") is not null || Value(x,"InlineTimeline") is not null || Value(x,"CustomTimeline") is not null))
-            throw new InvalidOperationException("Bow activations must reference IDs, not duplicate inline data.");
-        var dataField=typeof(CharacterReactionState).GetField("MotionDataRegistry",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
-        if(dataField?.GetValue(null) is not System.Collections.IDictionary data ||
-           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review","MenuTilt","Curiosity","CustomCuriosity","IdleLegacy","CustomIdle","Thinking","CustomThinking","Unread","CustomUnread","EyeBlink","UnreadBlink","DoubleBlink","Glance","Breeze","Look","Reader","WorkTransitions"}))
-            throw new InvalidOperationException("Independent motion data registry is not exact.");
+        if(typeof(CharacterReactionState).GetNestedType("MotionDefinition",System.Reflection.BindingFlags.NonPublic) is not null ||
+            new[]{"Motions","TriggerDefinitions","MotionDataRegistry"}.Any(name=>
+                typeof(CharacterReactionState).GetField(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static) is not null)||
+            typeof(ResolvedActivation).GetProperties().Any(p=>p.Name.StartsWith("Inline",StringComparison.Ordinal)))
+            throw new InvalidOperationException("Legacy mixed definition still present.");
+        if(!CoversExactly(dictionary.Keys.Select(k=>k.ToString()),PoseNames)||
+            !CoversExactly(data.Keys.Select(k=>k.ToString()),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review","MenuTilt","Curiosity","CustomCuriosity","IdleLegacy","CustomIdle","Thinking","CustomThinking","Unread","CustomUnread","EyeBlink","UnreadBlink","DoubleBlink","Glance","Breeze","Look","Reader","WorkTransitions"}))
+            throw new InvalidOperationException("Independent motion data and pose inventory not exact.");
+        var bow=dictionary[ReactionPose.StartupBow];var close=dictionary[ReactionPose.ConversationClose];
+        if(bow.DataId!=MotionId.Bow||close.DataId!=MotionId.Bow||
+            bow.CustomDataId!=MotionId.CustomStartupBow||close.CustomDataId!=MotionId.CustomCloseBow||
+            !ReferenceEquals(bow.Data,close.Data))
+            throw new InvalidOperationException("Shared Bow must resolve to exactly one data object.");
+        // Full physical resource inventory used by the actual renderer.
+        var expectedResources=new[]{"MascotReactions.png","MascotHalfBlink.png","MascotThinkingBody.png",
+            "MascotThinkingHead.png","MascotThinkingEyes.png","MascotThinkingHand.png","MascotFarewellBody.png",
+            "MascotFarewellHand.png","MascotUnread.png","MascotUnreadEyes.png"}
+            .Concat(LocalKeys.Where(k=>k!="conversation-close").Select(k=>"LocalActions/"+k+".png"))
+            .Concat(new[]{"takeout","reading","onehand","writing","magic","bridges"}.Select(k=>"WorkActivity/"+k+".png"));
+        if(!CoversExactly(MotionAssets.PhysicalFiles,expectedResources))
+            throw new InvalidOperationException("Physical motion resource inventory mismatch.");
+        try{_=MotionAssets.CellCount("unknown");throw new ArgumentException("Unknown artwork accepted.");}
+        catch(InvalidOperationException){}
+        try{MotionAssets.Validate(new MotionData("startup-bow",new ReactionTimeline(false,new ReactionTimeline.Part(1,false,0,0,99)),null));
+            throw new ArgumentException("Out-of-range cell accepted.");}
+        catch(InvalidOperationException){}
 
-        // Independently enumerate only the migrated triggers; the other
-        // activation recipes still use the compatibility adapter.
         var expected = new (MotionTriggerId Trigger, ReactionPose Pose, MotionId Motion)[]
         {
             (MotionTriggerId.RestFallback,ReactionPose.Still,MotionId.Rest),
@@ -119,12 +118,10 @@ internal static class MotionPatternCoverage
         if (!ReferenceEquals(data,MotionCatalog.Data) ||
             !CoversExactly(MotionTriggerCatalog.Triggers.Keys.Select(k=>k.ToString()),expected.Select(e=>e.Trigger.ToString())) ||
             !CoversExactly(Enum.GetNames<MotionTriggerId>(),expected.Select(e=>e.Trigger.ToString())) ||
-            !CoversExactly(Enum.GetNames<MotionId>(),data.Keys.Cast<object>().Select(x=>x.ToString()!)))
+            !CoversExactly(Enum.GetNames<MotionId>(),data.Keys.Select(x=>x.ToString())))
             throw new InvalidOperationException("Motion/trigger registry contains missing or unexpected IDs.");
-        var activationField=typeof(CharacterReactionState).GetField("TriggerDefinitions",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
-        if(activationField?.GetValue(null) is not System.Collections.IDictionary activationMap ||
-            !CoversExactly(activationMap.Keys.Cast<object>().Select(k=>k.ToString()!),expected.Select(e=>e.Trigger.ToString())))
-            throw new InvalidOperationException("All migrated triggers need independent compatibility adapters.");
+        if(!CoversExactly(activationMap.Keys.Select(k=>k.ToString()),expected.Select(e=>e.Trigger.ToString())))
+            throw new InvalidOperationException("All triggers must resolve exactly once.");
         foreach (var row in expected)
         {
             var trigger=MotionTriggerCatalog.Resolve(row.Trigger);
@@ -136,8 +133,7 @@ internal static class MotionPatternCoverage
             if(trigger.Id!=row.Trigger || trigger.CompatibilityPose!=row.Pose || trigger.Motion.Id!=row.Motion ||
                 Value(activation,"TriggerId")?.ToString()!=row.Trigger.ToString() ||
                 Value(activation,"DataId")?.ToString()!=row.Motion.ToString() ||
-                Value(activation,"InlineArtwork") is not null || Value(activation,"InlineTimeline") is not null ||
-                Value(activation,"CustomTimeline") is not null || Value(activation,"InlineLeftArtwork") is not null ||
+                !ReferenceEquals(activation.Trigger,trigger)||!ReferenceEquals(activation.Data,recipe)||
                 (trigger.LegacyPreviewIncludesRest ? !ReferenceEquals(Value(activation,"Timeline"),Value(activation,"ProjectedTimeline"))
                     : !ReferenceEquals(Value(activation,"Timeline"),recipe.Timeline)) ||
                 !Equals(Value(activation,"Artwork"),recipe.Artwork))
@@ -147,9 +143,6 @@ internal static class MotionPatternCoverage
             MotionCatalog.Resolve(MotionTriggerCatalog.Resolve(MotionTriggerId.AppShutdown).Motion)) ||
             ReferenceEquals(MotionCatalog.Resolve(new(MotionId.Wave)),MotionCatalog.Resolve(new(MotionId.Farewell))))
             throw new InvalidOperationException("Farewell is a shared performance; Wave is distinct.");
-        foreach(var pose in dictionary.Keys.Cast<ReactionPose>().Where(p=>!expected.Any(e=>e.Pose==p)))
-            if(Value(dictionary[pose]!,"TriggerId") is not null)
-                throw new InvalidOperationException("Unmigrated activation was silently added to the new trigger registry.");
         try { _=MotionCatalog.Resolve(new((MotionId)(-1))); throw new ArgumentException("Missing reference accepted."); }
         catch(InvalidOperationException) { }
         try { _=MotionTriggerCatalog.Resolve((MotionTriggerId)(-1)); throw new ArgumentException("Missing trigger accepted."); }

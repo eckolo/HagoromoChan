@@ -32,7 +32,7 @@ internal sealed class BundledReactionDrawing
     public BundledReactionDrawing(BitmapSource original)
     {
         _canvas = new Rect(0, 0, original.PixelWidth, original.PixelHeight);
-        var sheet = LoadBitmap("MascotReactions.png");
+        var sheet = LoadBitmap(MotionAssets.Reactions);
         if (sheet.PixelWidth < 3 || sheet.PixelHeight < 3 || sheet.PixelWidth % 3 != 0 || sheet.PixelHeight % 3 != 0)
             throw new InvalidDataException("同梱のアクション素材を9つの姿勢に分割できません。");
 
@@ -53,14 +53,14 @@ internal sealed class BundledReactionDrawing
             return bitmap;
         }
 
-        _cells[(int)Pose.Thinking] = LoadLayer("MascotThinkingBody.png");
-        _thinkingHead = LoadLayer("MascotThinkingHead.png");
-        _thinkingEyes = LoadLayer("MascotThinkingEyes.png");
-        _thinkingHand = LoadLayer("MascotThinkingHand.png");
-        _cells[(int)Pose.Farewell] = LoadLayer("MascotFarewellBody.png");
-        _farewellHand = LoadLayer("MascotFarewellHand.png");
-        _cells[(int)Pose.Unread] = LoadLayer("MascotUnread.png");
-        var eyes = LoadLayer("MascotUnreadEyes.png", 2, 2);
+        _cells[(int)Pose.Thinking] = LoadLayer(MotionAssets.ThinkingBody);
+        _thinkingHead = LoadLayer(MotionAssets.ThinkingHead);
+        _thinkingEyes = LoadLayer(MotionAssets.ThinkingEyes);
+        _thinkingHand = LoadLayer(MotionAssets.ThinkingHand);
+        _cells[(int)Pose.Farewell] = LoadLayer(MotionAssets.FarewellBody);
+        _farewellHand = LoadLayer(MotionAssets.FarewellHand);
+        _cells[(int)Pose.Unread] = LoadLayer(MotionAssets.UnreadBody);
+        var eyes = LoadLayer(MotionAssets.UnreadEyes, 2, 2);
         for (var i = 0; i < _unreadEyes.Length; i++)
         {
             var eye = new CroppedBitmap(eyes, new Int32Rect(i % 2 * w, i / 2 * h, w, h));
@@ -104,7 +104,7 @@ internal sealed class BundledReactionDrawing
         if (!_blinkCells.TryGetValue(key, out var eyeFrame))
         {
             var neutral = _cells[(int)pose];
-            var replacement = level == 0 ? (_halfBlink ??= LoadBitmap("MascotHalfBlink.png")) : _cells[(int)Pose.Blink];
+            var replacement = level == 0 ? (_halfBlink ??= LoadBitmap(MotionAssets.HalfBlink)) : _cells[(int)Pose.Blink];
             if (neutral.PixelWidth != 288 || neutral.PixelHeight != 368 ||
                 replacement.PixelWidth != 288 || replacement.PixelHeight != 368)
                 throw new InvalidDataException("瞬きの目元座標と素材寸法が一致しません。");
@@ -187,9 +187,9 @@ internal sealed class BundledReactionDrawing
             {
                 cells[0] = _cells[(int)Pose.Neutral];
                 foreach (var atlas in WorkActivityCells.Atlases)
-                    LoadCells($"WorkActivity/{atlas.File}.png", (int)atlas.First, atlas.Count);
+                    LoadCells(MotionAssets.WorkSheet(atlas), (int)atlas.First, atlas.Count);
             }
-            else LoadCells($"LocalActions/{key}.png", 0, count);
+            else LoadCells(MotionAssets.LocalSheet(key), 0, count);
             _localSheets.Add(key, cells);
         }
 

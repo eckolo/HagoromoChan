@@ -20,7 +20,8 @@ var state=assembly.GetType("HagoromoChan.Desktop.CharacterReactionState",true)!;
 var local=assembly.GetType("HagoromoChan.Desktop.LocalMotionCells",true)!;
 var previewSpec=assembly.GetType("HagoromoChan.Desktop.MotionPreviewSpec",true)!;
 const BindingFlags fields=BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
-var actual=(IDictionary)state.GetField("Motions",fields)!.GetValue(null)!;
+var activationType=assembly.GetType("HagoromoChan.Desktop.MotionActivationCatalog",false);
+var actual=(IDictionary)(activationType?.GetProperty("Canonical",fields)?.GetValue(null) ?? state.GetField("Motions",fields)!.GetValue(null)!);
 var previews=(IDictionary)state.GetField("PreviewMotions",fields)!.GetValue(null)!;
 var report=new SortedDictionary<string,object>();
 int samples=0, assertions=0;
@@ -90,9 +91,9 @@ foreach(DictionaryEntry item in actual)
     Eq(P(d,"Aim")!.ToString(),e.Aim,pose+" aim");Eq(P(d,"Visible"),e.Visible,pose+" visible");
     Eq(P(d,"Coalesce"),e.Coalesce,pose+" coalesce");Eq(P(d,"WhileMenuOpen"),e.Menu,pose+" menu");
     Eq(P(d,"ShutdownPlaybackLimitMs"),e.Shutdown,pose+" shutdown");Eq(P(d,"RestingOnStandard"),e.StandardRest,pose+" standard rest");
-    Eq(P(d,"PreferredIntervalMs"),d.GetType().GetProperty("InlinePreferredIntervalMs") is not null ? e.StandardCadence??e.Interval : e.Interval,pose+" interval");Eq(P(d,"DirectArtwork"),e.Direct,pose+" direct");
+    Eq(P(d,"PreferredIntervalMs"),activationType is not null || d.GetType().GetProperty("InlinePreferredIntervalMs") is not null ? e.StandardCadence??e.Interval : e.Interval,pose+" interval");Eq(P(d,"DirectArtwork"),e.Direct,pose+" direct");
     Eq(P(d,"UnreadLookFrom"),e.UnreadFrom,pose+" unread marker");Eq(P(d,"PreviewAlias")?.ToString(),e.Alias,pose+" alias");
-    var standard=P(d,"Timeline")!;var customData=P(d,"CustomData");var legacy=d.GetType().GetProperty("ProjectedCustomTimeline")?.GetValue(d) ?? (customData is not null?P(customData,"Timeline"):P(d,"CustomTimeline"));
+    var standard=P(d,"Timeline")!;var customData=P(d,"CustomData");var legacy=d.GetType().GetProperty("ProjectedCustomTimeline")?.GetValue(d) ?? (customData is not null?P(customData,"Timeline"):d.GetType().GetProperty("CustomTimeline")?.GetValue(d));
     Eq(P(d,"RestAfterMs"),e.RestAfter,pose+" trailing rest");
     Eq(Call(d,"SamplingInterval",false),e.StandardCadence??e.Interval,pose+" standard cadence");
     Eq(Call(d,"SamplingInterval",true),e.CustomCadence??e.Interval,pose+" custom cadence");
@@ -170,6 +171,34 @@ using(var rr=new ResourceReader(args[1]))
     }
 }
 Keys(resources.Keys,physical.Keys.Append("mascothalfblink.png").Append("mascotreactions.png"),"embedded");report["resources"]=resources;
+// Additional final-catalog resource evidence, separate from the frozen
+// acceptance witness. The 24 physical motion files must all be present,
+// match the independent known names, and decode to the exact native bytes.
+if(activationType is not null)
+{
+    var paths=new[]{"MascotReactions.png","MascotHalfBlink.png","MascotThinkingBody.png","MascotThinkingHead.png",
+        "MascotThinkingEyes.png","MascotThinkingHand.png","MascotFarewellBody.png","MascotFarewellHand.png",
+        "MascotUnread.png","MascotUnreadEyes.png"}
+        .Concat(Expected.Atlases.Keys.Where(k=>k!="conversation-close").Select(k=>"LocalActions/"+k+".png"))
+        .Concat(Expected.ReaderAtlases.Keys.Select(k=>"WorkActivity/"+k+".png")).ToArray();
+    var assetType=assembly.GetType("HagoromoChan.Desktop.MotionAssets",true)!;
+    var declared=((IEnumerable<string>)assetType.GetProperty("PhysicalFiles",fields)!.GetValue(null)!).ToHashSet(StringComparer.Ordinal);
+    if(!declared.SetEquals(paths))throw new InvalidOperationException("Physical motion catalog keys do not resolve.");
+    using var readerResources=new ResourceReader(args[1]);
+    var index=readerResources.GetEnumerator();
+    var expectedPaths=paths.ToDictionary(p=>"assets/"+p.ToLowerInvariant(),StringComparer.Ordinal);
+    var seen=new HashSet<string>(StringComparer.Ordinal);
+    while(index.MoveNext())
+    {
+        var key=(string)index.Key;
+        if(!expectedPaths.TryGetValue(key,out var file))continue;
+        using var ms=new MemoryStream();((Stream)index.Value!).CopyTo(ms);
+        if(!ms.ToArray().AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(args[2],file)))||!seen.Add(key))
+            throw new InvalidOperationException("Physical resource byte mismatch: "+key);
+    }
+    if(seen.Count!=paths.Length)throw new InvalidOperationException("Physical motion resource missing.");
+    Console.Error.WriteLine($"Final motion physical resource verification: {seen.Count}/{paths.Length} exact.");
+}
 var reader=assembly.GetType("HagoromoChan.Desktop.WorkActivityCells",true)!;
 var readerCell=reader.GetNestedType("Cell",BindingFlags.Public|BindingFlags.NonPublic)!;
 var cells=Enum.GetValues(readerCell);Eq(cells.Length,32,"Reader cells");
