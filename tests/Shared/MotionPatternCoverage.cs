@@ -85,7 +85,7 @@ internal static class MotionPatternCoverage
             throw new InvalidOperationException("Bow activations must reference IDs, not duplicate inline data.");
         var dataField=typeof(CharacterReactionState).GetField("MotionDataRegistry",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
         if(dataField?.GetValue(null) is not System.Collections.IDictionary data ||
-           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review","MenuTilt","Curiosity","CustomCuriosity"}))
+           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review","MenuTilt","Curiosity","CustomCuriosity","IdleLegacy","CustomIdle","Thinking","CustomThinking","Unread","CustomUnread","EyeBlink","UnreadBlink","DoubleBlink","Glance","Breeze"}))
             throw new InvalidOperationException("Independent motion data registry is not exact.");
 
         // Independently enumerate only the migrated triggers; the other
@@ -102,17 +102,33 @@ internal static class MotionPatternCoverage
             (MotionTriggerId.InitialReady,ReactionPose.StartupBow,MotionId.Bow),
             (MotionTriggerId.MenuOpened,ReactionPose.MenuPeek,MotionId.MenuTilt),
             (MotionTriggerId.MascotConversationOpened,ReactionPose.ConversationOpen,MotionId.Curiosity),
-            (MotionTriggerId.MascotConversationClosed,ReactionPose.ConversationClose,MotionId.Bow)
+            (MotionTriggerId.MascotConversationClosed,ReactionPose.ConversationClose,MotionId.Bow),
+            (MotionTriggerId.IdleBackground,ReactionPose.Idle,MotionId.IdleLegacy),
+            (MotionTriggerId.ThinkingBackground,ReactionPose.Thinking,MotionId.Thinking),
+            (MotionTriggerId.UnreadBackground,ReactionPose.Unread,MotionId.Unread),
+            (MotionTriggerId.IdleBlink,ReactionPose.EyeBlink,MotionId.EyeBlink),
+            (MotionTriggerId.UnreadBlink,ReactionPose.EyeBlink,MotionId.UnreadBlink),
+            (MotionTriggerId.IdleDoubleBlink,ReactionPose.EyeBlinkDouble,MotionId.DoubleBlink),
+            (MotionTriggerId.IdleGlanceLeft,ReactionPose.EyeGlance,MotionId.Glance),
+            (MotionTriggerId.IdleGlanceRight,ReactionPose.EyeGlance,MotionId.Glance),
+            (MotionTriggerId.IdleBreeze,ReactionPose.Breeze,MotionId.Breeze)
         };
         if (!ReferenceEquals(data,MotionCatalog.Data) ||
             !CoversExactly(MotionTriggerCatalog.Triggers.Keys.Select(k=>k.ToString()),expected.Select(e=>e.Trigger.ToString())) ||
             !CoversExactly(Enum.GetNames<MotionTriggerId>(),expected.Select(e=>e.Trigger.ToString())) ||
             !CoversExactly(Enum.GetNames<MotionId>(),data.Keys.Cast<object>().Select(x=>x.ToString()!)))
             throw new InvalidOperationException("Motion/trigger registry contains missing or unexpected IDs.");
+        var activationField=typeof(CharacterReactionState).GetField("TriggerDefinitions",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+        if(activationField?.GetValue(null) is not System.Collections.IDictionary activationMap ||
+            !CoversExactly(activationMap.Keys.Cast<object>().Select(k=>k.ToString()!),expected.Select(e=>e.Trigger.ToString())))
+            throw new InvalidOperationException("All migrated triggers need independent compatibility adapters.");
         foreach (var row in expected)
         {
             var trigger=MotionTriggerCatalog.Resolve(row.Trigger);
-            var activation=dictionary[row.Pose]!;
+            var activation=activationMap[row.Trigger]!;
+            if(row.Trigger is not MotionTriggerId.UnreadBlink and not MotionTriggerId.IdleGlanceLeft &&
+                !ReferenceEquals(activation,dictionary[row.Pose]))
+                throw new InvalidOperationException("Canonical pose must reference its trigger adapter.");
             var recipe=MotionCatalog.Resolve(trigger.Motion);
             if(trigger.Id!=row.Trigger || trigger.CompatibilityPose!=row.Pose || trigger.Motion.Id!=row.Motion ||
                 Value(activation,"TriggerId")?.ToString()!=row.Trigger.ToString() ||
@@ -176,6 +192,40 @@ internal static class MotionPatternCoverage
             CharacterReactionState.PreviewMotions["peek-left"].DurationMs!=1300||
             !ReferenceEquals(CharacterReactionState.PreviewMotions["startup-bow"].Timeline,CharacterReactionState.PreviewMotions["conversation-close"].Timeline))
             throw new InvalidOperationException("Legacy preview and runtime projection must share the authored data plus event rest.");
+
+        // Separate policy, performance data and mutable playback. These
+        // independent expectations are not obtained from the registry itself.
+        var idle=MotionTriggerCatalog.Resolve(MotionTriggerId.IdleBackground);
+        var thinking=MotionTriggerCatalog.Resolve(MotionTriggerId.ThinkingBackground);
+        var unread=MotionTriggerCatalog.Resolve(MotionTriggerId.UnreadBackground);
+        if(idle.CustomMotion!=new MotionRef(MotionId.CustomIdle) || idle.StandardRuntimeMotion!=new MotionRef(MotionId.Rest) ||
+            thinking.CustomMotion!=new MotionRef(MotionId.CustomThinking) ||
+            unread.CustomMotion!=new MotionRef(MotionId.CustomUnread) ||
+            thinking.StandardRuntimeMotion is not null || unread.StandardRuntimeMotion is not null ||
+            MotionCatalog.Resolve(idle.Motion).Timeline.Duration!=4800 ||
+            MotionCatalog.Resolve(idle.CustomMotion!.Value).Timeline.Duration!=1000 ||
+            MotionCatalog.Resolve(thinking.Motion).WaitingGaze!=new WaitingGazeProfile(1400,1000,6000) ||
+            MotionCatalog.Resolve(thinking.CustomMotion!.Value).WaitingGaze!=new WaitingGazeProfile(1400,700,6000) ||
+            MotionCatalog.UnreadCycleMs!=7000 || MotionCatalog.UnreadFrontMs!=6000 ||
+            MotionCatalog.Resolve(unread.CustomMotion!.Value).Timeline.Duration!=7000)
+            throw new InvalidOperationException("Background variants and clocks must remain independent.");
+        var normalBlink=MotionCatalog.Resolve(new(MotionId.EyeBlink));var unreadBlink=MotionCatalog.Resolve(new(MotionId.UnreadBlink));
+        if(!ReferenceEquals(normalBlink.Timeline,unreadBlink.Timeline)||normalBlink.Artwork!="eye-blink"||unreadBlink.Artwork!="unread-blink"||
+            normalBlink.Timeline.Duration!=180||normalBlink.PreferredIntervalMs!=30||unreadBlink.PreferredIntervalMs!=30)
+            throw new InvalidOperationException("Blink shares exact timing and preserves its two art variants.");
+        var idleExpected=new (MotionTriggerId Id,int Weight,bool Left,bool Cooldown)[]
+        {
+            (MotionTriggerId.IdleBlink,2,false,false),(MotionTriggerId.IdleDoubleBlink,1,false,true),
+            (MotionTriggerId.IdleGlanceLeft,1,true,true),(MotionTriggerId.IdleGlanceRight,1,false,true),
+            (MotionTriggerId.IdleBreeze,1,false,true)
+        };
+        if(!MotionIdleCatalog.Normal.Select(c=>(c.Trigger,c.Weight,c.FaceLeft,c.HasCooldown)).SequenceEqual(idleExpected)||
+            MotionIdleCatalog.Unread.Trigger!=MotionTriggerId.UnreadBlink||MotionIdleCatalog.Unread.Weight!=136||
+            MotionIdleCatalog.Unread.HasCooldown||MotionIdleCatalog.Unread.FaceLeft||
+            MotionIdleCatalog.UnreadTotalWeight!=200||MotionIdleCatalog.UnreadStillWeight!=64||MotionIdleCatalog.StillWeight!=1||
+            MotionIdleCatalog.QuietMinMs!=5000||MotionIdleCatalog.QuietMaxExclusiveMs!=8001||
+            MotionIdleCatalog.IndividualCooldownMs!=30000||MotionIdleCatalog.SharedCooldownMs!=10000)
+            throw new InvalidOperationException("Idle selection policy no longer matches its independent slots, no-op or clocks.");
 
         // A live instance pins the chosen trigger and performance independently
         // of the legacy pose label. Test real event admission, not a fabricated instance.

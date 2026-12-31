@@ -96,7 +96,17 @@ foreach(DictionaryEntry item in actual)
     Eq(P(d,"RestAfterMs"),e.RestAfter,pose+" trailing rest");
     Eq(Call(d,"SamplingInterval",false),e.StandardCadence??e.Interval,pose+" standard cadence");
     Eq(Call(d,"SamplingInterval",true),e.CustomCadence??e.Interval,pose+" custom cadence");
-    Eq(P(d,"CustomDataId")?.ToString(),pose=="ConversationOpen"&&d.GetType().GetProperty("ProjectedTimeline")?.GetValue(d) is not null?"CustomCuriosity":e.CustomId,pose+" custom ID");
+    var projection=d.GetType().GetProperty("ProjectedTimeline")?.GetValue(d);
+    var migratedBackground=d.GetType().GetProperty("TriggerId")?.GetValue(d) is not null;
+    var expectedCustomId=pose switch
+    {
+        "ConversationOpen" when projection is not null=>"CustomCuriosity",
+        "Idle" when migratedBackground=>"CustomIdle",
+        "Thinking" when migratedBackground=>"CustomThinking",
+        "Unread" when migratedBackground=>"CustomUnread",
+        _=>e.CustomId
+    };
+    Eq(P(d,"CustomDataId")?.ToString(),expectedCustomId,pose+" custom ID");
     Eq(legacy is null,e.Custom is null,pose+" custom override");
     var stdHash=TestTimeline(standard,e.Standard,pose+"/standard");
     var custHash=TestTimeline(legacy??standard,e.Custom??e.Standard,pose+"/custom");
