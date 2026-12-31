@@ -14,7 +14,10 @@ public partial class MainWindow
 
     // Independent from Dot polling: slow external reads cannot delay reply
     // reconciliation or local sends. This loop never requests account access.
-    private async Task PollCloudAsync(CancellationToken cancellationToken)
+    private Task PollCloudAsync(CancellationToken cancellationToken) =>
+        Task.WhenAll(PollCloudViewsAsync(cancellationToken), PollReaderActivityAsync(cancellationToken));
+
+    private async Task PollCloudViewsAsync(CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -133,13 +136,14 @@ public partial class MainWindow
         catch (Exception error) when (IsRecoverable(error)) { }
     }
 
-    private async void RequestCloudHistory(string threadId, string? beforeMessageId)
+    private async void RequestCloudHistory(string threadId, string? beforeMessageId, bool userInitiated)
     {
         if (_cloudSession is not { } s) return;
         var generation = _cloudGeneration;
+        if (userInitiated) _readerActivityRequestAt = Environment.TickCount64;
         try
         {
-            await _relay.RequestCloudHistoryAsync(new CloudReadHistoryRequest(s, threadId, beforeMessageId),
+            await _relay.RequestCloudHistoryAsync(new CloudReadHistoryRequest(s, threadId, beforeMessageId, userInitiated),
                 _lifetime.Token);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }

@@ -162,24 +162,34 @@ internal sealed class BundledReactionDrawing
         // Canonicalize before indexing and caching: both bow event names load
         // the very same bitmap cells and DrawingImage instances.
         key = LocalMotionCells.StandardKeyFor(key);
-        var count = LocalMotionCells.CountFor(key);
-        if (!LocalMotionCells.Contains(key) || index < 0 || index >= count)
+        var work = key == WorkActivityCells.Artwork;
+        var count = work ? WorkActivityCells.Count : LocalMotionCells.CountFor(key);
+        if ((!work && !LocalMotionCells.Contains(key)) || index < 0 || index >= count)
             return RestingImage;
         if (_localDrawings.TryGetValue((key, index), out var artwork)) return artwork;
         if (!_localSheets.TryGetValue(key, out var cells))
         {
-            var sheet = LoadBitmap($"LocalActions/{key}.png");
-            if (sheet.PixelWidth != LocalMotionCells.Width * count ||
-                sheet.PixelHeight != LocalMotionCells.Height)
-                throw new InvalidDataException($"同梱の個別動作素材 {key} のセル寸法が不正です。");
             cells = new BitmapSource[count];
-            for (var i = 0; i < cells.Length; ++i)
+            void LoadCells(string path, int first, int length)
             {
-                var cell = new CroppedBitmap(sheet, new Int32Rect(
-                    i * LocalMotionCells.Width, 0, LocalMotionCells.Width, LocalMotionCells.Height));
-                cell.Freeze();
-                cells[i] = cell;
+                var sheet = LoadBitmap(path);
+                if (sheet.PixelWidth != LocalMotionCells.Width * length || sheet.PixelHeight != LocalMotionCells.Height)
+                    throw new InvalidDataException($"同梱の個別動作素材 {path} のセル寸法が不正です。");
+                for (var i = 0; i < length; ++i)
+                {
+                    var cell = new CroppedBitmap(sheet, new Int32Rect(i * LocalMotionCells.Width, 0,
+                        LocalMotionCells.Width, LocalMotionCells.Height));
+                    cell.Freeze();
+                    cells[first + i] = cell;
+                }
             }
+            if (work)
+            {
+                cells[0] = _cells[(int)Pose.Neutral];
+                foreach (var atlas in WorkActivityCells.Atlases)
+                    LoadCells($"WorkActivity/{atlas.File}.png", (int)atlas.First, atlas.Count);
+            }
+            else LoadCells($"LocalActions/{key}.png", 0, count);
             _localSheets.Add(key, cells);
         }
 
@@ -207,7 +217,7 @@ internal sealed class BundledReactionDrawing
 
     public ImageSource Frame(string action, double progress, double gazeX, double gazeY, int cell = -1)
     {
-        if (LocalMotionCells.Contains(action)) return LocalFrame(action, cell);
+        if (LocalMotionCells.Contains(action) || action == WorkActivityCells.Artwork) return LocalFrame(action, cell);
         if (action == CharacterReactionState.EyeBlinkArtwork) return EyeBlinkFrame(Pose.Neutral, cell);
         if (action == CharacterReactionState.UnreadBlinkArtwork) return EyeBlinkFrame(Pose.Unread, cell);
         if (action is "look" or "waiting")

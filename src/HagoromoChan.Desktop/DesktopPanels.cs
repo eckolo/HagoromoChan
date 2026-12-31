@@ -917,7 +917,7 @@ internal sealed partial class DesktopPanels
             ArrangeDetailAtEnd(detailEnd, showHistory);
         else ArrangeHistoryAtRecentRange(showHistory);
         QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
-        RequestCloudHistory(id, older: false);
+        RequestCloudHistory(id, older: false, userInitiated: true);
         VisibilityChanged?.Invoke();
     }
 
@@ -1299,7 +1299,7 @@ internal sealed partial class DesktopPanels
         var target = current + direction;
         if (target < 0)
         {
-            RequestCloudHistory(_openedThread, older: true);
+            RequestCloudHistory(_openedThread, older: true, userInitiated: true);
             return;
         }
         if (target >= _history.Length) return;
