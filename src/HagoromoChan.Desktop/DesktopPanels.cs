@@ -443,8 +443,6 @@ internal sealed partial class DesktopPanels
         _conversationRoot.Hint = _historyUnavailable;
         _conversationRoot.Navigation = _navFrame;
         _historyStack.AddHandler(ScrollViewer.ScrollChangedEvent,
-            new ScrollChangedEventHandler((_, e) => ConfirmHistoryBodyMovement(e)), true);
-        _historyStack.AddHandler(ScrollViewer.ScrollChangedEvent,
             new ScrollChangedEventHandler((_, _) => { UpdateHistoryArrows(); UpdateHistoryScrollBar(); }));
         _conversationRoot.Children.Add(_historyStack);
         _historyUnavailable.Visibility = Visibility.Collapsed;
@@ -496,8 +494,6 @@ internal sealed partial class DesktopPanels
         };
         _historyStack.LayoutUpdated += (_, _) =>
         {
-            ConfirmHistoryCardMovement();
-            ConfirmHistoryBodyMovement();
             QueueHistoryDisplayCommit();
             UpdateHistoryArrows();
             UpdateHistoryScrollBar();
@@ -597,11 +593,7 @@ internal sealed partial class DesktopPanels
              return card is not null && IsLaidOutHistoryCard(card);
          })));
 
-    internal void SetHistoryReadMaskedByRetreat(bool masked)
-    {
-        _historyReadMaskedByRetreat = masked;
-        if (masked) ResetHistoryMovementEvidence();
-    }
+    internal void SetHistoryReadMaskedByRetreat(bool masked) => _historyReadMaskedByRetreat = masked;
 
     public bool Wants(Window window) => _requested.Contains(window);
 
@@ -681,7 +673,6 @@ internal sealed partial class DesktopPanels
         else if (visibility.History && (!wasOpen || _anchorId is null))
             SetLatestAnchor();
 
-        if (_visibility != visibility || messageId is not null) ResetHistoryMovementEvidence();
         if (HistoryOpen && !visibility.History) LeaveHistoryDisplay();
         _visibility = visibility;
         RefreshBookmarkButton();
@@ -853,9 +844,6 @@ internal sealed partial class DesktopPanels
 
     private void ProjectHistory()
     {
-        var previousProjection = _history;
-        var previousThread = _movementProjectionThread;
-        var previousMode = _movementProjectionMode;
         // An already displayed marked row may have been visible in the unread
         // suffix even when the elapsed ordinary stage was Hidden. Preserve it
         // across a projection change without moving the actual idle clock.
@@ -871,17 +859,6 @@ internal sealed partial class DesktopPanels
             ? ConversationHistory.Bookmarked(_allMessages, _bookmarks, _cloudThreads, _cloudHistory, _cloudBookmarkHistory)
             : ConversationHistory.Project(_allMessages, _unread, _chronological, _openedThread, _cloudThreads,
                 _cloudHistory, _cloudUnreadOutsideRange, _bookmarks, _cloudBookmarkHistory);
-        _movementProjectionThread = _openedThread;
-        _movementProjectionMode = (_chronological, BookmarkViewOpen);
-        if (previousThread != _movementProjectionThread || previousMode != _movementProjectionMode ||
-            !previousProjection.Select(row => row.Id).SequenceEqual(_history.Select(row => row.Id)))
-        {
-            ++_movementProjectionVersion;
-            ResetHistoryMovementEvidence();
-        }
-        // Read/unread or status-only re-projection with identical ordered IDs
-        // must not erase a genuine wheel episode. Body identity and actual
-        // extent/viewport are checked again on confirmation.
         if (_detailEndAnchor is { } selected && !_history.Any(row => row.Id == selected && row.ThreadId == _openedThread))
             _detailEndAnchor = null;
         _historyProtectedStart = HistoryIdlePresentation.ProtectedStart(_history, _unread);
@@ -925,8 +902,12 @@ internal sealed partial class DesktopPanels
     private void OpenThread(string id, bool showHistory = false, string? detailEnd = null)
     {
         if (_composing) return;
-        if (BookmarkViewOpen) ReturnFromBookmarks();
-        if (_openedThread == id) return;
+        // An explicit entry from bookmarks is not the return operation.
+        // Restore the underlying projection without publishing it or queuing
+        // its old scroll offsets. Even the same thread must honor detailEnd.
+        var fromBookmarks = BookmarkViewOpen;
+        if (fromBookmarks) RestoreBookmarkReturn();
+        if (_openedThread == id && !fromBookmarks) return;
         RecordConversationInput(restart: true);
         EnterThread(id, _openedThread is null ? _anchorId : _returnAnchor);
         // An optional display target is valid only in the current normal
@@ -936,7 +917,7 @@ internal sealed partial class DesktopPanels
             ArrangeDetailAtEnd(detailEnd, showHistory);
         else ArrangeHistoryAtRecentRange(showHistory);
         QueueHistoryRead(HistoryReadGesture.ThreadOpen, [], ignoreComposerFocus: true);
-        RequestCloudHistory(id, older: false);
+        RequestCloudHistory(id, older: false, userInitiated: true);
         VisibilityChanged?.Invoke();
     }
 
@@ -1307,31 +1288,24 @@ internal sealed partial class DesktopPanels
 
     private void MoveHistory(int direction) => NavigateHistory(direction, recordInput: true);
 
-    private void NavigateHistory(int direction, bool recordInput, ScrollGestureInput? motionInput = null)
+    private void NavigateHistory(int direction, bool recordInput)
     {
-        ConfirmHistoryCardMovement();
-        if (motionInput is null) ResetHistoryMovementEvidence();
         if (_composing || _history.Length == 0 || !HistoryOpen || _historyMaximum <= 0) return;
         var viewport = CaptureHistoryViewport();
         var current = HistoryNavigationOrigin(viewport);
         if (current < 0) return;
         if (recordInput) RecordConversationInput();
-        if (SoleScrollableHistoryCard(viewport) is { } entry &&
-            (motionInput is { } input ? ScrollObservedHistoryBody(entry, -direction * 120, input) :
-                ScrollBody(entry.Body, -direction * 120))) return;
+        if (SoleScrollableHistoryCard(viewport) is { } entry && ScrollBody(entry.Body, -direction * 120)) return;
         var target = current + direction;
         if (target < 0)
         {
-            RequestCloudHistory(_openedThread, older: true);
+            RequestCloudHistory(_openedThread, older: true, userInitiated: true);
             return;
         }
         if (target >= _history.Length) return;
         var before = VisibleHistoryPages();
-        var observeCard = motionInput is { } && MotionViewportIsReal(viewport);
         _historyIdle.Restart();
         var selected = _anchorId = _history[target].Id;
-        if (observeCard && motionInput is { } physical)
-            BeginHistoryCardMovement(physical, current, target, selected);
         _expandedHistoryCard = null;
         // The clicked-end anchor only determines the initial presentation.
         // Every subsequent card move starts at the actual displayed leading row.
@@ -1339,10 +1313,8 @@ internal sealed partial class DesktopPanels
         _pinnedHistoryAnchor = selected;
         _historyProtectionDirty = true;
         Arrange();
-        ConfirmHistoryCardMovement();
         Conversation.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            ConfirmHistoryCardMovement();
             if (_closing || !HistoryOpen || (_detailEndAnchor ?? _anchorId) != selected ||
                 !_liveHistory.TryGetValue(selected, out var card) || !_historyStack.Offers(card.Card)) return;
             if (direction < 0 && !card.Collapsed) card.Body.ScrollToEnd();
@@ -2162,8 +2134,8 @@ internal sealed partial class DesktopPanels
             ? card.Header.Text + "\nID：" + unresolved.Metadata.Identity.ConversationId : card.Header.Text;
         card.HeaderAction.Visibility = row.ShowsThreadTitle ? Visibility.Visible : Visibility.Collapsed;
         if (row.ShowsThreadTitle)
-            DescribeButton(card.HeaderAction, BookmarkViewOpen ? "元の履歴へ戻る" :
-                card.Header.Text + (_openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
+            DescribeButton(card.HeaderAction, card.Header.Text +
+                (InHistoryThreadList || _openedThread is null ? "を開く" : "、スレッド一覧に戻る"));
         if (card.CloudSubtitle is { } subtitle && row.CloudThread is not null)
         {
             subtitle.Text = CloudConversationLabels.HistorySubtitle(row);
@@ -2389,20 +2361,21 @@ internal sealed partial class DesktopPanels
     // Scope is determined from the current projected row, never the incoming
     // message title or a saved bookmark body. The normal thread entry retains
     // the authorized cloud catalog, history request and destination contracts.
-    private bool InGroupedList => !BookmarkViewOpen && !_chronological && _openedThread is null;
+    private bool InHistoryThreadList =>
+        ConversationHistory.IsThreadCardList(BookmarkViewOpen, _chronological, _openedThread);
     private string? GroupedCardThread(string messageId) =>
-        InGroupedList && _history.FirstOrDefault(row => row.Id == messageId)?.ThreadId is { } id &&
-        ContainsThread(id) ? id : null;
+        ConversationHistory.ThreadCardTarget(_history, messageId, BookmarkViewOpen, _chronological,
+            _openedThread, ContainsThread);
 
     private void OpenGroupedThread(string? threadId, string? messageId = null)
     {
-        if (!_closing && !_composing && InGroupedList && threadId is not null && ContainsThread(threadId))
+        if (!_closing && !_composing && InHistoryThreadList && threadId is not null && ContainsThread(threadId))
             OpenThread(threadId, detailEnd: messageId);
     }
 
     private void ActivateHistoryTitle(string messageId)
     {
-        if (InGroupedList) OpenGroupedThread(GroupedCardThread(messageId), messageId);
+        if (InHistoryThreadList) OpenGroupedThread(GroupedCardThread(messageId), messageId);
         else NavigateThreadTitle(_historyById.GetValueOrDefault(messageId)?.Thread?.ThreadId);
     }
 

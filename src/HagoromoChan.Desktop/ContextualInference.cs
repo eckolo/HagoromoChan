@@ -1,0 +1,121 @@
+namespace HagoromoChan.Desktop;
+
+// Meaning-level state and registered candidate identities only. No conversation
+// text, thread/window IDs, artwork, raw input or authority to execute a motion.
+internal enum ContextualSelectionContext { NormalIdle, UnreadIdle }
+internal readonly record struct ContextualInferenceSnapshot(long RequestId, long Version,
+    long Deadline, ContextualSelectionContext Context, IReadOnlyList<MotionTriggerId?> Candidates);
+internal readonly record struct ContextualInferenceDecision(long RequestId, long Version, MotionTriggerId? Choice);
+internal interface IContextualInference
+{
+    ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken);
+}
+
+// null is an explicit eligible "do nothing", not an unresolved asynchronous
+// request. The caller supplies a deterministic baseline and gates eligibility.
+internal readonly record struct ContextualSelectionResult(bool Resolved, MotionTriggerId? Choice);
+internal sealed class ContextualInferenceBoundary(IContextualInference? alternative = null, int budgetMs = ContextualInferenceBoundary.DefaultBudgetMs)
+{
+    internal const int DefaultBudgetMs = 100, MaximumBudgetMs = 2000;
+    private readonly int _budget = budgetMs is >= 1 and <= MaximumBudgetMs ? budgetMs :
+        throw new ArgumentOutOfRangeException(nameof(budgetMs));
+    private Task<ContextualInferenceDecision>? _flight;
+    private CancellationTokenSource? _cancellation;
+    private Task? _cancelling;
+    private ContextualInferenceSnapshot? _snapshot;
+    private long _validUntil;
+    private MotionTriggerId? _fallback;
+    private long _requestId;
+    private bool _resolved;
+    private MotionTriggerId? _choice;
+    internal bool HasCompletedInference => _flight?.IsCompleted == true;
+
+    public ContextualSelectionResult Select(long now, long version, long validUntil,
+        ContextualSelectionContext context, MotionTriggerId? fallback, IReadOnlyList<MotionTriggerId?> candidates)
+    {
+        // Candidate set is bounded and closed. A no-action choice is explicitly
+        // provided by the local admission policy. Nothing reaches an adapter
+        // when the evidence or supported candidate identities are invalid.
+        if (now < 0 || version < 0 || validUntil <= now || !Enum.IsDefined(context) ||
+            candidates.Count is < 1 or > 32 || !candidates.Contains(null) || !candidates.Contains(fallback) ||
+            candidates.Distinct().Count() != candidates.Count ||
+            candidates.Any(c => c.HasValue && !Enum.IsDefined(c.Value)))
+        { Discard(); return new(true, null); }
+
+        if (alternative is null) return new(true, fallback);
+        if (_snapshot is not { } previous || previous.Version != version ||
+            previous.Context != context || _validUntil != validUntil || _fallback != fallback ||
+            !previous.Candidates.SequenceEqual(candidates))
+        {
+            Discard();
+            // A provider that ignores cancellation cannot create a queue or
+            // influence a newer observation. Preserve the eligible baseline.
+            if (_flight is not null) return new(true, fallback);
+            var deadline = now + Math.Min((long)_budget, validUntil - now);
+            var snapshot = new ContextualInferenceSnapshot(++_requestId, version, deadline, context,
+                Array.AsReadOnly(candidates.ToArray()));
+            _snapshot = snapshot;
+            _validUntil = validUntil;
+            _fallback = fallback;
+            _cancellation = new();
+            var token = _cancellation.Token;
+            _flight = Task.Run(async () =>
+            {
+                token.ThrowIfCancellationRequested();
+                return await alternative.InferAsync(snapshot, token).ConfigureAwait(false);
+            });
+            return default;
+        }
+
+        if (!_resolved)
+        {
+            if (now >= previous.Deadline)
+            {
+                _choice = fallback;
+                _resolved = true;
+                CancelPending();
+                ObserveCompleted();
+            }
+            else if (_flight is { IsCompleted: true } completed)
+            {
+                _choice = fallback;
+                if (completed.IsCompletedSuccessfully)
+                {
+                    var decision = completed.Result;
+                    if (decision.RequestId == previous.RequestId && decision.Version == version &&
+                        candidates.Contains(decision.Choice))
+                        _choice = decision.Choice;
+                }
+                _resolved = true;
+                ObserveCompleted();
+            }
+            else return default;
+        }
+        return new(true, _choice);
+    }
+
+    public void Discard()
+    {
+        _snapshot = null;
+        _resolved = false;
+        CancelPending();
+        ObserveCompleted();
+    }
+
+    private void CancelPending()
+    {
+        if (_flight is { IsCompleted: false } && _cancellation is not null && _cancelling is null)
+            _cancelling = _cancellation.CancelAsync();
+    }
+
+    private void ObserveCompleted()
+    {
+        if (_flight is not { IsCompleted: true } completed || _cancelling is { IsCompleted: false }) return;
+        _ = completed.Exception;
+        _ = _cancelling?.Exception;
+        _cancellation?.Dispose();
+        _flight = null;
+        _cancellation = null;
+        _cancelling = null;
+    }
+}

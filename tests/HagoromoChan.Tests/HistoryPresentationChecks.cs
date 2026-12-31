@@ -403,6 +403,20 @@ internal static class HistoryPresentationChecks
             var marked = ConversationHistory.Bookmarked(messages, prefs.BookmarkIds, [], [], []);
             Require(marked.Select(r => r.Id).SequenceEqual(["old", "both", "legacy", "single"]),
                 "Exact chronological mark view omits unread-only, summary and missing IDs.");
+            bool Known(string id) => id is "A" or "B";
+            foreach (var prior in new string?[] { null, "A", "B" })
+            foreach (var chronological in new[] { false, true })
+            {
+                Require(ConversationHistory.ThreadCardTarget(marked, old.Id, true, chronological, prior, Known) == "A" &&
+                    ConversationHistory.ThreadCardTarget(marked, singleton.Id, true, chronological, prior, Known) == "B" &&
+                    ConversationHistory.ThreadCardTarget(marked, loose.Id, true, chronological, prior, Known) is null &&
+                    ConversationHistory.ThreadCardTarget(marked, unreadOnly.Id, true, chronological, prior, Known) is null &&
+                    ConversationHistory.ThreadCardTarget(marked, singleton.Id, true, chronological, prior, id => id == "A") is null,
+                    "Bookmark target follows the current authoritative projected row, not the hidden prior thread, a filtered-out row or revoked authority.");
+                Require(ConversationHistory.ThreadCardTarget(grouped, singleton.Id, false, chronological, prior, Known) ==
+                    (!chronological && prior is null ? "B" : null),
+                    "Ordinary list activation remains bounded to its actual source.");
+            }
             prefs.UnreadIds.Remove(both.Id);
             prefs.Observe(messages, 6);
             Require(prefs.BookmarkIds.Contains(both.Id) && prefs.UnreadIds.SetEquals([unreadOnly.Id]), "Read and repeated observation cannot remove a bookmark.");

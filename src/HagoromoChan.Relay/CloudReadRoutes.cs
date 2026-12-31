@@ -10,6 +10,7 @@ public static class CloudReadRoutes
     public static void MapCloudReadRoutes(this IEndpointRouteBuilder endpoints)
     {
         var routes = endpoints.MapGroup(CloudReadHttp.Prefix);
+        routes.MapGet("/activity", (CloudReadSession session) => Results.Json(session.Activity.Snapshot()));
         routes.MapGet("/view", (CloudReadSession session, Guid? sessionId, long? revision) =>
         {
             var view = session.ViewIfChanged(sessionId, revision);
@@ -40,7 +41,7 @@ public static class CloudReadRoutes
                 // long-lived operation to the HTTP client's ten-second
                 // timeout or request disconnect.
                 var work = session.RequestHistoryAsync(request.SessionId, request.ThreadId,
-                    request.BeforeMessageId, lifetime.ApplicationStopping);
+                    request.BeforeMessageId, lifetime.ApplicationStopping, userInitiated: request.UserInitiated);
                 if (work.IsCompleted)
                 {
                     await work;

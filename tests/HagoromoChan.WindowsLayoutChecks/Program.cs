@@ -1033,6 +1033,219 @@ internal static class Program
                 Require(Equals(Field("_anchorId"), beforeAnchor), "Returning must restore the original list position.");
             }
 
+            // Same-title, different-ID prior thread reproduces the reported
+            // error. The real Button Click used by keyboard accessibility is
+            // a negative control for the old ReturnFromBookmarks path.
+            bool FilterOpen() => (bool)type.GetProperty("BookmarkViewOpen", Flags)!.GetValue(panels)!;
+            var bookmarkControls = (Button)Field("_bookmarkMode")!;
+            panels.SetBookmarks([grouped.Id]);
+            panels.UpdateHistory(all, []);
+            Invoke("OpenThread", "mark-single-thread", true, null!);
+            Layout();
+            Click(bookmarkControls);
+            Layout();
+            Require(FilterOpen() && Offered().Contains(grouped.Id) &&
+                Equals(opened.GetValue(panels), "mark-single-thread"), "Bookmark fixture retains a distinct prior thread.");
+            Click(CardButton(grouped.Id, "HeaderAction"));
+            Layout();
+            Require(!FilterOpen() && Equals(opened.GetValue(panels), "mark-group") &&
+                panels.DraftDestination.ThreadId == "mark-group" && Equals(EndAnchor(), grouped.Id),
+                "Bookmark title activation must open clicked canonical ID, not restore the distinct prior thread.");
+            Invoke("CloseThread");
+            Layout();
+
+            // Match the actual initial detail projection and subsequent
+            // navigation for both list origins, including same-prior-thread.
+            panels.CloseComposer();
+            panels.RevealMessage(grouped.Id);
+            Layout();
+            var ordinary = Target(grouped.Id);
+            GestureClick(ordinary, Metadata(grouped.Id, ordinary), 1);
+            tracker.FlushSingle();
+            Layout();
+            Require(panels.HistoryOpen && !panels.ComposerOpen && Equals(EndAnchor(), grouped.Id),
+                "Ordinary entry first establishes a history-only clicked-end window.");
+            var expectedHistoryOnlyWindow = Offered();
+            var expectedHistoryOnlyPosition = NativePosition();
+            // The Up arrow otherwise opens the composer first (M101), not
+            // the preceding history row. Establish the same both-open stage
+            // for both entry routes before comparing the actual row movement.
+            panels.OpenBoth();
+            Layout();
+            string[] DetailRows() => ((HistoryRow[])Field("_history")!).Select(row => row.Id).ToArray();
+            var expectedDetail = DetailRows();
+            var expectedWindow = Offered();
+            Require(panels.HistoryOpen && panels.ComposerOpen && Equals(EndAnchor(), grouped.Id) &&
+                expectedDetail.SequenceEqual([groupEarlier.Id, grouped.Id, groupLatest.Id]) &&
+                expectedWindow.LastOrDefault() == grouped.Id, "Ordinary arrow baseline must begin in the actual clicked-end detail, with both panels open.");
+            var next = (RepeatButton)Field("_newer")!;
+            var previous = (RepeatButton)Field("_older")!;
+            (string? Id, TextBoxBase? Body, double Offset, double Extent, double Viewport) NativePosition()
+            {
+                var ids = Offered();
+                if (ids.Length != 1) return default;
+                var card = ((System.Collections.IDictionary)Field("_liveHistory")!)[ids[0]];
+                if (card is null || (bool)card.GetType().GetProperty("Collapsed")!.GetValue(card)!)
+                    return (ids[0], null, 0, 0, 0);
+                var native = (TextBoxBase)card.GetType().GetProperty("Body")!.GetValue(card)!;
+                return (ids[0], native, native.VerticalOffset, native.ExtentHeight, native.ViewportHeight);
+            }
+            bool SamePosition((string? Id, TextBoxBase? Body, double Offset, double Extent, double Viewport) a,
+                (string? Id, TextBoxBase? Body, double Offset, double Extent, double Viewport) b) =>
+                a.Id == b.Id && Math.Abs(a.Offset - b.Offset) <= 1 && Math.Abs(a.Extent - b.Extent) <= 1 &&
+                Math.Abs(a.Viewport - b.Viewport) <= 1;
+            string ArrowDiagnostic()
+            {
+                var native = NativePosition();
+                return $"offered=[{string.Join(",", Offered())}], anchor={type.GetField("_anchorId", Flags)!.GetValue(panels) ?? "-"}, detail={EndAnchor() ?? "-"}, " +
+                    $"body={native.Id ?? "-"}/{native.Offset:F2}/{native.Extent:F2}/{native.Viewport:F2}, " +
+                    $"history={panels.HistoryOpen}, composer={panels.ComposerOpen}, up={previous.IsEnabled}, down={next.IsEnabled}, " +
+                    $"gesture={Field("_verticalButtonStageGesture")}";
+            }
+            var expectedInitialPosition = NativePosition();
+            int ScrollButton(RepeatButton button, int direction)
+            {
+                Require(panels.HistoryOpen && panels.ComposerOpen && DetailRows().SequenceEqual(expectedDetail),
+                    "Equivalent entry fixture must retain both panels and the canonical detail. " + ArrowDiagnostic());
+                var start = Offered();
+                var from = Array.IndexOf(expectedDetail, start.FirstOrDefault());
+                var target = from + direction;
+                Require(from >= 0 && target >= 0 && target < expectedDetail.Length,
+                    "The fixture must have a real preceding or following row. " + ArrowDiagnostic());
+                // A real overflowing sole native body owns the arrow until
+                // its edge. Validate each bounded body movement before the
+                // independent arrow which advances exactly one actual row.
+                // Never reuse the same physical press across independent
+                // actions: WireVerticalArrow intentionally latches a stage
+                // change until its next PreviewMouseLeftButtonDown/Space.
+                for (var attempt = 1; attempt <= 32; attempt++)
+                {
+                    Require(button.IsEnabled, "Real adjacent history remains reachable. " + ArrowDiagnostic());
+                    var before = ArrowDiagnostic();
+                    var native = NativePosition();
+                    var end = EndAnchor();
+                    var maximum = native.Extent - native.Viewport;
+                    var expectedOffset = double.IsFinite(maximum) && maximum > .01
+                        ? Math.Clamp(native.Offset + direction * 48d, 0, maximum) : native.Offset;
+                    var movesBody = native.Body is not null && Math.Abs(expectedOffset - native.Offset) > .01;
+                    var generation = (long)Field("_verticalButtonStageGesture")!;
+                    button.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+                    Require((long)Field("_verticalButtonStageGesture")! == generation + 1,
+                        "Each independent press must advance the actual production gesture generation. " + before);
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+                    button.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+                    Layout();
+                    var after = ArrowDiagnostic();
+                    Require(panels.HistoryOpen && panels.ComposerOpen,
+                        "An adjacent row or native body scroll must not perform a window-stage change. " + before + " -> " + after);
+                    if (movesBody)
+                    {
+                        var moved = NativePosition();
+                        Require(Offered().SequenceEqual(start) && Equals(EndAnchor(), end) &&
+                            moved.Id == native.Id && ReferenceEquals(moved.Body, native.Body) &&
+                            Math.Abs(moved.Offset - expectedOffset) <= 1 && Math.Abs(moved.Offset - native.Offset) > .01,
+                            "The native body must consume its real scroll distance before a row move. " + before + " -> " + after);
+                        continue;
+                    }
+                    var offered = Offered();
+                    Require(offered.Length > 0 && offered.First() == expectedDetail[target] && EndAnchor() is null &&
+                        offered.SequenceEqual(expectedDetail.Skip(target).Take(offered.Length)),
+                        "Independent arrow must advance exactly one actual leading row in the complete detail. " + before + " -> " + after);
+                    return attempt;
+                }
+                throw new LayoutCheckFailure("Native-body edge was not reached within the bounded fixture. " + ArrowDiagnostic());
+            }
+            var expectedDownPresses = ScrollButton(next, 1);
+            var expectedDown = Offered();
+            var expectedDownPosition = NativePosition();
+            var expectedUpPresses = ScrollButton(previous, -1);
+            var expectedUp = Offered();
+            var expectedUpPosition = NativePosition();
+            Invoke("CloseThread");
+            panels.CloseComposer();
+            Layout();
+            foreach (var prior in new string?[] { null, "mark-single-thread", "mark-group" })
+            foreach (var surface in new[] { "title", "metadata", "header", "paper", "body" })
+            {
+                panels.SetBookmarks([grouped.Id]);
+                panels.UpdateHistory(all, []);
+                if (prior is not null) Invoke("OpenThread", prior, true, null!);
+                Layout();
+                Click(bookmarkControls);
+                Layout();
+                var target = Target(grouped.Id);
+                Require(FilterOpen() && target.GroupedThread() == "mark-group" && target.IsOffered(),
+                    "Bookmark list must resolve its currently offered canonical row.");
+                var heading = target.Header.Children.OfType<DockPanel>().Last();
+                var titleRight = target.Title.TranslatePoint(new Point(target.Title.ActualWidth, 0), heading).X;
+                var blank = heading.TranslatePoint(new Point((titleRight + heading.ActualWidth) / 2, heading.ActualHeight / 2), target.Bubble);
+                var titlePoint = target.Title.TranslatePoint(new Point(target.Title.ActualWidth / 2,
+                    target.Title.ActualHeight / 2), target.Bubble);
+                if (surface == "header") Require(heading.ActualWidth - titleRight > 1, "Bookmark fixture needs noncontrol header gap.");
+                var actualBody = (TextBox)Card(grouped.Id).GetType().GetProperty("Body")!.GetValue(Card(grouped.Id))!;
+                (object Source, Point Position) point = surface switch
+                {
+                    "title" => (target.Bubble.InputHitTest(titlePoint)!, titlePoint),
+                    "metadata" => Metadata(grouped.Id, target),
+                    "header" => (target.Bubble.InputHitTest(blank)!, blank),
+                    "paper" => Paper(target),
+                    _ => BodyHit(actualBody, target, CharacterPoint(actualBody.GetRectFromCharacterIndex(1)))
+                };
+                Require(HistoryCardClickTracker.Classify(target, CardButton(grouped.Id, "Bookmark")) ==
+                    HistoryCardClickTracker.Region.Excluded, "Explicit bookmark button keeps its own hit target.");
+                GestureClick(target, point, 1, ModifierKeys.Control);
+                tracker.FlushSingle();
+                Press(target, point, 1);
+                tracker.Move(target, new Point(point.Position.X + SystemParameters.MinimumHorizontalDragDistance + 1, point.Position.Y), true);
+                Release(target, point);
+                tracker.FlushSingle();
+                Require(FilterOpen() && Equals(opened.GetValue(panels), prior),
+                    "Modified clicks and drag must not open from bookmarks.");
+                var handled = Press(target, point, 1);
+                Release(target, point);
+                if (surface == "title") Require(handled, "Bookmark title uses the same single/double lease as the ordinary list.");
+                tracker.FlushSingle();
+                Layout();
+                Require(!FilterOpen() && Equals(opened.GetValue(panels), "mark-group") &&
+                    panels.DraftDestination.ThreadId == "mark-group" && Equals(EndAnchor(), grouped.Id) &&
+                    panels.HistoryOpen && !panels.ComposerOpen && DetailRows().SequenceEqual(expectedDetail) &&
+                    Offered().LastOrDefault() == grouped.Id && Offered().SequenceEqual(expectedHistoryOnlyWindow) &&
+                    SamePosition(NativePosition(), expectedHistoryOnlyPosition),
+                    "Bookmark entry must open the same actual history-only clicked-end detail before arrow testing: " + prior + "/" + surface +
+                    ": " + ArrowDiagnostic());
+                panels.OpenBoth();
+                Layout();
+                Require(panels.HistoryOpen && panels.ComposerOpen && Equals(EndAnchor(), grouped.Id) &&
+                    Offered().SequenceEqual(expectedWindow) && SamePosition(NativePosition(), expectedInitialPosition),
+                    "Bookmark and ordinary entry must produce the same offered window and native body position in the both-open stage: " +
+                    prior + "/" + surface + ": " + ArrowDiagnostic());
+                var downPresses = ScrollButton(next, 1);
+                Require(downPresses == expectedDownPresses && Offered().SequenceEqual(expectedDown) && EndAnchor() is null &&
+                    SamePosition(NativePosition(), expectedDownPosition),
+                    "Down uses the same independently verified body/row movement regardless of entry origin. " + ArrowDiagnostic());
+                var upPresses = ScrollButton(previous, -1);
+                Require(upPresses == expectedUpPresses && Offered().SequenceEqual(expectedUp) && EndAnchor() is null &&
+                    SamePosition(NativePosition(), expectedUpPosition),
+                    "Up uses the same independently verified ordinary navigation. " + ArrowDiagnostic());
+                Invoke("CloseThread");
+                panels.CloseComposer();
+                Layout();
+            }
+            panels.SetBookmarks([grouped.Id]);
+            Invoke("OpenThread", "mark-single-thread", true, null!);
+            Layout();
+            var beforeBookmark = Offered();
+            Click(bookmarkControls);
+            Layout();
+            Click(bookmarkControls);
+            Layout();
+            Require(!FilterOpen() && Equals(opened.GetValue(panels), "mark-single-thread") &&
+                Offered().SequenceEqual(beforeBookmark), "Explicit bookmark return remains distinct from title activation.");
+            Invoke("CloseThread");
+            Layout();
+
             // Initial clicked-end positioning remains separate from subsequent
             // ordinary navigation. The actual offered first row is the common
             // progression origin, regardless of which entry opened the detail.
@@ -1078,10 +1291,11 @@ internal static class Program
                 "Repeated Down reaches the actual latest single row before closing.");
             for (var i = canonicalDetail.Length - 1; i > 0; i--)
             {
+                var beforeUp = ArrowDiagnostic();
                 previousButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, previousButton));
                 Layout();
                 Require(panels.HistoryOpen && LeadingIndex() == i - 1 && EndAnchor() is null,
-                    "Up reaches each preceding real row using the same visible origin.");
+                    "Up reaches each preceding real row using the same visible origin. " + beforeUp + " -> " + ArrowDiagnostic());
             }
             Require(Offered().FirstOrDefault() == groupEarlier.Id &&
                 panels.DraftDestination == savedDestination && panels.DraftText == "詳細位置を移動しても保持する下書き",
@@ -1288,12 +1502,16 @@ internal static class Program
                 DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1, true, true));
             panels.SetBookmarks([remoteMark]);
             var requests = new List<(string Thread, string? Before)>();
-            panels.CloudHistoryRequested += (thread, before) => requests.Add((thread, before));
+            panels.CloudHistoryRequested += (thread, before, explicitRequest) => requests.Add((thread, before));
             panels.UpdateCloudHistoryWithBookmarks(1, "chatgpt", "mark-owner", [cloud], [], [], [], [], [cached], []);
-            panels.RevealMessage(remoteMark);
+            Invoke("OpenThread", "mark-single-thread", true, null!);
+            Layout();
+            Click((Button)Field("_bookmarkMode")!);
             Layout();
             var cachedTarget = Target(remoteMark);
-            Require(cachedTarget.GroupedThread() == cloudId, "Authorized cache-only mark must be an offered grouped card.");
+            Require(FilterOpen() && cachedTarget.GroupedThread() == cloudId &&
+                Equals(opened.GetValue(panels), "mark-single-thread"),
+                "Authorized cache-only mark must be offered in bookmarks with a distinct prior thread.");
             var subtitle = (TextBlock)Card(remoteMark).GetType().GetProperty("CloudSubtitle")!.GetValue(Card(remoteMark))!;
             var subPoint = subtitle.TranslatePoint(new Point(subtitle.ActualWidth / 2, subtitle.ActualHeight / 2), cachedTarget.Bubble);
             GestureClick(cachedTarget, (cachedTarget.Bubble.InputHitTest(subPoint)!, subPoint), 1);
@@ -2276,85 +2494,6 @@ internal static class Program
             var travel = track.ActualHeight - track.Thumb.ActualHeight;
             Require(thumbBottom - thumbTop >= travel - 3 && travel > 20 && Math.Abs(bar.Value - max) < .01,
                 $"Surrounding rows must not compress giant-body thumb progress; top={thumbTop}, bottom={thumbBottom}, travel={travel}.");
-            var observed = new List<double>();
-            panels.HistoryMovementCommitted += (_, _, units) => observed.Add(units);
-            body.ScrollToHome();
-            Layout();
-            body.ScrollToVerticalOffset(20);
-            Layout();
-            Require(observed.Count == 0, "Programmatic offset changes are not local movement evidence.");
-            var actualBefore = body.VerticalOffset;
-            Require(actualBefore > .01 && actualBefore <= 48.01, "Fixture must begin within one real wheel step of the edge.");
-            var inputAt = Environment.TickCount64;
-            Wheel(120, inputAt, 100);
-            Require(body.VerticalOffset <= .01 && observed.Count == 1 &&
-                Math.Abs(observed[0] + actualBefore / 48) < .02,
-                "Actual clamped body offset, not wheel delta, supplies one correlated observation.");
-            Wheel(120, inputAt + 1, 100);
-            Require(observed.Count == 1, "An additional same-lease endpoint notch provides no movement evidence.");
-            panels.ResetWheelJourney();
-            Wheel(120, Environment.TickCount64, 101);
-            Require(Offered(past[^1].Id) && observed.Count == 2 && observed[1] == -1,
-                "Only a committed visible adjacent row contributes a discrete observation.");
-            ShowGiant();
-            body = Body(giant.Id);
-            max = body.ExtentHeight - body.ViewportHeight;
-            // Drive the production body event path and wire it directly to
-            // the selection state, not a synthetic six-unit offer. The real
-            // owned wheel continuation sends one notch at a time at Input
-            // priority; do not drain the dispatcher between each command.
-            // The product reconciles pending visible layout and measures only
-            // actual viewport travel, even if ScrollChanged coalesces.
-            Require(max >= 288, "Fixture must fit six real body units.");
-            body.ScrollToHome();
-            Layout();
-            panels.ResetWheelJourney();
-            var movementCount = observed.Count;
-            var reaction = new CharacterReactionState(false, (min, _) => min, _ => true);
-            reaction.ObserveStartup(true, true, 0);
-            reaction.Sample(1020);
-            reaction.ObserveCursor((0, -1));
-            Require(reaction.Sample(1500).Pose == ReactionPose.Look, "Fixture has active ordinary upward gaze.");
-            // Replay a known rapid physical input interval; actual WPF
-            // committed offsets remain genuine. This isolates the fixture
-            // from different CPU speeds while retaining the delivery path.
-            var physicalOrigin = Environment.TickCount64 - 200;
-            const long virtualOrigin = 1800;
-            long lastInput = virtualOrigin;
-            void FeedMovement(long inputAt, long committedAt, double units) => reaction.ObserveHistoryMovement(
-                virtualOrigin + inputAt - physicalOrigin, virtualOrigin + committedAt - physicalOrigin, units);
-            void ClearMovement() => reaction.ResetHistoryMovement();
-            panels.HistoryMovementCommitted += FeedMovement;
-            panels.HistoryMovementReset += ClearMovement;
-            try
-            {
-                for (int notch=0; notch<6; notch++)
-                {
-                    var at = physicalOrigin + notch * 20;
-                    lastInput = virtualOrigin + at - physicalOrigin;
-                    reaction.ObservePanelInput(lastInput);
-                    panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, -120, new(at,102));
-                }
-                Layout();
-                var rapidTravel = observed.Skip(movementCount).Sum();
-                Require(observed.Count > movementCount && rapidTravel >= 5.99 &&
-                    Math.Abs(body.VerticalOffset / 48 - rapidTravel) < .02,
-                    "Six actual one-notch history commands without an idle dispatcher drain must confirm only real visible traversal.");
-                Require(reaction.Sample(lastInput+349).Pose == ReactionPose.Still &&
-                    reaction.Sample(lastInput+350).Pose == ReactionPose.Confusion &&
-                    reaction.Sample(lastInput+570).Pose == ReactionPose.Confusion,
-                    "Real WPF movement owns selection: neutral while scrolling, confusion at the safe quiet boundary despite upward gaze.");
-                Require(reaction.Sample(lastInput+1090).Pose == ReactionPose.Look,
-                    "Neutral return restores ordinary gaze.");
-            }
-            finally
-            {
-                panels.HistoryMovementCommitted -= FeedMovement;
-                panels.HistoryMovementReset -= ClearMovement;
-            }
-            ShowGiant();
-            body = Body(giant.Id);
-            max = body.ExtentHeight - body.ViewportHeight;
             // Real body movement reaches the upper endpoint; a further same
             // physical lease previously selected the preceding card instead.
             body.ScrollToVerticalOffset(20);
@@ -2547,7 +2686,7 @@ internal static class Program
             var latest = new CloudCachedMessage("cloud-scroll-latest", cloudId, new("remote-scroll", "assistant",
                 string.Join("\n", Enumerable.Range(1, 300).Select(i => $"外部履歴 {i} これは長い履歴です。")), DateTimeOffset.UnixEpoch.AddMinutes(3), DateTimeOffset.UnixEpoch.AddMinutes(3), 1, true, true));
             var requests = new List<(string ThreadId, string? Before)>();
-            Action<string, string?> observer = (threadId, before) => requests.Add((threadId, before));
+            Action<string, string?, bool> observer = (threadId, before, explicitRequest) => requests.Add((threadId, before));
             type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [observer]);
             void Publish(CloudThreadHistoryState state)
             {
@@ -4419,7 +4558,7 @@ internal static class Program
                 DateTimeOffset.UnixEpoch.AddMinutes(3), "最新の抜粋");
             var external = new CloudConversationThread(cloudId, cloudMetadata);
             var requests = new List<(string ThreadId, string? Before)>();
-            Action<string, string?> requestObserver = (threadId, before) => requests.Add((threadId, before));
+            Action<string, string?, bool> requestObserver = (threadId, before, explicitRequest) => requests.Add((threadId, before));
             type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [requestObserver]);
             var provisionalExternal = external with { Metadata = cloudMetadata with { LatestExcerpt = null } };
             Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { provisionalExternal },
@@ -4674,7 +4813,7 @@ internal static class Program
         Require(MotionPatternCoverage.PreviewPatternsMatch() && MotionPatternCoverage.PosePatternsMatch(),
             "all motion preview and pose patterns have reviewed expectations");
         MotionPatternCoverage.AssertMotionDefinitions();
-        var keys = LocalMotionCells.Keys;
+        var keys = LocalMotionCells.StandardKeys;
         // The WPF wildcard resource declaration must not allow an additional
         // unregistered local-action sheet to escape the independent inventory.
         using (var resources = assembly.GetManifestResourceStream("HagoromoChan.Desktop.g.resources"))
@@ -4683,11 +4822,17 @@ internal static class Program
             using var reader = new System.Resources.ResourceReader(resources!);
             var entries = reader.GetEnumerator();
             var sheetKeys = new List<string>();
+            var workKeys = new List<string>();
+            const string workPrefix = "assets/workactivity/";
             const string prefix = "assets/localactions/";
             while (entries.MoveNext())
-                if (entries.Key is string key && key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                    key.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-                    sheetKeys.Add(key[prefix.Length..^4]);
+                if (entries.Key is string key && key.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) sheetKeys.Add(key[prefix.Length..^4]);
+                    if (key.StartsWith(workPrefix, StringComparison.OrdinalIgnoreCase)) workKeys.Add(key[workPrefix.Length..^4]);
+                }
+            Require(MotionPatternCoverage.CoversExactly(workKeys, ["takeout","reading","onehand","writing","magic","bridges"]),
+                "work artwork exact embedded atlas inventory");
             Require(MotionPatternCoverage.ResourcePatternsMatch(sheetKeys), "all embedded local-action sheets are mapped");
         }
         var uri = new Uri("pack://application:,,,/HagoromoChan.Desktop;component/Assets/Mascot.png");
@@ -4697,30 +4842,78 @@ internal static class Program
         {
             var artwork = new CharacterReactionArtwork(original, cleanDirectory.FullName, bundledArtwork: true);
             var idle = (DrawingImage)artwork.RestingImage;
+            Require(artwork.HasStandardIdleArtwork(WorkActivityCells.Artwork), "all work atlases decode in the real artwork renderer");
+            for (var cell = 1; cell < 32; ++cell)
+            {
+                var image = (DrawingImage)artwork.Frame(WorkActivityCells.Artwork, 0, cell: cell);
+                var bitmap = (BitmapSource)((ImageDrawing)((DrawingGroup)image.Drawing).Children[1]).ImageSource;
+                Require(!ReferenceEquals(image,idle) && bitmap.PixelWidth==288 && bitmap.PixelHeight==368,
+                    $"work atlas cell {cell} real renderer dimensions");
+            }
             var restingBody = (ImageDrawing)((DrawingGroup)idle.Drawing).Children[1];
             var standing = (BitmapSource)restingBody.ImageSource;
+            // The live startup path warms all six Drawings before its clock.
+            artwork.PrepareStandardLocalMotion(LocalMotionCells.Startup);
+            Require(ReferenceEquals(idle,artwork.RestingImage), "preparing startup artwork cannot change the resting pose");
+            for (int cell=0;cell<6;cell++)
+                Require(ReferenceEquals(artwork.Frame(LocalMotionCells.Startup,0d,0d,0d,cell),
+                    artwork.Frame(LocalMotionCells.Close,0d,0d,0d,cell)),"both bow keys must use the same cached standard DrawingImage");
             var standingWaist = ReadWaistPixels(standing);
             var standingEyeX = IrisCenterX(standing);
+            var standingHead = CuriosityHeadGeometry(standing);
+            BitmapSource GreetingHead(string key)
+            {
+                var image=(DrawingImage)artwork.Frame(key,0d,0d,0d,1);
+                return (BitmapSource)((ImageDrawing)((DrawingGroup)image.Drawing).Children[1]).ImageSource;
+            }
+            var favoredLeft=PoseRegionPixels(new FormatConvertedBitmap(GreetingHead(LocalMotionCells.PeekLeft),PixelFormats.Bgra32,null,0),
+                new Int32Rect(0,0,288,180));
+            var favoredRight=PoseRegionPixels(new FormatConvertedBitmap(GreetingHead(LocalMotionCells.PeekRight),PixelFormats.Bgra32,null,0),
+                new Int32Rect(0,0,288,180));
+            Require(favoredLeft.AsSpan().SequenceEqual(favoredRight),"both greetings use the same non-mirrored favored head expression");
+
             foreach (var key in keys)
-            for (var cell = 0; cell < (key == "context-confusion" ? 6 : 3); cell++)
+            for (var cell = 0; cell < LocalMotionCells.CountFor(key); cell++)
             {
                 var image = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                 Require(!ReferenceEquals(image, idle), $"unexpected fallback for {key}/{cell}");
                 var child = (ImageDrawing)((DrawingGroup)image.Drawing).Children[1];
                 var crop = (CroppedBitmap)child.ImageSource;
                 Require(crop.SourceRect == new Int32Rect(288 * cell, 0, 288, 368), $"wrong source cell {key}/{cell}");
-                if (key != "context-confusion")
+                var curiosity = key is "peek-left" or "peek-right";
+                if (curiosity && cell == 1)
+                    Require(ReadWaistPixels(standing, 326).AsSpan().SequenceEqual(ReadWaistPixels(crop, 326)),
+                        $"curiosity hold must keep exact feet and hem anchor: {key}");
+                else
                     Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
                         $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
-                else
-                    Require(AlphaOverlap(standingWaist, ReadWaistPixels(crop)) >= .84,
-                        $"full-frame confusion redraw must preserve the lower-body footprint: {cell}");
-                if (cell == 1 && key is ("peek-left" or "peek-right"))
+                if (curiosity)
                 {
+                    // M124's short in-plane tilt preserves the model. Width,
+                    // head-region alpha area and the distance between green-eye
+                    // landmarks do not demand a fixed crown or body pixels.
+                    // Position is separately constrained by the existing gaze/
+                    // head-center/foot-anchor checks.
+                    var model = CuriosityHeadGeometry(crop);
+                    Require(Math.Abs(model.Width / standingHead.Width - 1) <= .035 &&
+                        Math.Abs(model.Area / standingHead.Area - 1) <= .035 &&
+                        Math.Abs(model.IrisSeparation / standingHead.IrisSeparation - 1) <= .06,
+                        $"curiosity head model size {key}/{cell}: {model}");
+                    var angleChange = model.EyeAngle - standingHead.EyeAngle;
+                    Require(cell == 1 ? angleChange is < -4 and > -7 : Math.Abs(angleChange) < 1,
+                        $"question stays level; both person-facing smiles use the preferred left incline: {key}/{cell}/{angleChange:F2}");
+
                     var shift = IrisCenterX(crop) - standingEyeX;
+                    var headShift = HeadCenterX(crop) - HeadCenterX(standing);
                     var towardsWindow = key == "peek-left" ? -shift : shift;
-                    Require(towardsWindow is > 18 and < 34,
-                        $"{key} apex eye displacement from standing: {shift:F2} px");
+                    if (cell == 0)
+                        Require(towardsWindow is > 1 and < 12,
+                            $"{key} gaze goes toward window without reverse anticipation or thrust: {cell}/{shift:F2} px");
+                    else
+                        Require(Math.Abs(shift) < (cell == 1 ? 6 : cell == 3 ? .5 : 3), $"{key} return and greeting gaze must face the person: {shift:F2} px");
+                    if (cell == 1) Require(Math.Abs(shift-headShift)<1.5, "greeting pupils must face forward relative to the inclined head");
+                    Require(Math.Abs(headShift) < (cell == 1 ? 6 : .5),
+                        $"{key} neck tilt must not translate head: {cell}/{headShift:F2} px");
                 }
                 var scale = child.Rect.Width / 288;
                 Require(Math.Abs(child.Rect.X + 144 * scale - original.PixelWidth / 2.0) < .001 &&
@@ -4739,7 +4932,7 @@ internal static class Program
                 var expected = RenderMascotPixels(neutral, original, height, dpiScale, lowerBodyOnly: true);
                 Require(expected.Any(value => value != 0), "the resting lower-body comparison is not blank");
                 foreach (var key in keys)
-                for (var cell = 0; cell < (key == "context-confusion" ? 6 : 3); cell++)
+                for (var cell = 0; cell < LocalMotionCells.CountFor(key); cell++)
                 {
                     var gesture = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                     var neutralBody = (ImageDrawing)((DrawingGroup)neutral.Drawing).Children[1];
@@ -4749,13 +4942,22 @@ internal static class Program
                     Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - b.Y) < .001 &&
                         Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - b.Height) < .001,
                         $"rest/gesture drawing placement differs at {height}/{dpiScale}, {key}/{cell}");
-                    var renderedLower = RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true);
-                    if (key != "context-confusion")
-                        Require(expected.AsSpan().SequenceEqual(renderedLower),
+                    var curiosityHold = cell == 1 && key is ("peek-left" or "peek-right");
+                    {
+                        var expectedAnchor = curiosityHold
+                            ? RenderMascotPixels(neutral, original, height, dpiScale, footOnly: true) : expected;
+                        Require(expectedAnchor.AsSpan().SequenceEqual(RenderMascotPixels(gesture, original, height, dpiScale,
+                            lowerBodyOnly: !curiosityHold, footOnly: curiosityHold)),
                             $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
-                    else
-                        Require(AlphaOverlap(expected, renderedLower) >= .84,
-                            $"full-frame confusion rendered feet lose stable footprint at {height}/{dpiScale}, {cell}");
+                    }
+                    if(height==260 && dpiScale==1 && key is ("peek-left" or "peek-right"))
+                    {
+                        var restModel=CuriosityRenderedHead(RenderMascotPixels(neutral,original,height,dpiScale),(int)widthPixels);
+                        var drawModel=CuriosityRenderedHead(RenderMascotPixels(gesture,original,height,dpiScale),(int)widthPixels);
+                        Require(Math.Abs(drawModel.Width/restModel.Width-1)<=.05 &&
+                            Math.Abs(drawModel.Area/restModel.Area-1)<=.05,
+                            $"curiosity actual 260-height rendered head scale {key}/{cell}");
+                    }
                 }
             }
         }
@@ -4781,14 +4983,49 @@ internal static class Program
                 return RenderMascotPixels(image, original, 260, 1);
             }
 
-            Require(!PixelsAt(634).AsSpan().SequenceEqual(frontPixels), "the return drawing is still visible before rest");
-            foreach (var ms in new[] { 635, 700, 900, 1134 })
+            var restStart = opening ? 1300 : 1020;
+            Require(!PixelsAt(restStart - 1).AsSpan().SequenceEqual(frontPixels), "the return drawing is still visible before rest");
+            foreach (var ms in new[] { restStart, restStart+65, restStart+265, restStart+499 })
                 Require(PixelsAt(ms).AsSpan().SequenceEqual(frontPixels),
                     $"the full character-click {(opening ? "open" : "close")} image must face front at {ms} ms");
-            Require(PixelsAt(1135).AsSpan().SequenceEqual(frontPixels) &&
-                    PixelsAt(1315).AsSpan().SequenceEqual(downPixels),
+            Require(PixelsAt(restStart+500).AsSpan().SequenceEqual(frontPixels) &&
+                    PixelsAt(restStart+680).AsSpan().SequenceEqual(downPixels),
                 "the nearby cursor turns the character from front to down after the neutral rest");
         }
+    }
+
+    private static (double Width,double Area) CuriosityRenderedHead(byte[] pixels,int width)
+    {
+        // 530:780 viewport, 176x260 at standard size, width-limited 288x368
+        // cell. The native y<180 head band ends near output row 145.
+        int xmin=width,xmax=-1,count=0;
+        for(int y=0;y<145;y++)for(int x=0;x<width;x++)
+            if(pixels[(y*width+x)*4+3]>=128){count++;xmin=Math.Min(xmin,x);xmax=Math.Max(xmax,x);}
+        Require(count>1000,"curiosity rendered head is visible");
+        return (xmax-xmin+1,count);
+    }
+
+    private static (double Width, double Area, double IrisSeparation, double EyeAngle) CuriosityHeadGeometry(BitmapSource source)
+    {
+        var pixels = PoseRegionPixels(new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0),
+            new Int32Rect(0, 0, 288, 180));
+        // The source is converted to BGRA32 above. Silhouette uses alpha;
+        // green iris landmarks are selected from nearly opaque face pixels.
+        int x0=288, x1=-1, count=0, nl=0, nr=0;
+        long lx=0, ly=0, rx=0, ry=0;
+        for (int y=0;y<180;y++) for(int x=0;x<288;x++)
+        {
+            int i=(y*288+x)*4; byte a=pixels[i+3];
+            if(a>=128){count++;x0=Math.Min(x0,x);x1=Math.Max(x1,x);}
+            var b=pixels[i];var g=pixels[i+1];var r=pixels[i+2];
+            if(y<103||y>=172||x<40||x>=251||a<=210||
+                g<=1.04*r||g<=1.2*b||g<=58||r<=40) continue;
+            if(x<146){nl++;lx+=x;ly+=y;}else{nr++;rx+=x;ry+=y;}
+        }
+        Require(count>10000 && nl>=40 && nr>=40,"curiosity head and both irises visible");
+        var dx=(double)rx/nr-(double)lx/nl;
+        var dy=(double)ry/nr-(double)ly/nl;
+        return (x1-x0+1,count,Math.Sqrt(dx*dx+dy*dy),Math.Atan2(dy,dx)*180/Math.PI);
     }
 
     private static double IrisCenterX(BitmapSource source)
@@ -4819,10 +5056,26 @@ internal static class Program
         return (double)sumX / count;
     }
 
-    private static byte[] ReadWaistPixels(BitmapSource source)
+    private static double HeadCenterX(BitmapSource source)
     {
-        // In the 288 x 368 authored cells, y=222 is one pixel above the belt.
-        const int beltTop = 222;
+        var bitmap = source.Format == PixelFormats.Bgra32
+            ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        var band = new Int32Rect(0, 35, 288, 150);
+        var stride = band.Width * 4;
+        var pixels = new byte[stride * band.Height];
+        bitmap.CopyPixels(band, pixels, stride, 0);
+        int count = 0; long sum = 0;
+        for (int y = 0; y < band.Height; y++)
+        for (int x = 0; x < band.Width; x++)
+            if (pixels[y * stride + x * 4 + 3] > 220) { count++; sum += x; }
+        Require(count > 10000, "head silhouette is not blank");
+        return (double)sum / count;
+    }
+
+    private static byte[] ReadWaistPixels(BitmapSource source, int beltTop = 222)
+    {
+        // y=222 is one pixel above the belt; y=326 isolates the exact hem/feet
+        // under the newly authored raised sleeve in the conversation-open hold.
         var bitmap = source.Format == PixelFormats.Bgra32
             ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
         var stride = bitmap.PixelWidth * 4;
@@ -4924,12 +5177,100 @@ internal static class Program
         return unexplained;
     }
 
+    // Independently marked anatomical regions of the original eye. The upper
+    // pupil must be covered by skin, not dimmed. The visible lower iris remains
+    // the exact original pixels; the relocated upper lash is distinctly dark.
+    private static bool HalfLidPhysicallyOccludes(byte[] open, byte[] half)
+    {
+        if (open.Length != 288*368*4 || half.Length != open.Length) return false;
+        foreach (var area in new[] { new Int32Rect(114,135,12,8), new Int32Rect(166,134,12,8) })
+        {
+            int count = 0;
+            for (int y=area.Y;y<area.Y+area.Height;++y)
+            for (int x=area.X;x<area.X+area.Width;++x)
+            {
+                int i=(y*288+x)*4;
+                int b=half[i],g=half[i+1],r=half[i+2];
+                if(r>205 && g>165 && b>128 && r-g<80 && g-b<60 && half[i+3]>245) ++count;
+            }
+            if(count<90) return false;
+        }
+        foreach (var area in new[] { new Int32Rect(115,151,12,6),new Int32Rect(166,151,12,6) })
+            for (int y=area.Y;y<area.Y+area.Height;++y)
+                if (!open.AsSpan((y*288+area.X)*4,area.Width*4).SequenceEqual(
+                    half.AsSpan((y*288+area.X)*4,area.Width*4))) return false;
+        foreach (var area in new[] { new Int32Rect(109,145,20,4),new Int32Rect(163,144,21,5) })
+        {
+            int count=0;
+            for(int y=area.Y;y<area.Y+area.Height;++y)
+            for(int x=area.X;x<area.X+area.Width;++x)
+            {
+                int i=(y*288+x)*4;
+                if(half[i+2]<85 && half[i+1]<65 && half[i]<65 && half[i+3]>245) ++count;
+            }
+            if(count<20)return false;
+        }
+        return true;
+    }
+
+    private static byte[] LegacyBlinkComposite(byte[] open, byte[] closed, double level)
+    {
+        // Negative control uses the actual previous algorithm, not a fabricated
+        // white or blank image: the two drawn poses are mixed at 48 percent.
+        var result=(byte[])open.Clone();
+        foreach (var area in ExpectedBlinkEyes)
+        for(int y=area.Y;y<area.Y+area.Height;++y)
+        for(int x=area.X;x<area.X+area.Width;++x)
+        {
+            var edge=Math.Min(Math.Min(x-area.X,area.X+area.Width-1-x),Math.Min(y-area.Y,area.Y+area.Height-1-y));
+            var strength=Math.Min(edge/5d,1)*level;
+            for(int c=0;c<4;++c)
+            {
+                int i=(y*288+x)*4+c;
+                result[i]=(byte)Math.Round(open[i]+(closed[i]-open[i])*strength);
+            }
+        }
+        return result;
+    }
+
+    private static void CheckBlinkPreviewSequences()
+    {
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing=new BundledReactionDrawing(original);
+        var half=drawing.Frame(CharacterReactionState.EyeBlinkArtwork,0,0,0,0);
+        var closed=drawing.Frame(CharacterReactionState.EyeBlinkArtwork,0,0,0,1);
+        var rest=drawing.RestingImage;
+        foreach (var (key,times,expected) in new[] {
+            ("blink",new[] {0,40,130},new[] {0,1,0}),
+            ("double-blink",new[] {0,40,130,180,310,345,410},new[] {0,1,0,-1,0,1,0})})
+        {
+            var motion=CharacterReactionState.PreviewMotions[key];
+            for(int i=0;i<times.Length;++i)
+            {
+                var at=motion.TimelineTime(times[i]);
+                var actual=motion.Timeline.ShowsResting(at)?rest:drawing.Frame(motion.Artwork,
+                    motion.Timeline.Progress(at),motion.GazeX,motion.GazeY,motion.Timeline.Cell(at));
+                Require(ReferenceEquals(actual,expected[i] switch {0=>half,1=>closed,_=>rest}),
+                    $"{key} preview at {times[i]}ms must show expected authored lid {expected[i]}.");
+            }
+        }
+        var legacy=CharacterReactionState.PreviewMotions["idle-blink-legacy"];
+        var when=legacy.TimelineTime(0);
+        var image=drawing.Frame(legacy.Artwork,legacy.Timeline.Progress(when),legacy.GazeX,legacy.GazeY,legacy.Timeline.Cell(when));
+        var source=BlinkSourceDrawing(image).ImageSource as CroppedBitmap;
+        Require(legacy.DurationMs==150 && source?.SourceRect==new Int32Rect(576,368,288,368),
+            "Legacy preview must keep the original whole-body closed pose (not standard blink).");
+    }
+
     private static void CheckStandardIdleBlink()
     {
         var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
         var drawing = new CharacterReactionArtwork(original,
             Path.Combine(Path.GetTempPath(), "hagoromo-layout-" + Guid.NewGuid()), bundledArtwork: true);
         var failures = new List<string>();
+        CheckBlinkPreviewSequences();
+        var legacyAtlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var legacyClosed=BlinkSourcePixels(new CroppedBitmap(legacyAtlas,new Int32Rect(576,368,288,368)));
         foreach (bool unread in new[] { false, true })
         foreach (double dpi in new[] { 1d, 1.25d })
         {
@@ -4951,6 +5292,10 @@ internal static class Program
                 var neutral = Sample(1020);
                 var half = Sample(6020);
                 var closed = Sample(6060);
+                var reopening = Sample(6150);
+                var returned = Sample(6200);
+                Require(ReferenceEquals(half.Image,reopening.Image) && ReferenceEquals(neutral.Image,returned.Image),
+                    "Blink must actually return through half to its respective normal/unread rest.");
                 var raster = RenderMascotPixels(neutral.Image, original, height, dpi);
                 var halfRaster = RenderMascotPixels(half.Image, original, height, dpi);
                 var closedRaster = RenderMascotPixels(closed.Image, original, height, dpi);
@@ -4962,6 +5307,14 @@ internal static class Program
                 var baseline = BlinkSourceDrawing(neutral.Image);
                 var baselineBitmap = (BitmapSource)baseline.ImageSource;
                 var baselinePixels = BlinkSourcePixels(baselineBitmap);
+                var halfPixels=BlinkSourcePixels((BitmapSource)BlinkSourceDrawing(half.Image).ImageSource);
+                var closedPixels=BlinkSourcePixels((BitmapSource)BlinkSourceDrawing(closed.Image).ImageSource);
+                Require(HalfLidPhysicallyOccludes(baselinePixels,halfPixels),
+                    "The half lid must occlude the upper pupil, retain the lower iris, and draw a new lash.");
+                Require(!HalfLidPhysicallyOccludes(baselinePixels,LegacyBlinkComposite(baselinePixels,legacyClosed,.48)),
+                    "Old translucent 48 percent blink passed the physical eyelid control.");
+                Require(closedPixels.AsSpan().SequenceEqual(LegacyBlinkComposite(baselinePixels,legacyClosed,1)),
+                    "The previously accepted fully closed eye must remain exact.");
                 var baselineImage = (DrawingImage)neutral.Image;
                 // A reference bitmap with exactly the independent native eye mask
                 // is rendered with the same WPF image path, matching the filtering
@@ -5146,98 +5499,133 @@ internal static class Program
         }
     }
 
-    // Full-frame authored motion allows slight natural redraw/body sway.
-    // Test independently specified silhouette/centroid bounds, not exact RGBA
-    // equality, while all other motions retain the previous exact pixel checks.
-    private static double AlphaOverlap(byte[] first, byte[] second)
+    // Independent landmark envelopes for the six authored bow drawings. The
+    // face-center test is distinct from the moving curls' outer silhouette.
+    // Allow the intended forward bow and natural hair spread; only stable
+    // character geometry and the standing support region are constrained.
+    private static (int Top, int Width, double FaceX) StartupBowLandmarks(byte[] p)
     {
-        Require(first.Length == second.Length && first.Length % 4 == 0, "Alpha comparison dimensions changed.");
-        int intersection = 0, union = 0;
-        for (int i = 3; i < first.Length; i += 4)
-        {
-            bool a = first[i] >= 128, b = second[i] >= 128;
-            if (a && b) intersection++;
-            if (a || b) union++;
-        }
-        return union == 0 ? 0 : (double)intersection / union;
-    }
-
-    private static (int Count, double X, double Y, int Bottom) ConfusionRegion(byte[] pixels,
-        int x0, int x1, int y0, int y1, Func<int,int,int,int,bool> predicate)
-    {
-        int n = 0, sx = 0, sy = 0, bottom = -1;
-        for (int y = y0; y < y1; ++y)
-        for (int x = x0; x < x1; ++x)
+        int top = 368, left = 288, right = -1, count = 0;
+        long sumX = 0;
+        for (int y = 0; y < 220; ++y)
+        for (int x = 0; x < 288; ++x)
         {
             int i = (y * 288 + x) * 4;
-            if (!predicate(pixels[i+2], pixels[i+1], pixels[i], pixels[i+3])) continue;
-            n++; sx += x; sy += y; bottom = Math.Max(bottom, y);
+            int b = p[i], g = p[i+1], r = p[i+2], a = p[i+3];
+            if (a < 128) continue;
+            if (y < 216 && r > 1.20*g && g > 1.06*b && r > 1.35*b)
+            { top = Math.Min(top,y); left = Math.Min(left,x); right = Math.Max(right,x); }
+            if (y >= 115 && x > 90 && x < 204 && r > 195 && g > 165 && b > 130 &&
+                r-g < 75 && g-b < 55 && r > g) { sumX += x; ++count; }
         }
-        return (n, n == 0 ? 0 : (double)sx/n, n == 0 ? 0 : (double)sy/n, bottom);
+        return (top, right-left+1, count == 0 ? double.NaN : (double)sumX/count);
     }
 
-    private static void CheckConfusionPoseAnchors(BitmapSource neutral)
+    private static bool StartupBowGeometryMatches(byte[][] cells, byte[] neutral)
     {
-        var full = new Int32Rect(0, 0, 288, 368);
-        var head = new Int32Rect(0,0,288,200);
-        var feet = new Int32Rect(0,325,288,43);
-        var baseline = PoseRegionPixels(neutral, full);
-        var originalHead = PoseRegionPixels(neutral, head);
-        var originalFeet = PoseRegionPixels(neutral, feet);
-        var empty = new byte[baseline.Length];
-        Require(AlphaOverlap(baseline, baseline) == 1 && AlphaOverlap(baseline, empty) == 0,
-            "Continuity overlap controls must reject empty artwork.");
-        bool Opaque(int r,int g,int b,int a) => a >= 128;
-        bool Iris(int r,int g,int b,int a) => a >= 128 && g > 80 && g-r >= 8 && g-b >= 20 && r-b >= 8 && g < 240;
-        bool Skin(int r,int g,int b,int a) => a >= 128 && r > 205 && g > 145 && b > 112 && r-g > 15 && r-b > 20 && g-b < 65;
-        var baseHead = ConfusionRegion(baseline, 0,288,0,200,Opaque);
-        var baseFeet = ConfusionRegion(baseline, 0,288,325,368,Opaque);
-        var atlas = new FormatConvertedBitmap(BundledReactionDrawing.LoadBitmap("LocalActions/context-confusion.png"),
-            PixelFormats.Pbgra32, null, 0);
-        Require(atlas.PixelWidth == 1728 && atlas.PixelHeight == 368,
-            "Confusion atlas must contain six separately drawn registered cells.");
-        byte[] prior = baseline;
-        var leftEyes = new List<double>(); var rightEyes = new List<double>();
-        var leftHands = new List<double>(); var rightHands = new List<double>();
-        var headPositions = new List<double>();
-        for (int cell = 0; cell < 6; cell++)
+        // Not derived from product registry: independently reviewed drawn phases.
+        int[] tops = [13,23,37,43,22,13];
+        if (cells.Length != tops.Length || cells.Any(p => p.Length != 288*368*4)) return false;
+        var anchor = StartupBowLandmarks(neutral);
+        for (int i = 0; i < cells.Length; ++i)
         {
-            var frame = new CroppedBitmap(atlas, new Int32Rect(cell * 288, 0, 288, 368));
-            var actual = PoseRegionPixels(frame, full);
-            var headRegion = ConfusionRegion(actual,0,288,0,200,Opaque);
-            var feetRegion = ConfusionRegion(actual,0,288,325,368,Opaque);
-            var leftEye = ConfusionRegion(actual,85,145,120,175,Iris);
-            var rightEye = ConfusionRegion(actual,150,208,120,175,Iris);
-            var leftHand = ConfusionRegion(actual,62,137,195,285,Skin);
-            var rightHand = ConfusionRegion(actual,152,225,195,285,Skin);
-            Require(AlphaOverlap(prior,actual) >= .88 && !prior.AsSpan().SequenceEqual(actual),
-                $"Confusion adjacent silhouettes or distinct full drawing lost: cell {cell}.");
-            Require(AlphaOverlap(originalHead,PoseRegionPixels(frame,head)) >= .90 &&
-                AlphaOverlap(originalFeet,PoseRegionPixels(frame,feet)) >= .88 && feetRegion.Bottom == 359 &&
-                Math.Abs(headRegion.X-baseHead.X) <= 4.0 && Math.Abs(headRegion.Y-baseHead.Y) <= 3.0 &&
-                Math.Abs(feetRegion.X-baseFeet.X) <= 2.0 && Math.Abs(feetRegion.Y-baseFeet.Y) <= 2.0,
-                $"Confusion head/neck registration or foot placement jumped: cell {cell}.");
-            Require(cell == 4 ? leftEye.Count <= 5 && rightEye.Count <= 5 :
-                leftEye.Count >= 20 && rightEye.Count >= 20,
-                $"Confusion normal green eyes must be present except for brief closed frame: {cell}.");
-            Require(leftHand.Count >= 120 && rightHand.Count >= 120,
-                $"Confusion both hands lost: {cell}.");
-            leftEyes.Add(leftEye.Y); rightEyes.Add(rightEye.Y);
-            leftHands.Add(leftHand.Y); rightHands.Add(rightHand.Y);
-            headPositions.Add(headRegion.X);
-            prior = actual;
-            Console.WriteLine($"INFORMATION confusion {cell}: head={headRegion.X:F1}/{headRegion.Y:F1}; " +
-                $"foot={feetRegion.X:F1}/{feetRegion.Bottom}; eyes={leftEye.Count}/{rightEye.Count} " +
-                $"at {leftEye.Y:F1}/{rightEye.Y:F1}; hands={leftHand.Y:F1}/{rightHand.Y:F1}");
+            var p = cells[i]; var q = StartupBowLandmarks(p);
+            if (Math.Abs(q.Top-tops[i]) > 2 || q.Width is < 228 or > 240 ||
+                !double.IsFinite(q.FaceX) || Math.Abs(q.FaceX-anchor.FaceX) > 4 ||
+                !p.AsSpan(222*288*4).SequenceEqual(neutral.AsSpan(222*288*4))) return false;
         }
-        Require(leftEyes[2] - leftEyes[1] >= 7 && rightEyes[2] - rightEyes[1] >= 7 &&
-            leftEyes[2] - leftEyes[3] >= 7 && rightEyes[2] - rightEyes[3] >= 7,
-            "Confusion eyes must look up, down, up using distinct normal-irised drawings.");
-        Require(leftHands[0]-leftHands[1] >= 15 && rightHands[0]-rightHands[1] >= 15 &&
-            leftHands[4]-leftHands[3] >= 12 && rightHands[4]-rightHands[3] >= 12,
-            "Confusion both hands must lift toward chest then relax before returning.");
-        Require(headPositions.Max()-headPositions.Min() >= 2 && AlphaOverlap(prior,baseline) >= .90,
-            "Confusion restrained sway and final transition to exact neutral must both remain.");
+        return true;
+    }
+
+    private static void CheckStartupBowContinuity()
+    {
+        static byte[] Pixels(BitmapSource frame)
+        {
+            byte[] p = new byte[288*368*4];
+            new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0).CopyPixels(p, 288*4, 0);
+            return p;
+        }
+        var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var artwork = new BundledReactionDrawing(original);
+        var expectedCount = 6; // Separate expected atlas cardinality.
+        var source = BundledReactionDrawing.LoadBitmap("LocalActions/startup-bow.png");
+        Require(source.PixelWidth == 288*expectedCount && source.PixelHeight == 368,
+            "Startup bow must provide all six independent authored drawings.");
+        var frames = Enumerable.Range(0,expectedCount).Select(i => Pixels(new CroppedBitmap(source,
+            new Int32Rect(i*288,0,288,368)))).ToArray();
+        var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var baseline = Pixels(new CroppedBitmap(atlas, new Int32Rect(0,0,288,368)));
+        Require(StartupBowGeometryMatches(frames,baseline), "Startup bow geometry or stable garment anchor changed.");
+        // Pixel-level negative controls: an absent phase, shuffled middle frames,
+        // a displaced whole head, and a moved foot must be detected.
+        Require(!StartupBowGeometryMatches(frames[..3],baseline), "Missing bow cells passed geometry guard.");
+        var reversed = frames.ToArray(); (reversed[1],reversed[2])=(reversed[2],reversed[1]);
+        Require(!StartupBowGeometryMatches(reversed,baseline), "Reordered bow middle cells passed guard.");
+        var shifted = frames.Select(p => (byte[])p.Clone()).ToArray();
+        for (int y=0;y<216;++y)
+        {
+            Array.Clear(shifted[3],y*288*4,288*4);
+            Array.Copy(frames[3],y*288*4,shifted[3],(y*288+10)*4,(288-10)*4);
+        }
+        Require(!StartupBowGeometryMatches(shifted,baseline), "Displaced head passed guard.");
+        var slipped = frames.Select(p => (byte[])p.Clone()).ToArray();
+        slipped[3][(350*288+140)*4] ^= 1;
+        Require(!StartupBowGeometryMatches(slipped,baseline), "Changed support pixels passed guard.");
+        var preview = CharacterReactionState.PreviewMotions["startup-bow"];
+        int[] times = [0,60,125,200,800,865,950]; int[] sequence = [0,1,2,3,2,4,5];
+        for (int i = 0; i < times.Length; ++i)
+        {
+            var cell = preview.Timeline.Cell(preview.TimelineTime(times[i]));
+            Require(cell == sequence[i], $"Bow preview has wrong actual phase {i}.");
+            var picture = artwork.Frame(preview.Artwork,0,0,0,cell);
+            var registered = (BitmapSource)BlinkSourceDrawing(picture).ImageSource;
+            Require(Pixels(registered).AsSpan().SequenceEqual(frames[cell]),$"Wrong bow artwork at phase {i}.");
+        }
+        foreach (double dpi in new double[] {1,1.25})
+        {
+            artwork.SetDisplayScale(Math.Min(1,260*dpi/original.PixelHeight));
+            var rest = RenderMascotPixels(artwork.RestingImage,original,260,dpi);
+            var rendered = sequence.Select(i => RenderMascotPixels(artwork.LocalFrame("startup-bow",i),original,260,dpi)).ToArray();
+            Require(!rest.AsSpan().SequenceEqual(rendered[0]) && !rest.AsSpan().SequenceEqual(rendered[^1]),
+                "Bow entry/recovery disappeared at standard displayed size.");
+            for (int i=1;i<rendered.Length;++i)
+                Require(!rendered[i-1].AsSpan().SequenceEqual(rendered[i]), "Bow adjacent displayed phases are identical.");
+        }
+        Console.WriteLine("PASS startup bow six drawings, pose landmarks, product sequence and negative controls");
+    }
+
+    private static void CheckRegisteredLookDirections()
+    {
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var atlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var drawing=new BundledReactionDrawing(original);
+        var neutral=PoseRegionPixels(new CroppedBitmap(atlas,new Int32Rect(0,0,288,368)),
+            new Int32Rect(0,222,288,146));
+        var directions=new (double X,double Y,int Cell)[] {
+            (-1,0,3),(1,0,4),(0,-1,1),(0,1,2),(1,0,4),(-1,0,3),(0,1,2)
+        };
+        foreach(var (x,y,cell) in directions)
+        {
+            var image=drawing.Frame("look",1,x,y);
+            var actual=(BitmapSource)BlinkSourceDrawing(image).ImageSource;
+            var expected=new CroppedBitmap(atlas,new Int32Rect(cell%3*288,cell/3*368,288,368));
+            Require(PoseRegionPixels(actual,new Int32Rect(0,0,288,368)).AsSpan().SequenceEqual(
+                PoseRegionPixels(expected,new Int32Rect(0,0,288,368))),"Current target must immediately select the old registered direction");
+            Require(neutral.AsSpan().SequenceEqual(PoseRegionPixels(actual,new Int32Rect(0,222,288,146))),
+                "Direction changes must not move the neutral waist, hands or shoes");
+            Require(ReferenceEquals(image,drawing.Frame("look",1,x,y)),
+                "An unchanged target must not introduce a second unintended head or collar frame");
+        }
+        var down=drawing.Frame("look",1,0,1);
+        Require(ReferenceEquals(down,drawing.Frame("review",.5,0,0)),
+            "Review and downward look use one registered asset, not separate artwork");
+        var left=drawing.Frame("look",1,-1,0);
+        Require(ReferenceEquals(left,drawing.Frame("look",1,-.55,.6)),
+            "Existing near-diagonal axis hysteresis remains");
+        Require(!ReferenceEquals(left,drawing.Frame("look",1,-.3,.8)),
+            "A clearly different target switches directly, without an artificial neutral bridge");
+        Require(ReferenceEquals(drawing.RestingImage,drawing.Frame("look",1,.1,.1)),
+            "Existing below-threshold neutral remains");
     }
 
     private static void CheckPreviewPoseAnchors()
@@ -5245,13 +5633,14 @@ internal static class Program
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
         var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
             new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
+        CheckStartupBowContinuity();
+        CheckRegisteredLookDirections();
         var failures = new List<string>();
         var body = new Int32Rect(0, 220, 288, 148);
         var crown = new Int32Rect(0, 0, 288, 115);
         var neutralBody = PoseRegionPixels(neutral, body);
         var neutralCrown = PoseRegionPixels(neutral, crown);
         CheckBreezeCrownControls(neutralCrown);
-        CheckConfusionPoseAnchors(neutral);
         // These eye, mouth and side-hair regions are independently placed
         // from the neutral pose and the fixed face-registration review.
         var leftEye = new Int32Rect(90, 125, 50, 38);
@@ -5302,7 +5691,7 @@ internal static class Program
     }
 
     private static byte[] RenderMascotPixels(ImageSource source, BitmapSource original, double height, double dpiScale,
-        bool lowerBodyOnly = false)
+        bool lowerBodyOnly = false, bool footOnly = false)
     {
         // Match the leading mascot Image in MainWindow; no production App startup or user data.
         var width = Math.Floor(original.PixelWidth * height * dpiScale / original.PixelHeight) / dpiScale;
@@ -5316,7 +5705,9 @@ internal static class Program
         var pixelHeight = (int)Math.Ceiling(height * dpiScale);
         var bitmap = new RenderTargetBitmap(pixelWidth, pixelHeight, 96 * dpiScale, 96 * dpiScale, PixelFormats.Pbgra32);
         bitmap.Render(image);
-        var lowerStart = lowerBodyOnly ? pixelHeight * 3 / 4 : 0;
+        // Bottom 8% stays entirely inside native rows >=326 for our local
+        // frame placement, even with the different DPI rounding cases.
+        var lowerStart = footOnly ? (int)Math.Ceiling(pixelHeight * .92) : lowerBodyOnly ? pixelHeight * 3 / 4 : 0;
         var pixels = new byte[pixelWidth * (pixelHeight - lowerStart) * 4];
         bitmap.CopyPixels(new Int32Rect(0, lowerStart, pixelWidth, pixelHeight - lowerStart), pixels, pixelWidth * 4, 0);
         return pixels;

@@ -161,7 +161,7 @@ internal sealed class CharacterReactionPack
         else if (action == "waiting" && _actions.ContainsKey("look"))
             action = "look";
         if (action == "look" && _actions.TryGetValue("look", out var directions))
-            return Math.Max(Math.Abs(gazeX), Math.Abs(gazeY)) < .18
+            return MotionCatalog.DynamicLook.IsNeutral(gazeX,gazeY)
                 ? _actions["idle"][0].Bitmap : directions[CharacterReactionArtwork.LookDirection(gazeX, gazeY)].Bitmap;
         if (action == "unread" && !_actions.ContainsKey("unread"))
         {

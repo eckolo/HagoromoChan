@@ -1,0 +1,299 @@
+{
+  "fixed_base": "e13209cce20db64bf752f9109f70df0a8504c537",
+  "original": {
+    "width": 234,
+    "area": 25235,
+    "eye_separation": 52.41744321931542,
+    "iris_center_x": 146.05829596412556,
+    "head_center_x": 139.1821279968298,
+    "eye_angle": -1.5707985688182982
+  },
+  "original_260_raster": [
+    143,
+    9422
+  ],
+  "candidate": {
+    "left": {
+      "atlas_sha256": "62b09eb9cfe03caeb949eb5ab536a28a5e16a283102c288c6aae4b4cb33e6f26",
+      "straight_question_and_return_exact": true,
+      "same_favored_head_rgba_0_180": "53c281fab7e18456e55304932ca2eaeba40bc01eac0dbb36e5e3527ce62d5a87",
+      "favored_full_greeting_exact": false,
+      "chest_body_below_222_unchanged": true,
+      "release_exact": true,
+      "cells": {
+        "0": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 53.99074396866413,
+          "iris_center_x": 140.00497512437812,
+          "head_center_x": 139.1821279968298,
+          "eye_angle": -1.8381061159128196,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "bcd3d59c8c331a1a714f6675ab5849b8b3f00784dee5169848b5b849d0a38a05",
+          "mouth": [
+            34,
+            8,
+            6
+          ],
+          "chest_body": false,
+          "interior_alpha_below_230": 0
+        },
+        "1": {
+          "width": 231,
+          "area": 25013,
+          "eye_separation": 52.496108275301246,
+          "iris_center_x": 142.26291079812208,
+          "head_center_x": 135.78079398712669,
+          "eye_angle": -7.1352753005968275,
+          "rendered_width_area": [
+            141,
+            9329
+          ],
+          "rgba_sha256": "69620b5c91b72fd211244b956f2bec381fba1832894dc1666a1a537d9a1453a0",
+          "mouth": [
+            70,
+            15,
+            8
+          ],
+          "chest_body": true,
+          "interior_alpha_below_230": 0
+        },
+        "2": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 52.41744321931542,
+          "iris_center_x": 146.05829596412556,
+          "head_center_x": 139.1821279968298,
+          "eye_angle": -1.5707985688182982,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "ad505d2976ae1781e03f635507afeaeb3eb9e94e2ad55a632490eed85e2f48d3",
+          "mouth": [
+            34,
+            8,
+            6
+          ],
+          "chest_body": false,
+          "interior_alpha_below_230": 0
+        },
+        "3": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 52.41744321931542,
+          "iris_center_x": 146.05829596412556,
+          "head_center_x": 139.1821279968298,
+          "eye_angle": -1.5707985688182982,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "e85bf1bacd5af3dd360232e9db999c7fdd9b3934d2b020976728cdddf152e1cb",
+          "mouth": [
+            68,
+            14,
+            8
+          ],
+          "chest_body": false,
+          "interior_alpha_below_230": 0
+        }
+      }
+    },
+    "right": {
+      "atlas_sha256": "c23d2672df227b2e6ae498fce929520f8fb5d9b47c7a3392116e977e530cb03b",
+      "straight_question_and_return_exact": true,
+      "same_favored_head_rgba_0_180": "53c281fab7e18456e55304932ca2eaeba40bc01eac0dbb36e5e3527ce62d5a87",
+      "favored_full_greeting_exact": true,
+      "chest_body_below_222_unchanged": true,
+      "release_exact": true,
+      "cells": {
+        "0": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 53.67615673158595,
+          "iris_center_x": 151.30143540669857,
+          "head_center_x": 139.1821279968298,
+          "eye_angle": -1.4826255475787598,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "90fc5c9dc6baf1befeba806e1048ed89bbf00cdba60c92f55c83a67de289d18f",
+          "mouth": [
+            34,
+            8,
+            6
+          ],
+          "chest_body": false,
+          "interior_alpha_below_230": 0
+        },
+        "1": {
+          "width": 231,
+          "area": 25013,
+          "eye_separation": 52.496108275301246,
+          "iris_center_x": 142.26291079812208,
+          "head_center_x": 135.78079398712669,
+          "eye_angle": -7.1352753005968275,
+          "rendered_width_area": [
+            141,
+            9329
+          ],
+          "rgba_sha256": "00c9721f39a84b768c00ddb3f3089152cdf0be49fcae56cfc970a8590aa5ccbf",
+          "mouth": [
+            70,
+            15,
+            8
+          ],
+          "chest_body": true,
+          "interior_alpha_below_230": 0
+        },
+        "2": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 52.41744321931542,
+          "iris_center_x": 146.05829596412556,
+          "head_center_x": 139.1821279968298,
+          "eye_angle": -1.5707985688182982,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "ad505d2976ae1781e03f635507afeaeb3eb9e94e2ad55a632490eed85e2f48d3",
+          "mouth": [
+            34,
+            8,
+            6
+          ],
+          "chest_body": false,
+          "interior_alpha_below_230": 0
+        },
+        "3": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 52.41744321931542,
+          "iris_center_x": 146.05829596412556,
+          "head_center_x": 139.1821279968298,
+          "eye_angle": -1.5707985688182982,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "e85bf1bacd5af3dd360232e9db999c7fdd9b3934d2b020976728cdddf152e1cb",
+          "mouth": [
+            68,
+            14,
+            8
+          ],
+          "chest_body": false,
+          "interior_alpha_below_230": 0
+        }
+      }
+    }
+  },
+  "negative_controls": {
+    "left": {
+      "reintroduced_question_head_tilt": true,
+      "old_right_inclined_expression": true,
+      "wrong_window_side": true,
+      "chest_before_eyes_return": true,
+      "no_distinct_question": true,
+      "no_chest_greeting": true,
+      "new_collar_hole": true
+    },
+    "right": {
+      "reintroduced_question_head_tilt": true,
+      "old_right_inclined_expression": true,
+      "wrong_window_side": true,
+      "chest_before_eyes_return": true,
+      "no_distinct_question": true,
+      "no_chest_greeting": true,
+      "new_collar_hole": true
+    }
+  },
+  "product_timing": {
+    "peek-left": {
+      "artwork": "peek-left",
+      "preview_ms": 1300,
+      "event_ms": 1800,
+      "sequence": [
+        {
+          "cell": 0,
+          "start_ms": 0,
+          "duration_ms": 420,
+          "can_yield": false
+        },
+        {
+          "cell": 2,
+          "start_ms": 420,
+          "duration_ms": 100,
+          "can_yield": false
+        },
+        {
+          "cell": 1,
+          "start_ms": 520,
+          "duration_ms": 640,
+          "can_yield": false
+        },
+        {
+          "cell": 3,
+          "start_ms": 1160,
+          "duration_ms": 140,
+          "can_yield": false
+        },
+        {
+          "cell": -1,
+          "start_ms": 1300,
+          "duration_ms": 500,
+          "can_yield": true
+        }
+      ]
+    },
+    "peek-right": {
+      "artwork": "peek-right",
+      "preview_ms": 1300,
+      "event_ms": 1800,
+      "sequence": [
+        {
+          "cell": 0,
+          "start_ms": 0,
+          "duration_ms": 420,
+          "can_yield": false
+        },
+        {
+          "cell": 2,
+          "start_ms": 420,
+          "duration_ms": 100,
+          "can_yield": false
+        },
+        {
+          "cell": 1,
+          "start_ms": 520,
+          "duration_ms": 640,
+          "can_yield": false
+        },
+        {
+          "cell": 3,
+          "start_ms": 1160,
+          "duration_ms": 140,
+          "can_yield": false
+        },
+        {
+          "cell": -1,
+          "start_ms": 1300,
+          "duration_ms": 500,
+          "can_yield": true
+        }
+      ]
+    }
+  },
+  "review": {
+    "native_wpf_executed": false,
+    "method": "Pillow native and 176x260 dark/light with compiled timeline",
+    "decoded_exact": true,
+    "frames_each": 6
+  }
+}

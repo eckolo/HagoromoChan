@@ -108,8 +108,6 @@ public partial class MainWindow : Window
         Topmost = _preferences.Topmost;
 
         _panels = new DesktopPanels(this, DismissSurfaces, OpenUnread, MarkRead, OpenComposer);
-        _panels.HistoryMovementCommitted += _reactions.ObserveHistoryMovement;
-        _panels.HistoryMovementReset += _reactions.ResetHistoryMovement;
         _panels.SetHistoryPreviewLines(_preferences.HistoryPreviewLines);
         _panels.SetHistoryAutoHideMinutes(_preferences.HistoryAutoHideMinutes);
         _panels.SetConversationPaperTransparency(_preferences.ConversationPaperTransparency);

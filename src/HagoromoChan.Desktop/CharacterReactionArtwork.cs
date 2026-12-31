@@ -44,12 +44,16 @@ internal sealed class CharacterReactionArtwork
 
     public bool HasStandardIdleArtwork(string action)
     {
+        action = LocalMotionCells.StandardKeyFor(action);
         if (_bundled is null) return false;
         if (_idleArtwork.TryGetValue(action, out var available)) return available;
         try
         {
-            // Loading an indexed frame validates the entire atlas. Probe the final
-            // closed-eye frame for the shared single/double-blink definition.
+            // An indexed atlas is validated on load. The standard blink also
+            // has an independently drawn half lid; prepare both poses before
+            // an idle/unread blink can be scheduled.
+            if (action is CharacterReactionState.EyeBlinkArtwork or CharacterReactionState.UnreadBlinkArtwork)
+                _ = Frame(action, 0, cell: 0);
             _ = Frame(action, 0, cell: 1);
             available = true;
         }
@@ -61,6 +65,25 @@ internal sealed class CharacterReactionArtwork
             available = false;
         }
         return _idleArtwork[action] = available;
+    }
+
+    // Prepare on the owning dispatcher before a time-critical gesture starts.
+    // Atlas decoding and all indexed Drawings then precede the playback clock.
+    internal void PrepareStandardLocalMotion(string action)
+    {
+        action = LocalMotionCells.StandardKeyFor(action);
+        if (!LocalMotionCells.Contains(action) || !HasStandardIdleArtwork(action)) return;
+        try
+        {
+            for (var i = 0; i < LocalMotionCells.CountFor(action); ++i) _ = Frame(action, 0, cell: i);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or NotSupportedException or FormatException
+            or System.Runtime.InteropServices.COMException)
+        {
+            _idleArtwork[action] = false;
+            System.Diagnostics.Trace.TraceWarning("Local motion preparation unavailable: {0} ({1})",action,error.GetType().Name);
+        }
     }
 
     public void SetDisplayScale(double physicalPixelsPerArtworkPixel)
@@ -81,12 +104,14 @@ internal sealed class CharacterReactionArtwork
         progress = double.IsFinite(progress) ? Math.Clamp(progress, 0, 1) : 0;
         gazeX = double.IsFinite(gazeX) ? Math.Clamp(gazeX, -1, 1) : 0;
         gazeY = double.IsFinite(gazeY) ? Math.Clamp(gazeY, -1, 1) : -1;
-        var local = LocalMotionCells.Contains(action);
+        var work = action == WorkActivityCells.Artwork;
+        var local = LocalMotionCells.Contains(action) || work;
         if (_pack is null)
             return (local ? _bundled?.LocalFrame(action, cell) :
                 _bundled?.Frame(action, progress, gazeX, gazeY, cell)) ?? _original;
 
-        var bitmap = local ? _pack.SelectLocalCell(action, cell) : _pack.Select(action, progress, gazeX, gazeY);
+        var bitmap = work ? _pack.Select("frozen", 0, 0, 0) :
+            local ? _pack.SelectLocalCell(action, cell) : _pack.Select(action, progress, gazeX, gazeY);
         if (_packImages.TryGetValue(bitmap, out var result)) return result;
         double width = _original.PixelWidth, height = _original.PixelHeight;
         var size = Math.Min(1 / _displayScale, Math.Min(width / bitmap.PixelWidth, height / bitmap.PixelHeight));
@@ -108,9 +133,5 @@ internal sealed class CharacterReactionArtwork
         return result;
     }
 
-    internal static int LookDirection(double x, double y)
-    {
-        var angle = Math.Atan2(y, x) * (8 / Math.PI);
-        return ((int)Math.Round(angle, MidpointRounding.AwayFromZero) + 16) % 16;
-    }
+    internal static int LookDirection(double x, double y) => MotionCatalog.DynamicLook.CustomDirection(x,y);
 }
