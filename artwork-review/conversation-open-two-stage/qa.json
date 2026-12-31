@@ -1,0 +1,296 @@
+{
+  "fixed_base": "b8e06989da6d89a3540895f022bdc1a2e5a3c575",
+  "original": {
+    "width": 234,
+    "area": 25235,
+    "eye_separation": 52.41744321931542,
+    "iris_center_x": 146.05829596412556,
+    "head_center_x": 139.1821279968298
+  },
+  "original_260_raster": [
+    143,
+    9422
+  ],
+  "candidate": {
+    "left": {
+      "atlas_sha256": "a987c7ac662692c51763ca5aa320d6b24a8b36647d6d499472d80bc724f41431",
+      "window_glance_and_turn_cells_unchanged": [
+        0,
+        3,
+        2
+      ],
+      "chest_body_below_222_unchanged": true,
+      "cells": {
+        "0": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 53.99074396866413,
+          "iris_center_x": 140.00497512437812,
+          "head_center_x": 139.1821279968298,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "ce85b33480afd890b2e3241d9d823f9c58c0d712af3b6721c8193b2d2a93ecfd",
+          "front_eye_pixels_exact": false,
+          "smile": false,
+          "chest_body": false
+        },
+        "1": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 52.41744321931542,
+          "iris_center_x": 146.05829596412556,
+          "head_center_x": 139.1821279968298,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "de90566768d68411090d709bb0eba788b633e4905e0696a0ede46d12297acbbc",
+          "front_eye_pixels_exact": true,
+          "smile": true,
+          "chest_body": true
+        },
+        "2": {
+          "width": 234,
+          "area": 25181,
+          "eye_separation": 52.034442999109906,
+          "iris_center_x": 145.31884057971016,
+          "head_center_x": 138.40105635201144,
+          "rendered_width_area": [
+            143,
+            9406
+          ],
+          "rgba_sha256": "e72302f6233b3422dbba0b07dd07a8712c9ac33de96fc3def6e6ce11d50d6f62",
+          "front_eye_pixels_exact": false,
+          "smile": true,
+          "chest_body": false
+        },
+        "3": {
+          "width": 234,
+          "area": 25150,
+          "eye_separation": 53.99054434378551,
+          "iris_center_x": 139.546875,
+          "head_center_x": 138.03916500994035,
+          "rendered_width_area": [
+            143,
+            9389
+          ],
+          "rgba_sha256": "1623c29b6a4817b301aae27cf5b9215e83360c1672805ed747fd71b976ef4656",
+          "front_eye_pixels_exact": false,
+          "smile": true,
+          "chest_body": false
+        },
+        "4": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 52.41744321931542,
+          "iris_center_x": 146.05829596412556,
+          "head_center_x": 139.1821279968298,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "c004a4dcf96d15a14dce266ead1637a30fe70bd958d1855efbc04602e3ff6ad5",
+          "front_eye_pixels_exact": true,
+          "smile": true,
+          "chest_body": false
+        }
+      }
+    },
+    "right": {
+      "atlas_sha256": "0fea588d1fd2d72275918319750f2fc3761f78e9e7ba7bfc35a4ca3dbcc4c4f8",
+      "window_glance_and_turn_cells_unchanged": [
+        0,
+        3,
+        2
+      ],
+      "chest_body_below_222_unchanged": true,
+      "cells": {
+        "0": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 53.67615673158595,
+          "iris_center_x": 151.30143540669857,
+          "head_center_x": 139.1821279968298,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "897f0ff68b3d2df7a2e349913449b63bbdcfd99baae2c2d4e96b9e8874a9e1bc",
+          "front_eye_pixels_exact": false,
+          "smile": false,
+          "chest_body": false
+        },
+        "1": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 52.41744321931542,
+          "iris_center_x": 146.05829596412556,
+          "head_center_x": 139.1821279968298,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "ae3ac0c40e4cbca18bc88367bb0197947e19bfc23fdab575b3473a6b07a98c11",
+          "front_eye_pixels_exact": true,
+          "smile": true,
+          "chest_body": true
+        },
+        "2": {
+          "width": 235,
+          "area": 25275,
+          "eye_separation": 52.95236758863438,
+          "iris_center_x": 147.21153846153845,
+          "head_center_x": 139.9094362017804,
+          "rendered_width_area": [
+            143,
+            9430
+          ],
+          "rgba_sha256": "a9f7371cd998be6953ccc190b5a350a828fc3d5a5bf13a9e719484659539bc60",
+          "front_eye_pixels_exact": false,
+          "smile": true,
+          "chest_body": false
+        },
+        "3": {
+          "width": 235,
+          "area": 25279,
+          "eye_separation": 54.17640130591452,
+          "iris_center_x": 152.7591623036649,
+          "head_center_x": 140.28763004865698,
+          "rendered_width_area": [
+            144,
+            9439
+          ],
+          "rgba_sha256": "474ad1fbff44cd0c98caea526f31df4b2d6f236454028389e90f65a3ac40881b",
+          "front_eye_pixels_exact": false,
+          "smile": true,
+          "chest_body": false
+        },
+        "4": {
+          "width": 234,
+          "area": 25235,
+          "eye_separation": 52.41744321931542,
+          "iris_center_x": 146.05829596412556,
+          "head_center_x": 139.1821279968298,
+          "rendered_width_area": [
+            143,
+            9422
+          ],
+          "rgba_sha256": "82488ce6d29b02c3c58faec7b71ab423754580105e7d0b404c5818a11cdbb47a",
+          "front_eye_pixels_exact": true,
+          "smile": true,
+          "chest_body": false
+        }
+      }
+    }
+  },
+  "negative_controls": {
+    "left": {
+      "old_sideways_chest": true,
+      "chest_before_gaze_returns": true,
+      "old_chest_still_held_on_release": true,
+      "no_distinct_chest_greeting": true
+    },
+    "right": {
+      "old_sideways_chest": true,
+      "chest_before_gaze_returns": true,
+      "old_chest_still_held_on_release": true,
+      "no_distinct_chest_greeting": true
+    }
+  },
+  "product_timing": {
+    "peek-left": {
+      "artwork": "peek-left",
+      "preview_ms": 980,
+      "event_ms": 1480,
+      "sequence": [
+        {
+          "cell": 0,
+          "start_ms": 0,
+          "duration_ms": 130,
+          "can_yield": false
+        },
+        {
+          "cell": 3,
+          "start_ms": 130,
+          "duration_ms": 115,
+          "can_yield": false
+        },
+        {
+          "cell": 2,
+          "start_ms": 245,
+          "duration_ms": 135,
+          "can_yield": false
+        },
+        {
+          "cell": 1,
+          "start_ms": 380,
+          "duration_ms": 480,
+          "can_yield": false
+        },
+        {
+          "cell": 4,
+          "start_ms": 860,
+          "duration_ms": 120,
+          "can_yield": false
+        },
+        {
+          "cell": -1,
+          "start_ms": 980,
+          "duration_ms": 500,
+          "can_yield": true
+        }
+      ]
+    },
+    "peek-right": {
+      "artwork": "peek-right",
+      "preview_ms": 980,
+      "event_ms": 1480,
+      "sequence": [
+        {
+          "cell": 0,
+          "start_ms": 0,
+          "duration_ms": 130,
+          "can_yield": false
+        },
+        {
+          "cell": 3,
+          "start_ms": 130,
+          "duration_ms": 115,
+          "can_yield": false
+        },
+        {
+          "cell": 2,
+          "start_ms": 245,
+          "duration_ms": 135,
+          "can_yield": false
+        },
+        {
+          "cell": 1,
+          "start_ms": 380,
+          "duration_ms": 480,
+          "can_yield": false
+        },
+        {
+          "cell": 4,
+          "start_ms": 860,
+          "duration_ms": 120,
+          "can_yield": false
+        },
+        {
+          "cell": -1,
+          "start_ms": 980,
+          "duration_ms": 500,
+          "can_yield": true
+        }
+      ]
+    }
+  },
+  "review": {
+    "native_wpf_executed": false,
+    "method": "Pillow native + standard 176x260, compiled actual sequence",
+    "decoded_exact": true,
+    "native_and_standard_frames_each": 7
+  }
+}

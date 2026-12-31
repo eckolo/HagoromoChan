@@ -1072,7 +1072,7 @@ internal static class CharacterReactionTests
         {
             var opened = new CharacterReactionState();
             opened.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: offset);
-            Check(opened.Sample(300) is { Pose: ReactionPose.ConversationOpen, DurationMs: 1480, ArtworkCell: 1 } frame
+            Check(opened.Sample(300) is { Pose: ReactionPose.ConversationOpen, DurationMs: 1480, ArtworkCell: 2 } frame
                   && frame.Artwork == key, "the visible conversation gets a peek in its direction");
         }
         var customOpen = new CharacterReactionState(customArtwork: true);
@@ -1144,13 +1144,13 @@ internal static class CharacterReactionTests
             }
             if (curiosity)
             {
-                Check(exposures.SequenceEqual(new[] {130,480,120,115,135}),
-                    "curiosity staged gaze, head follow, hold, gaze release and return have distinct exposures");
+                Check(exposures.SequenceEqual(new[] {130,480,135,115,120}),
+                    "curiosity notices window, returns gaze, greets front-facing and settles with distinct exposures");
                 var preview = CharacterReactionState.PreviewMotions[key];
                 Check(preview.DurationMs == 980 && preview.Timeline.Duration == 1480,
                     "conversation-open preview and actual event share the same drawn sequence");
-                int[] cells = [0,3,1,4,2];
-                int[] starts = [0,130,245,725,860,980];
+                int[] cells = [0,3,2,1,4];
+                int[] starts = [0,130,245,380,860,980];
                 for (var i=0; i<cells.Length; i++)
                 {
                     Check(preview.Timeline.Cell(starts[i]) == cells[i] &&
@@ -1175,7 +1175,7 @@ internal static class CharacterReactionTests
                 if (frame.Artwork == key && (frames.Count == 0 || frames[^1] != frame.ArtworkCell))
                     frames.Add(frame.ArtworkCell);
             }
-            Check(frames.SequenceEqual(key is LocalMotionCells.PeekLeft or LocalMotionCells.PeekRight ? new[] { 0,3,1,4,2 } : new[] { 0,1,2 }), $"all drawn phases remain visible in order: {key}");
+            Check(frames.SequenceEqual(key is LocalMotionCells.PeekLeft or LocalMotionCells.PeekRight ? new[] { 0,3,2,1,4 } : new[] { 0,1,2 }), $"all drawn phases remain visible in order: {key}");
         }
     }
 
@@ -1200,7 +1200,7 @@ internal static class CharacterReactionTests
             }
 
             var key = opened ? LocalMotionCells.PeekRight : LocalMotionCells.Close;
-            Check(At(0).Artwork == key && At(300).ArtworkCell == 1 && At(opened ? 979 : 634).ArtworkCell == 2,
+            Check(At(0).Artwork == key && At(300).ArtworkCell == (opened ? 2 : 1) && At(opened ? 979 : 634).ArtworkCell == (opened ? 4 : 2),
                 $"the click starts the {key} motion while the pointer qualifies for downward gaze");
             var restStart = opened ? 980 : 635;
             foreach (var elapsed in new[] { restStart, restStart+15, restStart+65, restStart+215, restStart+365, restStart+465, restStart+499 })
@@ -1214,7 +1214,7 @@ internal static class CharacterReactionTests
         var followUp = new CharacterReactionState();
         followUp.ConversationChanged(false, true, 0, mascotClick: true);
         followUp.Receive([Row(1, "incoming")], 600);
-        Check(followUp.Sample(979).ArtworkCell == 2 && followUp.Sample(980).Pose == ReactionPose.Jump,
+        Check(followUp.Sample(979).ArtworkCell == 4 && followUp.Sample(980).Pose == ReactionPose.Jump,
             "already queued arrivals start at the return drawing's boundary");
 
         var reply = new CharacterReactionState();

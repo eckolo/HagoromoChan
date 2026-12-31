@@ -249,14 +249,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         return new(false, restMs == 0 ? drawings : [.. drawings, new(restMs, true, 0, 0, ShowResting: true)]);
     }
 
-    // Eyes lead the lean, then the head follows before the chest gesture.
-    // The return releases gaze first and then the head/hand. Keep the three
-    // previously accepted atlas cells at indices 0/1/2 for stable references;
-    // the newly authored intermediate poses at 3/4 are intentionally distinct.
+    // Two distinct intentions: notice the window, then turn back to the
+    // person before greeting with a front-facing smile and chest gesture.
+    // The hands stay down through the turning phase. The smile lingers as
+    // the hand lowers, before the existing neutral hand-off. Keep total
+    // timing and the established three-cell custom-pack playback unchanged.
     private const int ConversationOpenDrawnMs = 980;
     private static readonly ReactionTimeline ConversationOpenTimeline = new(false,
-        new(130, false, 0, 0, 0), new(115, false, 0, 0, 3), new(480, false, 0, 0, 1),
-        new(135, false, 0, 0, 4), new(120, false, 0, 0, 2),
+        new(130, false, 0, 0, 0), new(115, false, 0, 0, 3), new(135, false, 0, 0, 2),
+        new(480, false, 0, 0, 1), new(120, false, 0, 0, 4),
         new(500, true, 0, 0, ShowResting: true));
 
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);

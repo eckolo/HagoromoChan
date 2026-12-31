@@ -5119,7 +5119,7 @@ internal static class Program
                 // The M124 hold raises one sleeve; its exact feet/hem stay
                 // fixed. The six-cell full-frame redraw keeps its independent
                 // silhouette check. All other local cells retain strict waist.
-                if (curiosity && cell is (1 or 4))
+                if (curiosity && cell == 1)
                     Require(ReadWaistPixels(standing, 326).AsSpan().SequenceEqual(ReadWaistPixels(crop, 326)),
                         $"curiosity hold must keep exact feet and hem anchor: {key}");
                 else if (key == "context-confusion")
@@ -5143,12 +5143,12 @@ internal static class Program
                     var shift = IrisCenterX(crop) - standingEyeX;
                     var headShift = HeadCenterX(crop) - HeadCenterX(standing);
                     var towardsWindow = key == "peek-left" ? -shift : shift;
-                    if (cell is 0 or 1 or 3)
+                    if (cell is 0 or 3)
                         Require(towardsWindow is > 1 and < 12,
                             $"{key} gaze goes toward window without reverse anticipation or thrust: {cell}/{shift:F2} px");
                     else
-                        Require(Math.Abs(shift) < (cell == 4 ? 4 : 3), $"{key} return gaze must be nearly centered: {shift:F2} px");
-                    Require(Math.Abs(headShift) < (cell == 1 ? 8 : 3),
+                        Require(Math.Abs(shift) < (cell is 1 or 4 ? .5 : 3), $"{key} return and greeting gaze must face the person: {shift:F2} px");
+                    Require(Math.Abs(headShift) < (cell is 1 or 4 ? .5 : 3),
                         $"{key} neck tilt must not translate head: {cell}/{headShift:F2} px");
                 }
                 var scale = child.Rect.Width / 288;
@@ -5178,7 +5178,7 @@ internal static class Program
                     Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - b.Y) < .001 &&
                         Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - b.Height) < .001,
                         $"rest/gesture drawing placement differs at {height}/{dpiScale}, {key}/{cell}");
-                    var curiosityHold = cell is (1 or 4) && key is ("peek-left" or "peek-right");
+                    var curiosityHold = cell == 1 && key is ("peek-left" or "peek-right");
                     if (key == "context-confusion")
                     {
                         var renderedLower = RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true);
