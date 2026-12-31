@@ -3,11 +3,29 @@ namespace HagoromoChan.Desktop;
 // Identity describes the performance, never the event which selected it.
 // Additional IDs are migrated in stages; unmigrated recipes remain in the
 // legacy activation adapter, not as duplicated entries in this catalog.
-internal enum MotionId { Bow, CustomStartupBow, CustomCloseBow, Rest, Farewell, Wave, Jump, Failed, Review, MenuTilt, Curiosity, CustomCuriosity, IdleLegacy, CustomIdle, Thinking, CustomThinking, Unread, CustomUnread, EyeBlink, UnreadBlink, DoubleBlink, Glance, Breeze }
+internal enum MotionId { Bow, CustomStartupBow, CustomCloseBow, Rest, Farewell, Wave, Jump, Failed, Review, MenuTilt, Curiosity, CustomCuriosity, IdleLegacy, CustomIdle, Thinking, CustomThinking, Unread, CustomUnread, EyeBlink, UnreadBlink, DoubleBlink, Glance, Breeze, Look }
 internal readonly record struct MotionRef(MotionId Id);
 internal enum MotionMarkerId { NoticeHoldEnd, GreetingStart, GestureEnd }
 internal readonly record struct MotionMarkerRef(MotionRef Motion, MotionMarkerId Marker);
 internal enum MotionAim { None, Wait, Cursor }
+internal enum LookDirection { Neutral, Up, Down, Left, Right }
+internal readonly record struct LookProfile(int IntroMs,double NeutralThreshold,double AxisHysteresis)
+{
+    internal bool IsNeutral(double x,double y) => Math.Max(Math.Abs(x),Math.Abs(y)) < NeutralThreshold;
+    internal LookDirection StandardDirection(double x,double y,LookDirection previous)
+    {
+        var dx=Math.Abs(x);var dy=Math.Abs(y);
+        if(IsNeutral(x,y)) return LookDirection.Neutral;
+        var horizontal=Math.Abs(dx-dy)<AxisHysteresis && previous!=LookDirection.Neutral
+            ? previous is LookDirection.Left or LookDirection.Right : dx>=dy;
+        return horizontal ? (x<0?LookDirection.Left:LookDirection.Right) : (y<0?LookDirection.Up:LookDirection.Down);
+    }
+    internal int CustomDirection(double x,double y)
+    {
+        var angle=Math.Atan2(y,x)*(8/Math.PI);
+        return ((int)Math.Round(angle,MidpointRounding.AwayFromZero)+16)%16;
+    }
+}
 internal readonly record struct WaitingGazeProfile(int RestMs, int MotionMs, int CycleMs);
 
 internal sealed record MotionPreviewBinding(string Key, string JapaneseName, string Purpose,
@@ -16,7 +34,8 @@ internal sealed record MotionPreviewBinding(string Key, string JapaneseName, str
 internal sealed record MotionData(string Artwork, ReactionTimeline Timeline, int? PreferredIntervalMs,
     MotionPreviewBinding? Preview = null, IReadOnlyList<MotionPreviewBinding>? AdditionalPreviews = null,
     string? LeftArtwork = null, IReadOnlyDictionary<MotionMarkerId,int>? Markers = null,
-    MotionAim Aim = MotionAim.None, WaitingGazeProfile? WaitingGaze = null, int? UnreadFrontMs = null)
+    MotionAim Aim = MotionAim.None, WaitingGazeProfile? WaitingGaze = null, int? UnreadFrontMs = null,
+    LookProfile? Look = null, string? DirectArtwork = null, LookDirection? FixedLook = null)
 {
     internal IEnumerable<MotionPreviewBinding> PreviewBindings =>
         (Preview is null ? Enumerable.Empty<MotionPreviewBinding>() : new[]{Preview}).Concat(AdditionalPreviews ?? []);
@@ -88,6 +107,19 @@ internal static class MotionCatalog
     internal static int UnreadFrontMs => Resolve(new(MotionId.Unread)).UnreadFrontMs!.Value;
     internal static double UnreadGlanceStart => (double)UnreadFrontMs/UnreadCycleMs;
 
+    private static MotionData Look()
+    {
+        var profile=new LookProfile(180,.18,.13);
+        return new("waiting",new(false,new(profile.IntroMs,false,0,1),new(1,true,1,1)),null,
+            new("look-left", "左への視線追従", "左側のカーソルや周囲のウィンドウを目で追う", X:-1),
+            Array.AsReadOnly(new MotionPreviewBinding[]{
+                new("look-right", "右への視線追従", "右側のカーソルや周囲のウィンドウを目で追う", X:1),
+                new("look-up", "上への視線追従", "上側のカーソルや周囲のウィンドウを目で追う", Y:-1),
+                new("look-down", "下への視線追従", "下側のカーソルや周囲のウィンドウを目で追う", Y:1)}),
+            Aim:MotionAim.Cursor,Look:profile,DirectArtwork:"look");
+    }
+    internal static LookProfile DynamicLook => Resolve(new(MotionId.Look)).Look!.Value;
+
     internal static IReadOnlyDictionary<MotionId, MotionData> Data { get; } =
         new System.Collections.ObjectModel.ReadOnlyDictionary<MotionId, MotionData>(new Dictionary<MotionId, MotionData>
         {
@@ -109,7 +141,7 @@ internal static class MotionCatalog
             [MotionId.Failed] = new("failed", Clip(800), null,
                 new("failed", "困り顔", "送信が拒否されたときなど、送信エラーを知らせる表情")),
             [MotionId.Review] = new("review", Clip(800), null,
-                new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く")),
+                new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く"),FixedLook:LookDirection.Down),
             [MotionId.MenuTilt] = new(LocalMotionCells.TiltRight, DrawnGesture(120,480,140), null,
                 new("head-tilt", "右の首傾げ", "右クリックメニューを開いたときの右向きの首傾げ"),
                 Array.AsReadOnly(new MotionPreviewBinding[]{
@@ -135,7 +167,8 @@ internal static class MotionCatalog
                 Array.AsReadOnly(new MotionPreviewBinding[]{new("glance-right", "右へちらり", "通常待機で右に注意が向き、一拍見てから戻る")}),
                 LeftArtwork:LocalMotionCells.GlanceLeft),
             [MotionId.Breeze] = new(LocalMotionCells.Breeze,new(false,new(200,false,0,0,0),new(520,true,0,0,1),new(260,false,0,0,2)),null,
-                new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る"))
+                new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")),
+            [MotionId.Look] = Look()
         });
 
     internal static int ResolveMarker(MotionMarkerRef reference)

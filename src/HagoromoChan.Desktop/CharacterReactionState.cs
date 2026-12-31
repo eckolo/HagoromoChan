@@ -193,9 +193,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private const int QueueLifetimeMs = 3000;
     private const int MaxPending = 4;
     private const int HoldLimitMs = 1000;
-    private const int GazeIntroMs = 180;
+    private static int GazeIntroMs => MotionCatalog.DynamicLook.IntroMs;
     private const int PanelInputGraceMs = 350;
-    private const int WindowGazeHoldMs = 1600;
+    private static int WindowGazeHoldMs => MotionTriggerCatalog.Resolve(MotionTriggerId.WindowLook).WindowHoldMs!.Value;
     // Legacy renderer/pack API reads the same catalog clock.
     internal static int UnreadCycleMs => MotionCatalog.UnreadCycleMs;
     internal const string EyeBlinkArtwork = MotionCatalog.EyeBlinkArtwork, UnreadBlinkArtwork = MotionCatalog.UnreadBlinkArtwork;
@@ -211,16 +211,17 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     // resolves migrated trigger references; remaining recipes stay inline.
     private sealed record MotionDefinition(ReactionPose Pose, string? InlineArtwork = null, ReactionTimeline? InlineTimeline = null,
         ReactionTimeline? CustomTimeline = null, MotionAim InlineAim = MotionAim.None, bool? Visible = null,
-        bool Coalesce = false, string? DirectArtwork = null, double? InlineUnreadLookFrom = null,
+        bool Coalesce = false, string? InlineDirectArtwork = null, double? InlineUnreadLookFrom = null,
         bool WhileMenuOpen = false, string? InlineLeftArtwork = null, int? ShutdownPlaybackLimitMs = null,
         PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null, bool RestingOnStandard = false, int? InlinePreferredIntervalMs = null,
         MotionId? DataId = null, MotionId? CustomDataId = null, int RestAfterMs = 0, MotionTriggerId? TriggerId = null,
         ReactionTimeline? ProjectedTimeline = null, ReactionTimeline? ProjectedCustomTimeline = null, MotionRef? StandardRuntimeMotion = null)
     {
         private MotionData? SharedData => DataId is MotionId id
-            ? InlineArtwork is null && InlineTimeline is null && InlineLeftArtwork is null && InlinePreferredIntervalMs is null && InlineAim == MotionAim.None && InlineUnreadLookFrom is null
+            ? InlineArtwork is null && InlineTimeline is null && InlineLeftArtwork is null && InlinePreferredIntervalMs is null && InlineAim == MotionAim.None && InlineUnreadLookFrom is null && InlineDirectArtwork is null
                 ? MotionDataRegistry[id] : throw new InvalidOperationException("Referenced motion data cannot also supply inline artwork, timing or cadence.")
             : null;
+        public string? DirectArtwork => SharedData?.DirectArtwork ?? InlineDirectArtwork;
         public MotionAim Aim => SharedData?.Aim ?? InlineAim;
         public int? PreferredIntervalMs => SharedData?.PreferredIntervalMs ?? InlinePreferredIntervalMs;
         public double? UnreadLookFrom => SharedData?.UnreadFrontMs is int front
@@ -286,14 +287,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             TriggerDefinition(MotionTriggerId.IdleBackground),
             TriggerDefinition(MotionTriggerId.ThinkingBackground),
             TriggerDefinition(MotionTriggerId.UnreadBackground),
-            new(ReactionPose.Look, "waiting", new(false,
-                new(GazeIntroMs, false, 0, 1), new(1, true, 1, 1)), InlineAim: MotionAim.Cursor, DirectArtwork: "look",
-                Preview: [
-                    new("look-left", "左への視線追従", "左側のカーソルや周囲のウィンドウを目で追う", X: -1),
-                    new("look-right", "右への視線追従", "右側のカーソルや周囲のウィンドウを目で追う", X: 1),
-                    new("look-up", "上への視線追従", "上側のカーソルや周囲のウィンドウを目で追う", Y: -1),
-                    new("look-down", "下への視線追従", "下側のカーソルや周囲のウィンドウを目で追う", Y: 1)
-                ]),
+            TriggerDefinition(MotionTriggerId.CursorLook),
             TriggerDefinition(MotionTriggerId.ConversationOpened),
             TriggerDefinition(MotionTriggerId.ConversationClosed),
             TriggerDefinition(MotionTriggerId.SendAccepted),
@@ -447,7 +441,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private (double X, double Y) _windowTarget;
     private (double X, double Y)? _cursor;
     private (double X, double Y) _lastLookTarget;
-    private bool _lastLookDirect;
+    private MotionTriggerId _lookTrigger = MotionTriggerId.WindowLook;
+    private bool LastLookDirect => MotionTriggerCatalog.Resolve(_lookTrigger).LookTarget==LookTargetKind.Cursor;
     private long _suspendedAt;
     private ReactionFrame? _heldFrame;
     private Suspension _suspension;
@@ -689,7 +684,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _ => (0.0, 0.0)
         };
         var progress = span.Progress(elapsed);
-        var direct = aim == MotionAim.Cursor && _lastLookDirect;
+        var direct = aim == MotionAim.Cursor && LastLookDirect;
         return new(play.Pose, phase, span.Duration, gaze.Item1, gaze.Item2,
             background && !_menuOpen, progress, direct,
             direct ? definition.DirectArtwork ?? play.Artwork : play.Artwork,
@@ -702,7 +697,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         var (x, y) = _lastLookTarget;
         // Direct cursor tracking starts at neutral, even while waiting for a reply.
         // Only a passive window glance inherits the upward thinking direction.
-        var fromY = !_lastLookDirect && WaitingForReply ? -1 : 0;
+        var fromY = !LastLookDirect && WaitingForReply ? -1 : 0;
         return (x * t, y * t + fromY * (1 - t));
     }
 
@@ -721,14 +716,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         if (_cursor is { } cursor)
         {
             _lastLookTarget = cursor;
-            _lastLookDirect = true;
+            _lookTrigger = MotionTriggerId.CursorLook;
             return ReactionPose.Look;
         }
         if (WaitingForReply && _windowMoved is long moved && nowMs - moved < WindowGazeHoldMs + GazeIntroMs)
         {
             var fade = 1 - Math.Clamp((double)(nowMs - moved - WindowGazeHoldMs) / GazeIntroMs, 0, 1);
             _lastLookTarget = (_windowTarget.X * fade, _windowTarget.Y * fade - (1 - fade));
-            _lastLookDirect = false;
+            _lookTrigger = MotionTriggerId.WindowLook;
             return ReactionPose.Look;
         }
         if (WaitingForReply) return ReactionPose.Thinking;
@@ -863,7 +858,12 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         }
         else if (_background is null ||
             _background.Value.Pose != demand && CanLeaveBackground(_wantedSince, nowMs))
-            _background = Start(demand, nowMs);
+            _background = demand==ReactionPose.Look ? Start(_lookTrigger,nowMs) : Start(demand,nowMs);
+        // Direct/passive target changes are inputs to the same running motion.
+        // Preserve Started and the protected intro instead of restarting it.
+        else if (demand==ReactionPose.Look && _background is { Pose:ReactionPose.Look } look &&
+            look.TriggerId!=_lookTrigger)
+            _background=look with { Definition=TriggerDefinition(_lookTrigger), TriggerId=_lookTrigger };
 
         if (!idleEligible || _finite is not null || _background is not { } background || background.Pose != demand)
             return;

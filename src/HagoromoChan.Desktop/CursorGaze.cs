@@ -4,10 +4,7 @@ namespace HagoromoChan.Desktop;
 // measured from the mascot's edge in DIPs so nearby gaze also works on scaled monitors.
 internal sealed class CursorGaze
 {
-    private const double EnterDistanceDip = 96;
-    private const double LeaveDistanceDip = 120;
-    private const int DwellMs = 300;
-    private const int PanelHoldMs = 1000;
+    private static CursorAdmission Admission => MotionTriggerCatalog.Resolve(MotionTriggerId.CursorLook).CursorAdmission!.Value;
 
     private long? _nearSince;
     private bool _trackingNear;
@@ -31,7 +28,7 @@ internal sealed class CursorGaze
         var outsideX = cursorX - Math.Clamp(cursorX, left, left + mascotBounds.Width);
         var outsideY = cursorY - Math.Clamp(cursorY, top, top + mascotBounds.Height);
         var distanceDip = double.Hypot(outsideX, outsideY) / dpiScale;
-        if (distanceDip > (_trackingNear ? LeaveDistanceDip : EnterDistanceDip))
+        if (distanceDip > (_trackingNear ? Admission.LeaveDistanceDip : Admission.EnterDistanceDip))
         {
             _nearSince = null;
             _trackingNear = false;
@@ -39,10 +36,10 @@ internal sealed class CursorGaze
         else
         {
             _nearSince ??= nowMs;
-            _trackingNear = _trackingNear || nowMs - _nearSince.Value >= DwellMs;
+            _trackingNear = _trackingNear || nowMs - _nearSince.Value >= Admission.DwellMs;
         }
 
-        var recentPanelInput = _lastPanelInput is long last && nowMs - last < PanelHoldMs;
+        var recentPanelInput = _lastPanelInput is long last && nowMs - last < Admission.PanelHoldMs;
         if (!_trackingNear && !recentPanelInput)
         {
             _lastDirection = null;

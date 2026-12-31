@@ -27,7 +27,7 @@ internal sealed class BundledReactionDrawing
     private readonly Dictionary<string, BitmapSource[]> _localSheets = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Key, int Cell), ImageSource> _localDrawings = new();
     private double _displayScale = 1;
-    private Pose _lastLook = Pose.Neutral;
+    private LookDirection _lastLook = LookDirection.Neutral;
 
     public BundledReactionDrawing(BitmapSource original)
     {
@@ -222,10 +222,10 @@ internal sealed class BundledReactionDrawing
         if (action == CharacterReactionState.UnreadBlinkArtwork) return EyeBlinkFrame(Pose.Unread, cell);
         if (action is "look" or "waiting")
         {
-            _lastLook = SelectLook(gazeX, gazeY);
-            return Draw(_lastLook);
+            _lastLook = MotionCatalog.DynamicLook.StandardDirection(gazeX,gazeY,_lastLook);
+            return Draw(LookPose(_lastLook));
         }
-        _lastLook = Pose.Neutral;
+        _lastLook = LookDirection.Neutral;
 
         if (action == "thinking")
             return Draw(Pose.Thinking, (int)(progress * ThinkingSteps) % ThinkingSteps);
@@ -250,7 +250,7 @@ internal sealed class BundledReactionDrawing
         var arc = Math.Sin(phase * Math.PI);
         return action switch
         {
-            "review" => Draw(Pose.Down),
+            "review" => Draw(LookPose(MotionCatalog.Resolve(new(MotionId.Review)).FixedLook!.Value)),
             "failed" => Draw(Pose.Concerned),
             "waving" => Draw(Pose.Wave, (int)Math.Round(2 * arc)),
             "farewell" => Draw(Pose.Farewell, (int)Math.Round(9 * arc * arc)),
@@ -259,19 +259,12 @@ internal sealed class BundledReactionDrawing
         };
     }
 
-    private Pose SelectLook(double x, double y)
+    private static Pose LookPose(LookDirection direction) => direction switch
     {
-        var dx = Math.Abs(x);
-        var dy = Math.Abs(y);
-        if (Math.Max(dx, dy) < .18) return Pose.Neutral;
-        // Close to a diagonal, keep the previous axis until the other direction is clear.
-        // This avoids toggling two complete drawings when a target moves by one pixel.
-        var horizontal = Math.Abs(dx - dy) < .13 && _lastLook != Pose.Neutral
-            ? _lastLook is Pose.Left or Pose.Right
-            : dx >= dy;
-        if (horizontal) return x < 0 ? Pose.Left : Pose.Right;
-        return y < 0 ? Pose.Up : Pose.Down;
-    }
+        LookDirection.Neutral => Pose.Neutral, LookDirection.Up => Pose.Up, LookDirection.Down => Pose.Down,
+        LookDirection.Left => Pose.Left, LookDirection.Right => Pose.Right,
+        _ => throw new ArgumentOutOfRangeException(nameof(direction))
+    };
 
     private ImageSource Draw(Pose pose, int step = 0)
     {

@@ -2,15 +2,18 @@ namespace HagoromoChan.Desktop;
 
 // One declaration per migrated activation. Motion refs may be many-to-one;
 // events own admission/coalescing, not artwork, time, or cadence.
-internal enum MotionTriggerId { RestFallback, ConversationOpened, ConversationClosed, AssistantArrival, SendFailed, SendAccepted, AppShutdown, InitialReady, MenuOpened, MascotConversationOpened, MascotConversationClosed, IdleBackground, ThinkingBackground, UnreadBackground, IdleBlink, UnreadBlink, IdleDoubleBlink, IdleGlanceLeft, IdleGlanceRight, IdleBreeze }
+internal enum MotionTriggerId { RestFallback, ConversationOpened, ConversationClosed, AssistantArrival, SendFailed, SendAccepted, AppShutdown, InitialReady, MenuOpened, MascotConversationOpened, MascotConversationClosed, IdleBackground, ThinkingBackground, UnreadBackground, IdleBlink, UnreadBlink, IdleDoubleBlink, IdleGlanceLeft, IdleGlanceRight, IdleBreeze, CursorLook, WindowLook }
 // A standard-only early handoff is not a general yield point. The requested
 // trigger records a source performance and named boundaries, not milliseconds.
 internal sealed record MotionHandoff(MotionMarkerRef TrimTo, MotionMarkerRef YieldAt);
+internal enum LookTargetKind { Cursor, Window }
+internal readonly record struct CursorAdmission(double EnterDistanceDip,double LeaveDistanceDip,int DwellMs,int PanelHoldMs);
 internal sealed record MotionTrigger(MotionTriggerId Id, ReactionPose CompatibilityPose, MotionRef Motion,
     bool? Visible = null, bool Coalesce = false, ReactionPose? LegacyPreviewAlias = null,
     MotionRef? CustomMotion = null, bool WhileMenuOpen = false, int? ShutdownPlaybackLimitMs = null,
     int RestAfterMs = 0, string? PreviewKey = null, bool LegacyPreviewIncludesRest = false,
-    MotionHandoff? EarlyHandoff = null, MotionRef? StandardRuntimeMotion = null);
+    MotionHandoff? EarlyHandoff = null, MotionRef? StandardRuntimeMotion = null,
+    LookTargetKind? LookTarget = null, int? WindowHoldMs = null, CursorAdmission? CursorAdmission = null);
 
 internal static class MotionTriggerCatalog
 {
@@ -48,14 +51,22 @@ internal static class MotionTriggerCatalog
                 new(MotionTriggerId.IdleDoubleBlink,ReactionPose.EyeBlinkDouble,new(MotionId.DoubleBlink)),
                 new(MotionTriggerId.IdleGlanceLeft,ReactionPose.EyeGlance,new(MotionId.Glance)),
                 new(MotionTriggerId.IdleGlanceRight,ReactionPose.EyeGlance,new(MotionId.Glance)),
-                new(MotionTriggerId.IdleBreeze,ReactionPose.Breeze,new(MotionId.Breeze))
+                new(MotionTriggerId.IdleBreeze,ReactionPose.Breeze,new(MotionId.Breeze)),
+                new(MotionTriggerId.CursorLook,ReactionPose.Look,new(MotionId.Look),LookTarget:LookTargetKind.Cursor,
+                    CursorAdmission:new(96,120,300,1000)),
+                new(MotionTriggerId.WindowLook,ReactionPose.Look,new(MotionId.Look),LookTarget:LookTargetKind.Window,
+                    WindowHoldMs:1600)
             }.ToDictionary(t=>t.Id));
 
     internal static MotionTrigger Resolve(MotionTriggerId id)
     {
         if (!Triggers.TryGetValue(id,out var trigger))
             throw new InvalidOperationException($"Undefined motion trigger: {id}");
-        _=MotionCatalog.Resolve(trigger.Motion);
+        var data=MotionCatalog.Resolve(trigger.Motion);
+        if(trigger.LookTarget.HasValue && (data.Look is null ||
+           (trigger.LookTarget==LookTargetKind.Cursor && (trigger.CursorAdmission is null || trigger.WindowHoldMs.HasValue)) ||
+           (trigger.LookTarget==LookTargetKind.Window && (trigger.WindowHoldMs is null || trigger.CursorAdmission.HasValue))))
+            throw new InvalidOperationException("Look trigger must refer to dynamic gaze data and its respective target admission.");
         if (trigger.CustomMotion is MotionRef custom) _=MotionCatalog.Resolve(custom);
         if (trigger.StandardRuntimeMotion is MotionRef standard) _=MotionCatalog.Resolve(standard);
         if (trigger.EarlyHandoff is { } rule &&

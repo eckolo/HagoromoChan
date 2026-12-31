@@ -85,7 +85,7 @@ internal static class MotionPatternCoverage
             throw new InvalidOperationException("Bow activations must reference IDs, not duplicate inline data.");
         var dataField=typeof(CharacterReactionState).GetField("MotionDataRegistry",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
         if(dataField?.GetValue(null) is not System.Collections.IDictionary data ||
-           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review","MenuTilt","Curiosity","CustomCuriosity","IdleLegacy","CustomIdle","Thinking","CustomThinking","Unread","CustomUnread","EyeBlink","UnreadBlink","DoubleBlink","Glance","Breeze"}))
+           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review","MenuTilt","Curiosity","CustomCuriosity","IdleLegacy","CustomIdle","Thinking","CustomThinking","Unread","CustomUnread","EyeBlink","UnreadBlink","DoubleBlink","Glance","Breeze","Look"}))
             throw new InvalidOperationException("Independent motion data registry is not exact.");
 
         // Independently enumerate only the migrated triggers; the other
@@ -111,7 +111,9 @@ internal static class MotionPatternCoverage
             (MotionTriggerId.IdleDoubleBlink,ReactionPose.EyeBlinkDouble,MotionId.DoubleBlink),
             (MotionTriggerId.IdleGlanceLeft,ReactionPose.EyeGlance,MotionId.Glance),
             (MotionTriggerId.IdleGlanceRight,ReactionPose.EyeGlance,MotionId.Glance),
-            (MotionTriggerId.IdleBreeze,ReactionPose.Breeze,MotionId.Breeze)
+            (MotionTriggerId.IdleBreeze,ReactionPose.Breeze,MotionId.Breeze),
+            (MotionTriggerId.CursorLook,ReactionPose.Look,MotionId.Look),
+            (MotionTriggerId.WindowLook,ReactionPose.Look,MotionId.Look)
         };
         if (!ReferenceEquals(data,MotionCatalog.Data) ||
             !CoversExactly(MotionTriggerCatalog.Triggers.Keys.Select(k=>k.ToString()),expected.Select(e=>e.Trigger.ToString())) ||
@@ -126,7 +128,7 @@ internal static class MotionPatternCoverage
         {
             var trigger=MotionTriggerCatalog.Resolve(row.Trigger);
             var activation=activationMap[row.Trigger]!;
-            if(row.Trigger is not MotionTriggerId.UnreadBlink and not MotionTriggerId.IdleGlanceLeft &&
+            if(row.Trigger is not MotionTriggerId.UnreadBlink and not MotionTriggerId.IdleGlanceLeft and not MotionTriggerId.WindowLook &&
                 !ReferenceEquals(activation,dictionary[row.Pose]))
                 throw new InvalidOperationException("Canonical pose must reference its trigger adapter.");
             var recipe=MotionCatalog.Resolve(trigger.Motion);
@@ -226,6 +228,55 @@ internal static class MotionPatternCoverage
             MotionIdleCatalog.QuietMinMs!=5000||MotionIdleCatalog.QuietMaxExclusiveMs!=8001||
             MotionIdleCatalog.IndividualCooldownMs!=30000||MotionIdleCatalog.SharedCooldownMs!=10000)
             throw new InvalidOperationException("Idle selection policy no longer matches its independent slots, no-op or clocks.");
+
+        var direct=MotionTriggerCatalog.Resolve(MotionTriggerId.CursorLook);
+        var passive=MotionTriggerCatalog.Resolve(MotionTriggerId.WindowLook);
+        var lookData=MotionCatalog.Resolve(direct.Motion);
+        var review=MotionCatalog.Resolve(new(MotionId.Review));
+        if(direct.LookTarget!=LookTargetKind.Cursor||passive.LookTarget!=LookTargetKind.Window||
+            direct.CursorAdmission!=new CursorAdmission(96,120,300,1000)||passive.WindowHoldMs!=1600||
+            !ReferenceEquals(lookData,MotionCatalog.Resolve(passive.Motion))||lookData.Look!=new LookProfile(180,.18,.13)||
+            lookData.Timeline.Duration!=181||lookData.Timeline.CanYieldAt(179)||!lookData.Timeline.CanYieldAt(180)||
+            lookData.Artwork!="waiting"||lookData.DirectArtwork!="look"||review.FixedLook!=LookDirection.Down||
+            review.Timeline.Duration!=800||review.Artwork!="review"||ReferenceEquals(review,lookData))
+            throw new InvalidOperationException("Dynamic look shares its performance across two independent target entries; review remains a distinct finite performance.");
+        var profile=lookData.Look!.Value;
+        if(profile.StandardDirection(.179,0,LookDirection.Right)!=LookDirection.Neutral||
+            profile.StandardDirection(.18,0,LookDirection.Neutral)!=LookDirection.Right||
+            profile.StandardDirection(.65,.70,LookDirection.Left)!=LookDirection.Right||
+            profile.StandardDirection(.70,.65,LookDirection.Up)!=LookDirection.Down||
+            profile.StandardDirection(.75,.60,LookDirection.Up)!=LookDirection.Right||
+            profile.StandardDirection(.65,.65,LookDirection.Neutral)!=LookDirection.Right||
+            profile.StandardDirection(0,1,LookDirection.Neutral)!=review.FixedLook)
+            throw new InvalidOperationException("Direction thresholds, prior axis and Review's shared Down drawing must match.");
+        for(var i=0;i<16;i++)
+        {
+            var angle=i*Math.PI/8;
+            if(profile.CustomDirection(Math.Cos(angle),Math.Sin(angle))!=i)
+                throw new InvalidOperationException("Legacy sixteen direction order changed.");
+        }
+        foreach(var custom in new[]{false,true})
+        {
+            var gaze=new CharacterReactionState(custom);
+            gaze.SendAccepted("gaze",0);
+            _=gaze.Sample(800);
+            gaze.ObserveWindow(-100,0,900);
+            var first=gaze.Sample(900);
+            if(first.Pose!=ReactionPose.Look||first.DirectGaze||first.GazeY!=-1||first.Artwork!="waiting")
+                throw new InvalidOperationException("Passive gaze starts at the waiting direction.");
+            gaze.ObserveCursor((0,1));
+            var next=gaze.Sample(990);
+            if(next.Pose!=ReactionPose.Look||!next.DirectGaze||next.GazeY!=.5||next.ElapsedMs!=90||next.Artwork!="look")
+                throw new InvalidOperationException("Direct retarget preserves the active approach clock.");
+            gaze.ObserveCursor(null);
+            var back=gaze.Sample(1080);
+            if(back.Pose!=ReactionPose.Look||back.DirectGaze||back.GazeX!=-1||back.Artwork!="waiting"||back.ElapsedMs!=180)
+                throw new InvalidOperationException("Passive retarget preserves the active clock.");
+            var fade=gaze.Sample(2590);
+            if(fade.Pose!=ReactionPose.Look||fade.GazeX!=-.5||fade.GazeY!=-.5||
+                gaze.Sample(2680).Pose!=ReactionPose.Thinking)
+                throw new InvalidOperationException("Passive gaze holds for 1600ms then returns over 180ms.");
+        }
 
         // A live instance pins the chosen trigger and performance independently
         // of the legacy pose label. Test real event admission, not a fabricated instance.
