@@ -45,3 +45,6 @@
 会話窓をキャラクタークリックで閉じる場合も同じ標準 `startup-bow.png` の六セル・1020msの定義を参照。同梱の別 `conversation-close.png` は廃止し、追加のコピーを作らない。カスタムパック中の `startup-bow` と `conversation-close` キー及び旧3セル・個別露出は維持。
 
 旧方向追従四セルは従来の顔・目の方向と髪を維持して首付根へ登録し、腰・袖・支持足の固定部は正面と共通化した。既存のDownをlookとreviewが参照する経路、旧反応速度・閾値・customは維持。原寸比較と明暗標準表示での方向変更例、旧Git素材からの再現は [look登録](../../../artwork-review/look-anchor-continuity/README.md)。
+
+## 巻物の作業姿勢
+`WorkActivity/` の六atlas（各セル288×368）は、本人受入済みの固定候補3de6c94/c61eaace8から無変更で取り込む。取出し・読取・片手保持と補間を順序・露出を含めて共通の演技データとして扱う。作成・術式の姿勢は検討用単発だけに残し、自動再生には使用しない。既存custom packの仕様と既存素材を変更しない。詳細は[M108個別記録](../../../docs/milestones/M108.md)。

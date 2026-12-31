@@ -45,6 +45,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
                     throw new ConflictException("An independent reader is already registered.");
                 Save(subscription, now, preserveCatalog: true);
                 current.Subscription = subscription;
+                coordinator.Activity.Authorize(current.Session, grant.AccountScope, subscription.RefreshBefore, grantStillCurrent);
                 return new(subscription.Id, subscription.RefreshBefore);
             }
             Save(subscription, now);
@@ -161,6 +162,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
         var session = coordinator.AttachAuthorizedReader(mailbox, cacheKey, restoreCatalog);
         var next = new Active(subscription, mailbox, session);
         active = next;
+        coordinator.Activity.Authorize(session, grant.AccountScope, subscription.RefreshBefore, grantStillCurrent);
         StartScan(next);
     }
 
@@ -218,6 +220,7 @@ public sealed class CloudReaderGateway(CloudReadSession coordinator, CloudReader
     {
         if (active is not { } old) return;
         active = null;
+        coordinator.Activity.Revoke(old.Session);
         coordinator.Detach(old.Session);
         old.Mailbox.Dispose();
     }

@@ -141,6 +141,19 @@ public partial class MainWindow
 
             // Observations are demand, never an override of the selected frame.
             _reactions.ObserveCursor(cursorDirection ?? (waiting ? null : target));
+            var evidence = GetVerifiedReaderActivity(now);
+            // Optional atlas decode is allowed only when evidence exists.
+            // Re-read the monotonic lease after decode; cold artwork loading
+            // may outlast the observation and must not start a stale motion.
+            if (evidence is not null && !_reactionArtwork.UsesCustomPack)
+            {
+                var artworkReady = _reactionArtwork.HasStandardIdleArtwork(WorkActivityCells.Artwork);
+                now = Environment.TickCount64;
+                evidence = artworkReady ? GetVerifiedReaderActivity(now) : null;
+            }
+            _reactions.ObserveReaderActivity(evidence is null ? null :
+                $"{evidence.SessionId:D}:{evidence.OperationId}:{evidence.ThreadId}", evidence?.ExpiresAt ?? 0, now,
+                cursorDirection.HasValue);
             if (waiting)
                 _reactions.ObserveWindow(target?.X ?? 0, target?.Y ?? 0, now);
 

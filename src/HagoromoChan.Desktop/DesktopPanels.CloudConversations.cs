@@ -26,7 +26,12 @@ internal sealed partial class DesktopPanels
     private readonly HashSet<(string ThreadId, string? Before)> _cloudPageRequests = [];
     private readonly System.Windows.Controls.TextBlock _composerCloudMetadata = Label("", 10);
 
-    internal event Action<string, string?>? CloudHistoryRequested;
+    internal event Action<string, string?, bool>? CloudHistoryRequested;
+    internal string? VisibleReaderActivityThread =>
+        Conversation.IsVisible && HistoryOpen && !BookmarkViewOpen && CloudThread(_openedThread) is not null ? _openedThread : null;
+    internal bool ReaderActivityHistoryLoading => VisibleReaderActivityThread is { } thread &&
+        (_cloudPageRequests.Any(r => r.ThreadId == thread) ||
+         _cloudStates.Any(s => s.ThreadId == thread && s.Loading));
     internal event Action<IReadOnlyList<string>>? CloudHistoryRead;
     internal event Action<IReadOnlyList<string>>? CloudBookmarkRead;
     internal int CombinedUnreadCount => _unread.Count + _cloudUnreadOutsideRange.Sum(item => item.Count);
@@ -164,7 +169,7 @@ internal sealed partial class DesktopPanels
         ReprojectCombinedHistory();
         if (previousOpened is not null && _openedThread == previousOpened &&
             threads.ContainsKey(previousOpened) && !_cloudStates.Any(s => s.ThreadId == previousOpened && s.CatalogPending))
-            RequestCloudHistory(previousOpened, older: false);
+            RequestCloudHistory(previousOpened, older: false, userInitiated: false);
         ContinueCloudUnreadNavigation();
         if (detachedDraft) RefreshDraftSurface();
         else DraftChanged?.Invoke();
@@ -311,7 +316,7 @@ internal sealed partial class DesktopPanels
             UpdateCloudUnreadTooltip("同じ履歴境界です。未取得なら新着から再確認できます。");
             return;
         }
-        if (RequestCloudHistory(target.ThreadId, older: !latest))
+        if (RequestCloudHistory(target.ThreadId, older: !latest, userInitiated: false))
             target.Requested.Add((latest, before));
     }
 
@@ -358,14 +363,14 @@ internal sealed partial class DesktopPanels
             .OrderBy(m => m.Entry.CreatedAt).ThenBy(m => m.Entry.SourceOrder ?? -1)
             .ThenBy(m => m.Entry.SourceMessageId, StringComparer.Ordinal).FirstOrDefault()?.MessageId;
 
-    private bool RequestCloudHistory(string? threadId, bool older)
+    private bool RequestCloudHistory(string? threadId, bool older, bool userInitiated = false)
     {
         if (BookmarkViewOpen || CloudHistoryRequested is null || CloudThread(threadId) is not { } thread) return false;
         var before = older ? OldestCloudMessage(thread.ThreadId) : null;
         if (older && !CanRequestOlderCloudPage) return false;
         if (_cloudStates.Any(s => s.ThreadId == thread.ThreadId && (s.Loading || s.CatalogPending))) return false;
         if (!_cloudPageRequests.Add((thread.ThreadId, before))) return false;
-        CloudHistoryRequested.Invoke(thread.ThreadId, before);
+        CloudHistoryRequested.Invoke(thread.ThreadId, before, userInitiated);
         UpdateHistoryScrollBar();
         return true;
     }
