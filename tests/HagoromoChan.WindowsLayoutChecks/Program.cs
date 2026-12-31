@@ -6079,12 +6079,47 @@ internal static class Program
         Console.WriteLine("PASS startup bow six drawings, pose landmarks, product sequence and negative controls");
     }
 
+    private static void CheckRegisteredLookDirections()
+    {
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var atlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var drawing=new BundledReactionDrawing(original);
+        var neutral=PoseRegionPixels(new CroppedBitmap(atlas,new Int32Rect(0,0,288,368)),
+            new Int32Rect(0,222,288,146));
+        var directions=new (double X,double Y,int Cell)[] {
+            (-1,0,3),(1,0,4),(0,-1,1),(0,1,2),(1,0,4),(-1,0,3),(0,1,2)
+        };
+        foreach(var (x,y,cell) in directions)
+        {
+            var image=drawing.Frame("look",1,x,y);
+            var actual=(BitmapSource)BlinkSourceDrawing(image).ImageSource;
+            var expected=new CroppedBitmap(atlas,new Int32Rect(cell%3*288,cell/3*368,288,368));
+            Require(PoseRegionPixels(actual,new Int32Rect(0,0,288,368)).AsSpan().SequenceEqual(
+                PoseRegionPixels(expected,new Int32Rect(0,0,288,368))),"Current target must immediately select the old registered direction");
+            Require(neutral.AsSpan().SequenceEqual(PoseRegionPixels(actual,new Int32Rect(0,222,288,146))),
+                "Direction changes must not move the neutral waist, hands or shoes");
+            Require(ReferenceEquals(image,drawing.Frame("look",1,x,y)),
+                "An unchanged target must not introduce a second unintended head or collar frame");
+        }
+        var down=drawing.Frame("look",1,0,1);
+        Require(ReferenceEquals(down,drawing.Frame("review",.5,0,0)),
+            "Review and downward look use one registered asset, not separate artwork");
+        var left=drawing.Frame("look",1,-1,0);
+        Require(ReferenceEquals(left,drawing.Frame("look",1,-.55,.6)),
+            "Existing near-diagonal axis hysteresis remains");
+        Require(!ReferenceEquals(left,drawing.Frame("look",1,-.3,.8)),
+            "A clearly different target switches directly, without an artificial neutral bridge");
+        Require(ReferenceEquals(drawing.RestingImage,drawing.Frame("look",1,.1,.1)),
+            "Existing below-threshold neutral remains");
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
         var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
             new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
         CheckStartupBowContinuity();
+        CheckRegisteredLookDirections();
         var failures = new List<string>();
         var body = new Int32Rect(0, 220, 288, 148);
         var crown = new Int32Rect(0, 0, 288, 115);
