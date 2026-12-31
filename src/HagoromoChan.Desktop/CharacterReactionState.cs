@@ -32,7 +32,7 @@ internal static class LocalMotionCells
     public static bool Contains(string key) => Keys.Contains(key, StringComparer.Ordinal);
     // Existing/custom local sheets retain the default three cells. Standard
     // artwork can independently provide additional individually drawn poses.
-    public static int CountFor(string key) => key == Startup ? 6 : Count;
+    public static int CountFor(string key) => key == Startup ? 6 : key == Close ? 4 : Count;
 }
 
 // ReadMessagesAsync passes the sequence-ordered desktop history after its last page succeeds.
@@ -226,6 +226,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         new(60, false, 0, 0, 0), new(65, false, 0, 0, 1), new(75, false, 0, 0, 2),
         new(600, false, 0, 0, 3), new(65, false, 0, 0, 2),
         new(85, false, 0, 0, 4), new(70, false, 0, 0, 5));
+    // A shallow nod, distinct from startup. Preserve 635 ms drawn and 500
+    // ms neutral rest, with a brief adjacent phase on descent and return.
+    private static readonly ReactionTimeline ConversationCloseTimeline = new(false,
+        new(60, false, 0, 0, 0), new(60, false, 0, 0, 1), new(390, false, 0, 0, 2),
+        new(65, false, 0, 0, 1), new(60, false, 0, 0, 3), new(500, true, 0, 0, ShowResting: true));
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
         [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
@@ -299,8 +304,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440,
                 Preview: [new("peek-right", "右の会話窓を見る", "キャラクターをクリックして右側の会話窓を開くとき", LengthMs: 635),
                     new("peek-left", "左の会話窓を見る", "キャラクターをクリックして左側の会話窓を開くとき", FaceLeft: true, LengthMs: 635)]),
-            new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
-                Visible: false, ShutdownPlaybackLimitMs: 450,
+            new(ReactionPose.ConversationClose, LocalMotionCells.Close, ConversationCloseTimeline,
+                DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
+                Visible: false, ShutdownPlaybackLimitMs: 450, PreferredIntervalMs: 30,
                 Preview: [new("conversation-close", "会話窓を閉じる仕草", "キャラクターをクリックして会話窓を閉じるとき", LengthMs: 635)]),
             new(ReactionPose.EyeBlink, EyeBlinkArtwork, EyeBlinkTimeline,
                 Preview: [new("blink", "瞬き", "標準立ち絵の通常待機と新着ありの正面待機で、目元だけで一度瞬く")], PreferredIntervalMs: 30),

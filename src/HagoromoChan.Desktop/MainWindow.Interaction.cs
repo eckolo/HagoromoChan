@@ -233,6 +233,9 @@ public partial class MainWindow : Window
             if (target.Width > 0 && mascot.Width > 0)
                 conversationOffsetX = (target.X + target.Width / 2.0) - (mascot.X + mascot.Width / 2.0);
         }
+        // Decode short standard nod phases before dating the gesture.
+        if (!visible && mascotClick && AnimationsEnabled)
+            _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Close);
         _reactions.ConversationChanged(wasVisible, visible, Environment.TickCount64, waveOnOpen, mascotClick,
             conversationOffsetX);
     }

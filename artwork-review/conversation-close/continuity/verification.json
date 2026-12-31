@@ -1,0 +1,101 @@
+{
+  "sourceSha256": "8f229c159a5e14c31b0b8fc96b88c96fc830c747a26f33cb7d994865eecb45a9",
+  "spriteSha256": "47dad59e6938faac85170e927add7ae27ffaba35748cf1d6153a2a3c35ec3124",
+  "old": [
+    {
+      "top": 13,
+      "width": 233,
+      "faceCenter": [
+        147.45926829268294,
+        163.84756097560975
+      ],
+      "hairCenter": 140.0,
+      "collarAlphaBelow230": 0,
+      "lowerDiff": 0
+    },
+    {
+      "top": 19,
+      "width": 235,
+      "faceCenter": [
+        149.02943581357317,
+        171.56881984191878
+      ],
+      "hairCenter": 141.0,
+      "collarAlphaBelow230": 0,
+      "lowerDiff": 0
+    },
+    {
+      "top": 12,
+      "width": 235,
+      "faceCenter": [
+        147.01437532671198,
+        161.97438578149504
+      ],
+      "hairCenter": 142.0,
+      "collarAlphaBelow230": 0,
+      "lowerDiff": 0
+    }
+  ],
+  "new": [
+    {
+      "top": 13,
+      "width": 233,
+      "faceCenter": [
+        145.52623871125215,
+        163.7952160117159
+      ],
+      "hairCenter": 138.0,
+      "collarAlphaBelow230": 0,
+      "lowerDiff": 0
+    },
+    {
+      "top": 16,
+      "width": 233,
+      "faceCenter": [
+        145.6296387926769,
+        165.80108857001485
+      ],
+      "hairCenter": 138.0,
+      "collarAlphaBelow230": 0,
+      "lowerDiff": 0
+    },
+    {
+      "top": 19,
+      "width": 235,
+      "faceCenter": [
+        146.08212824010914,
+        171.50804911323328
+      ],
+      "hairCenter": 138.0,
+      "collarAlphaBelow230": 0,
+      "lowerDiff": 0
+    },
+    {
+      "top": 12,
+      "width": 235,
+      "faceCenter": [
+        145.15990578382622,
+        161.89400680450143
+      ],
+      "hairCenter": 140.0,
+      "collarAlphaBelow230": 0,
+      "lowerDiff": 0
+    }
+  ],
+  "order": [
+    0,
+    1,
+    2,
+    1,
+    3
+  ],
+  "exposure": [
+    60,
+    60,
+    390,
+    65,
+    60
+  ],
+  "negativeControls": 8,
+  "apngDecoded": "native/dark/light exact pixels and duration"
+}

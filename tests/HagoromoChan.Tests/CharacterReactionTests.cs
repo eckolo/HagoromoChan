@@ -344,7 +344,7 @@ internal static class CharacterReactionTests
         Check(held.Pose == ReactionPose.ConversationOpen && window.Sample(684).Pose == ReactionPose.ConversationOpen,
             "closing does not cut off the previous protected expression");
         Check(window.Sample(685).Pose == ReactionPose.ConversationClose, "close follows the completed open");
-        Check(window.Sample(900) is { Pose: ReactionPose.ConversationClose, Artwork: LocalMotionCells.Close, ArtworkCell: 1 },
+        Check(window.Sample(900) is { Pose: ReactionPose.ConversationClose, Artwork: LocalMotionCells.Close, ArtworkCell: 2 },
             "close uses a small nod instead of a shutdown farewell");
         window.BeginShutdown(1350, true);
         Check(window.Sample(1350).Pose == ReactionPose.Shutdown, "normal shutdown retains its existing dedicated farewell");
@@ -365,7 +365,7 @@ internal static class CharacterReactionTests
             var motion = new CharacterReactionState();
             start(motion);
             Check(motion.Sample(0).DurationMs == drawnMs + restMs, $"complete motion duration: {key}");
-            var exposures = new int[key == LocalMotionCells.Startup ? 6 : 3];
+            var exposures = new int[key == LocalMotionCells.Startup ? 6 : key == LocalMotionCells.Close ? 4 : 3];
             for (var ms = 0; ms < drawnMs; ms++)
             {
                 var frame = motion.Sample(ms);
@@ -375,6 +375,8 @@ internal static class CharacterReactionTests
             if (key == LocalMotionCells.Startup)
                 Check(exposures.SequenceEqual(new[] { 60,65,140,600,85,70 }),
                     "bow has all six authored drawings, one reused adjacent return pose, and separate hold");
+            else if (key == LocalMotionCells.Close)
+                Check(exposures.SequenceEqual(new[] {60,125,390,60}), "small nod adds the shared intermediate on descent and return");
             else
                 Check(exposures[0] is >= 100 and <= 220 && exposures[2] is >= 100 and <= 220 &&
                       exposures[1] >= 400 && exposures[1] > Math.Max(exposures[0], exposures[2]),
@@ -398,6 +400,41 @@ internal static class CharacterReactionTests
             Check(observed.SequenceEqual(new[] {0,1,2,3,2,4,5}),
                 $"bow at nominal sampling offset {offset}, missed tick {missed}");
         }
+        var expectedClose = new (int Start,int End,int Cell)[]
+            { (0,60,0),(60,120,1),(120,510,2),(510,575,1),(575,635,3) };
+        var close = new CharacterReactionState(); close.ConversationChanged(true,false,0,mascotClick:true);
+        var closePreview = CharacterReactionState.PreviewMotions["conversation-close"];
+        Check(closePreview.DurationMs == 635,"preview shows only the authored nod");
+        foreach (var (start,end,cell) in expectedClose)
+            for (var ms=start;ms<end;++ms)
+                Check(close.Sample(ms) is {Pose:ReactionPose.ConversationClose,SamplingIntervalMs:30} frame &&
+                      frame.ArtworkCell == cell && closePreview.Timeline.Cell(closePreview.TimelineTime(ms))==cell,
+                      $"close product/preview phase at {ms}");
+        Check(close.Sample(635).Artwork == "frozen" && close.Sample(1135).Pose == ReactionPose.Idle,
+            "neutral rest and gesture end unchanged");
+        var customClose = new CharacterReactionState(customArtwork:true);
+        customClose.ConversationChanged(true,false,0,mascotClick:true);
+        Check(customClose.Sample(114).ArtworkCell==0 && customClose.Sample(115).ArtworkCell==1 &&
+            customClose.Sample(514).ArtworkCell==1 && customClose.Sample(515).ArtworkCell==2 &&
+            customClose.Sample(634).ArtworkCell==2 && customClose.Sample(635).Artwork=="frozen",
+            "custom close retains old three-cell sheet and authored boundary");
+        var closingClose=new CharacterReactionState(); closingClose.ConversationChanged(true,false,0,mascotClick:true);
+        closingClose.BeginShutdown(0,true);
+        Check(closingClose.Sample(449).Pose==ReactionPose.ConversationClose && closingClose.Sample(450).Pose==ReactionPose.Shutdown,
+            "close does not extend the existing 450ms shutdown limit");
+        for (int offset=0;offset<30;++offset)
+        for (int missed=-1;missed<23;++missed)
+        {
+            var motion=new CharacterReactionState();motion.ConversationChanged(true,false,0,mascotClick:true);
+            var observed=new List<int>();int n=0;
+            for (int t=offset;t<635;t+=30,++n)
+            {
+                if(n==missed)continue;
+                var f=motion.Sample(t);
+                if(observed.Count==0||observed[^1]!=f.ArtworkCell)observed.Add(f.ArtworkCell);
+            }
+            Check(observed.SequenceEqual(new[]{0,1,2,1,3}),$"small nod at offset {offset}, missed tick {missed}");
+        }
         // Negative timing control: a required 20 ms intermediate pose at
         // 25--45 ms is invisible at the old 0/50/100 ms sampling cadence.
         var tooFast = new ReactionTimeline(false, new ReactionTimeline.Part(25,false,0,0,0),
@@ -411,7 +448,7 @@ internal static class CharacterReactionTests
             var motion = new CharacterReactionState();
             start(motion);
             var frames = new List<int>();
-            var interval = key == LocalMotionCells.Startup ? 30 : 50;
+            var interval = key is LocalMotionCells.Startup or LocalMotionCells.Close ? 30 : 50;
             for (var tick = 0; tick <= 1050; tick += interval)
             {
                 if (tick / interval == skippedTick) continue; // one missed nominal render
@@ -419,7 +456,7 @@ internal static class CharacterReactionTests
                 if (frame.Artwork == key && (frames.Count == 0 || frames[^1] != frame.ArtworkCell))
                     frames.Add(frame.ArtworkCell);
             }
-            var expected = key == LocalMotionCells.Startup ? new[] { 0,1,2,3,2,4,5 } : new[] { 0,1,2 };
+            var expected = key == LocalMotionCells.Startup ? new[] { 0,1,2,3,2,4,5 } : key == LocalMotionCells.Close ? new[] {0,1,2,1,3} : new[] { 0,1,2 };
             Check(frames.SequenceEqual(expected), $"all drawn phases remain visible in order: {key}");
         }
     }
@@ -445,7 +482,7 @@ internal static class CharacterReactionTests
             }
 
             var key = opened ? LocalMotionCells.PeekRight : LocalMotionCells.Close;
-            Check(At(0).Artwork == key && At(300).ArtworkCell == 1 && At(634).ArtworkCell == 2,
+            Check(At(0).Artwork == key && At(300).ArtworkCell == (opened ? 1 : 2) && At(634).ArtworkCell == (opened ? 2 : 3),
                 $"the click starts the {key} motion while the pointer qualifies for downward gaze");
             foreach (var elapsed in new[] { 635, 650, 700, 850, 1000, 1100, 1134 })
                 Check(At(elapsed) is { Artwork: "frozen", ArtworkCell: -1, GazeX: 0, GazeY: 0 },

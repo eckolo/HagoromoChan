@@ -41,3 +41,5 @@
 ## 標準の半閉眼
 
 `MascotHalfBlink.png` は元の正面と同じ288×368の登録画像。新しい上まぶたの曲線で上の瞳を覆い、その下に残る虹彩は無変形・無移動。目の2矩形以外は元画と完全一致。通常・未読・二度瞬きの半閉じ/半開きに共通利用し、完全閉眼・legacy単発確認は既存素材を維持する。作画手順・旧48%負対照・原寸/標準明暗の確認は [半閉眼](../../../artwork-review/standard-blink/README.md)。
+
+`LocalActions/conversation-close.png` は288×368の4セル、順0→1→2→1→3、60/60/390/65/60ms（描画635ms）＋静止500ms。起動礼より浅い会釈。頭・首・襟の接触を維持する実原画の局所登録、同一足アンカー。custom旧3セルは不変。元絵・検品は [小会釈の連続性改善](../../../artwork-review/conversation-close/continuity/README.md)。

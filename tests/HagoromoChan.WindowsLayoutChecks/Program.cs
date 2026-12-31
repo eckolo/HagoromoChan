@@ -5474,12 +5474,68 @@ internal static class Program
         Console.WriteLine("PASS startup bow six drawings, pose landmarks, product sequence and negative controls");
     }
 
+    private static void CheckConversationCloseContinuity()
+    {
+        static byte[] Pixels(BitmapSource frame)
+        {
+            byte[] p = new byte[288*368*4];
+            new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0).CopyPixels(p,288*4,0);
+            return p;
+        }
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var neutral=Pixels(new CroppedBitmap(BundledReactionDrawing.LoadBitmap("MascotReactions.png"),new Int32Rect(0,0,288,368)));
+        var source=BundledReactionDrawing.LoadBitmap("LocalActions/conversation-close.png");
+        Require(source.PixelWidth==4*288 && source.PixelHeight==368,"small nod atlas must have exactly 4 authored cells");
+        var frames=Enumerable.Range(0,4).Select(i=>Pixels(new CroppedBitmap(source,new Int32Rect(i*288,0,288,368)))).ToArray();
+        int[] tops=[13,16,19,12];
+        bool Valid(byte[][] cells)
+        {
+            if(cells.Length!=4)return false;
+            for(int i=0;i<cells.Length;++i)
+            {
+                var p=cells[i];var mark=StartupBowLandmarks(p);
+                if(mark.Top!=tops[i] || mark.Width is <231 or >237 || Math.Abs(mark.FaceX-StartupBowLandmarks(neutral).FaceX)>1.5 ||
+                    !p.AsSpan(222*288*4).SequenceEqual(neutral.AsSpan(222*288*4)))return false;
+                for(int y=190;y<219;++y)
+                for(int x=120;x<178;++x)
+                    if(p[(y*288+x)*4+3]<230)return false;
+            }
+            return true;
+        }
+        Require(Valid(frames),"close nod lost shallow trajectory, collar opacity or standing registration");
+        Require(!Valid(frames[..3]),"missing close intermediate passed");
+        var wrong=frames.ToArray();(wrong[1],wrong[2])=(wrong[2],wrong[1]);Require(!Valid(wrong),"wrong close sequence passed");
+        wrong=frames.Select(f=>(byte[])f.Clone()).ToArray();wrong[1][(205*288+135)*4+3]=0;
+        Require(!Valid(wrong),"transparent close collar mutation passed");
+        var artwork=new BundledReactionDrawing(original);
+        var preview=CharacterReactionState.PreviewMotions["conversation-close"];
+        int[] times=[0,60,120,510,575];int[] order=[0,1,2,1,3];
+        for(int i=0;i<times.Length;++i)
+        {
+            var cell=preview.Timeline.Cell(preview.TimelineTime(times[i]));Require(cell==order[i],"close preview phase mismatch");
+            var picture=artwork.Frame(preview.Artwork,0,0,0,cell);
+            var registered=(BitmapSource)BlinkSourceDrawing(picture).ImageSource;
+            Require(Pixels(registered).AsSpan().SequenceEqual(frames[cell]),"wrong close artwork registered");
+        }
+        foreach(double dpi in new[]{1d,1.25d})
+        {
+            artwork.SetDisplayScale(Math.Min(1,260*dpi/original.PixelHeight));
+            var rendered=order.Select(i=>RenderMascotPixels(artwork.LocalFrame("conversation-close",i),original,260,dpi)).ToArray();
+            var rest=RenderMascotPixels(artwork.RestingImage,original,260,dpi);
+            Require(!rest.AsSpan().SequenceEqual(rendered[0])&&!rest.AsSpan().SequenceEqual(rendered[^1]),"close entry/return disappeared");
+            for(int i=1;i<rendered.Length;++i)
+                Require(!rendered[i-1].AsSpan().SequenceEqual(rendered[i]),"adjacent close phase vanished at display size");
+        }
+        Console.WriteLine("PASS close nod four cells, small-head trajectory, collar opacity, actual sequence and negative controls");
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
         var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
             new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
         CheckStartupBowContinuity();
+        CheckConversationCloseContinuity();
         var failures = new List<string>();
         var body = new Int32Rect(0, 220, 288, 148);
         var crown = new Int32Rect(0, 0, 288, 115);
