@@ -451,9 +451,9 @@ internal static class CharacterReactionTests
         // path through the bounded wake, not superimpose another motion.
         // Compare actual rendered transitions with the authored graph, whose
         // complete links/exposure set has its own independent coverage checks.
-        void ReaderStow(bool arrival)
+        void ReaderStow(bool arrival, bool confusionEnabled = true)
         {
-            var reading = new CharacterReactionState(false,(a,b)=>a,_=>true);
+            var reading = new CharacterReactionState(false,(a,b)=>a,_=>true, automaticConfusionEnabled: confusionEnabled);
             reading.ObserveStartup(true,true,0); reading.Sample(1020);
             reading.ObserveReaderActivity("reading-before-wheel",15000,1100);
             long at=2100;
@@ -505,7 +505,7 @@ internal static class CharacterReactionTests
                     }
                 }
                 else
-                    Check(frame.Pose==(arrival ? ReactionPose.Jump : ReactionPose.Confusion),
+                    Check(frame.Pose==(arrival ? ReactionPose.Jump : confusionEnabled ? ReactionPose.Confusion : ReactionPose.Look),
                         "Reader neutral return precedes arrival, or a fresh crowded operation can respond only after safe return");
             }
             var settled=reading.Sample(at+1000);
@@ -514,7 +514,62 @@ internal static class CharacterReactionTests
         }
         ReaderStow(arrival:false);
         ReaderStow(arrival:true);
+        ReaderStow(arrival:false, confusionEnabled: CharacterReactionState.DesktopAutomaticConfusionEnabled);
+        ReaderStow(arrival:true, confusionEnabled: CharacterReactionState.DesktopAutomaticConfusionEnabled);
 
+    }
+
+    public static void AutomaticConfusionHold()
+    {
+        Check(!CharacterReactionState.DesktopAutomaticConfusionEnabled,
+            "joint timing verification has the production automatic M33 gate switched off");
+        CharacterReactionState New(bool enabled = CharacterReactionState.DesktopAutomaticConfusionEnabled)
+        {
+            var state = new CharacterReactionState(false,(a,b)=>a,_=>true, automaticConfusionEnabled: enabled);
+            state.ObserveStartup(true,true,0); state.Sample(1020);
+            return state;
+        }
+        void Move(CharacterReactionState state,long at)
+        {
+            state.ObservePanelInput(at, historyWheel:true);
+            state.ObserveHistoryMovement(at,at+1,1);
+        }
+        var held = New();
+        var control = New(enabled:true);
+        foreach (var state in new[]{held,control})
+        for (int i=0;i<3;i++) Move(state,1500+i*70);
+        Check(control.NeedsPriorityHistoryFrame(1641) &&
+              control.Sample(1641,deferConfusionPresentation:true).RequiresPresentationCommit,
+            "rapid-history fixture is actually eligible under the original behavior");
+        Check(!held.NeedsPriorityHistoryFrame(1641) &&
+              held.Sample(1641,deferConfusionPresentation:true).Pose != ReactionPose.Confusion &&
+              !held.CommitPreparedConfusion(1641),
+            "paused rapid history neither schedules a confusion-only wake nor publishes a frame");
+        for (long at=1670;at<2400;at+=30)
+            Check(held.Sample(at).Pose != ReactionPose.Confusion,
+                "paused rapid history does not replay late");
+
+        var replies = New(); var replyControl = New(enabled:true);
+        foreach(var state in new[]{replies,replyControl})
+            state.ObserveAwaitingReplies(2,1100,1100);
+        Check(replyControl.Sample(3100,deferConfusionPresentation:true).RequiresPresentationCommit,
+            "multiple replies fixture is actually eligible under original behavior");
+        for(long at=3100;at<4200;at+=30)
+            Check(replies.Sample(at,deferConfusionPresentation:true).Pose != ReactionPose.Confusion &&
+                  !replies.CommitPreparedConfusion(at), "paused multiple reply cause cannot offer or commit");
+        Check(replies.PlayingContextFeatures == ContextualFeature.None,
+            "no contextual confusion was played or consumed");
+        replies.Receive([Row(1,"arrival")],4220);
+        Check(replies.Sample(4220).Pose==ReactionPose.Jump,"incoming reply animation still starts");
+
+        var other = New();
+        other.ConversationChanged(false,true,1100,mascotClick:true,conversationOffsetX:-20);
+        Check(other.Sample(1100) is {Pose:ReactionPose.ConversationOpen, Artwork:LocalMotionCells.PeekLeft, ArtworkCell:0} &&
+              other.Sample(1345).ArtworkCell == 1,
+            "M124 actual conversation opening remains enabled at its new boundary");
+        var preview=CharacterReactionState.PreviewMotions["confusion"];
+        Check(preview.Timeline.Cell(0)==0 && preview.Timeline.Cell(560)==5,
+            "explicit confusion review preview is retained while actual automatic causes are paused");
     }
 
     public static void ContextualPlayback()

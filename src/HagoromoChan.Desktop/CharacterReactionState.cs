@@ -197,8 +197,12 @@ internal sealed class ReactionTimeline
 internal sealed class CharacterReactionState(bool customArtwork = false,
     Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null,
     IContextualInference? contextualInference = null,
-    int contextualInferenceBudgetMs = ContextualInferenceBoundary.DefaultBudgetMs)
+    int contextualInferenceBudgetMs = ContextualInferenceBoundary.DefaultBudgetMs,
+    bool automaticConfusionEnabled = true)
 {
+    // Verification-only pause of the two automatic M33 causes. Keep the
+    // shared selector and explicit confusion preview available for review.
+    internal const bool DesktopAutomaticConfusionEnabled = false;
     private const int QueueLifetimeMs = 3000;
     private const int MaxPending = 4;
     private const int HoldLimitMs = 1000;
@@ -460,8 +464,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         // service a safe boundary. Artwork loading stays in the render path.
         return _startupObserved && !_menuOpen && !_panelInputHeld &&
             nowMs >= _protectedPanelInputUntil &&
-            (_workPlayback.Active || _playingContextFeatures.HasFlag(ContextualFeature.RapidVisibleHistory) ||
-                !_observedUnavailableContextArtwork.Contains(ContextualReactionKind.Confusion));
+            (_workPlayback.Active || automaticConfusionEnabled &&
+                (_playingContextFeatures.HasFlag(ContextualFeature.RapidVisibleHistory) ||
+                 !_observedUnavailableContextArtwork.Contains(ContextualReactionKind.Confusion)));
     }
 
     public void ResetHistoryMovement() => _contextSelection.ResetMovement();
@@ -485,6 +490,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
     private MotionDefinition? ResolveContextualMotion(ContextualReactionKind kind)
     {
+        // Gate availability before selection (not after it reserves visual
+        // priority), and before ordinary gaze suppression checks it.
+        if (kind == ContextualReactionKind.Confusion && !automaticConfusionEnabled) return null;
         // Missing/unsupported artwork remains a no-op, never a substituted
         // pose or a consumed cooldown.
         var motion = Motions.Values.SingleOrDefault(definition => definition.Context == kind);

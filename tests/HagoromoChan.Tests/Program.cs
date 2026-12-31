@@ -114,6 +114,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CharacterReactionTests.ContextualInferenceContract", "Replaceable contextual inference and local authority fallback", CharacterReactionTests.ContextualInferenceContract),
     ("Core.CharacterReactionTests.ReaderInferenceContract", "Shared inference contract, reader authority and independent two-candidate choice", CharacterReactionTests.ReaderInferenceContract),
     ("Core.CharacterReactionTests.ContextualInferenceBudget", "Bounded optional inference budget, cancellation and evidence deadline", CharacterReactionTests.ContextualInferenceBudget),
+    ("Core.CharacterReactionTests.AutomaticConfusionHold", "Joint verification pauses both automatic confusion causes without removing preview or ordinary events", CharacterReactionTests.AutomaticConfusionHold),
     ("Core.CharacterReactionTests.ContextualPlayback", "Registered contextual motion, safe playback and reply-fenced awaiting evidence", CharacterReactionTests.ContextualPlayback),
     ("Core.CharacterReactionTests.Inbox", "Initial history, partial reads and duplicate replies do not replay reactions", CharacterReactionTests.Inbox),
     ("Core.CharacterReactionTests.Playback", "Character reactions preserve priority, interaction suspension and expiration", CharacterReactionTests.Playback),
