@@ -85,7 +85,7 @@ internal static class MotionPatternCoverage
             throw new InvalidOperationException("Bow activations must reference IDs, not duplicate inline data.");
         var dataField=typeof(CharacterReactionState).GetField("MotionDataRegistry",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
         if(dataField?.GetValue(null) is not System.Collections.IDictionary data ||
-           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review","MenuTilt","Curiosity","CustomCuriosity","IdleLegacy","CustomIdle","Thinking","CustomThinking","Unread","CustomUnread","EyeBlink","UnreadBlink","DoubleBlink","Glance","Breeze","Look"}))
+           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review","MenuTilt","Curiosity","CustomCuriosity","IdleLegacy","CustomIdle","Thinking","CustomThinking","Unread","CustomUnread","EyeBlink","UnreadBlink","DoubleBlink","Glance","Breeze","Look","Reader","WorkTransitions"}))
             throw new InvalidOperationException("Independent motion data registry is not exact.");
 
         // Independently enumerate only the migrated triggers; the other
@@ -113,7 +113,8 @@ internal static class MotionPatternCoverage
             (MotionTriggerId.IdleGlanceRight,ReactionPose.EyeGlance,MotionId.Glance),
             (MotionTriggerId.IdleBreeze,ReactionPose.Breeze,MotionId.Breeze),
             (MotionTriggerId.CursorLook,ReactionPose.Look,MotionId.Look),
-            (MotionTriggerId.WindowLook,ReactionPose.Look,MotionId.Look)
+            (MotionTriggerId.WindowLook,ReactionPose.Look,MotionId.Look),
+            (MotionTriggerId.ReaderObserved,ReactionPose.WorkActivity,MotionId.Reader)
         };
         if (!ReferenceEquals(data,MotionCatalog.Data) ||
             !CoversExactly(MotionTriggerCatalog.Triggers.Keys.Select(k=>k.ToString()),expected.Select(e=>e.Trigger.ToString())) ||
@@ -277,6 +278,23 @@ internal static class MotionPatternCoverage
                 gaze.Sample(2680).Pose!=ReactionPose.Thinking)
                 throw new InvalidOperationException("Passive gaze holds for 1600ms then returns over 180ms.");
         }
+
+        var readerTrigger=MotionTriggerCatalog.Resolve(MotionTriggerId.ReaderObserved);
+        var readerData=MotionCatalog.Resolve(readerTrigger.Motion);
+        var inspection=MotionCatalog.Resolve(new(MotionId.WorkTransitions));
+        var readerPolicy=readerTrigger.Reader!;
+        if(readerData.InspectionOnly || !inspection.InspectionOnly || readerData.WorkGraph is null ||
+            !ReferenceEquals(readerData.WorkGraph,inspection.WorkGraph)||!ReferenceEquals(readerData.WorkGraph,WorkActivityCells.Graph)||
+            readerData.Timeline.Duration!=12320||inspection.Timeline.Duration!=19100||
+            readerData.PreferredIntervalMs!=30||inspection.PreferredIntervalMs!=30||
+            readerPolicy.StableMs!=1000||readerPolicy.CooldownMs!=10000||readerPolicy.VariationMs!=7000||readerPolicy.MaxLateMs!=3000||
+            (int)readerPolicy.Entry!=1||(int)readerPolicy.ReadTarget!=8||(int)readerPolicy.Exit!=0||
+            !readerPolicy.Variations.Select(c=>(int)c).SequenceEqual(new[]{9,12,10,15})||
+            MotionTriggerCatalog.Triggers.Values.Count(t=>t.Reader is not null)!=1||
+            MotionTriggerCatalog.Triggers.Values.Any(t=>t.Motion.Id==MotionId.WorkTransitions)||
+            !ReferenceEquals(CharacterReactionState.PreviewMotions["work-research"].Timeline,readerData.Timeline)||
+            !ReferenceEquals(CharacterReactionState.PreviewMotions["work-transitions"].Timeline,inspection.Timeline))
+            throw new InvalidOperationException("Reader is the sole live graph trigger; writing/spell remain inspection-only on the same data graph.");
 
         // A live instance pins the chosen trigger and performance independently
         // of the legacy pose label. Test real event admission, not a fabricated instance.

@@ -3,7 +3,7 @@ namespace HagoromoChan.Desktop;
 // Identity describes the performance, never the event which selected it.
 // Additional IDs are migrated in stages; unmigrated recipes remain in the
 // legacy activation adapter, not as duplicated entries in this catalog.
-internal enum MotionId { Bow, CustomStartupBow, CustomCloseBow, Rest, Farewell, Wave, Jump, Failed, Review, MenuTilt, Curiosity, CustomCuriosity, IdleLegacy, CustomIdle, Thinking, CustomThinking, Unread, CustomUnread, EyeBlink, UnreadBlink, DoubleBlink, Glance, Breeze, Look }
+internal enum MotionId { Bow, CustomStartupBow, CustomCloseBow, Rest, Farewell, Wave, Jump, Failed, Review, MenuTilt, Curiosity, CustomCuriosity, IdleLegacy, CustomIdle, Thinking, CustomThinking, Unread, CustomUnread, EyeBlink, UnreadBlink, DoubleBlink, Glance, Breeze, Look, Reader, WorkTransitions }
 internal readonly record struct MotionRef(MotionId Id);
 internal enum MotionMarkerId { NoticeHoldEnd, GreetingStart, GestureEnd }
 internal readonly record struct MotionMarkerRef(MotionRef Motion, MotionMarkerId Marker);
@@ -35,7 +35,7 @@ internal sealed record MotionData(string Artwork, ReactionTimeline Timeline, int
     MotionPreviewBinding? Preview = null, IReadOnlyList<MotionPreviewBinding>? AdditionalPreviews = null,
     string? LeftArtwork = null, IReadOnlyDictionary<MotionMarkerId,int>? Markers = null,
     MotionAim Aim = MotionAim.None, WaitingGazeProfile? WaitingGaze = null, int? UnreadFrontMs = null,
-    LookProfile? Look = null, string? DirectArtwork = null, LookDirection? FixedLook = null)
+    LookProfile? Look = null, string? DirectArtwork = null, LookDirection? FixedLook = null, WorkMotionGraph? WorkGraph = null, bool InspectionOnly = false)
 {
     internal IEnumerable<MotionPreviewBinding> PreviewBindings =>
         (Preview is null ? Enumerable.Empty<MotionPreviewBinding>() : new[]{Preview}).Concat(AdditionalPreviews ?? []);
@@ -168,7 +168,13 @@ internal static class MotionCatalog
                 LeftArtwork:LocalMotionCells.GlanceLeft),
             [MotionId.Breeze] = new(LocalMotionCells.Breeze,new(false,new(200,false,0,0,0),new(520,true,0,0,1),new(260,false,0,0,2)),null,
                 new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")),
-            [MotionId.Look] = Look()
+            [MotionId.Look] = Look(),
+            [MotionId.Reader] = new(WorkActivityCells.Artwork,WorkActivityCells.Graph.ResearchPreview(),30,
+                new("work-research", "巻物で調査する", "確認済みの初回一覧や明示履歴の実照合が一定時間続くとき"),
+                WorkGraph:WorkActivityCells.Graph),
+            [MotionId.WorkTransitions] = new(WorkActivityCells.Artwork,WorkActivityCells.Graph.TransitionPreview(),30,
+                new("work-transitions", "巻物を共有する作業姿勢", "作成・術式を含む候補。通常稼働では自動再生しない"),
+                WorkGraph:WorkActivityCells.Graph,InspectionOnly:true)
         });
 
     internal static int ResolveMarker(MotionMarkerRef reference)

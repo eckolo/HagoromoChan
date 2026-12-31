@@ -2,18 +2,26 @@ namespace HagoromoChan.Desktop;
 
 // One declaration per migrated activation. Motion refs may be many-to-one;
 // events own admission/coalescing, not artwork, time, or cadence.
-internal enum MotionTriggerId { RestFallback, ConversationOpened, ConversationClosed, AssistantArrival, SendFailed, SendAccepted, AppShutdown, InitialReady, MenuOpened, MascotConversationOpened, MascotConversationClosed, IdleBackground, ThinkingBackground, UnreadBackground, IdleBlink, UnreadBlink, IdleDoubleBlink, IdleGlanceLeft, IdleGlanceRight, IdleBreeze, CursorLook, WindowLook }
+internal enum MotionTriggerId { RestFallback, ConversationOpened, ConversationClosed, AssistantArrival, SendFailed, SendAccepted, AppShutdown, InitialReady, MenuOpened, MascotConversationOpened, MascotConversationClosed, IdleBackground, ThinkingBackground, UnreadBackground, IdleBlink, UnreadBlink, IdleDoubleBlink, IdleGlanceLeft, IdleGlanceRight, IdleBreeze, CursorLook, WindowLook, ReaderObserved }
 // A standard-only early handoff is not a general yield point. The requested
 // trigger records a source performance and named boundaries, not milliseconds.
 internal sealed record MotionHandoff(MotionMarkerRef TrimTo, MotionMarkerRef YieldAt);
 internal enum LookTargetKind { Cursor, Window }
 internal readonly record struct CursorAdmission(double EnterDistanceDip,double LeaveDistanceDip,int DwellMs,int PanelHoldMs);
+internal sealed record ReaderPlaybackPolicy(int StableMs,int CooldownMs,int VariationMs,int MaxLateMs,
+    WorkActivityCells.Cell Entry,WorkActivityCells.Cell ReadTarget,WorkActivityCells.Cell Exit,
+    IReadOnlyList<WorkActivityCells.Cell> Variations)
+{
+    // Explicit live-set limit; authoring graph also includes inspection-only
+    // targets and must never turn them into real observed work.
+    internal bool Allows(WorkActivityCells.Cell cell) => (int)cell<19 || (int)cell is 28 or 29 or 30;
+}
 internal sealed record MotionTrigger(MotionTriggerId Id, ReactionPose CompatibilityPose, MotionRef Motion,
     bool? Visible = null, bool Coalesce = false, ReactionPose? LegacyPreviewAlias = null,
     MotionRef? CustomMotion = null, bool WhileMenuOpen = false, int? ShutdownPlaybackLimitMs = null,
     int RestAfterMs = 0, string? PreviewKey = null, bool LegacyPreviewIncludesRest = false,
     MotionHandoff? EarlyHandoff = null, MotionRef? StandardRuntimeMotion = null,
-    LookTargetKind? LookTarget = null, int? WindowHoldMs = null, CursorAdmission? CursorAdmission = null);
+    LookTargetKind? LookTarget = null, int? WindowHoldMs = null, CursorAdmission? CursorAdmission = null, ReaderPlaybackPolicy? Reader = null);
 
 internal static class MotionTriggerCatalog
 {
@@ -55,7 +63,12 @@ internal static class MotionTriggerCatalog
                 new(MotionTriggerId.CursorLook,ReactionPose.Look,new(MotionId.Look),LookTarget:LookTargetKind.Cursor,
                     CursorAdmission:new(96,120,300,1000)),
                 new(MotionTriggerId.WindowLook,ReactionPose.Look,new(MotionId.Look),LookTarget:LookTargetKind.Window,
-                    WindowHoldMs:1600)
+                    WindowHoldMs:1600),
+                new(MotionTriggerId.ReaderObserved,ReactionPose.WorkActivity,new(MotionId.Reader),
+                    Reader:new(1000,10000,7000,3000,WorkActivityCells.Cell.ReachStart,WorkActivityCells.Cell.ReadDown,
+                        WorkActivityCells.Cell.Idle,Array.AsReadOnly(new[]{
+                            WorkActivityCells.Cell.GazeLeft,WorkActivityCells.Cell.Blink,
+                            WorkActivityCells.Cell.GazeRight,WorkActivityCells.Cell.Point})))
             }.ToDictionary(t=>t.Id));
 
     internal static MotionTrigger Resolve(MotionTriggerId id)
@@ -63,6 +76,10 @@ internal static class MotionTriggerCatalog
         if (!Triggers.TryGetValue(id,out var trigger))
             throw new InvalidOperationException($"Undefined motion trigger: {id}");
         var data=MotionCatalog.Resolve(trigger.Motion);
+        if(data.InspectionOnly || (trigger.Reader is { } reader &&
+            (data.WorkGraph is null || !reader.Allows(reader.Entry) || !reader.Allows(reader.ReadTarget) ||
+             !reader.Allows(reader.Exit) || reader.Variations.Count==0 || reader.Variations.Any(c=>!reader.Allows(c)))))
+            throw new InvalidOperationException("Inspection-only data or an invalid live graph target cannot be activated.");
         if(trigger.LookTarget.HasValue && (data.Look is null ||
            (trigger.LookTarget==LookTargetKind.Cursor && (trigger.CursorAdmission is null || trigger.WindowHoldMs.HasValue)) ||
            (trigger.LookTarget==LookTargetKind.Window && (trigger.WindowHoldMs is null || trigger.CursorAdmission.HasValue))))

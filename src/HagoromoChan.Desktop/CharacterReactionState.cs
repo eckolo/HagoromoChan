@@ -302,8 +302,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             TriggerDefinition(MotionTriggerId.IdleGlanceRight),
             TriggerDefinition(MotionTriggerId.IdleDoubleBlink),
             TriggerDefinition(MotionTriggerId.IdleBreeze),
-            new(ReactionPose.WorkActivity, WorkActivityCells.Artwork, WorkActivityCells.ResearchPreview(),
-                Preview: [new("work-research", "巻物で調査する", "確認済みの初回一覧や明示履歴の実照合が一定時間続くとき")], InlinePreferredIntervalMs: 30)
+            TriggerDefinition(MotionTriggerId.ReaderObserved)
         }.ToDictionary(motion => motion.Pose);
 
     internal static readonly IReadOnlyDictionary<string, PreviewMotion> PreviewMotions = BuildPreviewCatalog();
@@ -337,11 +336,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                     throw new InvalidOperationException($"Duplicate preview key: {binding.Key}");
             }
         }
-        // Existing authored writing/spell sequence remains inspection-only, never a trigger.
-        var transitions = WorkActivityCells.TransitionPreview();
-        catalog.Add("work-transitions", new("work-transitions", "巻物を共有する作業姿勢",
-            "作成・術式を含む候補。通常稼働では自動再生しない",
-            WorkActivityCells.Artwork, transitions, 0, transitions.Duration));
+        // Independent inspection-only definitions do not have an activation.
+        foreach(var data in MotionCatalog.Data.Values.Where(d=>d.InspectionOnly))
+            foreach(var binding in data.PreviewBindings)
+                if(!catalog.TryAdd(binding.Key,new(binding.Key,binding.JapaneseName,binding.Purpose,
+                    data.ArtworkFor(binding.FaceLeft),data.Timeline,binding.StartMs,
+                    binding.LengthMs??data.Timeline.Duration-binding.StartMs,binding.X,binding.Y)))
+                    throw new InvalidOperationException("Duplicate inspection-only preview key.");
         return new System.Collections.ObjectModel.ReadOnlyDictionary<string, PreviewMotion>(catalog);
     }
 
@@ -381,6 +382,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private bool _panelInputHeld;
     private ReactionPose? _idleContext;
     private readonly WorkActivityPlayback _workPlayback = new();
+    private static ReaderPlaybackPolicy ReaderPolicy => MotionTriggerCatalog.Resolve(MotionTriggerId.ReaderObserved).Reader!;
     private string? _readerOperation, _playedReaderOperation;
     private long _readerObservedAt, _readerExpiresAt, _readerEndedAt = long.MinValue / 2;
     private bool _readerDirectCursor;
@@ -409,7 +411,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         allowIdle && !customArtwork && _startupObserved && eligible < 0 &&
         !_menuOpen && !_panelInputHeld && now >= _panelInputUntil && !_readerDirectCursor && !_unread &&
         !(WaitingForReply && _windowMoved is long moved && now - moved < WindowGazeHoldMs + GazeIntroMs);
-    private bool ReaderArtworkAvailable() => !customArtwork && idleArtworkAvailable?.Invoke(WorkActivityCells.Artwork) == true;
+    private bool ReaderArtworkAvailable() => !customArtwork && idleArtworkAvailable?.Invoke(MotionCatalog.Resolve(MotionTriggerCatalog.Resolve(MotionTriggerId.ReaderObserved).Motion).Artwork) == true;
     private void EndWork(long now)
     {
         if (!_workPlayback.Active) return;
@@ -822,7 +824,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _wantedSince = nowMs;
         }
         var readerEligible = ReaderQuiet(nowMs, allowIdle, eligible) && ReaderCurrent(nowMs) &&
-            nowMs - _readerObservedAt >= 1000 && nowMs - _readerEndedAt >= 10000 &&
+            nowMs - _readerObservedAt >= ReaderPolicy.StableMs && nowMs - _readerEndedAt >= ReaderPolicy.CooldownMs &&
             _readerOperation != _playedReaderOperation && ReaderArtworkAvailable();
         var idleEligible = !readerEligible && allowIdle && !customArtwork && _startupObserved
             && eligible < 0 && demand is ReactionPose.Idle or ReactionPose.Unread
@@ -853,7 +855,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         {
             _playedReaderOperation = _readerOperation;
             _idleSelection.Leave();
-            _workPlayback.Start(nowMs);
+            _workPlayback.Start(MotionTriggerId.ReaderObserved,_readerOperation!,nowMs);
             _background = null;
         }
         else if (_background is null ||
