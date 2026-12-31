@@ -5114,7 +5114,7 @@ internal static class Program
             var standingEyeX = IrisCenterX(standing);
             var standingHead = CuriosityHeadGeometry(standing);
             foreach (var key in keys)
-            for (var cell = 0; cell < (key is "context-confusion" or "startup-bow" ? 6 : key is "peek-left" or "peek-right" ? 5 : key is "waving" or "jumping" ? 8 : key == "look-continuity" ? 13 : 3); cell++)
+            for (var cell = 0; cell < (key is "context-confusion" or "startup-bow" ? 6 : key is "peek-left" or "peek-right" ? 5 : key is "waving" or "jumping" ? 8 : key == "look-continuity" ? 13 : key == "failed" ? 10 : 3); cell++)
             {
                 var image = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                 Require(!ReferenceEquals(image, idle), $"unexpected fallback for {key}/{cell}");
@@ -5128,6 +5128,9 @@ internal static class Program
                 if (key == "waving")
                     Require(WaveFixedBodyMatches(WavePixels(standing),WavePixels(crop)),
                         $"wave must preserve fixed head, central belt/body and supporting feet: {key}/{cell}");
+                else if (key == "failed")
+                    Require(FailedPixels(standing).AsSpan(326*288*4).SequenceEqual(FailedPixels(crop).AsSpan(326*288*4)),
+                        $"failed support legs and shoes remain the same: {cell}");
                 else if (curiosity && cell == 1)
                     Require(ReadWaistPixels(standing, 326).AsSpan().SequenceEqual(ReadWaistPixels(crop, 326)),
                         $"curiosity hold must keep exact feet and hem anchor: {key}");
@@ -5177,7 +5180,7 @@ internal static class Program
                 var expected = RenderMascotPixels(neutral, original, height, dpiScale, lowerBodyOnly: true);
                 Require(expected.Any(value => value != 0), "the resting lower-body comparison is not blank");
                 foreach (var key in keys)
-                for (var cell = 0; cell < (key is "context-confusion" or "startup-bow" ? 6 : key is "peek-left" or "peek-right" ? 5 : key is "waving" or "jumping" ? 8 : key == "look-continuity" ? 13 : 3); cell++)
+                for (var cell = 0; cell < (key is "context-confusion" or "startup-bow" ? 6 : key is "peek-left" or "peek-right" ? 5 : key is "waving" or "jumping" ? 8 : key == "look-continuity" ? 13 : key == "failed" ? 10 : 3); cell++)
                 {
                     var gesture = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                     var neutralBody = (ImageDrawing)((DrawingGroup)neutral.Drawing).Children[1];
@@ -5200,6 +5203,13 @@ internal static class Program
                         Require(footTail>0 && footTail<=expected.Length &&
                             expected.AsSpan(expected.Length-footTail).SequenceEqual(rendered.AsSpan(rendered.Length-footTail)),
                             $"wave rendered support differs at {height}/{dpiScale}/{cell}");
+                    }
+                    else if (key == "failed")
+                    {
+                        int bottom=(int)Math.Ceiling(height*dpiScale)*92/100*(int)widthPixels*4;
+                        Require(RenderMascotPixels(neutral,original,height,dpiScale).AsSpan(bottom)
+                            .SequenceEqual(RenderMascotPixels(gesture,original,height,dpiScale).AsSpan(bottom)),
+                            $"failed rendered planted shoes differ at {height}/{dpiScale}/{cell}");
                     }
                     else if (key == "context-confusion")
                     {
@@ -6399,9 +6409,6 @@ internal static class Program
         }
         CheckJumpPackCompatibility(original);
         Console.WriteLine("PASS jump authored articulation, planted support, airborne rise, no clipping, actual preview and legacy clip");
-            }
-        }
-        finally{folder.Delete(true);}
     }
 
 
@@ -6493,6 +6500,150 @@ internal static class Program
         Console.WriteLine("PASS review shared down art, actual inherited direction, finite preview and legacy clip fixture");
     }
 
+    private static byte[] FailedPixels(BitmapSource frame)
+    {
+        var p=new byte[288*368*4];
+        new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0).CopyPixels(p,288*4,0);
+        for(int i=0;i<p.Length;i+=4)if(p[i+3]==0)Array.Clear(p,i,3);
+        return p;
+    }
+
+    private static List<(double X,double Y,int Area)> FailedHands(byte[] p)
+    {
+        // Native skin threshold excludes the cold white shawl/gold patterns.
+        // Count the connected hand components, not just color pixel totals.
+        const int w=288,h=368;var skin=new bool[w*h];var seen=new bool[w*h];
+        for(int y=240;y<306;y++)for(int x=44;x<245;x++)
+        {
+            int i=y*w+x,o=i*4;int b=p[o],g=p[o+1],r=p[o+2],a=p[o+3];
+            skin[i]=r>188&&g>145&&b>112&&r-g<85&&g-b<65&&r-b>20&&r-g>4&&a>130;
+        }
+        var result=new List<(double X,double Y,int Area)>();
+        for(int i=0;i<skin.Length;i++)
+        {
+            if(!skin[i]||seen[i])continue;
+            var q=new Queue<int>();q.Enqueue(i);seen[i]=true;int n=0;long xx=0,yy=0;
+            while(q.Count>0)
+            {
+                int j=q.Dequeue(),x=j%w,y=j/w;n++;xx+=x;yy+=y;
+                foreach(var v in new[]{j-1,j+1,j-w,j+w})
+                {
+                    if(v<0||v>=skin.Length||seen[v]||!skin[v]||Math.Abs(v%w-x)+Math.Abs(v/w-y)!=1)continue;
+                    seen[v]=true;q.Enqueue(v);
+                }
+            }
+            if(n>=150)result.Add(((double)xx/n,(double)yy/n,n));
+        }
+        return result.OrderBy(x=>x.X).ToList();
+    }
+
+    private static int FailedRegionChanges(byte[] a,byte[] b,Int32Rect region)
+    {
+        int count=0;
+        for(int y=region.Y;y<region.Y+region.Height;y++)
+        for(int x=region.X;x<region.X+region.Width;x++)
+        {
+            int o=(y*288+x)*4;
+            if(!a.AsSpan(o,4).SequenceEqual(b.AsSpan(o,4)))count++;
+        }
+        return count;
+    }
+
+    private static bool FailedGeometryMatches(byte[][] frames,byte[] basis)
+    {
+        double[] lx=[77.5,85.8,97.6,115.2,122,144.1,125.4,110.8,87.4,77.5];
+        double[] rx=[209.4,198.2,189.4,169.9,161.9,144.1,163.6,177.2,198.7,209.4];
+        double[] ly=[267.8,276.1,275.5,262.1,259.5,266.2,269.5,270.2,278.7,267.8];
+        double[] ry=[267.4,277.7,276.9,263.6,260.1,266.2,269.7,271.3,280.6,267.4];
+        if(frames.Length!=10||frames.Any(p=>p.Length!=288*368*4))return false;
+        for(int i=0;i<frames.Length;i++)
+        {
+            var p=frames[i];var hands=FailedHands(p);
+            if(!p.AsSpan(0,105*288*4).SequenceEqual(basis.AsSpan(0,105*288*4))||
+                !p.AsSpan(326*288*4).SequenceEqual(basis.AsSpan(326*288*4)))return false;
+            if(hands.Count!=(i==5?1:2)||Math.Abs(hands[0].X-lx[i])>3||Math.Abs(hands[0].Y-ly[i])>4||
+                Math.Abs(hands[^1].X-rx[i])>3||Math.Abs(hands[^1].Y-ry[i])>4)return false;
+            if(i==5&&hands[0].Area<300)return false;
+            if(i is >0 and <9&&(FailedRegionChanges(basis,p,new Int32Rect(40,199,208,38))<600||
+                FailedRegionChanges(basis,p,new Int32Rect(40,237,208,73))<1500))return false;
+        }
+        return frames[0].AsSpan(190*288*4).SequenceEqual(basis.AsSpan(190*288*4)) &&
+          FailedRegionChanges(frames[0],basis,new Int32Rect(130,160,30,22))>20 &&
+          frames[9].AsSpan().SequenceEqual(basis);
+    }
+
+    private static void CheckFailedPackCompatibility(BitmapSource original)
+    {
+        var folder=Directory.CreateTempSubdirectory("failed-pack-");
+        try
+        {
+            var pack=Path.Combine(folder.FullName,"reactions","default");Directory.CreateDirectory(pack);
+            var atlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+            using(var f=File.Create(Path.Combine(pack,"atlas.png")))
+            {var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(atlas));encoder.Save(f);}
+            File.WriteAllText(Path.Combine(pack,"pack.json"),"""
+                {"version":1,"baseArtwork":"bundled","canvasWidth":288,"canvasHeight":368,"anchorX":144,"anchorY":360,
+                 "actions":{"idle":{"frames":[{"file":"atlas.png","x":0,"y":0,"durationMs":100}]},
+                 "failed":{"frames":[{"file":"atlas.png","x":576,"y":736,"durationMs":100},
+                 {"file":"atlas.png","x":0,"y":736,"durationMs":300},
+                 {"file":"atlas.png","x":576,"y":0,"durationMs":200}]}}}
+                """);
+            var artwork=new CharacterReactionArtwork(original,folder.FullName,bundledArtwork:true);
+            Require(artwork.UsesCustomPack,"legacy failed pack must load");
+            foreach(var (progress,expected) in new[]{(0d,new Int32Rect(576,736,288,368)),(.2,new Int32Rect(0,736,288,368)),(.8,new Int32Rect(576,0,288,368))})
+                Require((BlinkSourceDrawing(artwork.Frame("failed",progress,0,0,-1)).ImageSource as CroppedBitmap)?.SourceRect==expected,
+                  "legacy failed selects original clip progress");
+        }
+        finally{folder.Delete(true);}
+    }
+
+    private static void CheckFailedContinuity()
+    {
+        var oldAtlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var basis=FailedPixels(new CroppedBitmap(oldAtlas,new Int32Rect(0,0,288,368)));
+        var source=BundledReactionDrawing.LoadBitmap("LocalActions/failed.png");
+        Require(source.PixelWidth==2880&&source.PixelHeight==368,"ten failed cells include actual contact and normal");
+        var frames=Enumerable.Range(0,10).Select(i=>FailedPixels(new CroppedBitmap(source,new Int32Rect(i*288,0,288,368)))).ToArray();
+        Require(FailedGeometryMatches(frames,basis),"concern leads, hands gather/contact/release, head and planted support unchanged");
+        Require(!FailedGeometryMatches(frames[..5],basis),"missing poses passed");
+        var old=FailedPixels(new CroppedBitmap(oldAtlas,new Int32Rect(576,736,288,368)));
+        var direct=Enumerable.Repeat(old,10).ToArray();direct[^1]=basis;
+        Require(!FailedGeometryMatches(direct,basis),"old full-body cut passed");
+        var noContact=frames.ToArray();noContact[5]=frames[4];
+        Require(!FailedGeometryMatches(noContact,basis),"disconnected clasp passed");
+        var reordered=frames.ToArray();(reordered[2],reordered[4])=(reordered[4],reordered[2]);
+        Require(!FailedGeometryMatches(reordered,basis),"reordered approach passed");
+        var slip=frames.Select(p=>(byte[])p.Clone()).ToArray();slip[5][(350*288+140)*4]^=1;
+        Require(!FailedGeometryMatches(slip,basis),"shifted support passed");
+        var frozen=frames.Select(p=>(byte[])p.Clone()).ToArray();
+        Array.Copy(basis,199*288*4,frozen[4],199*288*4,38*288*4);
+        Require(!FailedGeometryMatches(frozen,basis),"frozen shoulder passed");
+        var noLead=frames.ToArray();noLead[0]=basis;
+        Require(!FailedGeometryMatches(noLead,basis),"lost leading concern passed");
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");var drawing=new BundledReactionDrawing(original);
+        var preview=CharacterReactionState.PreviewMotions["failed"];
+        int[] times=[0,60,120,180,250,320,550,615,680,740];
+        foreach(double dpi in new double[]{1,1.25,1.5,2})
+        {
+            drawing.SetDisplayScale(Math.Min(1,260*dpi/original.PixelHeight));
+            var rest=RenderMascotPixels(drawing.RestingImage,original,260,dpi);
+            byte[]? last=null;
+            for(int i=0;i<times.Length;i++)
+            {
+                int cell=preview.Timeline.Cell(preview.TimelineTime(times[i]));
+                Require(cell==i,"exact independent failed preview phase");
+                var image=drawing.Frame(preview.Artwork,0,0,0,cell);
+                Require(FailedPixels((BitmapSource)BlinkSourceDrawing(image).ImageSource).AsSpan().SequenceEqual(frames[i]),"exact failed product source");
+                var pixels=RenderMascotPixels(image,original,260,dpi);
+                if(last is not null)Require(!last.AsSpan().SequenceEqual(pixels),"adjacent failed phases visible");
+                if(i==9)Require(rest.AsSpan().SequenceEqual(pixels),"failed returns exactly normal");
+                last=pixels;
+            }
+        }
+        CheckFailedPackCompatibility(original);
+        Console.WriteLine("PASS concerned expression lead, hand contact and release, fixed head/feet, exact preview and legacy pack");
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
@@ -6503,6 +6654,7 @@ internal static class Program
         CheckJumpContinuity();
         CheckLookContinuity();
         CheckReviewContinuity();
+        CheckFailedContinuity();
         var failures = new List<string>();
         var body = new Int32Rect(0, 220, 288, 148);
         var crown = new Int32Rect(0, 0, 288, 115);

@@ -1,0 +1,256 @@
+{
+  "metrics": [
+    {
+      "cell": 0,
+      "hands": [
+        {
+          "x": 77.469,
+          "y": 267.821,
+          "area": 224
+        },
+        {
+          "x": 209.423,
+          "y": 267.387,
+          "area": 194
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 0,
+      "shoulder_diff": 0,
+      "sleeve_diff": 0,
+      "mouth_diff": 601
+    },
+    {
+      "cell": 1,
+      "hands": [
+        {
+          "x": 85.846,
+          "y": 276.08,
+          "area": 201
+        },
+        {
+          "x": 198.229,
+          "y": 277.665,
+          "area": 179
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 13993,
+      "shoulder_diff": 2565,
+      "sleeve_diff": 9901,
+      "mouth_diff": 600
+    },
+    {
+      "cell": 2,
+      "hands": [
+        {
+          "x": 97.603,
+          "y": 275.464,
+          "area": 237
+        },
+        {
+          "x": 189.431,
+          "y": 276.922,
+          "area": 232
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 14021,
+      "shoulder_diff": 2564,
+      "sleeve_diff": 9895,
+      "mouth_diff": 600
+    },
+    {
+      "cell": 3,
+      "hands": [
+        {
+          "x": 115.171,
+          "y": 262.091,
+          "area": 286
+        },
+        {
+          "x": 169.923,
+          "y": 263.567,
+          "area": 300
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 17539,
+      "shoulder_diff": 2672,
+      "sleeve_diff": 13343,
+      "mouth_diff": 599
+    },
+    {
+      "cell": 4,
+      "hands": [
+        {
+          "x": 122.018,
+          "y": 259.473,
+          "area": 224
+        },
+        {
+          "x": 161.948,
+          "y": 260.126,
+          "area": 230
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 17529,
+      "shoulder_diff": 2668,
+      "sleeve_diff": 13321,
+      "mouth_diff": 599
+    },
+    {
+      "cell": 5,
+      "hands": [
+        {
+          "x": 144.093,
+          "y": 266.173,
+          "area": 387
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 17655,
+      "shoulder_diff": 2666,
+      "sleeve_diff": 13434,
+      "mouth_diff": 600
+    },
+    {
+      "cell": 6,
+      "hands": [
+        {
+          "x": 125.412,
+          "y": 269.451,
+          "area": 255
+        },
+        {
+          "x": 163.642,
+          "y": 269.667,
+          "area": 246
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 17547,
+      "shoulder_diff": 2666,
+      "sleeve_diff": 13327,
+      "mouth_diff": 600
+    },
+    {
+      "cell": 7,
+      "hands": [
+        {
+          "x": 110.833,
+          "y": 270.174,
+          "area": 299
+        },
+        {
+          "x": 177.164,
+          "y": 271.267,
+          "area": 262
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 17533,
+      "shoulder_diff": 2666,
+      "sleeve_diff": 13336,
+      "mouth_diff": 600
+    },
+    {
+      "cell": 8,
+      "hands": [
+        {
+          "x": 87.401,
+          "y": 278.741,
+          "area": 212
+        },
+        {
+          "x": 198.739,
+          "y": 280.644,
+          "area": 222
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 13987,
+      "shoulder_diff": 2562,
+      "sleeve_diff": 9897,
+      "mouth_diff": 0
+    },
+    {
+      "cell": 9,
+      "hands": [
+        {
+          "x": 77.469,
+          "y": 267.821,
+          "area": 224
+        },
+        {
+          "x": 209.423,
+          "y": 267.387,
+          "area": 194
+        }
+      ],
+      "crown_diff": 0,
+      "support_diff": 0,
+      "body_diff": 0,
+      "shoulder_diff": 0,
+      "sleeve_diff": 0,
+      "mouth_diff": 0
+    }
+  ],
+  "negative_controls": {
+    "missing": true,
+    "old_direct": true,
+    "missing_contact": true,
+    "reversed_approach": true,
+    "foot_slip": true,
+    "shoulder_fixed": true,
+    "lost_expression_lead": true
+  },
+  "durations": [
+    60,
+    60,
+    60,
+    70,
+    70,
+    230,
+    65,
+    65,
+    60,
+    60
+  ],
+  "apng": {
+    "new": {
+      "frames": 11,
+      "durations": [
+        1000,
+        60,
+        60,
+        60,
+        70,
+        70,
+        230,
+        65,
+        65,
+        60,
+        60
+      ]
+    },
+    "old": {
+      "frames": 3,
+      "durations": [
+        1072,
+        664,
+        64
+      ]
+    }
+  }
+}

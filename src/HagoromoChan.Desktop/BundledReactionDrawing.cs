@@ -161,9 +161,6 @@ internal sealed class BundledReactionDrawing
         key = LocalMotionCells.StandardKeyFor(key);
         var work = key == WorkActivityCells.Artwork;
         var count = work ? WorkActivityCells.Count : LocalMotionCells.CountFor(key);
-        // The converted old progress-based gestures still leave the previous
-        // direction selection just as their old draw path did.
-        if (LocalMotionCells.UsesLegacyPackProgress(key)) _lastLook = Pose.Neutral;
         if ((!work && !LocalMotionCells.Contains(key)) || index < 0 || index >= count)
             return RestingImage;
         if (_localDrawings.TryGetValue((key, index), out var artwork)) return artwork;
@@ -250,7 +247,6 @@ internal sealed class BundledReactionDrawing
         var arc = Math.Sin(phase * Math.PI);
         return action switch
         {
-            "failed" => Draw(Pose.Concerned),
             "farewell" => Draw(Pose.Farewell, (int)Math.Round(9 * arc * arc)),
             _ => RestingImage
         };

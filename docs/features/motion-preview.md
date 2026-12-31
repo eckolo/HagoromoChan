@@ -71,3 +71,5 @@ M124の `peek-left` / `peek-right` は、視線を窓側へ先に向け、首を
 標準 `look-left/right/up/down` の単発確認は、正面から眼・顔の追従、保持、正面へ戻るまで600msを表示します。実利用時の視線は既存180ms導入後も最新の対象位置に追従し、対象変更時は現在の姿勢から中割りを経ます。カスタム16方向は既存仕様のままです。[方向追従の連続性](../../artwork-review/look-continuity/README.md)
 
 標準 `review` は受理時の内容確認800ms。下向きの方向追従と原画を共有し、眼から顔が自然に下を向き、正面へ戻ります。先行視線があっても受理開始と終了期限は変えず、現在の描画姿勢から引き継ぎます。旧custom `review` Clipは不変です。[内容確認の連続性](../../artwork-review/review-continuity/README.md)
+
+標準 `failed` は800msで、表情を先に困惑へ変え、肩袖・両手を寄せる実作画から接触、離す、通常へ戻るまでを表示します。送信失敗の発動と旧custom `failed` Clip進捗は不変です。[困り顔の連続性](../../artwork-review/failed-continuity/README.md)

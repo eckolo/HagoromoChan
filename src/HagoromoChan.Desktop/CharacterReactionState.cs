@@ -49,11 +49,12 @@ internal static class LocalMotionCells
     public const int Width = 288, Height = 368, Count = 3, FootX = 144, FootY = 360;
     public const string Startup = "startup-bow", PeekLeft = "peek-left", PeekRight = "peek-right",
         TiltLeft = "head-tilt-left", TiltRight = "head-tilt-right", Close = "conversation-close";
+    public const string Failed = "failed";
     public const string DirectionalLook = "look-continuity";
     public const string Jump = "jumping";
     public const string GlanceLeft = "idle-glance-left", GlanceRight = "idle-glance-right", Breeze = "idle-breeze", Confusion = "context-confusion", Wave = "waving";
     public static IReadOnlyList<string> Keys { get; } = Array.AsReadOnly(new[] {
-        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze, Confusion, Wave, Jump, DirectionalLook
+        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze, Confusion, Wave, Jump, DirectionalLook, Failed
     });
     // Existing custom packs can continue providing cells under the old keys.
     public static IReadOnlyDictionary<string, string> LegacyPackKeys { get; } =
@@ -68,10 +69,10 @@ internal static class LocalMotionCells
     public static IReadOnlyList<string> StandardKeys { get; } = Array.AsReadOnly(Keys.Select(StandardKeyFor).Distinct(StringComparer.Ordinal).ToArray());
     // Existing/custom local sheets retain the default three cells. Standard
     // artwork can independently provide additional individually drawn poses.
-    public static int CountFor(string key) => StandardKeyFor(key) switch { Startup or Confusion => 6, PeekLeft or PeekRight => 5, Wave or Jump => 8, DirectionalLook => 13, _ => Count };
+    public static int CountFor(string key) => StandardKeyFor(key) switch { Startup or Confusion => 6, PeekLeft or PeekRight => 5, Wave or Jump => 8, DirectionalLook => 13, Failed => 10, _ => Count };
     // A standard-only indexed conversion of a historical progress-based
     // action must not change that key's existing custom-pack playback mode.
-    public static bool UsesLegacyPackProgress(string key) => key is Wave or Jump;
+    public static bool UsesLegacyPackProgress(string key) => key is Wave or Jump or Failed;
     // An airborne pose may rise above the original art's hair margin.
     // Extra transparent upper room preserves the width, scale and sole baseline.
     public static int TopPaddingFor(string key) => key == Jump ? 40 : 0;
@@ -423,6 +424,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         new(60,false,0,0,0),new(60,false,0,0,10),new(60,false,0,0,11),
         new(ReviewReturnMs-180,false,0,0,12),
         new(45,false,0,0,11),new(45,false,0,0,10),new(800-ReviewReturnMs-90,false,0,0,0));
+
+    // Concern leads with expression, then coordinated shoulder/sleeve/hand
+    // gathering, actual contact, release and exact normal recovery.
+    // Keep the old 800ms protected span; all authored exposures >=60ms.
+    private static readonly ReactionTimeline FailedTimeline = new(false,
+        new(60,false,0,0,0),new(60,false,0,0,1),new(60,false,0,0,2),
+        new(70,false,0,0,3),new(70,false,0,0,4),new(230,false,0,0,5),
+        new(65,false,0,0,6),new(65,false,0,0,7),new(60,false,0,0,8),new(60,false,0,0,9));
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
         [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
@@ -484,7 +493,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Preview: [new("farewell", "お別れ", "キャラクターのクリック以外で会話窓を閉じるとき、または通常終了時")]),
             new(ReactionPose.Review, "review", ReviewTimeline, Clip(800), StandardArtwork: LocalMotionCells.DirectionalLook,
                 Preview: [new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く")]),
-            new(ReactionPose.Failed, "failed", Clip(800),
+            new(ReactionPose.Failed, LocalMotionCells.Failed, FailedTimeline, Clip(800), PreferredIntervalMs: 30,
                 Preview: [new("failed", "困り顔", "送信が拒否されたときなど、送信エラーを知らせる表情")]),
             new(ReactionPose.Jump, LocalMotionCells.Jump, JumpTimeline, Clip(650), Coalesce: true, PreferredIntervalMs: 30,
                 Preview: [new("jump", "跳ねる", "新しいアシスタント発言が届いたときに跳ねる")]),
