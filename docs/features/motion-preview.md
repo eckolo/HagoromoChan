@@ -58,6 +58,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Preview-Motion.ps1
 標準起動時のお辞儀は6枚の描き分けを計1.02秒で表示します。通常・二度・未読瞬きは半閉眼の独立原画を使い、上まぶたが実際に上瞳を覆って下虹彩だけを残します。旧全身瞬きは単発確認の `idle-blink-legacy` に限って維持し、通常待機の抽選には加えません。
 
 標準の `startup-bow` と `conversation-close` は同一のお辞儀原画・実再生定義を参照します。単発はいずれも1020msで、実際の閉窓イベントだけ復帰後の正面静止500msを持ちます。
-## 定義カタログ分離の設計候補
+## 定義カタログの正本
 
-[モーションデータと起動定義の分離](../design/motion-catalog.md) では実イベントの起動定義とは別に、同一MotionData正本を単発から参照する。英語キー・互換alias・日本語名・実用途を維持し、同一演技を重複実装しない。標準礼を先行適用し、他の定義は今後段階移行する。
+[モーションデータと起動定義の分離](../design/motion-catalog.md) のM128固定候補では、実イベント・単発ともMotionCatalogの同一MotionDataを参照します。MotionTriggerCatalogは起動条件とMotionRefを保持し、旧英語キー・互換alias・日本語名・実用途・タイミングは既存と同一です。素材キーはMotionAssetsと各atlas正本から解決し、Readerの作成・術式候補は閲覧専用のままです。既存accepted witnessは全byte一致、ネイティブWindows実行とmain統合は別の受入段階です。

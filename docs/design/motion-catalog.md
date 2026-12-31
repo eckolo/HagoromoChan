@@ -130,3 +130,16 @@ M124の早期閉も同じ分離に従う。M124窓側注意→本人へ戻る→
 
 
 現行mainの期待集合・Trigger/Runtime境界・候補採否の保全・移行単位・独立負対照は [M128着手前棚卸し](../milestones/M128.md#2026-12-31-着手前棚卸し移行計画) を参照。現行mainへの実装反映はまだ行わない。依存候補を同時採用と解釈しない。
+
+## 7. M128六単位の実装正本（固定候補）
+
+全体実装の固定製品・検査SHAは `90381f614f1509eb7e84a3d186689f350fcd14d4`。物理データは既存C#型のまま保守し、二重のJSON正本を追加しない。
+
+- `MotionCatalog.cs`：MotionId / MotionRef、26 MotionData、素材キー・variant・演技時間・意味marker・waiting/look strategy、Readerの32cell共有graph、preview binding、MotionAssetsの物理参照。
+- `MotionTriggerCatalog.cs`：MotionTriggerId、23 TriggerからMotionRef、可視/集約/休止/終了上限/早期handoff・targetの入場条件・Readerのpolicy、canonical pose選択と互換aliasのTrigger参照。
+- `MotionIdleCatalog.cs`：待機候補、重み、無動作、待機とcooldown。
+- `CharacterReactionState.cs` / `WorkActivityPlayback.cs`：実イベント・キュー・外部観測・再生中の解決参照と時計、優先/中断/終端。共通schedulerの入力保護・expireは演技データに入れない。
+- `MotionActivationCatalog` の派生viewはTrigger/Dataを参照するのみ。旧混在レコードや重複authoring mapはなく、M124の既存preview/本番休止の派生timelineだけを生成。プレビューはData bindingから作成し閲覧専用を本番に登録しない。
+- `MotionAssets` の物理キーと、local/Reader atlasの正本を実renderer・独立検査が参照。24の動作用物理PNGは全byte維持。旧packの任意ファイル自体は既存pack loaderに任せ、標準画像に差し替えない。連続lookは既採用の四方向最小登録と旧custom16方向のまま（aa6e370bの候補経路は不採用）。M33の自動混乱は未登録のまま保留。
+
+検証方法・全結果は[M128](../milestones/M128.md#単位6-最終参照整理実装固定検証完了main統合前)と[独立検査](../../tests/MotionCatalogVerification/README.md)。既存受入witnessは全byte一致し、製品Assets無変更。main統合・ネイティブWindows実行は別の受入境界。

@@ -37,3 +37,7 @@ cmp observed.json "$TOOLS/tests/MotionCatalogVerification/baseline-596bfe0.json"
 旧基準の単位0で実行済み：Wave 601 vs 600、早期閉399ms cell0 vs 2、左右atlas同寸法置換のbyte差を各々非ゼロ終了で検出、元ソース復元済み。製品正本を書き換えない。別の未公開一時worktreeで実製品ソースのWave 600→601ms・早期閉判定の無効化をそれぞれコンパイルして検査が失敗するか確認し、手元を復元する。同寸法の左右atlasコピー置換でも検出する。誤期待値を自分で書き換えるだけの負対照にしない。
 
 旧 `baseline-6e789667.json` は単位0固定26ce5d75145094009691b7ae77f6821e6b09491e の独立期待/observerで再現できる歴史資料として保全する。この版は受入済みM126とM108 Reader限定だけを取り込む最新基準。定義Witness変更はStartupBow・ConversationClose、新規WorkActivityのみ。preview変更はcloseと新規Reader二つだけ。旧local7資源は全byte同一、旧close物理重複を除去して新共有bow、基礎姿勢の旧方向最小登録、半閉眼、Reader6atlasのみ採用。
+
+## 最終M128の追加検査
+
+固定 `90381f614f1509eb7e84a3d186689f350fcd14d4` では旧Motionsの代わりにMotionActivationCatalog.Canonicalの実解決viewを観測する。期待表・既存witness・840321 assertionsは変更せず、全byte一致を確認済み。新規MotionAssetsについては別の照合として24/24物理素材を実compiled resource・独立期待名・native bytesと照合し、標準出力JSON/既存countを変えない（stderrに結果を出す）。Coreに全Data/Trigger参照・1024 Reader経路・旧定義除去・asset/variant/alias検査を追加済み。追加8負対照（7製品source、1実物理埋込欠落）は[M128単位6](../../docs/milestones/M128.md)参照。Windowsネイティブ検査は別途 `scripts/Test.ps1`（引数なし）で行う。
