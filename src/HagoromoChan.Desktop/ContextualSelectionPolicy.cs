@@ -29,7 +29,7 @@ internal readonly record struct ContextualAdmissionPlan(ContextualAdmissionKind 
 }
 
 internal enum ContextualMotionFamily { Blink, Glance, Breeze }
-internal enum ContextualLocalSelectionMode { Legacy, HistoryRelative }
+internal enum ContextualLocalSelectionMode { Legacy, HistoryRelative, HistoryRelativeModerated }
 
 internal readonly record struct ContextualWeightPlan(IReadOnlyList<int> MotionSlots, int StillSlots)
 {
@@ -53,7 +53,7 @@ internal static class ContextualRelativeWeights
             return new(Array.AsReadOnly(new int[eligible.Count]), MotionIdleCatalog.StillWeight);
         var baseline = eligible.Select(c => c.Weight).ToArray();
         ContextualWeightPlan Legacy() => new(Array.AsReadOnly(baseline), MotionIdleCatalog.StillWeight);
-        if (mode != ContextualLocalSelectionMode.HistoryRelative || eligible.Count < 2 ||
+        if (mode is not (ContextualLocalSelectionMode.HistoryRelative or ContextualLocalSelectionMode.HistoryRelativeModerated) || eligible.Count < 2 ||
             !ContextualActionHistory.ValidSnapshot(history))
             return Legacy();
 
@@ -73,7 +73,15 @@ internal static class ContextualRelativeWeights
         var adjusted = eligible.Select((c,i) => (2m * c.Weight) / (2 + repetition[i])).ToArray();
         var motionMass = checked(baseline.Sum() * Scale);
         var sum = adjusted.Sum();
-        var ideal = adjusted.Select(w => w * motionMass / sum).ToArray();
+        var ideal = adjusted.Select((w,i) =>
+        {
+            var ranked = w * motionMass / sum;
+            // Keep a share of the previously approved relative emphasis.
+            // This is an independently compared local candidate, not another
+            // still gate or a change in playback/cooldown.
+            return mode == ContextualLocalSelectionMode.HistoryRelativeModerated
+                ? (ranked + baseline[i] * Scale) / 2m : ranked;
+        }).ToArray();
         var integer = ideal.Select(w => (int)decimal.Floor(w)).ToArray();
         // Largest remainder, deterministic stable catalogue order for ties.
         // With max 8 observations, penalty <=24 and the tiny catalogue, every

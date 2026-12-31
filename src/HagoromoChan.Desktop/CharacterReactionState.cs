@@ -192,6 +192,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     IContextualInference? contextualInference = null, int contextualInferenceBudgetMs = ContextualInferenceBoundary.DefaultBudgetMs,
     ContextualLocalSelectionMode localSelectionMode = ContextualLocalSelectionMode.Legacy)
 {
+    // Fixed comparison candidate: the ordinary desktop entry uses the local
+    // history-relative policy. The constructor remains an explicit legacy
+    // control and custom packs still follow the existing compatibility path.
+    internal static CharacterReactionState CreateDesktopRuntime(bool customArtwork,
+        Func<string,bool> idleArtworkAvailable, Func<int,int,int>? nextRandom = null) =>
+        new(customArtwork, nextRandom, idleArtworkAvailable, localSelectionMode:ContextualLocalSelectionMode.HistoryRelativeModerated);
+
     private const int QueueLifetimeMs = 3000;
     private const int MaxPending = 4;
     private const int HoldLimitMs = 1000;
@@ -915,7 +922,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
             // The explicit comparison mode can rank admitted alternatives.
             var chosen = unread
                 ? next(0, MotionIdleCatalog.UnreadTotalWeight) < MotionIdleCatalog.Unread.Weight && available(MotionIdleCatalog.Unread) ? MotionIdleCatalog.Unread : (Candidate?)null
-                : DrawNormal(EligibleNormal(now, available), _localSelectionMode == ContextualLocalSelectionMode.HistoryRelative ? history?.Snapshot(now) : null);
+                : DrawNormal(EligibleNormal(now, available), _localSelectionMode != ContextualLocalSelectionMode.Legacy ? history?.Snapshot(now) : null);
             return Finish(now, chosen);
         }
 

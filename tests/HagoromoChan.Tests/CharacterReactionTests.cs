@@ -1371,13 +1371,14 @@ internal static class CharacterReactionTests
         int masks=0;
         for(int mask=0;mask<32;mask++)
         foreach(var history in histories)
+        foreach(var mode in new[]{ContextualLocalSelectionMode.HistoryRelative,ContextualLocalSelectionMode.HistoryRelativeModerated})
         {
             var eligible=MotionIdleCatalog.Normal.Where((_,i)=>(mask&(1<<i))!=0).ToArray();
             var baseSlots=eligible.Sum(c=>c.Weight)+1;
             var simple=ContextualRelativeWeights.Build(eligible,ContextualLocalSelectionMode.Legacy,history);
             Check(simple.StillSlots==1 && simple.TotalSlots==baseSlots && simple.MotionSlots.SequenceEqual(eligible.Select(c=>c.Weight)),
                 "legacy exact weights and RNG denominator independent of history");
-            var ranked=ContextualRelativeWeights.Build(eligible,ContextualLocalSelectionMode.HistoryRelative,history);
+            var ranked=ContextualRelativeWeights.Build(eligible,mode,history);
             Check(ranked.StillSlots is 1 or ContextualRelativeWeights.Scale && ranked.TotalSlots==ranked.StillSlots*baseSlots &&
                   ranked.MotionSlots.Count==eligible.Length && ranked.MotionSlots.All(w=>w>0),
                 "relative weighting conserves exact still ratio and retains every eligible motion");
@@ -1386,7 +1387,7 @@ internal static class CharacterReactionTests
                 Check(ranked.StillSlots==1&&ranked.MotionSlots.SequenceEqual(simple.MotionSlots),"uninformative or invalid history retains legacy");
             masks++;
         }
-        Check(masks==256,"32 exact availability masks × 8 histories");
+        Check(masks==512,"32 exact availability masks × 8 histories × 2 relative modes");
         var all=MotionIdleCatalog.Normal.ToArray();
         var baseline=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.Legacy,[]);
         var repeat=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.HistoryRelative,
@@ -1450,6 +1451,7 @@ internal static class CharacterReactionTests
         (int Repeated,int FamilyRepeated,int Still,int LongestStill,int LongestSame) Sim(ContextualLocalSelectionMode mode)
         {
             var repeated=0;var familyRepeated=0;var still=0;var longestStill=0;var longestSame=0;
+            var counts=MotionIdleCatalog.Normal.ToDictionary(c=>c.Trigger,_=>0);
             for(int seed=0;seed<100;seed++)
             {
                 var rng=new Random(seed);
@@ -1465,6 +1467,7 @@ internal static class CharacterReactionTests
                     if(picked is { } candidate)
                     {
                         var trigger=candidate.Trigger;
+                        counts[trigger]++;
                         if(previous==trigger){repeated++;sameRun++;}else sameRun=1;
                         if(previous is { } prev&&MotionIdleCatalog.FamilyOf(prev)==candidate.Family)familyRepeated++;
                         longestSame=Math.Max(longestSame,sameRun);
@@ -1481,15 +1484,40 @@ internal static class CharacterReactionTests
                     }
                 }
             }
+            Check(counts.Values.Sum()+still==6000,"long trace opportunities are fully accounted for");
+            Console.WriteLine($"Contextual trajectory {mode}: {string.Join(", ", counts.Select(p=>$"{p.Key}={p.Value}"))}, still={still}");
             return (repeated,familyRepeated,still,longestStill,longestSame);
         }
         var legacy=Sim(ContextualLocalSelectionMode.Legacy);
         var changed=Sim(ContextualLocalSelectionMode.HistoryRelative);
-        Console.WriteLine($"Contextual trajectory (6000 opportunities each) legacy={legacy}; relative={changed}");
-        Check(changed.Repeated<legacy.Repeated&&changed.FamilyRepeated<legacy.FamilyRepeated,
-            "relative strategy reduces same motion and family repetition on fixed long traces");
-        Check(Math.Abs(changed.Still-legacy.Still)<300,
-            "no broad still inflation; per-opportunity same-set exact still conservation checked separately");
+        var moderated=Sim(ContextualLocalSelectionMode.HistoryRelativeModerated);
+        Console.WriteLine($"Contextual trajectory (6000 opportunities each) legacy={legacy}; relative={changed}; moderated={moderated}");
+        foreach(var trial in new[]{changed,moderated})
+        {
+            Check(trial.Repeated<legacy.Repeated&&trial.FamilyRepeated<legacy.FamilyRepeated,
+                "relative strategy reduces same motion and family repetition on fixed long traces");
+            Check(Math.Abs(trial.Still-legacy.Still)<300,
+                "no broad still inflation; per-opportunity same-set exact still conservation checked separately");
+        }
+    }
+
+    public static void ContextualDesktopRuntimeBinding()
+    {
+        var desktop=CharacterReactionState.CreateDesktopRuntime(false,_=>true,(min,max)=>min==0?max/4:min);
+        var control=new CharacterReactionState(nextRandom:(min,max)=>min==0?max/4:min);
+        foreach(var state in new[]{desktop,control})
+        {
+            state.ObserveStartup(true,true,60000);state.Sample(60000);state.Sample(61020);
+            Check(state.Sample(66020).Pose==ReactionPose.EyeBlink,"ordinary desktop starts with the same permitted choice");
+            state.Sample(66200);
+        }
+        Check(desktop.Sample(71200).Pose==ReactionPose.EyeBlinkDouble &&
+            control.Sample(71200).Pose==ReactionPose.EyeBlink,
+            "desktop factory actually enables relative policy while explicit legacy control remains available");
+        var custom=CharacterReactionState.CreateDesktopRuntime(true,_=>true,(min,max)=>min==0?
+            throw new InvalidOperationException("custom pack must not run standard optional selector"):min);
+        custom.ObserveStartup(true,true,60000);custom.Sample(61020);
+        Check(custom.Sample(70000).Pose==ReactionPose.Idle,"desktop runtime custom pack retains legacy waiting path");
     }
 
     public static void StandardIdlePlayback()
