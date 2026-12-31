@@ -22,6 +22,7 @@ internal sealed class BundledReactionDrawing
     private readonly Rect _canvas;
     private readonly Dictionary<(Pose Pose, int Level), ImageSource> _blinkDrawings = new();
     private readonly Dictionary<(Pose Pose, int Level), BitmapSource> _blinkCells = new();
+    private BitmapSource? _halfBlink;
     private readonly Dictionary<(Pose Pose, int Step), ImageSource> _drawings = new();
     private readonly Dictionary<string, BitmapSource[]> _localSheets = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Key, int Cell), ImageSource> _localDrawings = new();
@@ -91,8 +92,10 @@ internal sealed class BundledReactionDrawing
         _blinkDrawings.Clear();
     }
 
-    // Keep the neutral canvas and alpha outside the two eye rectangles unchanged.
-    // The old whole-body blink cell is a source of eye pixels only.
+    // Keep the respective neutral/unread canvas and alpha outside the two eye
+    // rectangles unchanged. The half-closed drawing contains a physically
+    // drawn lid over the original iris, not a blend of two expressions.
+    // Preserve the established full closure (with spatial edge registration).
     private ImageSource EyeBlinkFrame(Pose pose, int level)
     {
         if (level is < 0 or > 1) return Draw(pose);
@@ -101,25 +104,29 @@ internal sealed class BundledReactionDrawing
         if (!_blinkCells.TryGetValue(key, out var eyeFrame))
         {
             var neutral = _cells[(int)pose];
-            var closed = _cells[(int)Pose.Blink];
-            if (neutral.PixelWidth != 288 || neutral.PixelHeight != 368)
+            var replacement = level == 0 ? (_halfBlink ??= LoadBitmap("MascotHalfBlink.png")) : _cells[(int)Pose.Blink];
+            if (neutral.PixelWidth != 288 || neutral.PixelHeight != 368 ||
+                replacement.PixelWidth != 288 || replacement.PixelHeight != 368)
                 throw new InvalidDataException("瞬きの目元座標と素材寸法が一致しません。");
             const int stride = 288 * 4;
-            byte[] openPixels = new byte[stride * 368], closedPixels = new byte[stride * 368];
+            byte[] openPixels = new byte[stride * 368], replacementPixels = new byte[stride * 368];
             new FormatConvertedBitmap(neutral, PixelFormats.Pbgra32, null, 0).CopyPixels(openPixels, stride, 0);
-            new FormatConvertedBitmap(closed, PixelFormats.Pbgra32, null, 0).CopyPixels(closedPixels, stride, 0);
+            new FormatConvertedBitmap(replacement, PixelFormats.Pbgra32, null, 0).CopyPixels(replacementPixels, stride, 0);
             foreach (var (left, top, right, bottom) in new[] { (98, 127, 139, 165), (146, 124, 200, 165) })
             {
                 for (int y = top; y < bottom; ++y)
                 for (int x = left; x < right; ++x)
                 {
                     var edge = Math.Min(Math.Min(x-left, right-1-x), Math.Min(y-top, bottom-1-y));
-                    var strength = Math.Min(edge / 5d, 1) * (level == 0 ? .48 : 1);
+                    // The new half cell is already registered/antialiased in
+                    // its source art. No second interpolation between poses.
+                    var strength = Math.Min(edge / 5d, 1);
                     var offset = y * stride + x * 4;
                     for (int channel = 0; channel < 4; ++channel)
                     {
                         int i = offset + channel;
-                        openPixels[i] = (byte)Math.Round(openPixels[i] + (closedPixels[i] - openPixels[i]) * strength);
+                        openPixels[i] = level == 0 ? replacementPixels[i] :
+                            (byte)Math.Round(openPixels[i] + (replacementPixels[i] - openPixels[i]) * strength);
                     }
                 }
             }
@@ -152,23 +159,37 @@ internal sealed class BundledReactionDrawing
 
     public ImageSource LocalFrame(string key, int index)
     {
-        if (!LocalMotionCells.Contains(key) || index < 0 || index >= LocalMotionCells.CountFor(key))
+        // Canonicalize before indexing and caching: both bow event names load
+        // the very same bitmap cells and DrawingImage instances.
+        key = LocalMotionCells.StandardKeyFor(key);
+        var work = key == WorkActivityCells.Artwork;
+        var count = work ? WorkActivityCells.Count : LocalMotionCells.CountFor(key);
+        if ((!work && !LocalMotionCells.Contains(key)) || index < 0 || index >= count)
             return RestingImage;
         if (_localDrawings.TryGetValue((key, index), out var artwork)) return artwork;
         if (!_localSheets.TryGetValue(key, out var cells))
         {
-            var sheet = LoadBitmap($"LocalActions/{key}.png");
-            if (sheet.PixelWidth != LocalMotionCells.Width * LocalMotionCells.CountFor(key) ||
-                sheet.PixelHeight != LocalMotionCells.Height)
-                throw new InvalidDataException($"同梱の個別動作素材 {key} のセル寸法が不正です。");
-            cells = new BitmapSource[LocalMotionCells.CountFor(key)];
-            for (var i = 0; i < cells.Length; ++i)
+            cells = new BitmapSource[count];
+            void LoadCells(string path, int first, int length)
             {
-                var cell = new CroppedBitmap(sheet, new Int32Rect(
-                    i * LocalMotionCells.Width, 0, LocalMotionCells.Width, LocalMotionCells.Height));
-                cell.Freeze();
-                cells[i] = cell;
+                var sheet = LoadBitmap(path);
+                if (sheet.PixelWidth != LocalMotionCells.Width * length || sheet.PixelHeight != LocalMotionCells.Height)
+                    throw new InvalidDataException($"同梱の個別動作素材 {path} のセル寸法が不正です。");
+                for (var i = 0; i < length; ++i)
+                {
+                    var cell = new CroppedBitmap(sheet, new Int32Rect(i * LocalMotionCells.Width, 0,
+                        LocalMotionCells.Width, LocalMotionCells.Height));
+                    cell.Freeze();
+                    cells[first + i] = cell;
+                }
             }
+            if (work)
+            {
+                cells[0] = _cells[(int)Pose.Neutral];
+                foreach (var atlas in WorkActivityCells.Atlases)
+                    LoadCells($"WorkActivity/{atlas.File}.png", (int)atlas.First, atlas.Count);
+            }
+            else LoadCells($"LocalActions/{key}.png", 0, count);
             _localSheets.Add(key, cells);
         }
 
@@ -196,7 +217,7 @@ internal sealed class BundledReactionDrawing
 
     public ImageSource Frame(string action, double progress, double gazeX, double gazeY, int cell = -1)
     {
-        if (LocalMotionCells.Contains(action)) return LocalFrame(action, cell);
+        if (LocalMotionCells.Contains(action) || action == WorkActivityCells.Artwork) return LocalFrame(action, cell);
         if (action == CharacterReactionState.EyeBlinkArtwork) return EyeBlinkFrame(Pose.Neutral, cell);
         if (action == CharacterReactionState.UnreadBlinkArtwork) return EyeBlinkFrame(Pose.Unread, cell);
         if (action is "look" or "waiting")

@@ -22,10 +22,11 @@ public sealed record CloudReaderHistoryPage(CloudConversationIdentity Identity,
 // registration can show its previous catalog membership as provisional metadata.
 // All provider calls are outside the lock;
 // storage and view publication are guarded by the current session identity.
-public sealed class CloudReadSession(ChatStore store)
+public sealed class CloudReadSession(ChatStore store, TimeProvider? clock = null)
 {
     private readonly object gate = new();
     private Active? active;
+    internal CloudReaderActivityTracker Activity { get; } = new(clock);
     private sealed class Active(IAuthorizedCloudReader reader, CloudCatalogRegistration? catalogRegistration)
     {
         public Guid Id { get; } = Guid.NewGuid();
@@ -43,6 +44,7 @@ public sealed class CloudReadSession(ChatStore store)
         public CatalogProgress? CatalogProgress { get; set; }
         public bool CatalogRunning { get; set; }
         public bool CatalogComplete { get; set; }
+        public bool HasCompletedInitialCatalog { get; set; }
         public bool CatalogReadFailed { get; set; }
         public string? CatalogNotice { get; set; }
         public string? RecentScanState { get; set; }
@@ -112,6 +114,7 @@ public sealed class CloudReadSession(ChatStore store)
                     });
                 if (next.Cached.Count > 0) next.CatalogNotice = "保存済み一覧を表示・再確認待ち";
             }
+            if (active is { } prior) Activity.Revoke(prior.Id);
             active = next;
             return next.Id;
         }
@@ -120,7 +123,11 @@ public sealed class CloudReadSession(ChatStore store)
     public void Detach(Guid session)
     {
         lock (gate)
-            if (active?.Id == session) active = null;
+            if (active?.Id == session)
+            {
+                Activity.Revoke(session);
+                active = null;
+            }
     }
 
     public CloudReadView View() => ViewIfChanged(null, null)!;
@@ -206,17 +213,28 @@ public sealed class CloudReadSession(ChatStore store)
             for (var i = 0; i < pagesPerPass; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var page = await s.Reader.ReadPageAsync(scan.Cursor, cancellationToken);
+                CloudReaderOperation? receipt = null;
+                CloudConversationCatalogPage page;
+                if (!s.HasCompletedInitialCatalog && s.Reader is CloudReaderMailbox mailbox)
+                {
+                    var result = await mailbox.ReadInitialCatalogWithReceiptAsync(scan.Cursor, cancellationToken);
+                    page = result.Catalog!;
+                    receipt = result.Operation;
+                }
+                else page = await s.Reader.ReadPageAsync(scan.Cursor, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 lock (gate)
                 {
                     if (active != s || s.CatalogProgress != scan) return;
+                    using var activity = Activity.Begin(s.Id, receipt, null);
                     if (page is null || page.Conversations is null || page.Conversations.Length > 100 ||
                         page.RequiresFullRescan || !ValidCursor(page.NextCursor) ||
                         (page.NextCursor is { } next && scan.Cursors.Contains(next)) ||
                         page.Conversations.Any(m => m?.Identity is not { } id ||
                             id.Provider != s.Provider || id.AccountScope != s.Scope))
                         throw new ValidationException("Invalid scoped catalog response.");
+                    // Storage can wait on local locks or disk; do not advertise it as CPU work.
+                    activity?.Dispose();
                     foreach (var item in page.Conversations)
                     {
                         var saved = ObserveCatalogItem(s, item);
@@ -241,6 +259,7 @@ public sealed class CloudReadSession(ChatStore store)
                         PersistCatalog(s);
                         s.CatalogProgress = null;
                         s.CatalogComplete = true;
+                        s.HasCompletedInitialCatalog = true;
                         s.CatalogNotice = null;
                         return;
                     }
@@ -425,7 +444,7 @@ public sealed class CloudReadSession(ChatStore store)
     }
 
     public async Task RequestHistoryAsync(Guid session, string threadId, string? beforeMessageId,
-        CancellationToken cancellationToken, bool pendingOnly = false)
+        CancellationToken cancellationToken, bool pendingOnly = false, bool userInitiated = false)
     {
         Active s;
         CloudConversationThread thread;
@@ -472,7 +491,7 @@ public sealed class CloudReadSession(ChatStore store)
         {
             if (catchup is not null)
             {
-                await ReadCatchupAsync(s, thread, window, catchup, cancellationToken);
+                await ReadCatchupAsync(s, thread, window, catchup, cancellationToken, userInitiated && !pendingOnly);
                 return;
             }
             // A short or empty page may have a continuation. Follow empty
@@ -482,11 +501,13 @@ public sealed class CloudReadSession(ChatStore store)
             for (var i = 0; i < 100; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var page = await s.Reader.ReadHistoryAsync(thread.Metadata.Identity, cursor, cancellationToken);
+                var (page, receipt) = await ReadHistoryPageAsync(s, thread, cursor, cancellationToken,
+                    userInitiated && !pendingOnly);
                 cancellationToken.ThrowIfCancellationRequested();
                 lock (gate)
                 {
                     if (active != s || !s.Windows.TryGetValue(threadId, out var current) || current != window) return;
+                    using var activity = Activity.Begin(s.Id, receipt, threadId, thread.Metadata.Identity);
                     if (page is null || page.Identity != thread.Metadata.Identity ||
                         page.RequestedCursor != cursor || page.Entries is null || page.Entries.Length > 100 ||
                         page.Entries.Any(e => e is null) ||
@@ -524,6 +545,7 @@ public sealed class CloudReadSession(ChatStore store)
                     // Older history does not advance the actual latest
                     // observation or consume an outstanding refresh candidate.
                     var trustedContinuation = window.CursorVerified && !page.MayHaveGaps;
+                    activity?.Dispose();
                     if (trustedContinuation)
                         store.ApplyObservedCloudHistory(thread.Metadata.Identity, page.Entries, false,
                             page.NextOlderCursor, clearGap: page.NextOlderCursor is null);
@@ -579,11 +601,22 @@ public sealed class CloudReadSession(ChatStore store)
         finally { lock (gate) if (active == s) { window.Loading = false; s.Revision++; } }
     }
 
+    private static async Task<(CloudReaderHistoryPage Page, CloudReaderOperation? Receipt)> ReadHistoryPageAsync(
+        Active s, CloudConversationThread thread, string? cursor, CancellationToken token, bool explicitHistory)
+    {
+        if (explicitHistory && s.Reader is CloudReaderMailbox mailbox)
+        {
+            var result = await mailbox.ReadExplicitHistoryWithReceiptAsync(thread.Metadata.Identity, cursor, token);
+            return (result.History!, result.Operation);
+        }
+        return (await s.Reader.ReadHistoryAsync(thread.Metadata.Identity, cursor, token), null);
+    }
+
     // Stage several exact provider pages without moving the saved waterline.
     // A bounded pass can resume only with this reader session; a restart
     // discards cursors and re-reads from the current latest page.
     private async Task ReadCatchupAsync(Active s, CloudConversationThread thread,
-        HistoryWindow window, Catchup scan, CancellationToken cancellationToken)
+        HistoryWindow window, Catchup scan, CancellationToken cancellationToken, bool explicitHistory)
     {
         const int pagesPerPass = 8;
         const int maxPages = 100;
@@ -591,12 +624,13 @@ public sealed class CloudReadSession(ChatStore store)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var cursor = scan.Cursor;
-            var page = await s.Reader.ReadHistoryAsync(thread.Metadata.Identity, cursor, cancellationToken);
+            var (page, receipt) = await ReadHistoryPageAsync(s, thread, cursor, cancellationToken, explicitHistory);
             cancellationToken.ThrowIfCancellationRequested();
             lock (gate)
             {
                 if (active != s || !s.Windows.TryGetValue(thread.ThreadId, out var current) || current != window ||
                     window.PendingCatchup != scan) return;
+                using var activity = Activity.Begin(s.Id, receipt, thread.ThreadId, thread.Metadata.Identity);
                 if (page is null || page.Identity != thread.Metadata.Identity || page.RequestedCursor != cursor ||
                     page.Entries is null || page.Entries.Length > 100 || page.Entries.Any(e => e is null) ||
                     !ValidCursor(page.NextOlderCursor) ||
@@ -634,6 +668,7 @@ public sealed class CloudReadSession(ChatStore store)
                         e.CreatedAt.UtcTicks <= scan.Baseline.LatestTicks && !scan.Baseline.IsNewer(e)));
                 if (page.MayHaveGaps || scan.MayHaveGaps)
                 {
+                    activity?.Dispose();
                     var firstPartial = !scan.MayHaveGaps;
                     scan.MayHaveGaps = true;
                     // The adapter has supplied authentic identified entries,
@@ -708,6 +743,7 @@ public sealed class CloudReadSession(ChatStore store)
                     }
                     else preserveOlder = false;
                 }
+                activity?.Dispose();
                 store.ApplyCloudCatchup(thread.Metadata.Identity, entries, nextCursor, scan.Baseline, scan.Revision,
                     retained.Select(m => m.Entry).ToArray(), clearGap: scan.Cursor is null);
                 window.MayHaveGaps = window.MayHaveGaps && scan.Cursor is not null;
