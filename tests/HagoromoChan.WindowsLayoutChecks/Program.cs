@@ -5269,6 +5269,28 @@ internal static class Program
             }
             Require(differs || motion.Key == "rest", $"Preview always rendered neutral: {motion.Key}");
         }
+        // The original active drawing and step geometry are selected by the
+        // same normalized path. Compare the actual rendered image association
+        // at independently selected exact phases; only time has changed.
+        foreach (var (key, art, lead, active, tail) in new[]
+        {
+            ("wave","waving",60,880,60), ("jump","jumping",60,780,60),
+            ("review","review",70,760,70), ("failed","failed",70,860,70),
+            ("farewell","farewell",60,680,60)
+        })
+        {
+            var motion=CharacterReactionState.PreviewMotions[key];
+            Require(motion.DurationMs==lead+active+tail, $"{key}: revised duration");
+            foreach(int n in new[] {-1,0,1,2,3,4,5})
+            {
+                int t=n<0?lead-1:n==5?lead+active:lead+active*n/4;
+                double p=n<0?0:n>=4?.92:.09+.83*n/4;
+                if(n==4) p=.92;
+                var actual=drawing.Frame(art,motion.Timeline.Progress(motion.TimelineTime(t)),0,0,-1);
+                var oldShape=drawing.Frame(art,p,0,0,-1);
+                Require(ReferenceEquals(actual,oldShape), $"{key}: original pose/arc at sample {n}");
+            }
+        }
         foreach (double dpi in new[] { 1d, 1.25d })
         {
             const double height = 260;
