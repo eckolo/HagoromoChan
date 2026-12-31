@@ -198,6 +198,39 @@ internal static class CharacterReactionTests
 
     public static void LocalMascotActions()
     {
+        // Independent actual arrival timeline, not inferred from production data.
+        var jumpExpected = new (int Start, int End, int Cell)[]
+        { (0,60,0), (60,125,1), (125,185,2), (185,245,3), (245,325,4),
+          (325,385,5), (385,445,6), (445,510,1), (510,570,0), (570,650,7) };
+        var jump = new CharacterReactionState();
+        jump.Receive([Row(1, "live"), Row(2, "batch")], 100);
+        foreach (var (start, end, cell) in jumpExpected)
+        foreach (var at in new[] { start, end - 1 })
+        {
+            var frame = jump.Sample(100 + at);
+            Check(frame is { Pose: ReactionPose.Jump, Artwork: "jumping", DurationMs: 650, SamplingIntervalMs: 30 }
+                && frame.ArtworkCell == cell, $"jump at {at} ms must have cell {cell}");
+        }
+        Check(jump.Sample(749).Pose == ReactionPose.Jump && jump.Sample(750).Pose == ReactionPose.Idle,
+            "one coalesced jump ends at original protected boundary");
+        Check(CharacterReactionState.PreviewMotions["jump"].DurationMs == 650, "jump preview duration");
+        var legacyJump = new CharacterReactionState(customArtwork: true);
+        legacyJump.Receive([Row(1,"legacy")], 0);
+        Check(legacyJump.Sample(0) is { Artwork: "jumping", ArtworkCell: -1, SamplingIntervalMs: 50 } &&
+              legacyJump.Sample(325).ArtworkProgress == .5 &&
+              legacyJump.Sample(649).ArtworkCell == -1 && legacyJump.Sample(650).Pose == ReactionPose.Idle,
+            "custom jumping clip progress and cadence unchanged");
+        for (var offset = 0; offset < 30; offset++)
+        for (var omittedTick = -1; omittedTick < 22; omittedTick++)
+        {
+            var sampled = new CharacterReactionState();
+            sampled.Receive([Row(1,"sampling")],0);
+            var ticks = Enumerable.Range(0,22).Where(i => i != omittedTick)
+                .Select(i => offset + i * 30).Where(t => t < 650).ToArray();
+            foreach (var (start,end,cell) in jumpExpected)
+                Check(ticks.Any(t => t >= start && t < end && sampled.Sample(t).ArtworkCell == cell),
+                    $"jump exposure {start}-{end}, offset {offset}, single missed tick {omittedTick}");
+        }
         var startup = new CharacterReactionState();
         startup.ObserveStartup(initialized: true, firstFrameRendered: false, 0);
         Check(startup.Sample(1).Pose == ReactionPose.Idle, "a loaded but not yet painted mascot never bows");

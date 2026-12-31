@@ -590,7 +590,10 @@ public partial class MainWindow : Window
         var snapshot = _messages.Select(item => item.Message).ToArray();
         var changed = _preferences.Observe(snapshot, _cursor);
         NotifyLocalAcceptance();
-        _reactions.Receive(_reactionInbox.ObserveCompletedRead(snapshot, _cursor), Environment.TickCount64);
+        var newAssistantRows = _reactionInbox.ObserveCompletedRead(snapshot, _cursor);
+        if (newAssistantRows.Count > 0 && AnimationsEnabled)
+            _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Jump);
+        _reactions.Receive(newAssistantRows, Environment.TickCount64);
         var newUnread = _preferences.UnreadIds.Any(id => !priorUnread.Contains(id));
         RefreshHistory();
         if (changed)

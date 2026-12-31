@@ -19,9 +19,10 @@ internal static class LocalMotionCells
     public const int Width = 288, Height = 368, Count = 3, FootX = 144, FootY = 360;
     public const string Startup = "startup-bow", PeekLeft = "peek-left", PeekRight = "peek-right",
         TiltLeft = "head-tilt-left", TiltRight = "head-tilt-right", Close = "conversation-close";
+    public const string Jump = "jumping";
     public const string GlanceLeft = "idle-glance-left", GlanceRight = "idle-glance-right", Breeze = "idle-breeze";
     public static IReadOnlyList<string> Keys { get; } = Array.AsReadOnly(new[] {
-        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze
+        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze, Jump
     });
     // Existing custom packs can continue providing cells under the old keys.
     public static IReadOnlyDictionary<string, string> LegacyPackKeys { get; } =
@@ -32,7 +33,14 @@ internal static class LocalMotionCells
     public static bool Contains(string key) => Keys.Contains(key, StringComparer.Ordinal);
     // Existing/custom local sheets retain the default three cells. Standard
     // artwork can independently provide additional individually drawn poses.
-    public static int CountFor(string key) => key == Startup ? 6 : Count;
+    public static int CountFor(string key) => key switch { Startup => 6, Jump => 8, _ => Count };
+    // An airborne pose may rise above the original art's hair margin.
+    // Extra transparent upper room preserves the width, scale and sole baseline.
+    public static int TopPaddingFor(string key) => key == Jump ? 40 : 0;
+    public static int HeightFor(string key) => Height + TopPaddingFor(key);
+    public static int FootYFor(string key) => FootY + TopPaddingFor(key);
+    // Existing pack timelines use unindexed progress for converted legacy clips.
+    public static bool UsesLegacyPackProgress(string key) => key == Jump;
 }
 
 // ReadMessagesAsync passes the sequence-ordered desktop history after its last page succeeds.
@@ -226,6 +234,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         new(60, false, 0, 0, 0), new(65, false, 0, 0, 1), new(75, false, 0, 0, 2),
         new(600, false, 0, 0, 3), new(65, false, 0, 0, 2),
         new(85, false, 0, 0, 4), new(70, false, 0, 0, 5));
+    // Grounded anticipation, push, ascent, apex, descent, contact,
+    // absorption, recovery and exactly the normal drawing. All phases
+    // retain the original protected 650ms, authored cells at >=60ms.
+    private static readonly ReactionTimeline JumpTimeline = new(false,
+        new(60, false, 0, 0, 0), new(65, false, 0, 0, 1),
+        new(60, false, 0, 0, 2), new(60, false, 0, 0, 3),
+        new(80, false, 0, 0, 4), new(60, false, 0, 0, 5),
+        new(60, false, 0, 0, 6), new(65, false, 0, 0, 1),
+        new(60, false, 0, 0, 0), new(80, false, 0, 0, 7));
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
         [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
@@ -285,7 +302,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Preview: [new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く")]),
             new(ReactionPose.Failed, "failed", Clip(800),
                 Preview: [new("failed", "困り顔", "送信が拒否されたときなど、送信エラーを知らせる表情")]),
-            new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true,
+            new(ReactionPose.Jump, LocalMotionCells.Jump, JumpTimeline, Clip(650), Coalesce: true, PreferredIntervalMs: 30,
                 Preview: [new("jump", "跳ねる", "新しいアシスタント発言が届いたときに跳ねる")]),
             new(ReactionPose.Shutdown, "farewell", FarewellTimeline, PreviewAlias: ReactionPose.Farewell),
             new(ReactionPose.StartupBow, LocalMotionCells.Startup, StartupBowTimeline,
@@ -628,7 +645,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         return new(play.Pose, phase, span.Duration, gaze.Item1, gaze.Item2,
             background && !_menuOpen, progress, direct,
             direct ? definition.DirectArtwork ?? play.Artwork : play.Artwork,
-            definition.UnreadLookFrom is double from && progress >= from && progress < 1, span.Cell(elapsed), definition.PreferredIntervalMs);
+            definition.UnreadLookFrom is double from && progress >= from && progress < 1, span.Cell(elapsed), customArtwork && LocalMotionCells.UsesLegacyPackProgress(play.Artwork) ? null : definition.PreferredIntervalMs);
     }
 
     private (double, double) CursorDirection(long elapsed)

@@ -4850,8 +4850,8 @@ internal static class Program
                 Require(!ReferenceEquals(image, idle), $"unexpected fallback for {key}/{cell}");
                 var child = (ImageDrawing)((DrawingGroup)image.Drawing).Children[1];
                 var crop = (CroppedBitmap)child.ImageSource;
-                Require(crop.SourceRect == new Int32Rect(288 * cell, 0, 288, 368), $"wrong source cell {key}/{cell}");
-                Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
+                Require(crop.SourceRect == new Int32Rect(288 * cell, 0, 288, key == "jumping" ? 408 : 368), $"wrong source cell {key}/{cell}");
+                if (key != "jumping") Require(standingWaist.AsSpan().SequenceEqual(ReadWaistPixels(crop)),
                     $"waist, belt and lower body must match the same standing cell: {key}/{cell}");
                 if (cell == 1 && key is ("peek-left" or "peek-right"))
                 {
@@ -4862,7 +4862,7 @@ internal static class Program
                 }
                 var scale = child.Rect.Width / 288;
                 Require(Math.Abs(child.Rect.X + 144 * scale - original.PixelWidth / 2.0) < .001 &&
-                    Math.Abs(child.Rect.Y + 360 * scale - (original.PixelHeight - 8 * scale)) < .001,
+                    Math.Abs(child.Rect.Y + (key == "jumping" ? 400 : 360) * scale - (original.PixelHeight - 8 * scale)) < .001,
                     $"foot anchor mismatch: {key}/{cell}");
             }
             foreach (var height in new[] { 120d, 180d, 260d })
@@ -4884,10 +4884,11 @@ internal static class Program
                     var gestureBody = (ImageDrawing)((DrawingGroup)gesture.Drawing).Children[1];
                     var a = neutralBody.Rect;
                     var b = gestureBody.Rect;
-                    Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - b.Y) < .001 &&
-                        Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - b.Height) < .001,
+                    double pad = key == "jumping" ? b.Width * 40 / 288 : 0;
+                    Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - (b.Y + pad)) < .001 &&
+                        Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - (b.Height - pad)) < .001,
                         $"rest/gesture drawing placement differs at {height}/{dpiScale}, {key}/{cell}");
-                    Require(expected.AsSpan().SequenceEqual(RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true)),
+                    if (key != "jumping") Require(expected.AsSpan().SequenceEqual(RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true)),
                         $"rest/gesture rendered foot pixels differ at {height}/{dpiScale}, {key}/{cell}");
                 }
             }
@@ -5474,12 +5475,132 @@ internal static class Program
         Console.WriteLine("PASS startup bow six drawings, pose landmarks, product sequence and negative controls");
     }
 
+    private static void CheckJumpPackCompatibility(BitmapSource original)
+    {
+        var folder=Directory.CreateTempSubdirectory("jump-pack-");
+        try
+        {
+            var pack=Path.Combine(folder.FullName,"reactions","default");Directory.CreateDirectory(pack);
+            var atlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+            using(var outFile=File.Create(Path.Combine(pack,"atlas.png")))
+            {var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(atlas));encoder.Save(outFile);}
+            File.WriteAllText(Path.Combine(pack,"pack.json"),"""
+                {"version":1,"baseArtwork":"bundled","canvasWidth":288,"canvasHeight":368,"anchorX":144,"anchorY":360,
+                 "actions":{"idle":{"frames":[{"file":"atlas.png","x":0,"y":0,"durationMs":100}]},
+                 "jumping":{"frames":[{"file":"atlas.png","x":288,"y":736,"durationMs":100},
+                 {"file":"atlas.png","x":576,"y":736,"durationMs":300},
+                 {"file":"atlas.png","x":576,"y":0,"durationMs":200}]}}}
+                """);
+            var artwork=new CharacterReactionArtwork(original,folder.FullName,bundledArtwork:true);
+            Require(artwork.UsesCustomPack,"legacy jumping pack must load");
+            foreach(var (progress,expected) in new[] {(0d,new Int32Rect(288,736,288,368)),(.2,new Int32Rect(576,736,288,368)),(.8,new Int32Rect(576,0,288,368))})
+            {
+                var image=artwork.Frame("jumping",progress,0,0,-1);
+                Require((BlinkSourceDrawing(image).ImageSource as CroppedBitmap)?.SourceRect==expected,
+                    "legacy jumping key must select its original progress-based pack frames");
+            }
+        }
+        finally{folder.Delete(true);}
+    }
+    private static byte[] JumpPixels(BitmapSource source)
+    {
+        var p=new byte[source.PixelWidth*source.PixelHeight*4];
+        new FormatConvertedBitmap(source,PixelFormats.Pbgra32,null,0).CopyPixels(p,source.PixelWidth*4,0);
+        return p;
+    }
+
+    private static (int Top,int Bottom) JumpAlphaBounds(byte[] p,int width)
+    {
+        int top=int.MaxValue,bottom=-1;
+        for(int i=3;i<p.Length;i+=4)
+            if(p[i]>=128){int y=i/4/width;top=Math.Min(top,y);bottom=Math.Max(bottom,y);}
+        return(top,bottom);
+    }
+
+    private static bool JumpGeometryMatches(byte[][] frames,byte[] basis)
+    {
+        // Independent coordinates measured against the original normal drawing.
+        int[] headShift=[4,9,-6,-15,-30,-23,-6,0];
+        int[] soles=[399,399,399,384,373,387,399,399];
+        const int stride=288*4;
+        if(frames.Length!=8||frames.Any(p=>p.Length!=408*stride)||basis.Length!=368*stride)return false;
+        for(int i=0;i<8;i++)
+        {
+            var p=frames[i];var bounds=JumpAlphaBounds(p,288);
+            if(bounds.Top!=51+headShift[i]||bounds.Bottom!=soles[i])return false;
+            // Face, ornament and head scale are exact after intended rigid
+            // vertical motion (the expression below y150 may change).
+            if(!p.AsSpan((40+headShift[i])*stride,150*stride).SequenceEqual(basis.AsSpan(0,150*stride)))return false;
+            if(soles[i]==399&&!p.AsSpan(379*stride).SequenceEqual(basis.AsSpan(339*stride)))return false;
+            if(i==7)continue;
+            var changed=0;
+            for(int y=225;y<325;y++)
+            for(int x=30;x<258;x++)
+                if(!p.AsSpan(((40+headShift[i]+y)*288+x)*4,4).SequenceEqual(basis.AsSpan((y*288+x)*4,4)))changed++;
+            if(changed<1000)return false; // a rigid whole-body bounce is not a drawing of joint/cloth movement
+        }
+        return frames[7].AsSpan(40*stride).SequenceEqual(basis) &&
+            JumpAlphaBounds(frames[7],288)==(51,399);
+    }
+
+    private static void CheckJumpContinuity()
+    {
+        var atlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var basis=JumpPixels(new CroppedBitmap(atlas,new Int32Rect(0,0,288,368)));
+        var source=BundledReactionDrawing.LoadBitmap("LocalActions/jumping.png");
+        Require(source.PixelWidth==2304&&source.PixelHeight==408,"eight standard jump cells with transparent headroom");
+        var frames=Enumerable.Range(0,8).Select(i=>JumpPixels(new CroppedBitmap(source,new Int32Rect(i*288,0,288,408)))).ToArray();
+        Require(JumpGeometryMatches(frames,basis),"jump head, support, lift and body articulation");
+        Require(!JumpGeometryMatches(frames[..4],basis),"missing cells passed");
+        var direct=Enumerable.Repeat(new byte[288*408*4],8).ToArray();
+        var old=JumpPixels(new CroppedBitmap(atlas,new Int32Rect(288,736,288,368)));
+        for(int i=0;i<7;i++){direct[i]=new byte[288*408*4];Array.Copy(old,0,direct[i],40*288*4,old.Length);}
+        direct[7]=frames[7];
+        Require(!JumpGeometryMatches(direct,basis),"old whole-body direct jump passed");
+        var reordered=frames.ToArray();(reordered[3],reordered[5])=(reordered[5],reordered[3]);
+        Require(!JumpGeometryMatches(reordered,basis),"reversed air stages passed");
+        var slipped=frames.Select(x=>(byte[])x.Clone()).ToArray();slipped[1][(392*288+140)*4]^=1;
+        Require(!JumpGeometryMatches(slipped,basis),"planted foot shift passed");
+        var rigid=frames.ToArray();rigid[4]=new byte[288*408*4];Array.Copy(basis,0,rigid[4],10*288*4,basis.Length);
+        Require(!JumpGeometryMatches(rigid,basis),"rigid whole-body bounce passed");
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing=new BundledReactionDrawing(original);var preview=CharacterReactionState.PreviewMotions["jump"];
+        int[] order=[0,1,2,3,4,5,6,1,0,7],times=[0,60,125,185,245,325,385,445,510,570];
+        foreach(double dpi in new double[]{1,1.25,1.5,2})
+        {
+            double width=Math.Floor(260*dpi*original.PixelWidth/original.PixelHeight);
+            drawing.SetDisplayScale(Math.Min(width/original.PixelWidth,260*dpi/original.PixelHeight));
+            var rest=RenderMascotPixels(drawing.RestingImage,original,260,dpi);
+            int renderedWidth=(int)width;
+            var restBounds=JumpAlphaBounds(rest,renderedWidth);
+            byte[]? previous=null;
+            for(int i=0;i<order.Length;i++)
+            {
+                int cell=preview.Timeline.Cell(preview.TimelineTime(times[i]));
+                Require(cell==order[i],"actual jump preview phase");
+                var image=drawing.Frame(preview.Artwork,0,0,0,cell);
+                Require(JumpPixels((BitmapSource)BlinkSourceDrawing(image).ImageSource).AsSpan().SequenceEqual(frames[cell]),"exact product jump cell");
+                var rendered=RenderMascotPixels(image,original,260,dpi);
+                var bounds=JumpAlphaBounds(rendered,renderedWidth);
+                Require(bounds.Top>0,"no head clipping at standard DPI");
+                if(cell is 0 or 1 or 2 or 6 or 7) Require(Math.Abs(bounds.Bottom-restBounds.Bottom)<=1,"planted sole position");
+                if(cell==4) Require((restBounds.Bottom-bounds.Bottom)/dpi is >12 and <19,"intentional apex rise");
+                if(previous is not null)Require(!previous.AsSpan().SequenceEqual(rendered),"distinct adjacent jump stages");
+                if(cell==7)Require(rest.AsSpan().SequenceEqual(rendered),"exact recovery of normal display");
+                previous=rendered;
+            }
+        }
+        CheckJumpPackCompatibility(original);
+        Console.WriteLine("PASS jump authored articulation, planted support, airborne rise, no clipping, actual preview and legacy clip");
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
         var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
             new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
         CheckStartupBowContinuity();
+        CheckJumpContinuity();
         var failures = new List<string>();
         var body = new Int32Rect(0, 220, 288, 148);
         var crown = new Int32Rect(0, 0, 288, 115);

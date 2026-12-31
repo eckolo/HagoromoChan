@@ -1,0 +1,151 @@
+{
+  "metrics": [
+    {
+      "cell": 0,
+      "head_top": 55,
+      "head_width": 234,
+      "foot_bottom": 399,
+      "head_difference": 0,
+      "planted_difference": 0,
+      "torso_articulation_difference": 20290
+    },
+    {
+      "cell": 1,
+      "head_top": 60,
+      "head_width": 234,
+      "foot_bottom": 399,
+      "head_difference": 0,
+      "planted_difference": 0,
+      "torso_articulation_difference": 19122
+    },
+    {
+      "cell": 2,
+      "head_top": 45,
+      "head_width": 234,
+      "foot_bottom": 399,
+      "head_difference": 0,
+      "planted_difference": 0,
+      "torso_articulation_difference": 20043
+    },
+    {
+      "cell": 3,
+      "head_top": 36,
+      "head_width": 234,
+      "foot_bottom": 384,
+      "head_difference": 0,
+      "planted_difference": 1585,
+      "torso_articulation_difference": 20996
+    },
+    {
+      "cell": 4,
+      "head_top": 21,
+      "head_width": 234,
+      "foot_bottom": 373,
+      "head_difference": 0,
+      "planted_difference": 1585,
+      "torso_articulation_difference": 20963
+    },
+    {
+      "cell": 5,
+      "head_top": 28,
+      "head_width": 234,
+      "foot_bottom": 387,
+      "head_difference": 0,
+      "planted_difference": 1585,
+      "torso_articulation_difference": 20735
+    },
+    {
+      "cell": 6,
+      "head_top": 45,
+      "head_width": 234,
+      "foot_bottom": 399,
+      "head_difference": 0,
+      "planted_difference": 0,
+      "torso_articulation_difference": 20339
+    },
+    {
+      "cell": 7,
+      "head_top": 51,
+      "head_width": 234,
+      "foot_bottom": 399,
+      "head_difference": 0,
+      "planted_difference": 0,
+      "torso_articulation_difference": 0
+    }
+  ],
+  "negative_controls": {
+    "missing": true,
+    "old_direct": true,
+    "foot_slip": true,
+    "head_shift": true,
+    "rigid_bounce": true,
+    "air_order": true
+  },
+  "head_shift": [
+    4,
+    9,
+    -6,
+    -15,
+    -30,
+    -23,
+    -6,
+    0
+  ],
+  "sequence": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    1,
+    0,
+    7
+  ],
+  "exposure_ms": [
+    60,
+    65,
+    60,
+    60,
+    80,
+    60,
+    60,
+    65,
+    60,
+    80
+  ],
+  "nominal_samples": "all offsets 0..29 with zero or one skipped tick",
+  "new_apng": {
+    "frames": 11,
+    "durations": [
+      1000,
+      60,
+      65,
+      60,
+      60,
+      80,
+      60,
+      60,
+      65,
+      60,
+      80
+    ]
+  },
+  "old_apng": {
+    "frames": 11,
+    "durations": [
+      1100,
+      50,
+      50,
+      50,
+      50,
+      100,
+      50,
+      50,
+      50,
+      50,
+      50
+    ]
+  }
+}
