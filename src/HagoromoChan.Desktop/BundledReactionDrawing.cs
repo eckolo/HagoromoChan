@@ -27,7 +27,6 @@ internal sealed class BundledReactionDrawing
     private readonly Dictionary<string, BitmapSource[]> _localSheets = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Key, int Cell), ImageSource> _localDrawings = new();
     private double _displayScale = 1;
-    private Pose _lastLook = Pose.Neutral;
 
     public BundledReactionDrawing(BitmapSource original)
     {
@@ -209,10 +208,10 @@ internal sealed class BundledReactionDrawing
         if (action == CharacterReactionState.UnreadBlinkArtwork) return EyeBlinkFrame(Pose.Unread, cell);
         if (action is "look" or "waiting")
         {
-            _lastLook = SelectLook(gazeX, gazeY);
-            return Draw(_lastLook);
+            // Compatibility access for direct artwork queries; live standard
+            // tracking supplies the indexed continuation from its state.
+            return LocalFrame(LocalMotionCells.DirectionalLook, LookArtContinuation.Direction(gazeX,gazeY)*3);
         }
-        _lastLook = Pose.Neutral;
 
         if (action == "thinking")
             return Draw(Pose.Thinking, (int)(progress * ThinkingSteps) % ThinkingSteps);
@@ -244,20 +243,6 @@ internal sealed class BundledReactionDrawing
             "jumping" => Draw(Pose.Jump, (int)Math.Round(12 * arc)),
             _ => RestingImage
         };
-    }
-
-    private Pose SelectLook(double x, double y)
-    {
-        var dx = Math.Abs(x);
-        var dy = Math.Abs(y);
-        if (Math.Max(dx, dy) < .18) return Pose.Neutral;
-        // Close to a diagonal, keep the previous axis until the other direction is clear.
-        // This avoids toggling two complete drawings when a target moves by one pixel.
-        var horizontal = Math.Abs(dx - dy) < .13 && _lastLook != Pose.Neutral
-            ? _lastLook is Pose.Left or Pose.Right
-            : dx >= dy;
-        if (horizontal) return x < 0 ? Pose.Left : Pose.Right;
-        return y < 0 ? Pose.Up : Pose.Down;
     }
 
     private ImageSource Draw(Pose pose, int step = 0)

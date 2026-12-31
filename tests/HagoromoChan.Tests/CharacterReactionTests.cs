@@ -198,6 +198,66 @@ internal static class CharacterReactionTests
 
     public static void LocalMascotActions()
     {
+        // Directional continuation expectations are independent of art table,
+        // target order and scheduler update implementation.
+        var look = new CharacterReactionState();
+        look.ObserveCursor((1,0));
+        int LookAt(long ms) {
+            var f = look.Sample(ms);
+            Check(f is { Pose: ReactionPose.Look, Artwork: "look-continuity", SamplingIntervalMs: 30 },
+                $"live look at {ms} has standard indexed continuation");
+            return f.ArtworkCell;
+        }
+        Check(LookAt(0)==0 && LookAt(59)==0 && LookAt(60)==4 && LookAt(120)==5 && LookAt(180)==6,
+            "right intro contains genuine eye lead, intermediate and apex; 180ms unchanged");
+        look.ObserveCursor((-1,0));
+        Check(LookAt(200)==6 && LookAt(225)==5 && LookAt(270)==4 && LookAt(315)==0 &&
+              LookAt(360)==1 && LookAt(405)==2 && LookAt(450)==3,
+            "opposite direction traverses the currently shown posture, never cuts to the opposite apex");
+        look.ObserveCursor((1,0));
+        Check(LookAt(500)==2,"new demand starts retreat from shown left, not a new neutral or stale apex");
+        look.ObserveCursor((0,-1));
+        Check(LookAt(520)==2,"rapid input cannot reset pose");
+        look.ObserveCursor((0,1));
+        Check(LookAt(550)==1 && LookAt(595)==0 && LookAt(640)==10 && LookAt(685)==11 && LookAt(730)==12,
+            "latest target wins even when changed twice inside return; no obsolete right/up cell");
+        look.ObserveCursor(null);
+        Check(LookAt(775)==11 && LookAt(820)==10 && LookAt(865)==0 && look.Sample(866).Pose==ReactionPose.Idle,
+            "unqualified cursor returns through latest posture to normal");
+        var releaseEarly = new CharacterReactionState();
+        releaseEarly.ObserveCursor((1,0));Check(releaseEarly.Sample(0).ArtworkCell==0,"early look");
+        releaseEarly.ObserveCursor(null);
+        Check(releaseEarly.Sample(60).ArtworkCell==0 && releaseEarly.Sample(180).Pose==ReactionPose.Idle,
+            "early release never advances toward withdrawn target");
+        Check(LookArtContinuation.Direction(.17,.0)==0 && LookArtContinuation.Direction(.18,0)==2 &&
+            LookArtContinuation.Direction(.70,.76,2)==2 && LookArtContinuation.Direction(.70,.76,4)==4 &&
+            LookArtContinuation.Direction(.6,.8,2)==4 && LookArtContinuation.Direction(.8,.6,4)==2,
+            "same neutral threshold and diagonal hysteresis");
+        var lookInterrupt = new CharacterReactionState();
+        lookInterrupt.ObserveCursor((-1,0));lookInterrupt.Sample(0);
+        lookInterrupt.Receive([Row(1,"protected")],100);
+        Check(lookInterrupt.Sample(179).Pose==ReactionPose.Look && lookInterrupt.Sample(180).Pose==ReactionPose.Jump,
+            "180ms protection remains, finite event does not wait for return");
+        Check(lookInterrupt.Sample(830) is {Pose: ReactionPose.Look, ArtworkCell:0},
+            "finite completion restarts from normal");
+        lookInterrupt.Sample(1010);lookInterrupt.Receive([Row(2,"established")],1011);
+        Check(lookInterrupt.Sample(1011).Pose==ReactionPose.Jump,"established look yields immediately");
+        var customLook = new CharacterReactionState(customArtwork:true);
+        customLook.ObserveCursor((1,0));
+        Check(customLook.Sample(0) is {Artwork:"look", ArtworkCell:-1, SamplingIntervalMs:100, GazeX:0} &&
+            customLook.Sample(90).GazeX==.5 && customLook.Sample(180).GazeX==1,
+            "custom direction vector introduction and 16-direction path unchanged");
+        customLook.ObserveCursor((-1,0));Check(customLook.Sample(181) is {Artwork:"look", ArtworkCell:-1,GazeX:-1},
+            "custom direction changes continue their legacy direct path");
+        customLook.ObserveCursor(null);Check(customLook.Sample(182).Pose==ReactionPose.Idle,"legacy return unchanged");
+        foreach(var (key,apex) in new[]{("look-left",3),("look-right",6),("look-up",9),("look-down",12)})
+        {
+            var p=CharacterReactionState.PreviewMotions[key];
+            Check(p.Artwork=="look-continuity" && p.DurationMs==600,"standard preview authored complete cycle");
+            int[] t=[0,60,120,180,420,480,540],e=[0,apex-2,apex-1,apex,apex-1,apex-2,0];
+            for(int i=0;i<t.Length;i++) Check(p.Timeline.Cell(p.TimelineTime(t[i]))==e[i],$"preview {key}/{t[i]}");
+        }
+
         var startup = new CharacterReactionState();
         startup.ObserveStartup(initialized: true, firstFrameRendered: false, 0);
         Check(startup.Sample(1).Pose == ReactionPose.Idle, "a loaded but not yet painted mascot never bows");

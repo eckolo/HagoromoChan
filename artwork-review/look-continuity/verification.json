@@ -1,0 +1,283 @@
+{
+  "metrics": [
+    {
+      "cell": 0,
+      "head_top": 11,
+      "head_width": 234,
+      "head_center_x": 137.5,
+      "eye_x": 146.058,
+      "eye_y": 144.722,
+      "iris_pixels": 223,
+      "body_difference": 0,
+      "outside_eye_difference": 0
+    },
+    {
+      "cell": 1,
+      "head_top": 11,
+      "head_width": 234,
+      "head_center_x": 137.5,
+      "eye_x": 140.005,
+      "eye_y": 144.662,
+      "iris_pixels": 201,
+      "body_difference": 0,
+      "outside_eye_difference": 0
+    },
+    {
+      "cell": 2,
+      "head_top": 11,
+      "head_width": 236,
+      "head_center_x": 137.5,
+      "eye_x": 130.779,
+      "eye_y": 145.404,
+      "iris_pixels": 136,
+      "body_difference": 0,
+      "outside_eye_difference": 33125
+    },
+    {
+      "cell": 3,
+      "head_top": 11,
+      "head_width": 233,
+      "head_center_x": 137.0,
+      "eye_x": 126.961,
+      "eye_y": 144.716,
+      "iris_pixels": 102,
+      "body_difference": 0,
+      "outside_eye_difference": 33745
+    },
+    {
+      "cell": 4,
+      "head_top": 11,
+      "head_width": 234,
+      "head_center_x": 137.5,
+      "eye_x": 151.301,
+      "eye_y": 144.651,
+      "iris_pixels": 209,
+      "body_difference": 0,
+      "outside_eye_difference": 0
+    },
+    {
+      "cell": 5,
+      "head_top": 11,
+      "head_width": 232,
+      "head_center_x": 137.5,
+      "eye_x": 154.135,
+      "eye_y": 143.993,
+      "iris_pixels": 141,
+      "body_difference": 0,
+      "outside_eye_difference": 32857
+    },
+    {
+      "cell": 6,
+      "head_top": 11,
+      "head_width": 230,
+      "head_center_x": 137.5,
+      "eye_x": 156.629,
+      "eye_y": 143.702,
+      "iris_pixels": 124,
+      "body_difference": 0,
+      "outside_eye_difference": 33182
+    },
+    {
+      "cell": 7,
+      "head_top": 11,
+      "head_width": 234,
+      "head_center_x": 137.5,
+      "eye_x": 144.615,
+      "eye_y": 141.288,
+      "iris_pixels": 208,
+      "body_difference": 0,
+      "outside_eye_difference": 0
+    },
+    {
+      "cell": 8,
+      "head_top": 8,
+      "head_width": 233,
+      "head_center_x": 140.0,
+      "eye_x": 143.949,
+      "eye_y": 140.299,
+      "iris_pixels": 157,
+      "body_difference": 0,
+      "outside_eye_difference": 33345
+    },
+    {
+      "cell": 9,
+      "head_top": 11,
+      "head_width": 235,
+      "head_center_x": 141.0,
+      "eye_x": 147.299,
+      "eye_y": 134.876,
+      "iris_pixels": 137,
+      "body_difference": 0,
+      "outside_eye_difference": 33673
+    },
+    {
+      "cell": 10,
+      "head_top": 11,
+      "head_width": 234,
+      "head_center_x": 137.5,
+      "eye_x": 146.723,
+      "eye_y": 147.4,
+      "iris_pixels": 220,
+      "body_difference": 0,
+      "outside_eye_difference": 0
+    },
+    {
+      "cell": 11,
+      "head_top": 11,
+      "head_width": 234,
+      "head_center_x": 140.5,
+      "eye_x": 144.777,
+      "eye_y": 151.804,
+      "iris_pixels": 184,
+      "body_difference": 0,
+      "outside_eye_difference": 33493
+    },
+    {
+      "cell": 12,
+      "head_top": 11,
+      "head_width": 232,
+      "head_center_x": 140.5,
+      "eye_x": 142.82,
+      "eye_y": 164.234,
+      "iris_pixels": 128,
+      "body_difference": 0,
+      "outside_eye_difference": 33586
+    }
+  ],
+  "negatives": {
+    "missing": true,
+    "same_apex": true,
+    "old_independent_pose": true,
+    "opposite": true,
+    "foot_slip": true,
+    "eye_lead_hair": true
+  },
+  "apng": {
+    "left": {
+      "frames": 7,
+      "durations": [
+        60,
+        60,
+        60,
+        240,
+        60,
+        60,
+        60
+      ]
+    },
+    "right": {
+      "frames": 7,
+      "durations": [
+        60,
+        60,
+        60,
+        240,
+        60,
+        60,
+        60
+      ]
+    },
+    "up": {
+      "frames": 7,
+      "durations": [
+        60,
+        60,
+        60,
+        240,
+        60,
+        60,
+        60
+      ]
+    },
+    "down": {
+      "frames": 7,
+      "durations": [
+        60,
+        60,
+        60,
+        240,
+        60,
+        60,
+        60
+      ]
+    },
+    "retarget": {
+      "frames": 19,
+      "durations": [
+        60,
+        60,
+        60,
+        45,
+        45,
+        45,
+        45,
+        45,
+        45,
+        50,
+        50,
+        45,
+        45,
+        45,
+        45,
+        45,
+        45,
+        45,
+        60
+      ]
+    },
+    "old": {
+      "frames": 6,
+      "durations": [
+        120,
+        240,
+        240,
+        240,
+        240,
+        120
+      ]
+    }
+  },
+  "retarget_times_ms": [
+    0,
+    60,
+    120,
+    180,
+    225,
+    270,
+    315,
+    360,
+    405,
+    450,
+    500,
+    550,
+    595,
+    640,
+    685,
+    730,
+    775,
+    820,
+    865,
+    925
+  ],
+  "retarget_cells": [
+    0,
+    4,
+    5,
+    6,
+    5,
+    4,
+    0,
+    1,
+    2,
+    3,
+    2,
+    1,
+    0,
+    10,
+    11,
+    12,
+    11,
+    10,
+    0
+  ]
+}

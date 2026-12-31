@@ -27,7 +27,11 @@ public partial class MainWindow
         if (!_startupArtworkPrepared)
         {
             _startupArtworkPrepared = true;
-            if (AnimationsEnabled) _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Startup);
+            if (AnimationsEnabled)
+            {
+                _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Startup);
+                _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.DirectionalLook);
+            }
         }
         // Date the gesture after the standard atlas has been decoded, never
         // spend the first authored exposure on cold preparation.

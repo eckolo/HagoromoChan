@@ -5474,12 +5474,123 @@ internal static class Program
         Console.WriteLine("PASS startup bow six drawings, pose landmarks, product sequence and negative controls");
     }
 
+    private static byte[] LookPixels(BitmapSource frame)
+    {
+        byte[] p = new byte[288*368*4];
+        new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0).CopyPixels(p,288*4,0);
+        // Transparent hidden RGB is not displayed.
+        for(int i=0;i<p.Length;i+=4)if(p[i+3]==0)Array.Clear(p,i,3);
+        return p;
+    }
+
+    private static bool LookGeometryMatches(byte[][] frames,byte[] baseline)
+    {
+        double[] eyeX=[146.1,140,130.8,127,151.3,154.1,156.6,144.6,144,147.3,146.7,144.8,142.8];
+        double[] eyeY=[144.7,144.7,145.4,144.7,144.7,144,143.7,141.3,140.3,134.9,147.4,151.8,164.2];
+        if(frames.Length!=13||frames.Any(p=>p.Length!=288*368*4))return false;
+        for(int k=0;k<frames.Length;k++)
+        {
+            var p=frames[k];int left=288,right=-1,top=368,count=0,otherChanges=0;long sx=0,sy=0;
+            for(int y=0;y<368;y++)for(int x=0;x<288;x++)
+            {
+                int o=(y*288+x)*4;int b=p[o],g=p[o+1],r=p[o+2],al=p[o+3];
+                if(al>=128&&y<180){left=Math.Min(left,x);right=Math.Max(right,x);top=Math.Min(top,y);}
+                if(al>=200&&g>r*1.04&&g>b*1.2&&g>58&&r>40&&y>90&&y<205&&x>40&&x<240){count++;sx+=x;sy+=y;}
+                if(k is 1 or 4 or 7 or 10 && !p.AsSpan(o,4).SequenceEqual(baseline.AsSpan(o,4)) &&
+                    !(x>=105&&x<=186&&y>=134&&y<=159))otherChanges++;
+            }
+            if(top<8||top>12||right-left+1<229||right-left+1>238||
+                count<80||Math.Abs((double)sx/count-eyeX[k])>2||Math.Abs((double)sy/count-eyeY[k])>2||
+                otherChanges!=0||!p.AsSpan(222*288*4).SequenceEqual(baseline.AsSpan(222*288*4)))return false;
+        }
+        return frames[0].AsSpan().SequenceEqual(baseline);
+    }
+
+    private static void CheckLookCustomPack(BitmapSource original,BitmapSource normal)
+    {
+        var folder=Directory.CreateTempSubdirectory("look-pack-");
+        try
+        {
+            var pack=Path.Combine(folder.FullName,"reactions","default");Directory.CreateDirectory(pack);
+            var tile=LookPixels(normal);
+            var sheet=new WriteableBitmap(16*288,368,96,96,PixelFormats.Bgra32,null);
+            for(int i=0;i<16;i++)
+                sheet.WritePixels(new Int32Rect(i*288,0,288,368),tile,288*4,0);
+            using(var f=File.Create(Path.Combine(pack,"sheet.png")))
+            {var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(sheet));encoder.Save(f);}
+            var idle=new[]{new {file="sheet.png",x=0,y=0,durationMs=100}};
+            var directions=Enumerable.Range(0,16).Select(i=>new {file="sheet.png",x=i*288,y=0,durationMs=100}).ToArray();
+            File.WriteAllText(Path.Combine(pack,"pack.json"),System.Text.Json.JsonSerializer.Serialize(
+                new {version=1,baseArtwork="bundled",canvasWidth=288,canvasHeight=368,anchorX=144,anchorY=360,
+                    actions=new {idle=new {frames=idle},look=new {frames=directions}}}));
+            var artwork=new CharacterReactionArtwork(original,folder.FullName,bundledArtwork:true);
+            Require(artwork.UsesCustomPack,"legacy 16-direction pack loads");
+            for(int i=0;i<16;i++)
+            {
+                double a=i*Math.PI/8;
+                foreach(string key in new[]{"look","waiting"})
+                {
+                    var image=artwork.Frame(key,1,Math.Cos(a),Math.Sin(a),-1);
+                    Require((BlinkSourceDrawing(image).ImageSource as CroppedBitmap)?.SourceRect==new Int32Rect(i*288,0,288,368),
+                        $"legacy {key} uses original direction {i}");
+                }
+            }
+            var rest=artwork.Frame("look",0,0,0,-1);
+            Require((BlinkSourceDrawing(rest).ImageSource as CroppedBitmap)?.SourceRect==new Int32Rect(0,0,288,368),"legacy neutral fallback");
+        }
+        finally{folder.Delete(true);}
+    }
+
+    private static void CheckLookContinuity()
+    {
+        var atlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var neutral=new CroppedBitmap(atlas,new Int32Rect(0,0,288,368));var baseline=LookPixels(neutral);
+        var source=BundledReactionDrawing.LoadBitmap("LocalActions/look-continuity.png");
+        Require(source.PixelWidth==13*288&&source.PixelHeight==368,"look art has 13 cells");
+        var frames=Enumerable.Range(0,13).Select(i=>LookPixels(new CroppedBitmap(source,new Int32Rect(i*288,0,288,368)))).ToArray();
+        Require(LookGeometryMatches(frames,baseline),"directional art preserves original feet, eye lead and gradual face direction");
+        Require(!LookGeometryMatches(frames[..7],baseline),"missing look cells passed");
+        var wrong=frames.ToArray();(wrong[3],wrong[6])=(wrong[6],wrong[3]);
+        Require(!LookGeometryMatches(wrong,baseline),"reversed gaze direction passed");
+        var direct=frames.ToArray();direct[1]=direct[2]=direct[3];
+        Require(!LookGeometryMatches(direct,baseline),"old direct switch passed");
+        var moved=frames.Select(p=>(byte[])p.Clone()).ToArray();moved[11][(350*288+140)*4]^=1;
+        Require(!LookGeometryMatches(moved,baseline),"foot movement passed");
+        var leaking=frames.Select(p=>(byte[])p.Clone()).ToArray();leaking[1][(85*288+140)*4]^=1;
+        Require(!LookGeometryMatches(leaking,baseline),"eye lead changes hair passed");
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing=new BundledReactionDrawing(original);
+        foreach(double dpi in new double[]{1,1.25,1.5,2})
+        foreach(var (key,apex) in new[]{("look-left",3),("look-right",6),("look-up",9),("look-down",12)})
+        {
+            drawing.SetDisplayScale(Math.Min(1,260*dpi/original.PixelHeight));
+            var rest=RenderMascotPixels(drawing.RestingImage,original,260,dpi);
+            var preview=CharacterReactionState.PreviewMotions[key];
+            int[] times=[0,60,120,180,420,480,540],order=[0,apex-2,apex-1,apex,apex-1,apex-2,0];
+            byte[]? last=null;
+            for(int i=0;i<order.Length;i++)
+            {
+                int cell=preview.Timeline.Cell(preview.TimelineTime(times[i]));
+                Require(cell==order[i],$"actual look preview {key}/{i}");
+                var image=drawing.Frame(preview.Artwork,0,0,0,cell);
+                Require(LookPixels((BitmapSource)BlinkSourceDrawing(image).ImageSource).AsSpan().SequenceEqual(frames[cell]),"exact authored look frame");
+                var pixels=RenderMascotPixels(image,original,260,dpi);
+                if(cell==0)Require(rest.AsSpan().SequenceEqual(pixels),"look starts and returns exactly normal");
+                if(last is not null)Require(!last.AsSpan().SequenceEqual(pixels),"adjacent look frames visible");
+                last=pixels;
+            }
+        }
+        CheckLookCustomPack(original,neutral);
+        Console.WriteLine("PASS directional look authored lead, native fixed body, preview sequence and actual legacy 16-direction pack");
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
         var neutral = new FormatConvertedBitmap(new CroppedBitmap(atlas,
             new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
         CheckStartupBowContinuity();
+        CheckLookContinuity();
         var failures = new List<string>();
         var body = new Int32Rect(0, 220, 288, 148);
         var crown = new Int32Rect(0, 0, 288, 115);
