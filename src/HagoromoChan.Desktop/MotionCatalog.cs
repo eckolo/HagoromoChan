@@ -3,17 +3,20 @@ namespace HagoromoChan.Desktop;
 // Identity describes the performance, never the event which selected it.
 // Additional IDs are migrated in stages; unmigrated recipes remain in the
 // legacy activation adapter, not as duplicated entries in this catalog.
-internal enum MotionId { Bow, CustomStartupBow, CustomCloseBow, Rest, Farewell, Wave, Jump, Failed, Review, MenuTilt, Curiosity, CustomCuriosity }
+internal enum MotionId { Bow, CustomStartupBow, CustomCloseBow, Rest, Farewell, Wave, Jump, Failed, Review, MenuTilt, Curiosity, CustomCuriosity, IdleLegacy, CustomIdle, Thinking, CustomThinking, Unread, CustomUnread, EyeBlink, UnreadBlink, DoubleBlink, Glance, Breeze }
 internal readonly record struct MotionRef(MotionId Id);
 internal enum MotionMarkerId { NoticeHoldEnd, GreetingStart, GestureEnd }
 internal readonly record struct MotionMarkerRef(MotionRef Motion, MotionMarkerId Marker);
+internal enum MotionAim { None, Wait, Cursor }
+internal readonly record struct WaitingGazeProfile(int RestMs, int MotionMs, int CycleMs);
 
 internal sealed record MotionPreviewBinding(string Key, string JapaneseName, string Purpose,
     bool FaceLeft = false, int StartMs = 0, int? LengthMs = null, double X = 0, double Y = 0);
 
 internal sealed record MotionData(string Artwork, ReactionTimeline Timeline, int? PreferredIntervalMs,
     MotionPreviewBinding? Preview = null, IReadOnlyList<MotionPreviewBinding>? AdditionalPreviews = null,
-    string? LeftArtwork = null, IReadOnlyDictionary<MotionMarkerId,int>? Markers = null)
+    string? LeftArtwork = null, IReadOnlyDictionary<MotionMarkerId,int>? Markers = null,
+    MotionAim Aim = MotionAim.None, WaitingGazeProfile? WaitingGaze = null, int? UnreadFrontMs = null)
 {
     internal IEnumerable<MotionPreviewBinding> PreviewBindings =>
         (Preview is null ? Enumerable.Empty<MotionPreviewBinding>() : new[]{Preview}).Concat(AdditionalPreviews ?? []);
@@ -51,6 +54,40 @@ internal static class MotionCatalog
             }));
     }
 
+    internal const string EyeBlinkArtwork = "eye-blink", UnreadBlinkArtwork = "unread-blink";
+    private static ReactionTimeline.Part[] BlinkCells(int closeMs,int closedMs,int openMs) =>
+        [new(closeMs,false,0,0,0),new(closedMs,false,0,0,1),new(openMs,false,0,0,0)];
+    private static readonly ReactionTimeline.Part[] SingleBlinkParts = BlinkCells(40,90,50);
+    private static readonly ReactionTimeline SingleBlink = new(false,SingleBlinkParts);
+    private static MotionData Thinking(bool custom)
+    {
+        const int rest=1400, cycle=6000;
+        ReactionTimeline.Part[] motion = custom ? [new(700,false,0,1)] :
+            [new(200,false,4d/48,20d/48),new(550,false,24d/48,24d/48),new(250,false,28d/48,44d/48)];
+        var motionMs=motion.Sum(p=>p.Ms);
+        var timeline = new ReactionTimeline(true,[new(rest,true,0,custom?0:4d/48),..motion,
+            new(cycle-rest-motionMs,true,custom?0:44d/48,custom?0:1)]);
+        return new("thinking",timeline,null,custom?null:new("thinking", "思案", "送った発言への回答を待っている間の思案",StartMs:rest,LengthMs:motionMs),
+            Aim:MotionAim.Wait,WaitingGaze:new(rest,motionMs,timeline.Duration));
+    }
+    private static MotionData Unread(bool custom)
+    {
+        const int front=6000, glance=1000;
+        var from=(double)front/(front+glance);
+        var timeline=new ReactionTimeline(true,new(front,true,0,custom?0:from),new(glance,false,custom?0:from,1));
+        return new("unread",timeline,null,custom?null:new("unread-front", "未読時の正面", "未読発言がある間の正面の待機姿勢",LengthMs:1000),
+            custom?null:Array.AsReadOnly(new MotionPreviewBinding[]
+            {
+                new("unread-left", "未読を左に見る", "未読待機中、左側にある未読の表示へ視線を向ける",StartMs:5800,X:-1),
+                new("unread-right", "未読を右に見る", "未読待機中、右側にある未読の表示へ視線を向ける",StartMs:5800,X:1),
+                new("unread-up", "未読を上に見る", "未読待機中、上側にある未読の表示へ視線を向ける",StartMs:5800,Y:-1),
+                new("unread-down", "未読を下に見る", "未読待機中、下側にある未読の表示へ視線を向ける",StartMs:5800,Y:1)
+            }),UnreadFrontMs:front);
+    }
+    internal static int UnreadCycleMs => Resolve(new(MotionId.Unread)).Timeline.Duration;
+    internal static int UnreadFrontMs => Resolve(new(MotionId.Unread)).UnreadFrontMs!.Value;
+    internal static double UnreadGlanceStart => (double)UnreadFrontMs/UnreadCycleMs;
+
     internal static IReadOnlyDictionary<MotionId, MotionData> Data { get; } =
         new System.Collections.ObjectModel.ReadOnlyDictionary<MotionId, MotionData>(new Dictionary<MotionId, MotionData>
         {
@@ -80,7 +117,25 @@ internal static class MotionCatalog
                 LeftArtwork:LocalMotionCells.TiltLeft),
             [MotionId.Curiosity] = Curiosity(),
             [MotionId.CustomCuriosity] = new(LocalMotionCells.PeekRight,DrawnGesture(115,400,120),null,
-                LeftArtwork:LocalMotionCells.PeekLeft)
+                LeftArtwork:LocalMotionCells.PeekLeft),
+            [MotionId.IdleLegacy] = new("idle",new(true,new(4650,true,0,4650d/4800),new(150,false,4650d/4800,1)),null,
+                new("idle-blink-legacy", "従来の瞬き", "標準立ち絵の旧方式。通常待機では再生しない",StartMs:4650)),
+            [MotionId.CustomIdle] = new("idle",new(true,new(800,true,0,0),new(200,false,0,1)),null),
+            [MotionId.Thinking] = Thinking(false),
+            [MotionId.CustomThinking] = Thinking(true),
+            [MotionId.Unread] = Unread(false),
+            [MotionId.CustomUnread] = Unread(true),
+            [MotionId.EyeBlink] = new(EyeBlinkArtwork,SingleBlink,30,
+                new("blink", "瞬き", "標準立ち絵の通常待機と新着ありの正面待機で、目元だけで一度瞬く")),
+            [MotionId.UnreadBlink] = new(UnreadBlinkArtwork,SingleBlink,30),
+            [MotionId.DoubleBlink] = new(EyeBlinkArtwork,new(false,[..SingleBlinkParts,new(130,true,0,0,ShowResting:true),..BlinkCells(35,65,45)]),30,
+                new("double-blink", "二度瞬き", "通常待機でときどき、開眼を挟んで二度瞬く")),
+            [MotionId.Glance] = new(LocalMotionCells.GlanceRight,new(false,new(65,false,0,0,0),new(85,false,0,0,1),new(850,true,0,0,2),new(85,false,0,0,1),new(65,false,0,0,0)),null,
+                new("glance-left", "左へちらり", "通常待機で左に注意が向き、一拍見てから戻る",FaceLeft:true),
+                Array.AsReadOnly(new MotionPreviewBinding[]{new("glance-right", "右へちらり", "通常待機で右に注意が向き、一拍見てから戻る")}),
+                LeftArtwork:LocalMotionCells.GlanceLeft),
+            [MotionId.Breeze] = new(LocalMotionCells.Breeze,new(false,new(200,false,0,0,0),new(520,true,0,0,1),new(260,false,0,0,2)),null,
+                new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る"))
         });
 
     internal static int ResolveMarker(MotionMarkerRef reference)

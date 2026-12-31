@@ -2,7 +2,7 @@ namespace HagoromoChan.Desktop;
 
 // One declaration per migrated activation. Motion refs may be many-to-one;
 // events own admission/coalescing, not artwork, time, or cadence.
-internal enum MotionTriggerId { RestFallback, ConversationOpened, ConversationClosed, AssistantArrival, SendFailed, SendAccepted, AppShutdown, InitialReady, MenuOpened, MascotConversationOpened, MascotConversationClosed }
+internal enum MotionTriggerId { RestFallback, ConversationOpened, ConversationClosed, AssistantArrival, SendFailed, SendAccepted, AppShutdown, InitialReady, MenuOpened, MascotConversationOpened, MascotConversationClosed, IdleBackground, ThinkingBackground, UnreadBackground, IdleBlink, UnreadBlink, IdleDoubleBlink, IdleGlanceLeft, IdleGlanceRight, IdleBreeze }
 // A standard-only early handoff is not a general yield point. The requested
 // trigger records a source performance and named boundaries, not milliseconds.
 internal sealed record MotionHandoff(MotionMarkerRef TrimTo, MotionMarkerRef YieldAt);
@@ -10,7 +10,7 @@ internal sealed record MotionTrigger(MotionTriggerId Id, ReactionPose Compatibil
     bool? Visible = null, bool Coalesce = false, ReactionPose? LegacyPreviewAlias = null,
     MotionRef? CustomMotion = null, bool WhileMenuOpen = false, int? ShutdownPlaybackLimitMs = null,
     int RestAfterMs = 0, string? PreviewKey = null, bool LegacyPreviewIncludesRest = false,
-    MotionHandoff? EarlyHandoff = null);
+    MotionHandoff? EarlyHandoff = null, MotionRef? StandardRuntimeMotion = null);
 
 internal static class MotionTriggerCatalog
 {
@@ -38,7 +38,17 @@ internal static class MotionTriggerCatalog
                     Visible:false,CustomMotion:new(MotionId.CustomCloseBow),ShutdownPlaybackLimitMs:450,
                     RestAfterMs:500,PreviewKey:"conversation-close",
                     EarlyHandoff:new(new(new(MotionId.Curiosity),MotionMarkerId.NoticeHoldEnd),
-                                     new(new(MotionId.Curiosity),MotionMarkerId.GreetingStart)))
+                                     new(new(MotionId.Curiosity),MotionMarkerId.GreetingStart))),
+                new(MotionTriggerId.IdleBackground,ReactionPose.Idle,new(MotionId.IdleLegacy),
+                    CustomMotion:new(MotionId.CustomIdle),StandardRuntimeMotion:new(MotionId.Rest)),
+                new(MotionTriggerId.ThinkingBackground,ReactionPose.Thinking,new(MotionId.Thinking),CustomMotion:new(MotionId.CustomThinking)),
+                new(MotionTriggerId.UnreadBackground,ReactionPose.Unread,new(MotionId.Unread),CustomMotion:new(MotionId.CustomUnread)),
+                new(MotionTriggerId.IdleBlink,ReactionPose.EyeBlink,new(MotionId.EyeBlink)),
+                new(MotionTriggerId.UnreadBlink,ReactionPose.EyeBlink,new(MotionId.UnreadBlink)),
+                new(MotionTriggerId.IdleDoubleBlink,ReactionPose.EyeBlinkDouble,new(MotionId.DoubleBlink)),
+                new(MotionTriggerId.IdleGlanceLeft,ReactionPose.EyeGlance,new(MotionId.Glance)),
+                new(MotionTriggerId.IdleGlanceRight,ReactionPose.EyeGlance,new(MotionId.Glance)),
+                new(MotionTriggerId.IdleBreeze,ReactionPose.Breeze,new(MotionId.Breeze))
             }.ToDictionary(t=>t.Id));
 
     internal static MotionTrigger Resolve(MotionTriggerId id)
@@ -47,6 +57,7 @@ internal static class MotionTriggerCatalog
             throw new InvalidOperationException($"Undefined motion trigger: {id}");
         _=MotionCatalog.Resolve(trigger.Motion);
         if (trigger.CustomMotion is MotionRef custom) _=MotionCatalog.Resolve(custom);
+        if (trigger.StandardRuntimeMotion is MotionRef standard) _=MotionCatalog.Resolve(standard);
         if (trigger.EarlyHandoff is { } rule &&
             (rule.TrimTo.Motion!=rule.YieldAt.Motion ||
              MotionCatalog.ResolveMarker(rule.TrimTo)>=MotionCatalog.ResolveMarker(rule.YieldAt)))

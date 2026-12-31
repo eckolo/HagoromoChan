@@ -15,6 +15,7 @@
     <Compile Include="../../src/HagoromoChan.Desktop/CharacterReactionState.cs" Link="Desktop/CharacterReactionState.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/MotionCatalog.cs" Link="Desktop/MotionCatalog.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/MotionTriggerCatalog.cs" Link="Desktop/MotionTriggerCatalog.cs" />
+    <Compile Include="../../src/HagoromoChan.Desktop/MotionIdleCatalog.cs" Link="Desktop/MotionIdleCatalog.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/ReaderWorkActivityEvidence.cs" Link="Desktop/ReaderWorkActivityEvidence.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/WorkActivityPlayback.cs" Link="Desktop/WorkActivityPlayback.cs" />
     <Compile Include="../../src/HagoromoChan.Desktop/CursorGaze.cs" Link="Desktop/CursorGaze.cs" />
