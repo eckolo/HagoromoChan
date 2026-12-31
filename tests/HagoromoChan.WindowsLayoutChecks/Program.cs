@@ -5079,7 +5079,7 @@ internal static class Program
         Require(MotionPatternCoverage.PreviewPatternsMatch() && MotionPatternCoverage.PosePatternsMatch(),
             "all motion preview and pose patterns have reviewed expectations");
         MotionPatternCoverage.AssertMotionDefinitions();
-        var keys = LocalMotionCells.Keys;
+        var keys = LocalMotionCells.StandardKeys;
         // The WPF wildcard resource declaration must not allow an additional
         // unregistered local-action sheet to escape the independent inventory.
         using (var resources = assembly.GetManifestResourceStream("HagoromoChan.Desktop.g.resources"))
@@ -5107,6 +5107,9 @@ internal static class Program
             // The live startup path warms all six Drawings before its clock.
             artwork.PrepareStandardLocalMotion(LocalMotionCells.Startup);
             Require(ReferenceEquals(idle,artwork.RestingImage), "preparing startup artwork cannot change the resting pose");
+            for (int cell=0;cell<6;cell++)
+                Require(ReferenceEquals(artwork.Frame(LocalMotionCells.Startup,0d,0d,0d,cell),
+                    artwork.Frame(LocalMotionCells.Close,0d,0d,0d,cell)),"both bow keys must use the same cached standard DrawingImage");
             var standingWaist = ReadWaistPixels(standing);
             var standingEyeX = IrisCenterX(standing);
             var standingHead = CuriosityHeadGeometry(standing);
@@ -5358,13 +5361,13 @@ internal static class Program
                 return RenderMascotPixels(image, original, 260, 1);
             }
 
-            var restStart = opening ? 980 : 635;
-            Require(!PixelsAt(restStart - 1).AsSpan().SequenceEqual(frontPixels), "the return drawing is still visible before rest");
-            foreach (var ms in new[] { restStart, restStart+65, restStart+265, restStart+499 })
+            var drawn=opening ? 980 : 1020;
+            Require(!PixelsAt(drawn-1).AsSpan().SequenceEqual(frontPixels), "the return drawing is still visible before rest");
+            foreach (var ms in new[] { drawn, drawn+65, drawn+265, drawn+499 })
                 Require(PixelsAt(ms).AsSpan().SequenceEqual(frontPixels),
                     $"the full character-click {(opening ? "open" : "close")} image must face front at {ms} ms");
-            Require(PixelsAt(restStart+500).AsSpan().SequenceEqual(frontPixels) &&
-                    PixelsAt(restStart+680).AsSpan().SequenceEqual(downPixels),
+            Require(PixelsAt(drawn+500).AsSpan().SequenceEqual(frontPixels) &&
+                    PixelsAt(drawn+680).AsSpan().SequenceEqual(downPixels),
                 "the nearby cursor turns the character from front to down after the neutral rest");
         }
     }

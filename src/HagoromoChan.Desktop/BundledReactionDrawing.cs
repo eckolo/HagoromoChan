@@ -159,6 +159,7 @@ internal sealed class BundledReactionDrawing
 
     public ImageSource LocalFrame(string key, int index)
     {
+        key = LocalMotionCells.StandardKeyFor(key);
         var work = key == WorkActivityCells.Artwork;
         var count = work ? WorkActivityCells.Count : LocalMotionCells.CountFor(key);
         // The converted old progress-based gestures still leave the previous

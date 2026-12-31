@@ -233,6 +233,10 @@ public partial class MainWindow : Window
         // the user action has already changed the conversation surface.
         if (visible && waveOnOpen && !mascotClick && AnimationsEnabled)
             _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Wave);
+        // Closing uses the same standard bow cache. Prepare it before
+        // starting the clock when startup did not already warm the cells.
+        if (!visible && mascotClick && AnimationsEnabled)
+            _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Startup);
         _reactions.ConversationChanged(wasVisible, visible, Environment.TickCount64, waveOnOpen, mascotClick,
             conversationOffsetX);
     }
