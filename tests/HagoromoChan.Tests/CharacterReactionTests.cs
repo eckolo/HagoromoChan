@@ -565,8 +565,8 @@ internal static class CharacterReactionTests
         var other = New();
         other.ConversationChanged(false,true,1100,mascotClick:true,conversationOffsetX:-20);
         Check(other.Sample(1100) is {Pose:ReactionPose.ConversationOpen, Artwork:LocalMotionCells.PeekLeft, ArtworkCell:0} &&
-              other.Sample(1345).ArtworkCell == 1,
-            "M124 actual conversation opening remains enabled at its new boundary");
+              other.Sample(1345).ArtworkCell == 2,
+            "M124 actual two-stage conversation opening remains enabled at its new boundary");
         var preview=CharacterReactionState.PreviewMotions["confusion"];
         Check(preview.Timeline.Cell(0)==0 && preview.Timeline.Cell(560)==5,
             "explicit confusion review preview is retained while actual automatic causes are paused");
@@ -1182,8 +1182,8 @@ internal static class CharacterReactionTests
         Check(held.Pose == ReactionPose.ConversationOpen && window.Sample(1029).Pose == ReactionPose.ConversationOpen,
             "closing does not cut off the already-started protected chest greeting");
         Check(window.Sample(1030).Pose == ReactionPose.ConversationClose, "close follows the completed open");
-        Check(window.Sample(1245) is { Pose: ReactionPose.ConversationClose, Artwork: LocalMotionCells.Close, ArtworkCell: 1 },
-            "close uses a small nod instead of a shutdown farewell");
+        Check(window.Sample(1245) is { Pose: ReactionPose.ConversationClose, Artwork: LocalMotionCells.Startup, ArtworkCell: 3 },
+            "close uses the shared bow instead of a shutdown farewell");
         window.BeginShutdown(1695, true);
         Check(window.Sample(1695).Pose == ReactionPose.Shutdown, "normal shutdown retains its existing dedicated farewell");
 
@@ -1196,7 +1196,7 @@ internal static class CharacterReactionTests
             (LocalMotionCells.TiltLeft, 740, 0, x => x.ObserveMenu(true, 1, 0)),
             (LocalMotionCells.PeekLeft, 980, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: -20)),
             (LocalMotionCells.PeekRight, 980, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true)),
-            (LocalMotionCells.Close, 635, 500, x => x.ConversationChanged(true, false, 0, mascotClick: true))
+            (LocalMotionCells.Startup, 1020, 500, x => x.ConversationChanged(true, false, 0, mascotClick: true))
         };
         foreach (var (key, drawnMs, restMs, start) in definitions)
         {
@@ -1239,8 +1239,11 @@ internal static class CharacterReactionTests
         // longer than that; this proves the schedule, not actual WPF presentation.
         for (int offset = 0; offset < 30; ++offset)
         for (int missed = -1; missed < 35; ++missed)
+        foreach (bool closing in new[]{false,true})
         {
-            var motion = new CharacterReactionState(); motion.ObserveStartup(true,true,0);
+            var motion = new CharacterReactionState();
+            if (closing) motion.ConversationChanged(true,false,0,mascotClick:true);
+            else motion.ObserveStartup(true,true,0);
             var observed = new List<int>(); int n = 0;
             for (int t = offset; t < 1020; t += 30, ++n)
             {
@@ -1252,6 +1255,38 @@ internal static class CharacterReactionTests
             Check(observed.SequenceEqual(new[] {0,1,2,3,2,4,5}),
                 $"bow at nominal sampling offset {offset}, missed tick {missed}");
         }
+        var startupShared=new CharacterReactionState();startupShared.ObserveStartup(true,true,0);
+        var closingShared=new CharacterReactionState();closingShared.ConversationChanged(true,false,0,mascotClick:true);
+        for(int ms=0;ms<1020;++ms)
+        {
+            var a=startupShared.Sample(ms);var b=closingShared.Sample(ms);
+            Check(a.Pose==ReactionPose.StartupBow && b.Pose==ReactionPose.ConversationClose &&
+                a.Artwork==LocalMotionCells.Startup && b.Artwork==a.Artwork && b.ArtworkCell==a.ArtworkCell &&
+                a.SamplingIntervalMs==30 && b.SamplingIntervalMs==30,"same standard bow phase on distinct event");
+        }
+        Check(closingShared.Sample(1020).Artwork=="frozen" && closingShared.Sample(1519).Artwork=="frozen" &&
+            closingShared.Sample(1520).Pose==ReactionPose.Idle,"close keeps its separate neutral rest");
+        var closeAfterStartup=new CharacterReactionState();closeAfterStartup.ObserveStartup(true,true,0);
+        closeAfterStartup.ConversationChanged(true,false,10,mascotClick:true);
+        Check(closeAfterStartup.Sample(1019).Pose==ReactionPose.StartupBow &&
+            closeAfterStartup.Sample(1020) is {Pose:ReactionPose.ConversationClose,Artwork:LocalMotionCells.Startup,ArtworkCell:0},
+            "shared artwork does not coalesce distinct startup and user close events");
+        var quickReopen=new CharacterReactionState();quickReopen.ConversationChanged(false,true,0,mascotClick:true);
+        quickReopen.ConversationChanged(true,false,20,mascotClick:true);
+        quickReopen.ConversationChanged(false,true,40,mascotClick:true);
+        Check(quickReopen.Sample(979).Pose==ReactionPose.ConversationOpen && quickReopen.Sample(980).Pose!=ReactionPose.ConversationClose,
+            "reopening before a queued close expires suppresses the stale close event despite shared artwork");
+        var customClose=new CharacterReactionState(customArtwork:true);
+        customClose.ConversationChanged(true,false,0,mascotClick:true);
+        Check(customClose.Sample(114) is {Artwork:LocalMotionCells.Close,ArtworkCell:0,SamplingIntervalMs:50} &&
+            customClose.Sample(115).ArtworkCell==1 && customClose.Sample(514).ArtworkCell==1 &&
+            customClose.Sample(515).ArtworkCell==2 && customClose.Sample(634).ArtworkCell==2 &&
+            customClose.Sample(635).Artwork=="frozen" && customClose.Sample(1135).Pose==ReactionPose.Idle,
+            "custom close preserves old key, three-cell timing, 50ms cadence and rest");
+        var closingLimit=new CharacterReactionState();closingLimit.ConversationChanged(true,false,0,mascotClick:true);
+        closingLimit.BeginShutdown(0,true);
+        Check(closingLimit.Sample(449).Pose==ReactionPose.ConversationClose && closingLimit.Sample(450).Pose==ReactionPose.Shutdown,
+            "separate close shutdown bound of 450ms is not extended to startup's 710");
         // Negative timing control: a required 20 ms intermediate pose at
         // 25--45 ms is invisible at the old 0/50/100 ms sampling cadence.
         var tooFast = new ReactionTimeline(false, new ReactionTimeline.Part(25,false,0,0,0),
@@ -1299,13 +1334,13 @@ internal static class CharacterReactionTests
             state.ConversationChanged(true,false,closedAt,mascotClick:true);
             Check(state.Sample(379) is {Pose:ReactionPose.ConversationOpen,ArtworkCell:2},
                 "even an early close finishes the standing gaze return, not a chest gesture");
-            Check(state.Sample(380) is {Pose:ReactionPose.ConversationClose,ArtworkCell:0,ElapsedMs:0},
+            Check(state.Sample(380) is {Pose:ReactionPose.ConversationClose,Artwork:LocalMotionCells.Startup,ArtworkCell:0,ElapsedMs:0},
                 "explicit early close uses the existing nod at the safe stage boundary");
             Check(state.Sample(980).Pose==ReactionPose.ConversationClose,
                 "the omitted chest greeting is never replayed");
         }
         var lateTick=Open();lateTick.ConversationChanged(true,false,300,mascotClick:true);
-        Check(lateTick.Sample(460) is {Pose:ReactionPose.ConversationClose,ArtworkCell:0},
+        Check(lateTick.Sample(460) is {Pose:ReactionPose.ConversationClose,Artwork:LocalMotionCells.Startup,ArtworkCell:0},
             "a late sample can never publish the omitted chest gesture");
         foreach(long closedAt in new long[]{380,500,860})
         {
@@ -1358,7 +1393,7 @@ internal static class CharacterReactionTests
             "non-mascot close retains its prior behavior");
         var legacy=Open(custom:true);legacy.ConversationChanged(true,false,300,mascotClick:true);
         Check(legacy.Sample(380).ArtworkCell==1 && legacy.Sample(634).ArtworkCell==2 &&
-              legacy.Sample(635).Pose==ReactionPose.ConversationClose,
+              legacy.Sample(635) is {Pose:ReactionPose.ConversationClose,Artwork:LocalMotionCells.Close,ArtworkCell:0,SamplingIntervalMs:50},
             "custom-pack original three-cell timeline retains its first yield");
     }
 
@@ -1382,10 +1417,10 @@ internal static class CharacterReactionTests
                 return state.Sample(now);
             }
 
-            var key = opened ? LocalMotionCells.PeekRight : LocalMotionCells.Close;
-            Check(At(0).Artwork == key && At(300).ArtworkCell == (opened ? 2 : 1) && At(opened ? 979 : 634).ArtworkCell == (opened ? 4 : 2),
+            var key = opened ? LocalMotionCells.PeekRight : LocalMotionCells.Startup;
+            Check(At(0).Artwork == key && At(300).ArtworkCell == (opened ? 2 : 3) && At(opened ? 979 : 1019).ArtworkCell == (opened ? 4 : 5),
                 $"the click starts the {key} motion while the pointer qualifies for downward gaze");
-            var restStart = opened ? 980 : 635;
+            var restStart = opened ? 980 : 1020;
             foreach (var elapsed in new[] { restStart, restStart+15, restStart+65, restStart+215, restStart+365, restStart+465, restStart+499 })
                 Check(At(elapsed) is { Artwork: "frozen", ArtworkCell: -1, GazeX: 0, GazeY: 0 },
                     $"neutral between the last {key} drawing and cursor tracking at {elapsed} ms");
@@ -1403,11 +1438,11 @@ internal static class CharacterReactionTests
         var reply = new CharacterReactionState();
         reply.SendAccepted("request", 0);
         reply.ConversationChanged(true, false, 100, mascotClick: true);
-        Check(reply.Sample(800).Artwork == LocalMotionCells.Close && reply.WaitingForReply,
+        Check(reply.Sample(800).Artwork == LocalMotionCells.Startup && reply.WaitingForReply,
             "a close queued behind send acceptance starts when review finishes");
-        Check(reply.Sample(1435).Artwork == "frozen", "the rest starts when this queued nod finishes drawing");
-        reply.Receive([Row(1, "received", "request")], 1500);
-        Check(!reply.WaitingForReply && reply.Sample(1500).Pose == ReactionPose.Jump,
+        Check(reply.Sample(1820).Artwork == "frozen", "the rest starts when this queued nod finishes drawing");
+        reply.Receive([Row(1, "received", "request")], 1900);
+        Check(!reply.WaitingForReply && reply.Sample(1900).Pose == ReactionPose.Jump,
             "reply bookkeeping and its incoming animation take priority during a neutral rest");
 
         var repeatedClick = new CharacterReactionState();
@@ -1440,14 +1475,14 @@ internal static class CharacterReactionTests
         left.ObserveCursor((0, 1));
         left.Sample(700);
         left.ObserveCursor(null);
-        Check(left.Sample(1135).Pose == ReactionPose.Idle, "a departed cursor cannot force a downward look after rest");
+        Check(left.Sample(1520).Pose == ReactionPose.Idle, "a departed cursor cannot force a downward look after rest");
 
         var exiting = new CharacterReactionState();
         exiting.ConversationChanged(true, false, 0, mascotClick: true);
-        Check(exiting.Sample(635).Artwork == "frozen", "neutral before an exit request");
-        exiting.BeginShutdown(690, animate: true);
-        Check(exiting.Sample(690).Pose == ReactionPose.Shutdown, "normal exit immediately owns the neutral boundary");
-        exiting.Sample(1390);
+        Check(exiting.Sample(1020).Artwork == "frozen", "neutral before an exit request");
+        exiting.BeginShutdown(1075, animate: true);
+        Check(exiting.Sample(1075).Pose == ReactionPose.Shutdown, "normal exit immediately owns the neutral boundary");
+        exiting.Sample(1775);
         Check(exiting.ShutdownReady, "the farewell finishes on its original deadline");
     }
 

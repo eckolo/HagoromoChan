@@ -96,7 +96,12 @@ internal static class MotionPreviewChecks
                 definition.TimelineTime(definition.DurationMs - 1) >= definition.Timeline.Duration)
                 throw new InvalidOperationException($"Unplayable or out-of-range preview definition: {key}");
         }
-        if (!LocalMotionCells.Keys.All(key => motion.Values.Any(definition => definition.Artwork == key)))
+        var bow = motion["startup-bow"]; var close = motion["conversation-close"];
+        if (!ReferenceEquals(bow.Timeline,close.Timeline) || bow.Artwork != LocalMotionCells.Startup || close.Artwork != bow.Artwork ||
+            bow.DurationMs != 1020 || close.DurationMs != bow.DurationMs ||
+            MotionPatternCoverage.ResourcePatternsMatch(LocalMotionCells.StandardKeys.Append(LocalMotionCells.Close)))
+            throw new InvalidOperationException("The two bow events must share one standard timeline/asset, not copied data or an extra resource.");
+        if (!LocalMotionCells.StandardKeys.All(key => motion.Values.Any(definition => definition.Artwork == key)))
             throw new InvalidOperationException("A bundled local motion is absent from the catalog.");
         var blink = motion["idle-blink-legacy"];
         if (blink.Timeline.Progress(blink.TimelineTime(0)) != 4650d / 4800 ||

@@ -42,10 +42,12 @@
 
 `WorkActivity/{takeout,reading,onehand,writing,magic,bridges}.png` は[全身協調作画レビュー](../../../artwork-review/m108-work-activity/pose-to-pose/README.md)の六つのatlas。通常セルを加えた論理キー `work-activity` の全32セル、元の288×368/足144,360を使う。取り出し・展開・片手共有・読む・書く・術式・収納の方向付き経路、筆接触／術式形成の保護位相は `WorkActivityPlayback.cs`。素材や期限が不明なら専用姿勢を開始しない。書く・術式は通常運用での状態根拠未提供のため単発確認に限定する。
 
-## 起動時のお辞儀（標準）
+## お辞儀（標準・起動と会話窓閉鎖で共通）
 
 `LocalActions/startup-bow.png` は288×368の6セル、同じ足アンカー。実順は0→1→2→3→2→4→5、露出60/65/75/600/65/85/70ms（1020ms）。描き分けた顔・髪・襟の連続性を優先した原画登録で、アプリ内でポーズを伸縮・混合しない。従来のカスタムパック3セル・200/600/220msの定義は維持。標準起動前にアトラスと各Drawingを準備する。元絵・根拠・負対照・原寸および標準表示の再生は [連続性改善](../../../artwork-review/startup-bow/continuity/README.md)。
 
 ## 標準の半閉眼
 
 `MascotHalfBlink.png` は元の正面と同じ288×368の登録画像。新しい上まぶたの曲線で上の瞳を覆い、その下に残る虹彩は無変形・無移動。目の2矩形以外は元画と完全一致。通常・未読・二度瞬きの半閉じ/半開きに共通利用し、完全閉眼・legacy単発確認は既存素材を維持する。作画手順・旧48%負対照・原寸/標準明暗の確認は [半閉眼](../../../artwork-review/standard-blink/README.md)。
+
+会話窓をキャラクタークリックで閉じる場合も同じ標準 `startup-bow.png` の六セル・1020msの定義を参照。同梱の別 `conversation-close.png` は廃止し、追加のコピーを作らない。カスタムパック中の `startup-bow` と `conversation-close` キー及び旧3セル・個別露出は維持。

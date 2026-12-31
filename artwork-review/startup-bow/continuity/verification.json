@@ -20,8 +20,8 @@
       "width": 234,
       "hairCenter": 140.5,
       "faceCenter": [
-        144.61255924170615,
-        165.7244075829384
+        144.6451231060606,
+        165.79829545454547
       ],
       "petalCenter": [
         81.04406779661016,
@@ -35,8 +35,8 @@
       "width": 234,
       "hairCenter": 140.5,
       "faceCenter": [
-        143.80700822936024,
-        174.9508893018317
+        143.84609271523178,
+        175.00317880794702
       ],
       "petalCenter": [
         76.76981132075471,
@@ -50,8 +50,8 @@
       "width": 231,
       "hairCenter": 141.0,
       "faceCenter": [
-        144.25411334552103,
-        179.1491250979368
+        144.2251484637232,
+        179.47430932093985
       ],
       "petalCenter": [
         74.48178137651821,
@@ -65,8 +65,8 @@
       "width": 232,
       "hairCenter": 142.5,
       "faceCenter": [
-        144.05505909484,
-        182.03228596137217
+        144.130060292851,
+        182.12345679012347
       ],
       "petalCenter": [
         74.63786008230453,
@@ -80,8 +80,8 @@
       "width": 235,
       "hairCenter": 142.0,
       "faceCenter": [
-        144.60502692998205,
-        171.97127468581687
+        144.61438408569242,
+        172.14205559806172
       ],
       "petalCenter": [
         77.52836879432624,
@@ -95,8 +95,8 @@
       "width": 237,
       "hairCenter": 141.0,
       "faceCenter": [
-        143.77904040404042,
-        166.86944444444444
+        143.8155510820332,
+        167.01207851031705
       ],
       "petalCenter": [
         79.01980198019803,
@@ -124,7 +124,87 @@
     85,
     70
   ],
-  "negativeControls": 5,
+  "negativeControls": 11,
+  "collarContinuity": [
+    {
+      "cell": 0,
+      "changedPixels": 1086,
+      "changedBounds": [
+        111,
+        186,
+        184,
+        218
+      ],
+      "oldInteriorAlphaBelow230": 371,
+      "newInteriorAlphaBelow230": 0,
+      "chinMaxChannelDelta": 0
+    },
+    {
+      "cell": 1,
+      "changedPixels": 1095,
+      "changedBounds": [
+        112,
+        186,
+        184,
+        218
+      ],
+      "oldInteriorAlphaBelow230": 190,
+      "newInteriorAlphaBelow230": 0,
+      "chinMaxChannelDelta": 2
+    },
+    {
+      "cell": 2,
+      "changedPixels": 1210,
+      "changedBounds": [
+        112,
+        186,
+        184,
+        218
+      ],
+      "oldInteriorAlphaBelow230": 52,
+      "newInteriorAlphaBelow230": 0,
+      "chinMaxChannelDelta": 1
+    },
+    {
+      "cell": 3,
+      "changedPixels": 1065,
+      "changedBounds": [
+        112,
+        186,
+        184,
+        221
+      ],
+      "oldInteriorAlphaBelow230": 0,
+      "newInteriorAlphaBelow230": 0,
+      "chinMaxChannelDelta": 2
+    },
+    {
+      "cell": 4,
+      "changedPixels": 1196,
+      "changedBounds": [
+        111,
+        186,
+        184,
+        218
+      ],
+      "oldInteriorAlphaBelow230": 258,
+      "newInteriorAlphaBelow230": 0,
+      "chinMaxChannelDelta": 2
+    },
+    {
+      "cell": 5,
+      "changedPixels": 1192,
+      "changedBounds": [
+        111,
+        186,
+        184,
+        218
+      ],
+      "oldInteriorAlphaBelow230": 270,
+      "newInteriorAlphaBelow230": 0,
+      "chinMaxChannelDelta": 2
+    }
+  ],
   "apngDecoded": "native/dark/light exact pixels and duration",
-  "spriteSha256": "28d7ce305a5f4e91bd50c8754d00866e15afb4e2902fc8540cf92f3296463170"
+  "spriteSha256": "4d103bc9a57ee3a7abe8fd9f0a3c1d9a27ed9849f2516b2df64c7157b787947b"
 }

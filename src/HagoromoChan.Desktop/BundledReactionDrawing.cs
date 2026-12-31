@@ -159,6 +159,9 @@ internal sealed class BundledReactionDrawing
 
     public ImageSource LocalFrame(string key, int index)
     {
+        // Canonicalize before indexing and caching: both bow event names load
+        // the very same bitmap cells and DrawingImage instances.
+        key = LocalMotionCells.StandardKeyFor(key);
         var work = key == WorkActivityCells.Artwork;
         var count = work ? WorkActivityCells.Count : LocalMotionCells.CountFor(key);
         if ((!work && !LocalMotionCells.Contains(key)) || index < 0 || index >= count)

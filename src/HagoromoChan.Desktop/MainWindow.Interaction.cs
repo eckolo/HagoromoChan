@@ -229,6 +229,10 @@ public partial class MainWindow : Window
             if (target.Width > 0 && mascot.Width > 0)
                 conversationOffsetX = (target.X + target.Width / 2.0) - (mascot.X + mascot.Width / 2.0);
         }
+        // Closing uses the same standard bow cache. Prepare it before
+        // starting the clock when startup did not already warm the cells.
+        if (!visible && mascotClick && AnimationsEnabled)
+            _reactionArtwork.PrepareStandardLocalMotion(LocalMotionCells.Startup);
         _reactions.ConversationChanged(wasVisible, visible, Environment.TickCount64, waveOnOpen, mascotClick,
             conversationOffsetX);
     }
