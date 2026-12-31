@@ -37,7 +37,7 @@ internal static class WorkActivityChecks
         Check(!WorkActivityCells.CanYield(C.BrushTouch) && !WorkActivityCells.CanYield(C.BrushStroke) &&
             !WorkActivityCells.CanYield(C.SpellForm) && WorkActivityCells.CanYield(C.SpellHold) &&
             WorkActivityCells.CanYield(C.ReadDown),"contact and forming protected; settled pose yields");
-        var expectedDurations = new[]{1,105,115,140,130,140,140,160,1000,220,200,220,120,120,120,380,120,260,140,120,130,180,140,180,160,200,550,200,90,80,80,100};
+        var expectedDurations = new[]{1,105,115,140,130,140,140,160,1000,640,640,560,120,120,120,600,120,520,140,120,130,180,140,180,210,300,1050,280,90,120,120,150};
         Check(Enum.GetValues<C>().Select(WorkActivityCells.Duration).SequenceEqual(expectedDurations),"independent frame exposures");
         var research = CharacterReactionState.PreviewMotions["work-research"];
         var transitions = CharacterReactionState.PreviewMotions["work-transitions"];
@@ -47,6 +47,29 @@ internal static class WorkActivityChecks
         Check(Enumerable.Range(0,transitions.DurationMs).Select(i=>transitions.Timeline.Cell(i)).ToHashSet().Contains((int)C.SpellForm) &&
             Enumerable.Range(0,transitions.DurationMs).Select(i=>transitions.Timeline.Cell(i)).ToHashSet().Contains((int)C.BrushTouch),
             "approved special poses available to one-shot preview");
+
+        // The actual preview catalog must preserve anticipation, settled holds,
+        // return and interruption boundaries at every time sample, not only
+        // make the corresponding cells reachable.
+        void Segment(ReactionTimeline clip, int start, params (C Cell,int Ms,bool Yield)[] phases)
+        {
+            foreach(var phase in phases)
+            {
+                for(var ms=start;ms<start+phase.Ms;ms++)
+                    Check(clip.Cell(ms)==(int)phase.Cell && clip.CanYieldAt(ms)==phase.Yield,
+                        $"preview phase {phase.Cell} at {ms}: authored exposure and handoff");
+                start+=phase.Ms;
+            }
+        }
+        Segment(research.Timeline,2020,(C.GlanceLeftBridge,120,false),(C.GazeLeft,640,true),
+            (C.GlanceLeftBridge,120,false),(C.ReadDown,1000,true));
+        Segment(research.Timeline,5020,(C.GlanceRightBridge,120,false),(C.GazeRight,640,true),
+            (C.GlanceRightBridge,120,false),(C.ReadDown,1000,true));
+        Segment(transitions.Timeline,5040,(C.SpellRaiseBridge,150,false),(C.SpellHand,210,false),
+            (C.SpellForm,300,false),(C.SpellHold,1050,true),(C.SpellDisperse,280,false),
+            (C.SpellHand,210,false),(C.SpellRaiseBridge,150,false),(C.ReleaseStart,120,true));
+        Check(research.DurationMs==12320 && transitions.DurationMs==19100,
+            "both product clips use intentional phases; no extra duplicate/hold");
     }
 
     public static void Playback()
@@ -58,6 +81,38 @@ internal static class WorkActivityChecks
             s.Sample(1020);
             return s;
         }
+        // Use the live playback, not the preview timeline, to exercise the
+        // same corrected eye-led phases and its existing priority latch.
+        WorkActivityPlayback ReachLeftBridge()
+        {
+            var live = new WorkActivityPlayback();
+            live.Start(0);
+            for(long ms=1;ms<=7020;ms++) live.Advance(ms,true,false);
+            Check(live.Frame(7020).ArtworkCell==(int)C.GlanceLeftBridge,"first variation after 7 s dwell");
+            return live;
+        }
+        var held=ReachLeftBridge();
+        held.Advance(7139,true,false);
+        Check(held.Frame(7139).ArtworkCell==(int)C.GlanceLeftBridge,"bridge retains exposure");
+        held.Advance(7140,true,false);
+        held.Advance(7779,true,false);
+        Check(held.Frame(7779).ArtworkCell==(int)C.GazeLeft,"left settled reading hold");
+        held.Advance(7780,true,false);
+        Check(held.Frame(7780).ArtworkCell==(int)C.GlanceLeftBridge,"ordinary gaze returns at the authored boundary");
+        // Priority can cut the long settled hold instead of waiting for it.
+        var midHold=ReachLeftBridge();
+        midHold.Advance(7140,true,false);
+        midHold.Advance(7300,true,true);
+        Check(midHold.Frame(7300).ArtworkCell==(int)C.GlanceLeftBridge,"priority immediately leaves the settled gaze");
+        var interrupted=ReachLeftBridge();
+        interrupted.Advance(7040,true,true);
+        Check(interrupted.Frame(7040).ArtworkCell==(int)C.GlanceLeftBridge,"priority preserves protected bridge");
+        interrupted.Advance(7139,true,false);
+        Check(interrupted.Frame(7139).ArtworkCell==(int)C.GlanceLeftBridge,"latched until safe return");
+        interrupted.Advance(7140,true,false);
+        Check(interrupted.Frame(7140).ArtworkCell==(int)C.ReadDown,"priority exits via center even if eligibility returns");
+        for(long ms=7141;ms<=9500;ms++) interrupted.Advance(ms,true,false);
+        Check(!interrupted.Active,"priority cancellation reaches idle with no restart");
         var state=New();
         state.ObserveReaderActivity("op",2100,1100);
         state.ObserveReaderActivity("op",2600,1600);

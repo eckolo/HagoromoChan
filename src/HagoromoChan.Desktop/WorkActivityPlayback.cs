@@ -21,8 +21,20 @@ internal static class WorkActivityCells
         new("magic", Cell.SpellHand, 4), new("bridges", Cell.CenterScroll, 4)
     });
     public const int Count = 32;
+    // Time for the intentional pose, not an across-the-board speed factor.
+    // The reading bridges are quick eye-led transitions; it is the destination
+    // that needs time to read. Likewise, let the raised hand prepare, the spell
+    // form, settle and dissipate before recovering the hand. Do not stretch
+    // ordinary writing, storage or blink, or move the live 7 s variation clock.
     private static readonly int[] Exposure =
-        [1,105,115,140,130,140,140,160,1000,220,200,220,120,120,120,380,120,260,140,120,130,180,140,180,160,200,550,200,90,80,80,100];
+    [
+        1,105,115,140,130,140,140,160, // takeout / storage
+        1000,640,640,560,120,        // reading / gaze / blink
+        120,120,600,120,520,140,     // point / think
+        120,130,180,140,180,         // writing
+        210,300,1050,280,            // spell hand / form / hold / disperse
+        90,120,120,150               // center / eye-led bridges / spell raise
+    ];
 
     public static int Duration(Cell cell) => Exposure[(int)cell];
     public static bool CanYield(Cell c) => c is Cell.Idle or Cell.OpenScroll or Cell.ReadDown or Cell.GazeLeft or

@@ -265,13 +265,13 @@
   "product_paths": {
     "work-research": {
       "frames": 40,
-      "duration_ms": 10740,
+      "duration_ms": 12320,
       "decode_exact": true,
       "max_adjacent_head_x": 11.11198076270989
     },
     "work-transitions": {
       "frames": 81,
-      "duration_ms": 16740,
+      "duration_ms": 19100,
       "decode_exact": true,
       "max_adjacent_head_x": 11.11198076270989
     }
