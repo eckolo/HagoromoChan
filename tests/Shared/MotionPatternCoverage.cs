@@ -85,7 +85,7 @@ internal static class MotionPatternCoverage
             throw new InvalidOperationException("Bow activations must reference IDs, not duplicate inline data.");
         var dataField=typeof(CharacterReactionState).GetField("MotionDataRegistry",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
         if(dataField?.GetValue(null) is not System.Collections.IDictionary data ||
-           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review"}))
+           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review","MenuTilt","Curiosity","CustomCuriosity"}))
             throw new InvalidOperationException("Independent motion data registry is not exact.");
 
         // Independently enumerate only the migrated triggers; the other
@@ -98,7 +98,11 @@ internal static class MotionPatternCoverage
             (MotionTriggerId.AssistantArrival,ReactionPose.Jump,MotionId.Jump),
             (MotionTriggerId.SendFailed,ReactionPose.Failed,MotionId.Failed),
             (MotionTriggerId.SendAccepted,ReactionPose.Review,MotionId.Review),
-            (MotionTriggerId.AppShutdown,ReactionPose.Shutdown,MotionId.Farewell)
+            (MotionTriggerId.AppShutdown,ReactionPose.Shutdown,MotionId.Farewell),
+            (MotionTriggerId.InitialReady,ReactionPose.StartupBow,MotionId.Bow),
+            (MotionTriggerId.MenuOpened,ReactionPose.MenuPeek,MotionId.MenuTilt),
+            (MotionTriggerId.MascotConversationOpened,ReactionPose.ConversationOpen,MotionId.Curiosity),
+            (MotionTriggerId.MascotConversationClosed,ReactionPose.ConversationClose,MotionId.Bow)
         };
         if (!ReferenceEquals(data,MotionCatalog.Data) ||
             !CoversExactly(MotionTriggerCatalog.Triggers.Keys.Select(k=>k.ToString()),expected.Select(e=>e.Trigger.ToString())) ||
@@ -114,7 +118,9 @@ internal static class MotionPatternCoverage
                 Value(activation,"TriggerId")?.ToString()!=row.Trigger.ToString() ||
                 Value(activation,"DataId")?.ToString()!=row.Motion.ToString() ||
                 Value(activation,"InlineArtwork") is not null || Value(activation,"InlineTimeline") is not null ||
-                Value(activation,"CustomTimeline") is not null || !ReferenceEquals(Value(activation,"Timeline"),recipe.Timeline) ||
+                Value(activation,"CustomTimeline") is not null || Value(activation,"InlineLeftArtwork") is not null ||
+                (trigger.LegacyPreviewIncludesRest ? !ReferenceEquals(Value(activation,"Timeline"),Value(activation,"ProjectedTimeline"))
+                    : !ReferenceEquals(Value(activation,"Timeline"),recipe.Timeline)) ||
                 !Equals(Value(activation,"Artwork"),recipe.Artwork))
                 throw new InvalidOperationException("Migrated activation must use exactly its independent expected reference.");
         }
@@ -130,6 +136,47 @@ internal static class MotionPatternCoverage
         try { _=MotionTriggerCatalog.Resolve((MotionTriggerId)(-1)); throw new ArgumentException("Missing trigger accepted."); }
         catch(InvalidOperationException) { }
 
+        var openTrigger=MotionTriggerCatalog.Resolve(MotionTriggerId.MascotConversationOpened);
+        var closeTrigger=MotionTriggerCatalog.Resolve(MotionTriggerId.MascotConversationClosed);
+        var readyTrigger=MotionTriggerCatalog.Resolve(MotionTriggerId.InitialReady);
+        var menuTrigger=MotionTriggerCatalog.Resolve(MotionTriggerId.MenuOpened);
+        if(openTrigger.CustomMotion!=new MotionRef(MotionId.CustomCuriosity) || openTrigger.RestAfterMs!=500 ||
+            !openTrigger.LegacyPreviewIncludesRest || openTrigger.ShutdownPlaybackLimitMs!=440 ||
+            closeTrigger.CustomMotion!=new MotionRef(MotionId.CustomCloseBow)||closeTrigger.RestAfterMs!=500||
+            closeTrigger.ShutdownPlaybackLimitMs!=450 || closeTrigger.LegacyPreviewIncludesRest ||
+            readyTrigger.CustomMotion!=new MotionRef(MotionId.CustomStartupBow)||readyTrigger.RestAfterMs!=0||
+            readyTrigger.ShutdownPlaybackLimitMs!=710 || menuTrigger.ShutdownPlaybackLimitMs!=580 ||
+            !menuTrigger.WhileMenuOpen || !menuTrigger.Coalesce || menuTrigger.CustomMotion is not null ||
+            !ReferenceEquals(MotionCatalog.Resolve(readyTrigger.Motion),MotionCatalog.Resolve(closeTrigger.Motion)))
+            throw new InvalidOperationException("Local activation, custom variants and event-specific rest/limits must remain independent.");
+        var source=MotionCatalog.Resolve(openTrigger.Motion);
+        var legacy=MotionCatalog.Resolve(openTrigger.CustomMotion!.Value);
+        if(source.Timeline.Duration!=1300 || legacy.Timeline.Duration!=635 || source.LeftArtwork!="peek-left" ||
+            legacy.LeftArtwork!="peek-left" || source.Artwork!="peek-right" || legacy.Artwork!="peek-right" ||
+            source.Markers is null || !CoversExactly(source.Markers.Keys.Select(k=>k.ToString()),new[]{"NoticeHoldEnd","GreetingStart","GestureEnd"}) ||
+            legacy.Markers is not null || !ReferenceEquals(source.Timeline,MotionCatalog.Resolve(new(MotionId.Curiosity)).Timeline))
+            throw new InvalidOperationException("Curiosity data must retain directional variants and authored markers without an event rest.");
+        var trim=new MotionMarkerRef(new(MotionId.Curiosity),MotionMarkerId.NoticeHoldEnd);
+        var yield=new MotionMarkerRef(new(MotionId.Curiosity),MotionMarkerId.GreetingStart);
+        var end=new MotionMarkerRef(new(MotionId.Curiosity),MotionMarkerId.GestureEnd);
+        if(closeTrigger.EarlyHandoff!=new MotionHandoff(trim,yield) ||
+            MotionCatalog.ResolveMarker(trim)!=420 || MotionCatalog.ResolveMarker(yield)!=520 ||
+            MotionCatalog.ResolveMarker(end)!=1300 || source.Timeline.CanYieldAt(420)||source.Timeline.CanYieldAt(520)||
+            MotionTriggerCatalog.Triggers.Values.Any(t=>t.Id!=closeTrigger.Id && t.EarlyHandoff is not null))
+            throw new InvalidOperationException("Only explicit mascot close may use the semantic marker handoff.");
+        try { _=MotionCatalog.ResolveMarker(new(new(MotionId.CustomCuriosity),MotionMarkerId.GreetingStart)); throw new ArgumentException("Missing marker accepted."); }
+        catch(InvalidOperationException) { }
+        try { _=MotionCatalog.ResolveMarker(new(new(MotionId.Curiosity),(MotionMarkerId)(-1))); throw new ArgumentException("Undefined marker accepted."); }
+        catch(InvalidOperationException) { }
+        var open=dictionary[ReactionPose.ConversationOpen]!;
+        if(Value(open,"ProjectedTimeline") is not ReactionTimeline projected||projected.Duration!=1800||
+            Value(open,"ProjectedCustomTimeline") is not ReactionTimeline projectedCustom||projectedCustom.Duration!=1135||
+            !ReferenceEquals(CharacterReactionState.PreviewMotions["peek-left"].Timeline,projected)||
+            !ReferenceEquals(CharacterReactionState.PreviewMotions["peek-right"].Timeline,projected)||
+            CharacterReactionState.PreviewMotions["peek-left"].DurationMs!=1300||
+            !ReferenceEquals(CharacterReactionState.PreviewMotions["startup-bow"].Timeline,CharacterReactionState.PreviewMotions["conversation-close"].Timeline))
+            throw new InvalidOperationException("Legacy preview and runtime projection must share the authored data plus event rest.");
+
         // A live instance pins the chosen trigger and performance independently
         // of the legacy pose label. Test real event admission, not a fabricated instance.
         var live=new CharacterReactionState();
@@ -140,6 +187,20 @@ internal static class MotionPatternCoverage
             Value(Value(finite,"ResolvedMotion")!,"Id")?.ToString()!="Wave" ||
             !ReferenceEquals(Value(finite,"Timeline"),MotionCatalog.Resolve(new(MotionId.Wave)).Timeline))
             throw new InvalidOperationException("Live playback did not preserve the resolved motion and trigger.");
+        foreach(bool custom in new[]{false,true})
+        {
+            var local=new CharacterReactionState(custom);
+            local.ConversationChanged(false,true,0,mascotClick:true,conversationOffsetX:-20);
+            var observed=local.Sample(0);var instance=typeof(CharacterReactionState).GetField("_finite",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(local)!;
+            if(observed.Artwork!="peek-left" || observed.DurationMs!=(custom?1135:1800) ||
+                Value(Value(instance,"ResolvedMotion")!,"Id")?.ToString()!=(custom?"CustomCuriosity":"Curiosity") ||
+                Value(instance,"TriggerId")?.ToString()!="MascotConversationOpened")
+                throw new InvalidOperationException("Resolved direction and custom variant must survive actual mascot opening.");
+            local.ConversationChanged(true,false,300,mascotClick:true);
+            var boundary=local.Sample(custom?635:400);
+            if(boundary.Pose!=ReactionPose.ConversationClose || boundary.Artwork!=(custom?"conversation-close":"startup-bow"))
+                throw new InvalidOperationException("Only standard early close hands off at semantic gaze return.");
+        }
 
 
     }

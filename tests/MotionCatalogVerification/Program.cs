@@ -92,11 +92,11 @@ foreach(DictionaryEntry item in actual)
     Eq(P(d,"ShutdownPlaybackLimitMs"),e.Shutdown,pose+" shutdown");Eq(P(d,"RestingOnStandard"),e.StandardRest,pose+" standard rest");
     Eq(P(d,"PreferredIntervalMs"),e.Interval,pose+" interval");Eq(P(d,"DirectArtwork"),e.Direct,pose+" direct");
     Eq(P(d,"UnreadLookFrom"),e.UnreadFrom,pose+" unread marker");Eq(P(d,"PreviewAlias")?.ToString(),e.Alias,pose+" alias");
-    var standard=P(d,"Timeline")!;var customData=P(d,"CustomData");var legacy=customData is not null?P(customData,"Timeline"):P(d,"CustomTimeline");
+    var standard=P(d,"Timeline")!;var customData=P(d,"CustomData");var legacy=d.GetType().GetProperty("ProjectedCustomTimeline")?.GetValue(d) ?? (customData is not null?P(customData,"Timeline"):P(d,"CustomTimeline"));
     Eq(P(d,"RestAfterMs"),e.RestAfter,pose+" trailing rest");
     Eq(Call(d,"SamplingInterval",false),e.StandardCadence??e.Interval,pose+" standard cadence");
     Eq(Call(d,"SamplingInterval",true),e.CustomCadence??e.Interval,pose+" custom cadence");
-    Eq(P(d,"CustomDataId")?.ToString(),e.CustomId,pose+" custom ID");
+    Eq(P(d,"CustomDataId")?.ToString(),pose=="ConversationOpen"&&d.GetType().GetProperty("ProjectedTimeline")?.GetValue(d) is not null?"CustomCuriosity":e.CustomId,pose+" custom ID");
     Eq(legacy is null,e.Custom is null,pose+" custom override");
     var stdHash=TestTimeline(standard,e.Standard,pose+"/standard");
     var custHash=TestTimeline(legacy??standard,e.Custom??e.Standard,pose+"/custom");
