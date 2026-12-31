@@ -77,8 +77,9 @@ public partial class MainWindow : Window
                 await _relayGate.WaitAsync(cancellationToken);
                 try
                 {
+                    var requestedAt = Environment.TickCount64;
                     var status = await _relay.GetStatusAsync(cancellationToken);
-                    ShowStatus(status);
+                    ShowStatus(status, requestedAt);
                     await ReadMessagesAsync(cancellationToken);
                     await ReadThreadChangesAsync(cancellationToken);
                 }
@@ -94,6 +95,8 @@ public partial class MainWindow : Window
             catch (Exception error) when (IsRecoverable(error))
             {
                 _connectionProblem = true;
+                var failedAt = Environment.TickCount64;
+                _reactions.ObserveAwaitingReplies(null, failedAt, failedAt);
                 // Keep the last negotiated capabilities for sending, but
                 // do not project its counts or subscription as current.
                 ShowConnectionError(DescribeError(error));
@@ -432,8 +435,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowStatus(RelayStatus status)
+    private void ShowStatus(RelayStatus status, long requestedAt)
     {
+        // Only authoritative relay outbox requests delivered without a reply.
+        _reactions.ObserveAwaitingReplies(status.AwaitingReplyCount, requestedAt, Environment.TickCount64);
         var capabilityChanged = _status?.BodyRetrievalProtocol != status.BodyRetrievalProtocol ||
             _status?.AttachmentReceiveProtocol != status.AttachmentReceiveProtocol;
         _status = status;
@@ -527,8 +532,9 @@ public partial class MainWindow : Window
             await _relayGate.WaitAsync(_lifetime.Token);
             try
             {
+                var requestedAt = Environment.TickCount64;
                 var status = await _relay.RetryDeliveryAsync(_lifetime.Token);
-                ShowStatus(status);
+                ShowStatus(status, requestedAt);
             }
             finally
             {
@@ -540,6 +546,8 @@ public partial class MainWindow : Window
         }
         catch (Exception error) when (IsRecoverable(error))
         {
+            var failedAt = Environment.TickCount64;
+            _reactions.ObserveAwaitingReplies(null, failedAt, failedAt);
             ShowConnectionError("配信を再試行できませんでした。" + Environment.NewLine + DescribeError(error));
         }
         finally

@@ -1015,6 +1015,142 @@ internal static class CharacterReactionTests
         }
     }
 
+    public static void ContextualObservationEvidence()
+    {
+        Check(Enum.GetNames<ContextualFeature>().SequenceEqual(new[] {"None","RapidVisibleHistory","MultipleConfirmedReplies"}),
+            "independent meaning-feature coverage");
+        static ContextualObservation Scroll(int count=6,int stride=80,double units=1)
+        {
+            var evidence=new ContextualObservation();
+            for(int i=0;i<count;i++) evidence.ObserveMovement(100+i*stride,101+i*stride,units);
+            return evidence;
+        }
+        static bool Rapid(ContextualObservation e,long now)=>e.Snapshot(now).Features.HasFlag(ContextualFeature.RapidVisibleHistory);
+        static bool Await(ContextualObservation e,long now)=>e.Snapshot(now).Features.HasFlag(ContextualFeature.MultipleConfirmedReplies);
+
+        Check(HistoryMotionConfirmation.CardUnits(4, 5, 5, true) == 1 &&
+              HistoryMotionConfirmation.CardUnits(5, 4, 4, true) == -1, "committed adjacent visible rows count");
+        Check(HistoryMotionConfirmation.CardUnits(4, 5, 4, true) == 0 &&
+              HistoryMotionConfirmation.CardUnits(4, 5, 5, false) == 0 &&
+              HistoryMotionConfirmation.CardUnits(4, 9, 9, true) == 0, "no-op, hidden or unrelated jump rejected");
+
+        // Deferred and coalesced WPF callbacks are not raw wheel counts.
+        // Six commands against an unchanged actual offset can only yield
+        // one real 48-DIP step; a final offset that committed across several
+        // successive requests is counted from the last confirmed anchor.
+        var body = new HistoryBodyMotionLedger();
+        body.Request(10,20,0);
+        Check(body.Observe(0,11) is { Units: var edge } && Math.Abs(edge + 20d/48) < .0001,
+            "clamped body travel contributes only actual displacement");
+        body.Request(20,0,48);
+        Check(body.Observe(double.NaN,21) is null && !body.Pending, "nonfinite actual body observation rejects pending");
+        for(int i=0;i<6;i++) body.Request(100+i*10,0,48);
+        Check(body.Observe(0,160) is null, "uncommitted input is not history evidence");
+        Check(body.Observe(48,161) is { InputAt:150, Units:1 } &&
+              body.Observe(48,162) is null, "coalesced duplicate requests count only actual observed offset once");
+        body.Request(200,0,48); body.Request(210,48,96); body.Request(220,96,144);
+        Check(body.Observe(144,230) is { InputAt:220, Units:3 }, "coalesced different offsets retain earliest actual anchor");
+        body.Request(300,0,48); body.Request(310,48,96); body.Request(320,96,144);
+        Check(body.Observe(48,330) is { InputAt:300, Units:1 } &&
+            body.Observe(144,340) is { InputAt:320, Units:2 } &&
+            body.Observe(144,341) is null,"intermediate and coalesced final actual offsets are counted once");
+        body.Request(500,0,48);
+        Check(body.Observe(97,510) is null && !body.Pending && body.Observe(48,511) is null,
+            "unrelated actual offset invalidates pending evidence");
+        body.Request(600,0,48);body.Clear();
+        Check(body.Observe(48,610) is null,"surface reset prevents programmatic offset evidence");
+        body.Request(700,0,48);
+        Check(body.Observe(48,2200) is null,"late observation expires without confirmation");
+        body.Request(2300,0,48);body.Request(2310,48,0);
+        Check(body.Observe(0,2320) is { InputAt:2310, Units:-1 }, "reversal begins with its own actual anchor");
+
+        var source=Scroll();
+        Check(!Rapid(source,849) && Rapid(source,850) && Rapid(source,1999) && !Rapid(source,2000),
+            "confirmed movement has exact quiet and absolute expiry boundaries");
+        Check(!Rapid(Scroll(5),850) && Rapid(Scroll(12,70,.5),1220) &&
+            !Rapid(Scroll(6,201),1455) && !Rapid(Scroll(6,350),2300),
+            "independent thresholds for actual displacement, rolling window and separate bursts");
+        source.ObserveMovement(600,601,-1);
+        Check(!Rapid(source,950),"direction reversal resets burst");
+        source=Scroll();source.ResetMovement();
+        Check(!Rapid(source,850),"projection or surface reset invalidates evidence");
+        source=new();
+        source.ObserveMovement(100,1600,6);source.ObserveMovement(200,199,6);
+        source.ObserveMovement(300,300,double.PositiveInfinity);
+        Check(!Rapid(source,1850),"delayed, future and nonfinite observations do not create evidence");
+
+        var wait=new ContextualObservation();
+        wait.ObserveAwaiting(2,100,200);
+        Check(!Await(wait,2199)&&Await(wait,2200),"confirmed count has two-second dwell");
+        wait.ObserveAwaiting(2,2100,2200);
+        Check(Await(wait,3099)&&Await(wait,7099)&&!Await(wait,7100),"absolute request-time freshness");
+        wait.ObserveAwaiting(2,7200,7201);
+        Check(!Await(wait,7201)&&Await(wait,9201),"observed gap restarts dwell");
+        wait.ObserveAwaiting(null,9300,9300);wait.ObserveAwaiting(3,9200,9301);
+        Check(!Await(wait,9500),"unknown invalidates and stale data cannot resurrect");
+        wait.ObserveAwaiting(3,9400,14400);
+        Check(!Await(wait,16500),"late result cannot renew evidence");
+        wait.ObserveAwaiting(2,16600,16600);wait.ObserveAwaiting(null,16600,16600);
+        Check(!Await(wait,18600),"failure on same monotonic tick invalidates the preceding count");
+        wait.ObserveAwaiting(2,16600,16601);
+        Check(!Await(wait,18601),"equal-request replay cannot restore invalidated count");
+        wait.ObserveAwaiting(2,20000,20000);
+        wait.InvalidateAwaitingAfterReply(22000);
+        wait.ObserveAwaiting(2,21999,22001);
+        Check(!Await(wait,22001),"reply fences old in-flight status requests");
+        wait.ObserveAwaiting(2,22001,22001);
+        Check(!Await(wait,24000)&&Await(wait,24001),"fresh count starts new dwell instead of inferred decrement");
+
+        source=Scroll();source.ObserveAwaiting(2,0,0);
+        source.ObserveMovement(510,511,1);
+        var flags=source.Snapshot(2000);
+        Check(flags.Features==(ContextualFeature.RapidVisibleHistory|ContextualFeature.MultipleConfirmedReplies) && flags.ValidUntil==2010,
+            "independent concurrent evidence combines with earliest expiry, no duplicate action");
+        var oldVersion=flags.Version;
+        source.Reset(2001);
+        source.ObserveMovement(1999,2002,8);source.ObserveAwaiting(2,1999,2003);
+        Check(source.Snapshot(2400).Features==ContextualFeature.None && source.Snapshot(2400).Version!=oldVersion,
+            "explicit reset fences earlier WPF confirmations and status requests");
+
+        foreach(var custom in new[]{false,true})
+        {
+            var state=new CharacterReactionState(custom, (min,_)=>min, _=>true);
+            state.ObserveStartup(true,true,0);state.Sample(1020);
+            state.ObserveAwaitingReplies(2,1100,1110);
+            for(int i=0;i<6;i++)state.ObserveHistoryMovement(2500+i*70,2501+i*70,1);
+            state.ObservePanelInput(2850);
+            Check(state.CurrentContextualEvidence(3200).Features==(ContextualFeature.RapidVisibleHistory|ContextualFeature.MultipleConfirmedReplies),
+                "actual reaction entry accepts both observations");
+            Check(state.Sample(3200).Pose==ReactionPose.Idle,
+                "facts do not fabricate an approved confusion action or an unrelated waiting pose");
+            state.ObserveCursor((1,0));
+            Check(state.Sample(3300).Pose==ReactionPose.Look,"normal gaze is unchanged absent a viable contextual trigger");
+            state.Receive([Row(1,"proactive")],3400);
+            Check(state.CurrentContextualEvidence(3400).Features.HasFlag(ContextualFeature.MultipleConfirmedReplies),
+                "proactive message is not a reply and does not falsely invalidate authoritative count");
+            Check(state.Sample(3500).Pose==ReactionPose.Jump,"normal arrival uses established priority");
+            state.Receive([Row(2,"reply","request")],3510);
+            Check(!state.CurrentContextualEvidence(3510).Features.HasFlag(ContextualFeature.MultipleConfirmedReplies),
+                "confirmed reply invalidates authoritative count");
+            state.SetEnabled(false,3600);
+            Check(state.Sample(3601).Pose==ReactionPose.Still&&state.CurrentContextualEvidence(3601).Features==ContextualFeature.None,
+                "OFF remains authoritative for selection and evidence");
+        }
+
+        var provider=new ContextualTestProvider();
+        var selector=new IdleReactionSelection((min,_)=>min,provider);
+        selector.Choose(0,_=>true);
+        var fresh=new ContextualEvidence(20,ContextualFeature.MultipleConfirmedReplies,5080);
+        selector.Choose(5000,_=>true,evidence:fresh);
+        var offer=provider.WaitStarted();
+        Check(offer.Features==ContextualFeature.MultipleConfirmedReplies&&offer.Deadline==5080 &&
+            !offer.Candidates.Contains(MotionTriggerId.AssistantArrival),"semantic features and bounded expiry only, no mandatory or unregistered action");
+        provider.Complete(offer,MotionTriggerId.IdleBreeze);
+        Check(SpinWait.SpinUntil(()=>selector.ContextualInferenceCompleted,5000),"controlled response completed");
+        Check(selector.Choose(5001,_=>true,evidence:new ContextualEvidence(21,ContextualFeature.None,long.MaxValue)) is null,
+            "updated evidence invalidates old selection even when eligible artwork is unchanged");
+    }
+
     public static void ContextualIdlePlayback()
     {
         // Use the ordinary production entry, actual existing trigger catalog,

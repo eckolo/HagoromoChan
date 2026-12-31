@@ -4,7 +4,7 @@ namespace HagoromoChan.Desktop;
 // text, thread/window IDs, artwork, raw input or authority to execute a motion.
 internal enum ContextualSelectionContext { NormalIdle, UnreadIdle }
 internal readonly record struct ContextualInferenceSnapshot(long RequestId, long Version,
-    long Deadline, ContextualSelectionContext Context, IReadOnlyList<MotionTriggerId?> Candidates);
+    long Deadline, ContextualSelectionContext Context, ContextualFeature Features, IReadOnlyList<MotionTriggerId?> Candidates);
 internal readonly record struct ContextualInferenceDecision(long RequestId, long Version, MotionTriggerId? Choice);
 internal interface IContextualInference
 {
@@ -31,12 +31,14 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
     internal bool HasCompletedInference => _flight?.IsCompleted == true;
 
     public ContextualSelectionResult Select(long now, long version, long validUntil,
-        ContextualSelectionContext context, MotionTriggerId? fallback, IReadOnlyList<MotionTriggerId?> candidates)
+        ContextualSelectionContext context, MotionTriggerId? fallback, IReadOnlyList<MotionTriggerId?> candidates,
+        ContextualFeature features = ContextualFeature.None)
     {
         // Candidate set is bounded and closed. A no-action choice is explicitly
         // provided by the local admission policy. Nothing reaches an adapter
         // when the evidence or supported candidate identities are invalid.
         if (now < 0 || version < 0 || validUntil <= now || !Enum.IsDefined(context) ||
+            (features & ~(ContextualFeature.RapidVisibleHistory | ContextualFeature.MultipleConfirmedReplies)) != 0 ||
             candidates.Count is < 1 or > 32 || !candidates.Contains(null) || !candidates.Contains(fallback) ||
             candidates.Distinct().Count() != candidates.Count ||
             candidates.Any(c => c.HasValue && !Enum.IsDefined(c.Value)))
@@ -44,7 +46,7 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
 
         if (alternative is null) return new(true, fallback);
         if (_snapshot is not { } previous || previous.Version != version ||
-            previous.Context != context || _validUntil != validUntil || _fallback != fallback ||
+            previous.Context != context || previous.Features != features || _validUntil != validUntil || _fallback != fallback ||
             !previous.Candidates.SequenceEqual(candidates))
         {
             Discard();
@@ -52,7 +54,7 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
             // influence a newer observation. Preserve the eligible baseline.
             if (_flight is not null) return new(true, fallback);
             var deadline = now + Math.Min((long)_budget, validUntil - now);
-            var snapshot = new ContextualInferenceSnapshot(++_requestId, version, deadline, context,
+            var snapshot = new ContextualInferenceSnapshot(++_requestId, version, deadline, context, features,
                 Array.AsReadOnly(candidates.ToArray()));
             _snapshot = snapshot;
             _validUntil = validUntil;
