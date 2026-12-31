@@ -583,7 +583,7 @@ internal static class CharacterReactionTests
         void EndArrival(CharacterReactionState state)
         {
             Check(state.Sample(1020).Pose == ReactionPose.Jump, "new arrival waits only for existing startup boundary");
-            Check(state.Sample(1670).Pose == ReactionPose.Idle, "arrival completes, legacy waiting state stays intact");
+            Check(state.Sample(1920).Pose == ReactionPose.Idle, "arrival completes, legacy waiting state stays intact");
         }
 
         // A confirmed reply can arrive between a status response and the
@@ -593,8 +593,8 @@ internal static class CharacterReactionTests
         state.ObserveAwaitingReplies(2, 0, 100);
         state.Receive([Row(1, "reply", "request")], 700);
         EndArrival(state);
-        state.ObserveAwaitingReplies(2, 500, 1800); // requested before reply
-        state.ObserveAwaitingReplies(2, 700, 1900); // same-tick uncertain ordering
+        state.ObserveAwaitingReplies(2, 500, 1930); // requested before reply
+        state.ObserveAwaitingReplies(2, 700, 1940); // same-tick uncertain ordering
         Check(state.Sample(2100).Pose != ReactionPose.Confusion &&
             state.Sample(2400).Pose != ReactionPose.Confusion,
             "confirmed reply invalidates the old count until a fresh observation");
@@ -901,14 +901,14 @@ internal static class CharacterReactionTests
         state.Receive([Row(1, "reply", "own-1"), Row(2, "proactive-1")], 50);
         state.Receive([Row(3, "burst")], 60);
         Check(!state.WaitingForReply, "message bookkeeping is immediate despite the animation queue");
-        Check(state.Sample(609).Pose == ReactionPose.Wave, "opening completes before a later event");
-        Check(state.Sample(610).Pose == ReactionPose.Review, "send accepted in event order");
-        Check(state.Sample(1409).Pose == ReactionPose.Review, "a failure and a new reply do not interrupt");
-        Check(state.Sample(1410).Pose == ReactionPose.Failed, "failure next");
-        Check(state.Sample(2210).Pose == ReactionPose.Jump, "one jump for a full batch and pending burst");
-        Check(state.Sample(2860).Pose == ReactionPose.Idle, "no duplicate jump");
-        state.SendAccepted("own-1", 3000);
-        Check(state.Sample(3000).Pose == ReactionPose.Idle && !state.WaitingForReply, "acceptance deduplicates through completion");
+        Check(state.Sample(1009).Pose == ReactionPose.Wave, "opening completes before a later event");
+        Check(state.Sample(1010).Pose == ReactionPose.Review, "send accepted in event order");
+        Check(state.Sample(1909).Pose == ReactionPose.Review, "a failure and a new reply do not interrupt");
+        Check(state.Sample(1910).Pose == ReactionPose.Failed, "failure next");
+        Check(state.Sample(2910).Pose == ReactionPose.Jump, "one jump for a full batch and pending burst");
+        Check(state.Sample(3810).Pose == ReactionPose.Idle, "no duplicate jump");
+        state.SendAccepted("own-1", 4000);
+        Check(state.Sample(4000).Pose == ReactionPose.Idle && !state.WaitingForReply, "acceptance deduplicates through completion");
 
         var pending = new CharacterReactionState();
         pending.Suspend(true, 0);
@@ -921,10 +921,10 @@ internal static class CharacterReactionTests
         Check(pending.Sample(90).Pose == ReactionPose.Still, "interaction renders still");
         pending.Suspend(false, 100);
         Check(pending.Sample(100).Pose == ReactionPose.Review, "older greeting is the overflow victim");
-        Check(pending.Sample(900).Pose == ReactionPose.Failed, "remaining order is stable");
-        Check(pending.Sample(1700).Pose == ReactionPose.Jump, "jump remains queued");
-        Check(pending.Sample(2350).Pose == ReactionPose.Failed, "fourth event retained");
-        Check(pending.Sample(3150).Pose == ReactionPose.Thinking, "extra finite event was not replayed");
+        Check(pending.Sample(1000).Pose == ReactionPose.Failed, "remaining order is stable");
+        Check(pending.Sample(2000).Pose == ReactionPose.Jump, "jump remains queued");
+        Check(pending.Sample(2900).Pose == ReactionPose.Failed, "fourth event retained");
+        Check(pending.Sample(3900).Pose == ReactionPose.Thinking, "extra finite event was not replayed");
         pending.Stop();
         pending.SendAccepted("late", 4000);
         Check(!pending.WaitingForReply && pending.Sample(4001).Pose == ReactionPose.Still, "shutdown ignores callbacks");
@@ -935,6 +935,73 @@ internal static class CharacterReactionTests
         aging.Receive([Row(6, "coalesced")], 1500);
         aging.Suspend(false, 3010);
         Check(aging.Sample(3010).Pose == ReactionPose.Idle, "coalescing never extends the original queue lifetime");
+    }
+
+    public static void NaturalActionTempo()
+    {
+        // Independent timing contract: the source drawings and legacy active
+        // arc are unchanged; only standard exposure changes.
+        var clips = new (ReactionPose Pose, string Key, string Art, int Lead, int Active, int Tail, int Custom,
+            Action<CharacterReactionState> Start)[]
+        {
+            (ReactionPose.Wave, "wave", "waving", 60,880,60,600, x => x.ConversationChanged(false,true,0)),
+            (ReactionPose.Jump, "jump", "jumping", 60,780,60,650, x => x.Receive([Row(1,"new")],0)),
+            (ReactionPose.Review, "review", "review", 70,760,70,800, x => x.SendAccepted("request",0)),
+            (ReactionPose.Failed, "failed", "failed", 70,860,70,800, x => x.Fail(0)),
+            (ReactionPose.Farewell, "farewell", "farewell", 60,680,60,700, x => x.ConversationChanged(true,false,0))
+        };
+        foreach (var (pose,key,art,lead,active,tail,custom,start) in clips)
+        {
+            var total=lead+active+tail;
+            var state=new CharacterReactionState();
+            start(state);
+            var preview=CharacterReactionState.PreviewMotions[key];
+            Check(preview.DurationMs==total && preview.Artwork==art, $"{key}: preview exposure");
+            for(int t=0;t<total;++t)
+            {
+                var f=state.Sample(t);
+                var expected=t<lead ? .09*t/lead : t<lead+active
+                    ? .09+.83*(t-lead)/active : .92+.08*(t-lead-active)/tail;
+                Check(f.Pose==pose && f.DurationMs==total && f.Artwork==art &&
+                      f.ArtworkCell==-1 && f.SamplingIntervalMs==50 &&
+                      Math.Abs(f.ArtworkProgress-expected)<1e-10 &&
+                      Math.Abs(preview.Timeline.Progress(preview.TimelineTime(t))-expected)<1e-10,
+                      $"{key}: exact standard logical exposure at {t}");
+                Check((f.ArtworkProgress>=.09 && f.ArtworkProgress<.92)==(t>=lead && t<lead+active),
+                      $"{key}: old drawing onset and return at {t}");
+            }
+            Check(state.Sample(total).Pose!=pose,$"{key}: finite end");
+            var customState=new CharacterReactionState(customArtwork:true);
+            start(customState);
+            var mid=customState.Sample(custom/2);
+            Check(mid.Pose==pose && mid.DurationMs==custom && mid.Artwork==art &&
+                  Math.Abs(mid.ArtworkProgress-(double)(custom/2)/custom)<1e-10,
+                  $"{key}: old custom Clip duration and progress");
+            Check(customState.Sample(custom).Pose!=pose,$"{key}: original custom end");
+            // Every offset of the existing nominal timer still catches the
+            // active artwork, including the endpoints of the old arc mapping.
+            for(int offset=0;offset<50;++offset)
+                Check(Enumerable.Range(0, (total+49)/50).Select(n=>offset+n*50)
+                    .Where(t=>t<total).Any(t=>t>=lead && t<lead+active),$"{key} offset {offset}");
+        }
+        foreach(var custom in new[]{false,true})
+        {
+            var menu=new CharacterReactionState(customArtwork:custom);
+            menu.ObserveMenu(true,-1,0);
+            var (lead,hold,tail)=custom ? (120,480,140) : (140,620,180);
+            for(int t=0;t<lead+hold+tail;++t)
+            {
+                var f=menu.Sample(t);
+                Check(f.Pose==ReactionPose.MenuPeek && f.DurationMs==lead+hold+tail &&
+                      f.ArtworkCell==(t<lead?0:t<lead+hold?1:2),$"menu exposure {custom} {t}");
+            }
+            Check(menu.Sample(lead+hold+tail).Pose==ReactionPose.Still,"menu no replay");
+        }
+        var shutdown=new CharacterReactionState();
+        shutdown.BeginShutdown(0,true);
+        Check(shutdown.Sample(799).Pose==ReactionPose.Shutdown && !shutdown.ShutdownReady &&
+              shutdown.Sample(800).Pose==ReactionPose.Still && shutdown.ShutdownReady,
+              "standard farewell is 800ms; no extra closing delay");
     }
 
     public static void ConversationGestures()
@@ -952,8 +1019,8 @@ internal static class CharacterReactionTests
         Check(state.Sample(205).Pose == ReactionPose.Wave, "closing does not cut an active finite wave");
         state.ConversationChanged(false, true, 300, waveOnOpen: false);
         Check(wave is { Pose: ReactionPose.Wave, Artwork: "waving", ElapsedMs: 99 }, "wave artwork is defined with the timeline");
-        Check(state.Sample(689) is { Pose: ReactionPose.Wave, ElapsedMs: 599 }, "opening wave still completes");
-        Check(state.Sample(690).Pose == ReactionPose.Idle, "reopening discards the stale queued closing animation");
+        Check(state.Sample(1089) is { Pose: ReactionPose.Wave, ElapsedMs: 999 }, "opening wave still completes");
+        Check(state.Sample(1090).Pose == ReactionPose.Idle, "reopening discards the stale queued closing animation");
 
         var again = new CharacterReactionState();
         again.ConversationChanged(false, true, 0);
@@ -966,24 +1033,24 @@ internal static class CharacterReactionTests
         again.Suspend(false, 180);
         again.ConversationChanged(false, true, 180);
         Check(again.Sample(181) is { Pose: ReactionPose.Wave, ElapsedMs: 131 }, "opening again does not restart the current wave");
-        Check(again.Sample(649) is { Pose: ReactionPose.Wave, ElapsedMs: 599 } &&
-              again.Sample(650) is { Pose: ReactionPose.Wave, ElapsedMs: 0 },
+        Check(again.Sample(1049) is { Pose: ReactionPose.Wave, ElapsedMs: 999 } &&
+              again.Sample(1050) is { Pose: ReactionPose.Wave, ElapsedMs: 0 },
             "the second wave starts only after the first ends");
 
-        state.SetUnread(true, 1000);
-        state.ConversationChanged(true, false, 1050);
-        state.ConversationChanged(true, false, 1060);
-        Check(state.Sample(1749).Pose == ReactionPose.Farewell && state.Sample(1750).Pose == ReactionPose.Unread,
+        state.SetUnread(true, 1400);
+        state.ConversationChanged(true, false, 1450);
+        state.ConversationChanged(true, false, 1460);
+        Check(state.Sample(2249).Pose == ReactionPose.Farewell && state.Sample(2250).Pose == ReactionPose.Unread,
             "one closing animation does not acknowledge unread");
-        state.SendAccepted("awaited", 1800);
-        state.ConversationChanged(false, true, 1900);
+        state.SendAccepted("awaited", 2300);
+        state.ConversationChanged(false, true, 2400);
         state.ObserveVisibility(false); // a non-greeting path closes it before the queued opening plays
-        Check(state.Sample(2600).Pose == ReactionPose.Thinking, "passive visibility is also a stale-greeting guard");
-        state.SetEnabled(false, 2650);
-        state.ConversationChanged(true, false, 2700);
-        Check(state.Sample(2701).Pose == ReactionPose.Still, "animation off");
-        state.SetEnabled(true, 2800);
-        Check(state.Sample(2800).Pose == ReactionPose.Thinking, "message state remains, queued reactions are gone");
+        Check(state.Sample(3300).Pose == ReactionPose.Thinking, "passive visibility is also a stale-greeting guard");
+        state.SetEnabled(false, 3350);
+        state.ConversationChanged(true, false, 3370);
+        Check(state.Sample(3371).Pose == ReactionPose.Still, "animation off");
+        state.SetEnabled(true, 3450);
+        Check(state.Sample(3450).Pose == ReactionPose.Thinking, "message state remains, queued reactions are gone");
     }
 
     public static void CloseDuringMessage()
@@ -1093,8 +1160,8 @@ internal static class CharacterReactionTests
         Check(closingBow.Sample(709).Pose == ReactionPose.StartupBow &&
               closingBow.Sample(710).Pose == ReactionPose.Shutdown,
             "shutdown waits no longer for the bow than before");
-        closingBow.Sample(1410);
-        Check(closingBow.ShutdownReady, "the pre-extension shutdown deadline still holds");
+        closingBow.Sample(1510);
+        Check(closingBow.ShutdownReady, "the strict 1600ms total shutdown deadline still holds");
         off.SetEnabled(false, 10);
         off.ObserveMenu(true, 1, 11);
         Check(off.Sample(11).Pose == ReactionPose.Still, "motion-off suppresses a menu peek");
@@ -1107,7 +1174,7 @@ internal static class CharacterReactionTests
         {
             var placedMenu = new CharacterReactionState();
             placedMenu.ObserveMenu(true, offset, 0);
-            Check(placedMenu.Sample(0) is { DurationMs: 740 } frame && frame.Artwork == key,
+            Check(placedMenu.Sample(0) is { DurationMs: 940 } frame && frame.Artwork == key,
                 "menu tilt uses the side opposite its actual placement and keeps the tilt tempo");
         }
 
@@ -1117,7 +1184,7 @@ internal static class CharacterReactionTests
         var peek = menu.Sample(250);
         Check(peek is { Pose: ReactionPose.MenuPeek, Artwork: LocalMotionCells.TiltRight, ArtworkCell: 1 },
             "one short reaction visibly leans away from the open menu");
-        Check(menu.Sample(750).Pose == ReactionPose.Still && menu.Sample(3100).Pose == ReactionPose.Still,
+        Check(menu.Sample(950).Pose == ReactionPose.Still && menu.Sample(3100).Pose == ReactionPose.Still,
             "a long-open menu does not replay or run normal background actions");
         menu.ObserveMenu(false, 0, 3101);
         Check(menu.Sample(3101).Pose == ReactionPose.Idle, "no stale menu or expired arrival");
@@ -1126,13 +1193,13 @@ internal static class CharacterReactionTests
         reopen.ObserveMenu(false, 0, 150);
         reopen.ObserveMenu(true, 1, 160);
         Check(reopen.Sample(200).Artwork == LocalMotionCells.TiltRight, "a new target cannot flip a protected visual");
-        Check(reopen.Sample(740).Pose == ReactionPose.MenuPeek && reopen.Sample(920).Artwork == LocalMotionCells.TiltLeft,
+        Check(reopen.Sample(940).Pose == ReactionPose.MenuPeek && reopen.Sample(1120).Artwork == LocalMotionCells.TiltLeft,
             "the next peek uses the next menu side only after the first ends");
         var quickMenu = new CharacterReactionState();
         quickMenu.Fail(0);
         quickMenu.ObserveMenu(true, 1, 10);
         quickMenu.ObserveMenu(false, 0, 40);
-        Check(quickMenu.Sample(799).Pose == ReactionPose.Failed && quickMenu.Sample(800).Pose == ReactionPose.Idle,
+        Check(quickMenu.Sample(999).Pose == ReactionPose.Failed && quickMenu.Sample(1000).Pose == ReactionPose.Idle,
             "a menu that closes before a safe boundary never triggers a late peek");
 
         foreach (var (offset, key) in new[] { (-20d, LocalMotionCells.PeekLeft), (0d, LocalMotionCells.PeekRight),
@@ -1154,7 +1221,7 @@ internal static class CharacterReactionTests
         queuedOpen.ConversationChanged(false, true, 20, mascotClick: true, conversationOffsetX: -20);
         queuedOpen.ObserveMenu(true, -20, 30);
         queuedOpen.ObserveMenu(false, 0, 50);
-        Check(queuedOpen.Sample(800).Artwork == LocalMotionCells.PeekLeft,
+        Check(queuedOpen.Sample(1000).Artwork == LocalMotionCells.PeekLeft,
             "a menu on the opposite side cannot change a queued conversation's direction");
         var otherOpen = new CharacterReactionState();
         otherOpen.ConversationChanged(false, true, 0, waveOnOpen: false, conversationOffsetX: -20);
@@ -1192,8 +1259,8 @@ internal static class CharacterReactionTests
         var definitions = new (string Key, int DrawnMs, int RestMs, Action<CharacterReactionState> Start)[]
         {
             (LocalMotionCells.Startup, 1020, 0, x => x.ObserveStartup(true, true, 0)),
-            (LocalMotionCells.TiltRight, 740, 0, x => x.ObserveMenu(true, -1, 0)),
-            (LocalMotionCells.TiltLeft, 740, 0, x => x.ObserveMenu(true, 1, 0)),
+            (LocalMotionCells.TiltRight, 940, 0, x => x.ObserveMenu(true, -1, 0)),
+            (LocalMotionCells.TiltLeft, 940, 0, x => x.ObserveMenu(true, 1, 0)),
             (LocalMotionCells.PeekLeft, 1580, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: -20)),
             (LocalMotionCells.PeekRight, 1580, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true)),
             (LocalMotionCells.Startup, 1020, 500, x => x.ConversationChanged(true, false, 0, mascotClick: true))
@@ -1390,7 +1457,7 @@ internal static class CharacterReactionTests
         ordered.ConversationChanged(true,false,300,mascotClick:true);
         Check(ordered.Sample(740).ArtworkCell==1 &&
               ordered.Sample(1580).Pose==ReactionPose.Jump &&
-              ordered.Sample(2230).Pose==ReactionPose.ConversationClose,
+              ordered.Sample(2480).Pose==ReactionPose.ConversationClose,
             "an earlier queued event is never reordered or given a new general yield");
         var nonMascot=Open();nonMascot.ConversationChanged(true,false,300,mascotClick:false);
         Check(nonMascot.Sample(740).ArtworkCell==1 && nonMascot.Sample(1580).Pose==ReactionPose.Farewell,
@@ -1442,11 +1509,11 @@ internal static class CharacterReactionTests
         var reply = new CharacterReactionState();
         reply.SendAccepted("request", 0);
         reply.ConversationChanged(true, false, 100, mascotClick: true);
-        Check(reply.Sample(800).Artwork == LocalMotionCells.Startup && reply.WaitingForReply,
+        Check(reply.Sample(900).Artwork == LocalMotionCells.Startup && reply.WaitingForReply,
             "a close queued behind send acceptance starts when review finishes");
-        Check(reply.Sample(1820).Artwork == "frozen", "the rest starts when this queued nod finishes drawing");
-        reply.Receive([Row(1, "received", "request")], 1900);
-        Check(!reply.WaitingForReply && reply.Sample(1900).Pose == ReactionPose.Jump,
+        Check(reply.Sample(1920).Artwork == "frozen", "the rest starts when this queued nod finishes drawing");
+        reply.Receive([Row(1, "received", "request")], 2000);
+        Check(!reply.WaitingForReply && reply.Sample(2000).Pose == ReactionPose.Jump,
             "reply bookkeeping and its incoming animation take priority during a neutral rest");
 
         var repeatedClick = new CharacterReactionState();
@@ -1486,8 +1553,8 @@ internal static class CharacterReactionTests
         Check(exiting.Sample(1020).Artwork == "frozen", "neutral before an exit request");
         exiting.BeginShutdown(1075, animate: true);
         Check(exiting.Sample(1075).Pose == ReactionPose.Shutdown, "normal exit immediately owns the neutral boundary");
-        exiting.Sample(1775);
-        Check(exiting.ShutdownReady, "the farewell finishes on its original deadline");
+        exiting.Sample(1875);
+        Check(exiting.ShutdownReady, "the farewell finishes on its bounded deadline");
     }
 
     public static void Unread()
@@ -1510,13 +1577,13 @@ internal static class CharacterReactionTests
         history.Add(Row(2, "proactive"));
         Read(1500);
         Check(state.Sample(1501).Pose == ReactionPose.Jump, "quiet unread yields now");
-        Check(state.Sample(2150) is { Pose: ReactionPose.Unread, ElapsedMs: 0 }, "fresh loop after finite reaction");
+        Check(state.Sample(2400) is { Pose: ReactionPose.Unread, ElapsedMs: 0 }, "fresh loop after finite reaction");
         saved.UnreadIds.Remove("old");
-        state.SetUnread(saved.UnreadIds.Count > 0, 2300);
-        Check(state.Sample(2350).ElapsedMs == 200, "reading one of several does not reset a loop");
+        state.SetUnread(saved.UnreadIds.Count > 0, 2550);
+        Check(state.Sample(2600).ElapsedMs == 200, "reading one of several does not reset a loop");
         saved.UnreadIds.Clear();
-        Read(2400);
-        Check(state.Sample(2400).Pose == ReactionPose.Idle, "fully read returns to idle");
+        Read(2650);
+        Check(state.Sample(2650).Pose == ReactionPose.Idle, "fully read returns to idle");
 
         var glance = new CharacterReactionState();
         glance.SetUnread(true, 0);
@@ -1538,8 +1605,8 @@ internal static class CharacterReactionTests
     {
         var loop = new CharacterReactionState();
         loop.SendAccepted("test", 0);
-        loop.Sample(800);
-        ReactionFrame At(int ms) => loop.Sample(800 + ms);
+        loop.Sample(900);
+        ReactionFrame At(int ms) => loop.Sample(900 + ms);
         Check(At(0).DurationMs == 6000 && At(1499).ArtworkProgress < At(1599).ArtworkProgress,
             "thinking approaches through advancing drawings in a longer cycle");
         Check(At(1600).ArtworkProgress == .5 && At(2149).ArtworkProgress == .5,
@@ -1556,23 +1623,23 @@ internal static class CharacterReactionTests
         var state = new CharacterReactionState();
         state.SendAccepted("own-a", 0);
         state.SendAccepted("own-a", 500);
-        Check(state.Sample(800) is { Pose: ReactionPose.Thinking, ElapsedMs: 0 }, "deduplicated acceptance followed by thinking");
-        state.ObserveWindow(-240, 0, 900);
-        Check(state.Sample(900).Pose == ReactionPose.Look, "moving desktop window can draw attention");
-        state.ObserveWindow(-220, 0, 1020);
-        Check(state.Sample(1150).GazeX < -.99, "updates do not restart approach");
-        state.ObserveWindow(0, 0, 1200);
-        Check(state.Sample(1400) is { Pose: ReactionPose.Thinking, ElapsedMs: 0 }, "target removal restores a fresh thinking cycle");
-        Check(state.Sample(3300).GazeX > .25, "legacy direction-only pack has a natural fallback glance");
-        state.SendAccepted("own-b", 3400);
-        Check(state.Sample(3799).Pose == ReactionPose.Thinking, "active thinking tilt must reach neutral");
-        Check(state.Sample(3805).Pose == ReactionPose.Review, "delayed draw hands off after the neutral boundary");
-        state.Receive([Row(1, "reply-b", "own-b")], 4000);
+        Check(state.Sample(900) is { Pose: ReactionPose.Thinking, ElapsedMs: 0 }, "deduplicated acceptance followed by thinking");
+        state.ObserveWindow(-240, 0, 1000);
+        Check(state.Sample(1000).Pose == ReactionPose.Look, "moving desktop window can draw attention");
+        state.ObserveWindow(-220, 0, 1120);
+        Check(state.Sample(1250).GazeX < -.99, "updates do not restart approach");
+        state.ObserveWindow(0, 0, 1300);
+        Check(state.Sample(1500) is { Pose: ReactionPose.Thinking, ElapsedMs: 0 }, "target removal restores a fresh thinking cycle");
+        Check(state.Sample(3400).GazeX > .25, "legacy direction-only pack has a natural fallback glance");
+        state.SendAccepted("own-b", 3500);
+        Check(state.Sample(3899).Pose == ReactionPose.Thinking, "active thinking tilt must reach neutral");
+        Check(state.Sample(3905).Pose == ReactionPose.Review, "delayed draw hands off after the neutral boundary");
+        state.Receive([Row(1, "reply-b", "own-b")], 4100);
         Check(state.WaitingForReply, "one matched reply does not settle another request");
-        Check(state.Sample(4605).Pose == ReactionPose.Jump, "acknowledgment completes before arrival");
-        state.Receive([Row(2, "reply-a", "own-a")], 4800);
+        Check(state.Sample(4805).Pose == ReactionPose.Jump, "acknowledgment completes before arrival");
+        state.Receive([Row(2, "reply-a", "own-a")], 4900);
         Check(!state.WaitingForReply, "the matching reply settles request immediately");
-        Check(state.Sample(5255).Pose == ReactionPose.Jump && state.Sample(5905).Pose == ReactionPose.Idle,
+        Check(state.Sample(5705).Pose == ReactionPose.Jump && state.Sample(6605).Pose == ReactionPose.Idle,
             "later arrival after active jump coalesces separately");
 
         var gaze = new CharacterReactionState();
@@ -1584,21 +1651,21 @@ internal static class CharacterReactionTests
         gaze.Receive([Row(3, "finite")], 110);
         Check(gaze.Sample(199).Pose == ReactionPose.Look && gaze.Sample(200).Pose == ReactionPose.Jump,
             "protected look introduction then finite reaction");
-        Check(gaze.Sample(850) is { Pose: ReactionPose.Look, ElapsedMs: 0, GazeY: 0 }, "qualified gaze restarts from neutral");
-        gaze.Receive([Row(4, "finite-2")], 1040);
-        Check(gaze.Sample(1040).Pose == ReactionPose.Jump, "established tracking yields immediately");
+        Check(gaze.Sample(1100) is { Pose: ReactionPose.Look, ElapsedMs: 0, GazeY: 0 }, "qualified gaze restarts from neutral");
+        gaze.Receive([Row(4, "finite-2")], 1290);
+        Check(gaze.Sample(1290).Pose == ReactionPose.Jump, "established tracking yields immediately");
         gaze.ObserveCursor(null);
-        Check(gaze.Sample(1690).Pose == ReactionPose.Idle, "unqualified gaze does not restart");
+        Check(gaze.Sample(2190).Pose == ReactionPose.Idle, "unqualified gaze does not restart");
 
         foreach (var target in new (double X, double Y)[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
         {
             var thinking = new CharacterReactionState();
             thinking.SendAccepted("pending", 0);
-            Check(thinking.Sample(800).Pose == ReactionPose.Thinking, "start in thinking before a direct cursor target");
+            Check(thinking.Sample(900).Pose == ReactionPose.Thinking, "start in thinking before a direct cursor target");
             thinking.ObserveCursor(target);
-            Check(thinking.Sample(810) is { Pose: ReactionPose.Look, DirectGaze: true, GazeX: 0, GazeY: 0 },
+            Check(thinking.Sample(910) is { Pose: ReactionPose.Look, DirectGaze: true, GazeX: 0, GazeY: 0 },
                 "a direct target during reply wait must not inherit an upward first frame");
-            var moving = thinking.Sample(900);
+            var moving = thinking.Sample(1000);
             Check(moving.GazeX == target.X / 2 && moving.GazeY == target.Y / 2,
                 "the first movement must be toward the actual cursor, not toward the thinking pose");
         }
@@ -1658,11 +1725,11 @@ internal static class CharacterReactionTests
         close.Receive([Row(1, "late", "closing")], 250);
         close.BeginShutdown(300, animate: true);
         Check(close.IsClosing && !close.WaitingForReply, "closure does not delay or discard data bookkeeping");
-        Check(close.Sample(799).Pose == ReactionPose.Review, "wait only for the current protected playback");
-        Check(close.Sample(800) is { Pose: ReactionPose.Shutdown, ElapsedMs: 0 }, "one dedicated farewell, not pending failure");
+        Check(close.Sample(899).Pose == ReactionPose.Review, "wait only for the current protected playback");
+        Check(close.Sample(900) is { Pose: ReactionPose.Shutdown, ElapsedMs: 0 }, "one dedicated farewell, not pending failure");
         close.BeginShutdown(1200, animate: true);
-        Check(close.Sample(1200) is { Pose: ReactionPose.Shutdown, ElapsedMs: 400 }, "duplicate stop does not restart");
-        Check(close.Sample(1500).Pose == ReactionPose.Still && close.ShutdownReady, "stop proceeds after farewell");
+        Check(close.Sample(1200) is { Pose: ReactionPose.Shutdown, ElapsedMs: 300 }, "duplicate stop does not restart");
+        Check(close.Sample(1700).Pose == ReactionPose.Still && close.ShutdownReady, "stop proceeds after farewell");
         var limit = new CharacterReactionState();
         limit.SetUnread(true, 0);
         limit.Sample(6000);
@@ -1845,8 +1912,8 @@ internal static class CharacterReactionTests
         glance.Receive([Row(1, "incoming")], 66180);
         Check(glance.Sample(66180).Pose == ReactionPose.Jump, "arrival still uses the same jump queue");
         glance.SetUnread(false, 66190);
-        Check(glance.Sample(66830).Pose == ReactionPose.Idle &&
-            glance.Sample(71830).Pose == ReactionPose.Idle, "interrupted motion is not requeued and its own cooldown is retained");
+        Check(glance.Sample(67080).Pose == ReactionPose.Idle &&
+            glance.Sample(72080).Pose == ReactionPose.Idle, "interrupted motion is not requeued and its own cooldown is retained");
 
         int sharedSlot = 3;
         var paced = new CharacterReactionState(nextRandom: (min, max) => min == 0 ? Math.Min(sharedSlot, max - 1) : min);
@@ -1885,7 +1952,7 @@ internal static class CharacterReactionTests
             active.Sample(73001).Pose == ReactionPose.EyeBlink, "input ends with a new full interval");
         active.SendAccepted("q", 73045);
         Check(active.WaitingForReply && active.Sample(73181).Pose == ReactionPose.Review, "data updates before visual yield");
-        Check(active.Sample(73981).Pose == ReactionPose.Thinking, "reply waiting is distinct from ordinary idle");
+        Check(active.Sample(74081).Pose == ReactionPose.Thinking, "reply waiting is distinct from ordinary idle");
 
         string? missingArtwork = null;
         var missing = Setup(5, art => { if (art == LocalMotionCells.Breeze) missingArtwork = art; return false; });
@@ -1907,7 +1974,7 @@ internal static class CharacterReactionTests
         closing.BeginShutdown(66045, animate: true);
         Check(closing.Sample(66219).Pose == ReactionPose.Breeze && closing.Sample(66220).Pose == ReactionPose.Shutdown,
             "shutdown yields at the early breeze boundary, not the full clip");
-        Check(closing.Sample(66920).Pose == ReactionPose.Still && closing.ShutdownReady, "normal farewell and stop remain bounded");
+        Check(closing.Sample(67020).Pose == ReactionPose.Still && closing.ShutdownReady, "normal farewell and stop remain bounded");
     }
 
     public static void UnreadIdleBlink()
@@ -1929,7 +1996,7 @@ internal static class CharacterReactionTests
         state.Receive([Row(2, "arrived")], 17205);
         Check(state.Sample(17380).Pose == ReactionPose.Jump, "arrival still uses the normal jump");
         state.SetUnread(false, 17400);
-        Check(state.Sample(18030) is { Pose: ReactionPose.Idle, Artwork: "frozen" },
+        Check(state.Sample(18280) is { Pose: ReactionPose.Idle, Artwork: "frozen" },
             "read clears the unread posture and any old blink");
 
         var edge = new CharacterReactionState(nextRandom: (min, _) => min == 0 ? 0 : 5950);

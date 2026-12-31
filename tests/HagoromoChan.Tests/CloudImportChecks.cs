@@ -94,7 +94,7 @@ internal static class CloudImportChecks
                     "Real Dot reply settles the request and animates");
                 var replay = inbox.ObserveCompletedRead(completed.Messages, completed.NextCursor);
                 reaction.Receive(replay, 2400);
-                Must(replay.Count == 0 && reaction.Sample(2651).Pose == ReactionPose.Idle,
+                Must(replay.Count == 0 && reaction.Sample(2901).Pose == ReactionPose.Idle,
                     "Same completed read must not restart the reception animation");
             }
             using (var store = new ChatStore(db))

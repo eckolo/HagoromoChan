@@ -274,6 +274,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     }
 
     private static ReactionTimeline Clip(int ms) => new(false, new ReactionTimeline.Part(ms, false, 0, 1));
+    // The unchanged legacy drawing selects its active pose only from .09
+    // through .92. Specify actual before/active/after exposure here instead
+    // of multiplying every action and its response interval by one factor.
+    private static ReactionTimeline NaturalClip(int beforeMs, int activeMs, int afterMs) =>
+        new(false,new(beforeMs,false,0,.09),new(activeMs,false,.09,.92),new(afterMs,false,.92,1));
+    private static readonly ReactionTimeline WaveTempo = NaturalClip(60,880,60);
+    private static readonly ReactionTimeline JumpTempo = NaturalClip(60,780,60);
+    private static readonly ReactionTimeline ReviewTempo = NaturalClip(70,760,70);
+    private static readonly ReactionTimeline FailedTempo = NaturalClip(70,860,70);
     // Discrete easing: pass quickly through the in-between drawings and let the
     // held pose read. This changes the exposure, not the artwork or its anchor.
     private static ReactionTimeline DrawnGesture(int enterMs, int holdMs, int returnMs, int restMs = 0)
@@ -315,7 +324,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             [MotionId.CustomStartupBow] = new(LocalMotionCells.Startup, DrawnGesture(200,600,220), 30),
             [MotionId.CustomCloseBow] = new(LocalMotionCells.Close, DrawnGesture(115,400,120), 50)
         });
-    private static readonly ReactionTimeline FarewellTimeline = Clip(700);
+    private static readonly ReactionTimeline FarewellTimeline = NaturalClip(60,680,60);
+    private static readonly ReactionTimeline LegacyFarewellTimeline = Clip(700);
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
         [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
 
@@ -370,20 +380,21 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                     new("look-up", "上への視線追従", "上側のカーソルや周囲のウィンドウを目で追う", Y: -1),
                     new("look-down", "下への視線追従", "下側のカーソルや周囲のウィンドウを目で追う", Y: 1)
                 ]),
-            new(ReactionPose.Wave, "waving", Clip(600), Visible: true,
+            new(ReactionPose.Wave, "waving", WaveTempo, Clip(600), Visible: true,
                 Preview: [new("wave", "手振り", "キャラクターのクリック以外で会話窓を開いたときの挨拶")]),
-            new(ReactionPose.Farewell, "farewell", FarewellTimeline, Visible: false,
+            new(ReactionPose.Farewell, "farewell", FarewellTimeline, LegacyFarewellTimeline, Visible: false,
                 Preview: [new("farewell", "お別れ", "キャラクターのクリック以外で会話窓を閉じるとき、または通常終了時")]),
-            new(ReactionPose.Review, "review", Clip(800),
+            new(ReactionPose.Review, "review", ReviewTempo, Clip(800),
                 Preview: [new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く")]),
-            new(ReactionPose.Failed, "failed", Clip(800),
+            new(ReactionPose.Failed, "failed", FailedTempo, Clip(800),
                 Preview: [new("failed", "困り顔", "送信が拒否されたときなど、送信エラーを知らせる表情")]),
-            new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true,
+            new(ReactionPose.Jump, "jumping", JumpTempo, Clip(650), Coalesce: true,
                 Preview: [new("jump", "跳ねる", "新しいアシスタント発言が届いたときに跳ねる")]),
-            new(ReactionPose.Shutdown, "farewell", FarewellTimeline, PreviewAlias: ReactionPose.Farewell),
+            new(ReactionPose.Shutdown, "farewell", FarewellTimeline, LegacyFarewellTimeline, PreviewAlias: ReactionPose.Farewell),
             new(ReactionPose.StartupBow, DataId: MotionId.Bow, CustomDataId: MotionId.CustomStartupBow,
                 ShutdownPlaybackLimitMs: 710, Preview: [new("startup-bow", "起動時のお辞儀", "アプリ起動後、最初の表示が整ったときの挨拶")]),
-            new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 480, returnMs: 140),
+            new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 140, holdMs: 620, returnMs: 180),
+                DrawnGesture(enterMs: 120, holdMs: 480, returnMs: 140),
                 Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580,
                 Preview: [new("head-tilt", "右の首傾げ", "右クリックメニューを開いたときの右向きの首傾げ"),
                     new("head-tilt-left", "左の首傾げ", "右クリックメニューを開いたときの左向きの首傾げ", FaceLeft: true)]),
@@ -424,6 +435,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 var canonical = Motions[alias];
                 if (definition.Preview is not null || canonical.Preview is not { Length: > 0 } ||
                     definition.Artwork != canonical.Artwork || definition.Timeline != canonical.Timeline ||
+                    definition.CustomTimeline != canonical.CustomTimeline ||
                     definition.LeftArtwork != canonical.LeftArtwork)
                     throw new InvalidOperationException("An aliased preview must share the same rendering definition.");
                 continue;

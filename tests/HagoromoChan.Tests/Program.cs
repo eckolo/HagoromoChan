@@ -118,6 +118,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CharacterReactionTests.ContextualPlayback", "Registered contextual motion, safe playback and reply-fenced awaiting evidence", CharacterReactionTests.ContextualPlayback),
     ("Core.CharacterReactionTests.Inbox", "Initial history, partial reads and duplicate replies do not replay reactions", CharacterReactionTests.Inbox),
     ("Core.CharacterReactionTests.Playback", "Character reactions preserve priority, interaction suspension and expiration", CharacterReactionTests.Playback),
+    ("Core.CharacterReactionTests.NaturalActionTempo", "Standard action exposures preserve original artwork, custom durations and exact boundaries", CharacterReactionTests.NaturalActionTempo),
     ("Core.CharacterReactionTests.ConversationGestures", "Opening and dismissing preserve finite gestures and drop stale queued visibility", CharacterReactionTests.ConversationGestures),
     ("Core.CharacterReactionTests.CloseDuringMessage", "Short press and menus hold finite playback, drag and motion-off cancel", CharacterReactionTests.CloseDuringMessage),
     ("Core.CharacterReactionTests.QuickCloseUnstartedGreeting", "Only an explicit pre-greeting standard close may omit the unstarted chest gesture", CharacterReactionTests.QuickCloseUnstartedGreeting),
