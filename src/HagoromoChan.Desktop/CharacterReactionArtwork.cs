@@ -44,6 +44,7 @@ internal sealed class CharacterReactionArtwork
 
     public bool HasStandardIdleArtwork(string action)
     {
+        action = LocalMotionCells.StandardKeyFor(action);
         if (_bundled is null) return false;
         if (_idleArtwork.TryGetValue(action, out var available)) return available;
         try
@@ -70,6 +71,7 @@ internal sealed class CharacterReactionArtwork
     // Atlas decoding and all indexed Drawings then precede the playback clock.
     internal void PrepareStandardLocalMotion(string action)
     {
+        action = LocalMotionCells.StandardKeyFor(action);
         if (!LocalMotionCells.Contains(action) || !HasStandardIdleArtwork(action)) return;
         try
         {
