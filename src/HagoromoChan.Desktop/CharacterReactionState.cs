@@ -277,7 +277,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         new System.Collections.ObjectModel.ReadOnlyDictionary<MotionId, MotionData>(new Dictionary<MotionId, MotionData>
         {
             [MotionId.Bow] = new(LocalMotionCells.Startup, BowTimeline, 30),
-            [MotionId.CustomStartupBow] = new(LocalMotionCells.Startup, DrawnGesture(200,600,220), 30),
+            [MotionId.CustomStartupBow] = new(LocalMotionCells.Startup, DrawnGesture(200,600,220), 50),
             [MotionId.CustomCloseBow] = new(LocalMotionCells.Close, DrawnGesture(115,400,120), 50)
         });
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);

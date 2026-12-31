@@ -217,10 +217,11 @@ internal static class CharacterReactionTests
             "single preview retains whole updated standard bow");
         var customBow = new CharacterReactionState(customArtwork: true);
         customBow.ObserveStartup(true, true, 0);
-        Check(customBow.Sample(199).ArtworkCell == 0 && customBow.Sample(200).ArtworkCell == 1 &&
+        Check(customBow.Sample(199) is { Artwork: LocalMotionCells.Startup, ArtworkCell: 0, SamplingIntervalMs: 50 } &&
+              customBow.Sample(200) is { ArtworkCell: 1, SamplingIntervalMs: 50 } &&
               customBow.Sample(799).ArtworkCell == 1 && customBow.Sample(800).ArtworkCell == 2 &&
               customBow.Sample(1019).ArtworkCell == 2 && customBow.Sample(1020).Pose == ReactionPose.Idle,
-              "custom pack retains its three-cell bow timeline");
+              "custom pack retains its three-cell bow timeline and old 50ms cadence");
         startup.ObserveStartup(initialized: true, firstFrameRendered: true, 1022);
         Check(startup.Sample(1022).Pose == ReactionPose.Idle && !startup.WaitingForReply,
             "repeated first-frame callbacks do not bow or mutate the relay");
