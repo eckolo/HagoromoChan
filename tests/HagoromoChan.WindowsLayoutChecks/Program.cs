@@ -1502,7 +1502,7 @@ internal static class Program
                 DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1, true, true));
             panels.SetBookmarks([remoteMark]);
             var requests = new List<(string Thread, string? Before)>();
-            panels.CloudHistoryRequested += (thread, before) => requests.Add((thread, before));
+            panels.CloudHistoryRequested += (thread, before, explicitRequest) => requests.Add((thread, before));
             panels.UpdateCloudHistoryWithBookmarks(1, "chatgpt", "mark-owner", [cloud], [], [], [], [], [cached], []);
             Invoke("OpenThread", "mark-single-thread", true, null!);
             Layout();
@@ -2686,7 +2686,7 @@ internal static class Program
             var latest = new CloudCachedMessage("cloud-scroll-latest", cloudId, new("remote-scroll", "assistant",
                 string.Join("\n", Enumerable.Range(1, 300).Select(i => $"外部履歴 {i} これは長い履歴です。")), DateTimeOffset.UnixEpoch.AddMinutes(3), DateTimeOffset.UnixEpoch.AddMinutes(3), 1, true, true));
             var requests = new List<(string ThreadId, string? Before)>();
-            Action<string, string?> observer = (threadId, before) => requests.Add((threadId, before));
+            Action<string, string?, bool> observer = (threadId, before, explicitRequest) => requests.Add((threadId, before));
             type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [observer]);
             void Publish(CloudThreadHistoryState state)
             {
@@ -4558,7 +4558,7 @@ internal static class Program
                 DateTimeOffset.UnixEpoch.AddMinutes(3), "最新の抜粋");
             var external = new CloudConversationThread(cloudId, cloudMetadata);
             var requests = new List<(string ThreadId, string? Before)>();
-            Action<string, string?> requestObserver = (threadId, before) => requests.Add((threadId, before));
+            Action<string, string?, bool> requestObserver = (threadId, before, explicitRequest) => requests.Add((threadId, before));
             type.GetEvent("CloudHistoryRequested", Flags)!.GetAddMethod(true)!.Invoke(panels, [requestObserver]);
             var provisionalExternal = external with { Metadata = cloudMetadata with { LatestExcerpt = null } };
             Invoke("UpdateCloudHistory", 1L, "chatgpt", "owner-fixture", new[] { provisionalExternal },
@@ -4822,11 +4822,17 @@ internal static class Program
             using var reader = new System.Resources.ResourceReader(resources!);
             var entries = reader.GetEnumerator();
             var sheetKeys = new List<string>();
+            var workKeys = new List<string>();
+            const string workPrefix = "assets/workactivity/";
             const string prefix = "assets/localactions/";
             while (entries.MoveNext())
-                if (entries.Key is string key && key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                    key.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-                    sheetKeys.Add(key[prefix.Length..^4]);
+                if (entries.Key is string key && key.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) sheetKeys.Add(key[prefix.Length..^4]);
+                    if (key.StartsWith(workPrefix, StringComparison.OrdinalIgnoreCase)) workKeys.Add(key[workPrefix.Length..^4]);
+                }
+            Require(MotionPatternCoverage.CoversExactly(workKeys, ["takeout","reading","onehand","writing","magic","bridges"]),
+                "work artwork exact embedded atlas inventory");
             Require(MotionPatternCoverage.ResourcePatternsMatch(sheetKeys), "all embedded local-action sheets are mapped");
         }
         var uri = new Uri("pack://application:,,,/HagoromoChan.Desktop;component/Assets/Mascot.png");
@@ -4836,6 +4842,14 @@ internal static class Program
         {
             var artwork = new CharacterReactionArtwork(original, cleanDirectory.FullName, bundledArtwork: true);
             var idle = (DrawingImage)artwork.RestingImage;
+            Require(artwork.HasStandardIdleArtwork(WorkActivityCells.Artwork), "all work atlases decode in the real artwork renderer");
+            for (var cell = 1; cell < 32; ++cell)
+            {
+                var image = (DrawingImage)artwork.Frame(WorkActivityCells.Artwork, 0, cell: cell);
+                var bitmap = (BitmapSource)((ImageDrawing)((DrawingGroup)image.Drawing).Children[1]).ImageSource;
+                Require(!ReferenceEquals(image,idle) && bitmap.PixelWidth==288 && bitmap.PixelHeight==368,
+                    $"work atlas cell {cell} real renderer dimensions");
+            }
             var restingBody = (ImageDrawing)((DrawingGroup)idle.Drawing).Children[1];
             var standing = (BitmapSource)restingBody.ImageSource;
             // The live startup path warms all six Drawings before its clock.

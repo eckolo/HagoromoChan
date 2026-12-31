@@ -130,7 +130,7 @@ internal sealed partial class DesktopPanels
             }
             if (step == VerticalStep.CloudOlder)
             {
-                RequestCloudHistory(_openedThread, older: true);
+                RequestCloudHistory(_openedThread, older: true, userInitiated: true);
                 return;
             }
             if (step == VerticalStep.None)
@@ -299,7 +299,7 @@ internal sealed partial class DesktopPanels
             if (step == VerticalStep.CloudOlder)
             {
                 _historyWheelJourney.ConsumeHistory();
-                RequestCloudHistory(_openedThread, older: true);
+                RequestCloudHistory(_openedThread, older: true, userInitiated: true);
                 _wheelRemainder = 0;
                 break;
             }

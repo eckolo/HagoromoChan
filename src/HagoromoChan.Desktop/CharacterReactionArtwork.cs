@@ -104,12 +104,14 @@ internal sealed class CharacterReactionArtwork
         progress = double.IsFinite(progress) ? Math.Clamp(progress, 0, 1) : 0;
         gazeX = double.IsFinite(gazeX) ? Math.Clamp(gazeX, -1, 1) : 0;
         gazeY = double.IsFinite(gazeY) ? Math.Clamp(gazeY, -1, 1) : -1;
-        var local = LocalMotionCells.Contains(action);
+        var work = action == WorkActivityCells.Artwork;
+        var local = LocalMotionCells.Contains(action) || work;
         if (_pack is null)
             return (local ? _bundled?.LocalFrame(action, cell) :
                 _bundled?.Frame(action, progress, gazeX, gazeY, cell)) ?? _original;
 
-        var bitmap = local ? _pack.SelectLocalCell(action, cell) : _pack.Select(action, progress, gazeX, gazeY);
+        var bitmap = work ? _pack.Select("frozen", 0, 0, 0) :
+            local ? _pack.SelectLocalCell(action, cell) : _pack.Select(action, progress, gazeX, gazeY);
         if (_packImages.TryGetValue(bitmap, out var result)) return result;
         double width = _original.PixelWidth, height = _original.PixelHeight;
         var size = Math.Min(1 / _displayScale, Math.Min(width / bitmap.PixelWidth, height / bitmap.PixelHeight));
