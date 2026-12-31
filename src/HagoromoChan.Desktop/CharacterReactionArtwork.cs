@@ -133,9 +133,5 @@ internal sealed class CharacterReactionArtwork
         return result;
     }
 
-    internal static int LookDirection(double x, double y)
-    {
-        var angle = Math.Atan2(y, x) * (8 / Math.PI);
-        return ((int)Math.Round(angle, MidpointRounding.AwayFromZero) + 16) % 16;
-    }
+    internal static int LookDirection(double x, double y) => MotionCatalog.DynamicLook.CustomDirection(x,y);
 }

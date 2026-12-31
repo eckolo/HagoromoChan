@@ -167,6 +167,17 @@ internal static class ReaderWorkActivityChecks
         // silently grant an additional continuity interval.
         var started = Observe(state, 2100);
         Check(started.Pose == ReactionPose.WorkActivity && started.ArtworkCell == 1, "fresh sustained work starts once");
+        var runtime=(WorkActivityPlayback)typeof(CharacterReactionState)
+            .GetField("_workPlayback",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(state)!;
+        Check(runtime.ActiveTrigger==MotionTriggerId.ReaderObserved&&runtime.ActiveMotion==new MotionRef(MotionId.Reader)&&
+            runtime.ActiveSource=="fixture","resolved motion, trigger and triggering operation pinned at actual entry");
+        var switched=Make();
+        Observe(switched,1100);Observe(switched,1600);Observe(switched,2100);
+        var active=(WorkActivityPlayback)typeof(CharacterReactionState)
+            .GetField("_workPlayback",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(switched)!;
+        var replacement=Observe(switched,2130,"other");
+        Check(replacement.ArtworkCell==1&&replacement.ElapsedMs==30&&active.ActiveSource=="fixture",
+            "new fresh operation updates eligibility without rewriting the active instance source or restarting it");
         for (long now = 2130; now <= 9500; now += 30)
         {
             var frame = Observe(state, now);
@@ -182,6 +193,8 @@ internal static class ReaderWorkActivityChecks
         }
         Check(cells.Contains(3) && cells.Contains(1) && state.Sample(13000).Pose != ReactionPose.WorkActivity,
             "expiry traverses authored stowing cells then normal");
+        Check(runtime.ActiveTrigger is null&&runtime.ActiveMotion is null&&runtime.ActiveSource is null,
+            "natural terminal clears resolved instance source");
         for(long now=13000; now<25000; now+=100)
             Check(Observe(state,now).Pose != ReactionPose.WorkActivity, "same operation never replays after end");
         foreach(var rejected in new[]{Make(custom:true),Make(available:false)})

@@ -9,7 +9,7 @@
 - [M33 個別プレビュー・既存モーション一覧](../milestones/M33.md#2026-12-19-追加目線だけの動きと既存モーション一覧)：イベントが別でも同一動作なら重複させない。待機候補、強度、重み、休止と描画を分け、同一定義から通常再生とプレビューを導出する。
 - [M21](../milestones/M21.md) と [AGENTS](../../AGENTS.md)：宣言的な型付き定義、共通フェーズ・入力優先・終了、独立期待集合と負対照を維持。M09/M21/M53の受入完了を作り直す要求ではない。
 
-現行例は先行合同固定 23177f9199dbc77927c8c836ffce0fe2b7c7b85f の `CharacterReactionState.MotionDefinition` と `Motions`。Pose、Artwork、Timeline、CustomTimeline、Aim、Visible、Coalesce、WhileMenuOpen、ShutdownPlaybackLimitMs、Preview、Context等が同じレコードにあり、イベント種別を変えると素材や時間も同じ行へ再記載しやすい。一部（Farewell/Shutdown、左右peek等）は既に共通参照だが、一部では同一演技の別データ化や素材変更に無関係なイベント期待値の書き換えが起きる。起動と閉窓を同じ礼にしたいという今回の指示は、この構造上の問題を明確にした。
+当初の設計例は先行合同固定 23177f9199dbc77927c8c836ffce0fe2b7c7b85f の `CharacterReactionState.MotionDefinition` と `Motions`。Pose、Artwork、Timeline、CustomTimeline、Aim、Visible、Coalesce、WhileMenuOpen、ShutdownPlaybackLimitMs、Preview、Context等が同じレコードにあり、イベント種別を変えると素材や時間も同じ行へ再記載しやすい。一部（Farewell/Shutdown、左右peek等）は既に共通参照だが、一部では同一演技の別データ化や素材変更に無関係なイベント期待値の書き換えが起きる。起動と閉窓を同じ礼にしたいという今回の指示は、この構造上の問題を明確にした。
 
 ## 2. 正本：2つの種別、1方向の参照
 
@@ -101,7 +101,7 @@ Gitで版管理する二つの独立した型付きカタログを正本とす�
 
 起動礼はアプリ初期化と初回描画の一回性、閉窓礼は実キャラクタークリックでの閉鎖・保留の可視状態整合を守る。標準演技1020msを一つの正本に持ち、閉窓にのみイベント固有の500ms正面休止を付与すれば全体1520ms（単発はいずれも同一1020ms）。旧custom閉窓は従来635+500ms。標準の開始条件/前準備と終了上限は別。旧キー conversation-close を単発aliasとして互換維持する場合、カタログで起動用/閉窓用に同じ演技を二重管理しない。
 
-M124の早期閉も同じ分離に従う。M124窓側注意→本人へ戻る→胸元のモーションに、本人へ戻った「未開始挨拶を省略可能な境界」を名前付きmarkerとして定義する（先行版では380ms）。一般yieldは980msのまま。閉窓Triggerの限定handoffは、標準peekがこのmarker前の時点で実際に閉じられたという観測を要求に保存し、同じ閉窓が次の適格要求かつ閉じたままならmarkerでbowへ渡す。再開で古い要求を破棄、入力holdで時計停止、先着要求を並べ替えず、すでに胸元開始・custom・ほかのイベントにはこの例外を広げない。Trigger定義へM124素材キーや再生時間値をコピーしない。実装する際は現行の受入済み限定条件と一致する試験を置く。
+M124の早期閉も同じ分離に従う。M124窓側注意→本人へ戻る→胸元のモーションに、本人へ戻った「未開始挨拶を省略可能な境界」を名前付きmarkerとして定義する（設計初稿の先行版では380ms／一般yield980ms）。M124受入済みmain 6e78966755c0e97dd582b7bd3f252b43012bc86b の実定義では疑問保持終点420ms、眼復帰・挨拶開始520ms、一般yield1300ms。発動側はこれらを意味markerで参照し、値を複写しない。疑問保持中の明示閉は残り保持のみを省き100msの眼復帰を再生し、復帰中は残り時間、挨拶開始後は一般yieldを待つ。実イベントは正面休止500ms、旧customは635ms＋500ms。閉窓Triggerの限定handoffは、標準peekがこのmarker前の時点で実際に閉じられたという観測を要求に保存し、同じ閉窓が次の適格要求かつ閉じたままならmarkerで現在採用済みの閉窓礼へ渡す（共通bow採用後はそのMotionRef）。再開で古い要求を破棄、入力holdで時計停止、先着要求を並べ替えず、すでに胸元開始・custom・ほかのイベントにはこの例外を広げない。Trigger定義へM124素材キーや再生時間値をコピーしない。実装する際は現行の受入済み限定条件と一致する試験を置く。
 
 ## 5. 動的経路・資産共有・互換
 
@@ -127,3 +127,19 @@ M124の早期閉も同じ分離に従う。M124窓側注意→本人へ戻る→
 - **プレビューと成果物**：正本との同一MotionId/variant/時間/画素・旧キーalias、一回再生と正面前後、通常アプリやDB/購読に副作用なし。全Core・Windows対象Release、独立原寸/標準表示・実順序/時間の検品、実WPF/本人の評価を分離する。新しい演技/規則を追加するたびに期待集合を更新し、欠落/重複の負対照が通るなら実装を完了扱いしない。
 
 管理判断：これはM126の作画そのものでも、受入済みM21/M53の再開でもなく、データ正本と参照のアーキテクチャの改修で全既存動作に影響するため独立マイルストーンが妥当。[M128](../milestones/M128.md) として登録。今回の管理変更は設計文書のみで、製品コードは未変更・全体実装は未着手。
+
+
+現行mainの期待集合・Trigger/Runtime境界・候補採否の保全・移行単位・独立負対照は [M128着手前棚卸し](../milestones/M128.md#2026-12-31-着手前棚卸し移行計画) を参照。現行mainへの実装反映はまだ行わない。依存候補を同時採用と解釈しない。
+
+## 7. M128六単位の実装正本（固定候補）
+
+全体実装の固定製品・検査SHAは `90381f614f1509eb7e84a3d186689f350fcd14d4`。物理データは既存C#型のまま保守し、二重のJSON正本を追加しない。
+
+- `MotionCatalog.cs`：MotionId / MotionRef、26 MotionData、素材キー・variant・演技時間・意味marker・waiting/look strategy、Readerの32cell共有graph、preview binding、MotionAssetsの物理参照。
+- `MotionTriggerCatalog.cs`：MotionTriggerId、23 TriggerからMotionRef、可視/集約/休止/終了上限/早期handoff・targetの入場条件・Readerのpolicy、canonical pose選択と互換aliasのTrigger参照。
+- `MotionIdleCatalog.cs`：待機候補、重み、無動作、待機とcooldown。
+- `CharacterReactionState.cs` / `WorkActivityPlayback.cs`：実イベント・キュー・外部観測・再生中の解決参照と時計、優先/中断/終端。共通schedulerの入力保護・expireは演技データに入れない。
+- `MotionActivationCatalog` の派生viewはTrigger/Dataを参照するのみ。旧混在レコードや重複authoring mapはなく、M124の既存preview/本番休止の派生timelineだけを生成。プレビューはData bindingから作成し閲覧専用を本番に登録しない。
+- `MotionAssets` の物理キーと、local/Reader atlasの正本を実renderer・独立検査が参照。24の動作用物理PNGは全byte維持。旧packの任意ファイル自体は既存pack loaderに任せ、標準画像に差し替えない。連続lookは既採用の四方向最小登録と旧custom16方向のまま（aa6e370bの候補経路は不採用）。M33の自動混乱は未登録のまま保留。
+
+検証方法・全結果は[M128](../milestones/M128.md#単位6-最終参照整理実装固定検証完了main統合前)と[独立検査](../../tests/MotionCatalogVerification/README.md)。既存受入witnessは全byte一致し、製品Assets無変更。main統合・ネイティブWindows実行は別の受入境界。

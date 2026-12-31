@@ -37,6 +37,39 @@ internal static class WorkActivityChecks
         Check(!WorkActivityCells.CanYield(C.BrushTouch) && !WorkActivityCells.CanYield(C.BrushStroke) &&
             !WorkActivityCells.CanYield(C.SpellForm) && WorkActivityCells.CanYield(C.SpellHold) &&
             WorkActivityCells.CanYield(C.ReadDown),"contact and forming protected; settled pose yields");
+        // Authored adjacency list, independently enumerated by cell ordinal
+        // from the accepted graph. Floyd-Warshall distances plus first
+        // reducing edge reconstruct the old stable shortest path without
+        // using the production BFS implementation as its own oracle.
+        int[][] edges=[
+            [1],[2,0],[3,1],[4,2],[28,3],[6,28],[7,5],[8,6,13,11],
+            [7,29,30,12],[29],[30],[7],[8],[14,7,16,19,31],[15,13],[14],
+            [17],[18],[13],[20,13],[21,19],[22,20],[23],[21],[25,31],[26],
+            [27],[24],[5,4],[9,8],[10,8],[24,13] ];
+        var graph=WorkActivityCells.Graph;
+        var policy=MotionTriggerCatalog.Resolve(MotionTriggerId.ReaderObserved).Reader!;
+        var distance=new int[32,32];
+        for(var i=0;i<32;i++)
+        {
+            Check(graph.Edges((C)i).Select(c=>(int)c).SequenceEqual(edges[i]),$"independent directed edges {i}");
+            Check(policy.Allows((C)i)==(i<19||i is 28 or 29 or 30),$"live capability cell {i}");
+            for(var j=0;j<32;j++) distance[i,j]=i==j?0:edges[i].Contains(j)?1:1000;
+        }
+        for(var k=0;k<32;k++)for(var i=0;i<32;i++)for(var j=0;j<32;j++)
+            distance[i,j]=Math.Min(distance[i,j],distance[i,k]+distance[k,j]);
+        for(var i=0;i<32;i++)for(var j=0;j<32;j++)
+        {
+            Check(distance[i,j]<1000,"all authored cells must reach every other");
+            var expected=new List<C>();
+            for(var at=i;at!=j;)
+            {
+                at=edges[at].First(n=>distance[n,j]==distance[at,j]-1);
+                expected.Add((C)at);
+            }
+            Check(graph.Path((C)i,(C)j).SequenceEqual(expected),$"independent full path {i}->{j}");
+            if(policy.Allows((C)i)&&policy.Allows((C)j))
+                Check(expected.All(policy.Allows),$"live path excludes inspection-only cells {i}->{j}");
+        }
         var expectedDurations = new[]{1,105,115,140,130,140,140,160,1000,640,640,560,120,120,120,600,120,520,140,120,130,180,140,180,210,300,1050,280,90,120,120,150};
         Check(Enum.GetValues<C>().Select(WorkActivityCells.Duration).SequenceEqual(expectedDurations),"independent frame exposures");
         var research = CharacterReactionState.PreviewMotions["work-research"];

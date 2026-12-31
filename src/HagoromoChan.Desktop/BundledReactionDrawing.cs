@@ -27,12 +27,12 @@ internal sealed class BundledReactionDrawing
     private readonly Dictionary<string, BitmapSource[]> _localSheets = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Key, int Cell), ImageSource> _localDrawings = new();
     private double _displayScale = 1;
-    private Pose _lastLook = Pose.Neutral;
+    private LookDirection _lastLook = LookDirection.Neutral;
 
     public BundledReactionDrawing(BitmapSource original)
     {
         _canvas = new Rect(0, 0, original.PixelWidth, original.PixelHeight);
-        var sheet = LoadBitmap("MascotReactions.png");
+        var sheet = LoadBitmap(MotionAssets.Reactions);
         if (sheet.PixelWidth < 3 || sheet.PixelHeight < 3 || sheet.PixelWidth % 3 != 0 || sheet.PixelHeight % 3 != 0)
             throw new InvalidDataException("同梱のアクション素材を9つの姿勢に分割できません。");
 
@@ -53,14 +53,14 @@ internal sealed class BundledReactionDrawing
             return bitmap;
         }
 
-        _cells[(int)Pose.Thinking] = LoadLayer("MascotThinkingBody.png");
-        _thinkingHead = LoadLayer("MascotThinkingHead.png");
-        _thinkingEyes = LoadLayer("MascotThinkingEyes.png");
-        _thinkingHand = LoadLayer("MascotThinkingHand.png");
-        _cells[(int)Pose.Farewell] = LoadLayer("MascotFarewellBody.png");
-        _farewellHand = LoadLayer("MascotFarewellHand.png");
-        _cells[(int)Pose.Unread] = LoadLayer("MascotUnread.png");
-        var eyes = LoadLayer("MascotUnreadEyes.png", 2, 2);
+        _cells[(int)Pose.Thinking] = LoadLayer(MotionAssets.ThinkingBody);
+        _thinkingHead = LoadLayer(MotionAssets.ThinkingHead);
+        _thinkingEyes = LoadLayer(MotionAssets.ThinkingEyes);
+        _thinkingHand = LoadLayer(MotionAssets.ThinkingHand);
+        _cells[(int)Pose.Farewell] = LoadLayer(MotionAssets.FarewellBody);
+        _farewellHand = LoadLayer(MotionAssets.FarewellHand);
+        _cells[(int)Pose.Unread] = LoadLayer(MotionAssets.UnreadBody);
+        var eyes = LoadLayer(MotionAssets.UnreadEyes, 2, 2);
         for (var i = 0; i < _unreadEyes.Length; i++)
         {
             var eye = new CroppedBitmap(eyes, new Int32Rect(i % 2 * w, i / 2 * h, w, h));
@@ -104,7 +104,7 @@ internal sealed class BundledReactionDrawing
         if (!_blinkCells.TryGetValue(key, out var eyeFrame))
         {
             var neutral = _cells[(int)pose];
-            var replacement = level == 0 ? (_halfBlink ??= LoadBitmap("MascotHalfBlink.png")) : _cells[(int)Pose.Blink];
+            var replacement = level == 0 ? (_halfBlink ??= LoadBitmap(MotionAssets.HalfBlink)) : _cells[(int)Pose.Blink];
             if (neutral.PixelWidth != 288 || neutral.PixelHeight != 368 ||
                 replacement.PixelWidth != 288 || replacement.PixelHeight != 368)
                 throw new InvalidDataException("瞬きの目元座標と素材寸法が一致しません。");
@@ -187,9 +187,9 @@ internal sealed class BundledReactionDrawing
             {
                 cells[0] = _cells[(int)Pose.Neutral];
                 foreach (var atlas in WorkActivityCells.Atlases)
-                    LoadCells($"WorkActivity/{atlas.File}.png", (int)atlas.First, atlas.Count);
+                    LoadCells(MotionAssets.WorkSheet(atlas), (int)atlas.First, atlas.Count);
             }
-            else LoadCells($"LocalActions/{key}.png", 0, count);
+            else LoadCells(MotionAssets.LocalSheet(key), 0, count);
             _localSheets.Add(key, cells);
         }
 
@@ -222,10 +222,10 @@ internal sealed class BundledReactionDrawing
         if (action == CharacterReactionState.UnreadBlinkArtwork) return EyeBlinkFrame(Pose.Unread, cell);
         if (action is "look" or "waiting")
         {
-            _lastLook = SelectLook(gazeX, gazeY);
-            return Draw(_lastLook);
+            _lastLook = MotionCatalog.DynamicLook.StandardDirection(gazeX,gazeY,_lastLook);
+            return Draw(LookPose(_lastLook));
         }
-        _lastLook = Pose.Neutral;
+        _lastLook = LookDirection.Neutral;
 
         if (action == "thinking")
             return Draw(Pose.Thinking, (int)(progress * ThinkingSteps) % ThinkingSteps);
@@ -250,7 +250,7 @@ internal sealed class BundledReactionDrawing
         var arc = Math.Sin(phase * Math.PI);
         return action switch
         {
-            "review" => Draw(Pose.Down),
+            "review" => Draw(LookPose(MotionCatalog.Resolve(new(MotionId.Review)).FixedLook!.Value)),
             "failed" => Draw(Pose.Concerned),
             "waving" => Draw(Pose.Wave, (int)Math.Round(2 * arc)),
             "farewell" => Draw(Pose.Farewell, (int)Math.Round(9 * arc * arc)),
@@ -259,19 +259,12 @@ internal sealed class BundledReactionDrawing
         };
     }
 
-    private Pose SelectLook(double x, double y)
+    private static Pose LookPose(LookDirection direction) => direction switch
     {
-        var dx = Math.Abs(x);
-        var dy = Math.Abs(y);
-        if (Math.Max(dx, dy) < .18) return Pose.Neutral;
-        // Close to a diagonal, keep the previous axis until the other direction is clear.
-        // This avoids toggling two complete drawings when a target moves by one pixel.
-        var horizontal = Math.Abs(dx - dy) < .13 && _lastLook != Pose.Neutral
-            ? _lastLook is Pose.Left or Pose.Right
-            : dx >= dy;
-        if (horizontal) return x < 0 ? Pose.Left : Pose.Right;
-        return y < 0 ? Pose.Up : Pose.Down;
-    }
+        LookDirection.Neutral => Pose.Neutral, LookDirection.Up => Pose.Up, LookDirection.Down => Pose.Down,
+        LookDirection.Left => Pose.Left, LookDirection.Right => Pose.Right,
+        _ => throw new ArgumentOutOfRangeException(nameof(direction))
+    };
 
     private ImageSource Draw(Pose pose, int step = 0)
     {

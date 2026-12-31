@@ -1,0 +1,383 @@
+{
+  "coverage": {
+    "poseDefinitions": 19,
+    "previewBindings": 28,
+    "embeddedAtlases": 9,
+    "timelineSamples": 90793,
+    "finiteEntryFrames": 21640,
+    "assertions": 587490
+  },
+  "definitionWitnesses": {
+    "Still": {
+      "artwork": "frozen",
+      "standard": 1000,
+      "custom": 1000,
+      "stdHash": "8E1D2BA6630912962A4D56337AFDA4A7BDD26E80AB9DAA90899473B378AE2D86",
+      "custHash": "8E1D2BA6630912962A4D56337AFDA4A7BDD26E80AB9DAA90899473B378AE2D86"
+    },
+    "Idle": {
+      "artwork": "idle",
+      "standard": 4800,
+      "custom": 1000,
+      "stdHash": "F286FC925FA069C012AAB196BF1943E03B1F437C532D3102DA7FB15233C38F84",
+      "custHash": "826A742793BEB9CE002E3FD0EC4D0FC240DC263E80C56FB94B8B8108C0C25FF7"
+    },
+    "Thinking": {
+      "artwork": "thinking",
+      "standard": 6000,
+      "custom": 6000,
+      "stdHash": "C9F395E9CCD29C361F0BA7CBD424EC0D99B5AA93A1C6AAC612A2FA070BBE8401",
+      "custHash": "FE705FCFA5DD32BE573D0D849B72ABA0E83BAE76ED670BAE4941E785D0D34102"
+    },
+    "Unread": {
+      "artwork": "unread",
+      "standard": 7000,
+      "custom": 7000,
+      "stdHash": "2EB61BFAD75183769A410612F213C49D62738BC063C78938A3D10412B267EF8C",
+      "custHash": "FBC423BF30652D1FAF81FD3524D57343594421792984738D3499412BC2D055C8"
+    },
+    "Look": {
+      "artwork": "waiting",
+      "standard": 181,
+      "custom": 181,
+      "stdHash": "0FE85EB8DB93D484631EAA2196DCEABB357C29DEDC972C78307934BFE0C98057",
+      "custHash": "0FE85EB8DB93D484631EAA2196DCEABB357C29DEDC972C78307934BFE0C98057"
+    },
+    "Wave": {
+      "artwork": "waving",
+      "standard": 600,
+      "custom": 600,
+      "stdHash": "F3835C43E3BA87DB4A2FA8498A469DE248008DCC8711DC5FDE09E90CEDEEBEE9",
+      "custHash": "F3835C43E3BA87DB4A2FA8498A469DE248008DCC8711DC5FDE09E90CEDEEBEE9"
+    },
+    "Farewell": {
+      "artwork": "farewell",
+      "standard": 700,
+      "custom": 700,
+      "stdHash": "6893638571CA9E529484530308B8521684EBFE5BB53C9BDE3687C36954C4A07E",
+      "custHash": "6893638571CA9E529484530308B8521684EBFE5BB53C9BDE3687C36954C4A07E"
+    },
+    "Review": {
+      "artwork": "review",
+      "standard": 800,
+      "custom": 800,
+      "stdHash": "5B9979FBD3EC1355D739659E6AC603CDE2331830CB3513262030B1733382E239",
+      "custHash": "5B9979FBD3EC1355D739659E6AC603CDE2331830CB3513262030B1733382E239"
+    },
+    "Failed": {
+      "artwork": "failed",
+      "standard": 800,
+      "custom": 800,
+      "stdHash": "5B9979FBD3EC1355D739659E6AC603CDE2331830CB3513262030B1733382E239",
+      "custHash": "5B9979FBD3EC1355D739659E6AC603CDE2331830CB3513262030B1733382E239"
+    },
+    "Jump": {
+      "artwork": "jumping",
+      "standard": 650,
+      "custom": 650,
+      "stdHash": "10D7A8B5C8757AE37694EB3EEE7853D7C87CECAF79F14B1BA5D102DE3B1A3C9A",
+      "custHash": "10D7A8B5C8757AE37694EB3EEE7853D7C87CECAF79F14B1BA5D102DE3B1A3C9A"
+    },
+    "Shutdown": {
+      "artwork": "farewell",
+      "standard": 700,
+      "custom": 700,
+      "stdHash": "6893638571CA9E529484530308B8521684EBFE5BB53C9BDE3687C36954C4A07E",
+      "custHash": "6893638571CA9E529484530308B8521684EBFE5BB53C9BDE3687C36954C4A07E"
+    },
+    "StartupBow": {
+      "artwork": "startup-bow",
+      "standard": 1020,
+      "custom": 1020,
+      "stdHash": "7258FDE2E58EEA2154D402EFD89F512CB5A8976B06782BB6020ECAE596EBF122",
+      "custHash": "7258FDE2E58EEA2154D402EFD89F512CB5A8976B06782BB6020ECAE596EBF122"
+    },
+    "MenuPeek": {
+      "artwork": "head-tilt-right",
+      "standard": 740,
+      "custom": 740,
+      "stdHash": "09AF84CCD97C229FEA37854299D6F6616BAF8786194A172EF03AE42E685ADE2E",
+      "custHash": "09AF84CCD97C229FEA37854299D6F6616BAF8786194A172EF03AE42E685ADE2E"
+    },
+    "ConversationOpen": {
+      "artwork": "peek-right",
+      "standard": 1800,
+      "custom": 1135,
+      "stdHash": "AE17D543989F540F2B1A8CD0AC114D5BFF21122F583F83E2F33ECD455AEBC4D9",
+      "custHash": "9985BDD680788747B812D2825B2795433A26978DE66DC7B232A54BD7DC336F64"
+    },
+    "ConversationClose": {
+      "artwork": "conversation-close",
+      "standard": 1135,
+      "custom": 1135,
+      "stdHash": "9985BDD680788747B812D2825B2795433A26978DE66DC7B232A54BD7DC336F64",
+      "custHash": "9985BDD680788747B812D2825B2795433A26978DE66DC7B232A54BD7DC336F64"
+    },
+    "EyeBlink": {
+      "artwork": "eye-blink",
+      "standard": 180,
+      "custom": 180,
+      "stdHash": "D0D14D3F7822201F9EA8E63A5CEBB7409B7BA0D9803D2A19BD5A74FF5E2C300E",
+      "custHash": "D0D14D3F7822201F9EA8E63A5CEBB7409B7BA0D9803D2A19BD5A74FF5E2C300E"
+    },
+    "EyeGlance": {
+      "artwork": "idle-glance-right",
+      "standard": 1150,
+      "custom": 1150,
+      "stdHash": "ABA643347BE1CEE1C0F7CA65ECD8BEFC1D6398B521938833AF47FEE98CCECB0C",
+      "custHash": "ABA643347BE1CEE1C0F7CA65ECD8BEFC1D6398B521938833AF47FEE98CCECB0C"
+    },
+    "EyeBlinkDouble": {
+      "artwork": "eye-blink",
+      "standard": 455,
+      "custom": 455,
+      "stdHash": "09FDBA23BB807FC1B379C848D1D4E038883CE881A5E5DEB191CD038997BFE440",
+      "custHash": "09FDBA23BB807FC1B379C848D1D4E038883CE881A5E5DEB191CD038997BFE440"
+    },
+    "Breeze": {
+      "artwork": "idle-breeze",
+      "standard": 980,
+      "custom": 980,
+      "stdHash": "C5DA01A05DBB6D8BF6B53FEDF4FD6E19E3A9D1EB28CD6226893B96124DC96AA9",
+      "custHash": "C5DA01A05DBB6D8BF6B53FEDF4FD6E19E3A9D1EB28CD6226893B96124DC96AA9"
+    }
+  },
+  "previewWitnesses": {
+    "rest": {
+      "Pose": "Still",
+      "Art": "frozen",
+      "Start": 0,
+      "Length": 1000,
+      "X": 0,
+      "Y": 0
+    },
+    "idle-blink-legacy": {
+      "Pose": "Idle",
+      "Art": "idle",
+      "Start": 4650,
+      "Length": 150,
+      "X": 0,
+      "Y": 0
+    },
+    "thinking": {
+      "Pose": "Thinking",
+      "Art": "thinking",
+      "Start": 1400,
+      "Length": 1000,
+      "X": 0,
+      "Y": 0
+    },
+    "unread-front": {
+      "Pose": "Unread",
+      "Art": "unread",
+      "Start": 0,
+      "Length": 1000,
+      "X": 0,
+      "Y": 0
+    },
+    "unread-left": {
+      "Pose": "Unread",
+      "Art": "unread",
+      "Start": 5800,
+      "Length": 1200,
+      "X": -1,
+      "Y": 0
+    },
+    "unread-right": {
+      "Pose": "Unread",
+      "Art": "unread",
+      "Start": 5800,
+      "Length": 1200,
+      "X": 1,
+      "Y": 0
+    },
+    "unread-up": {
+      "Pose": "Unread",
+      "Art": "unread",
+      "Start": 5800,
+      "Length": 1200,
+      "X": 0,
+      "Y": -1
+    },
+    "unread-down": {
+      "Pose": "Unread",
+      "Art": "unread",
+      "Start": 5800,
+      "Length": 1200,
+      "X": 0,
+      "Y": 1
+    },
+    "look-left": {
+      "Pose": "Look",
+      "Art": "waiting",
+      "Start": 0,
+      "Length": 181,
+      "X": -1,
+      "Y": 0
+    },
+    "look-right": {
+      "Pose": "Look",
+      "Art": "waiting",
+      "Start": 0,
+      "Length": 181,
+      "X": 1,
+      "Y": 0
+    },
+    "look-up": {
+      "Pose": "Look",
+      "Art": "waiting",
+      "Start": 0,
+      "Length": 181,
+      "X": 0,
+      "Y": -1
+    },
+    "look-down": {
+      "Pose": "Look",
+      "Art": "waiting",
+      "Start": 0,
+      "Length": 181,
+      "X": 0,
+      "Y": 1
+    },
+    "wave": {
+      "Pose": "Wave",
+      "Art": "waving",
+      "Start": 0,
+      "Length": 600,
+      "X": 0,
+      "Y": 0
+    },
+    "farewell": {
+      "Pose": "Farewell",
+      "Art": "farewell",
+      "Start": 0,
+      "Length": 700,
+      "X": 0,
+      "Y": 0
+    },
+    "review": {
+      "Pose": "Review",
+      "Art": "review",
+      "Start": 0,
+      "Length": 800,
+      "X": 0,
+      "Y": 0
+    },
+    "failed": {
+      "Pose": "Failed",
+      "Art": "failed",
+      "Start": 0,
+      "Length": 800,
+      "X": 0,
+      "Y": 0
+    },
+    "jump": {
+      "Pose": "Jump",
+      "Art": "jumping",
+      "Start": 0,
+      "Length": 650,
+      "X": 0,
+      "Y": 0
+    },
+    "startup-bow": {
+      "Pose": "StartupBow",
+      "Art": "startup-bow",
+      "Start": 0,
+      "Length": 1020,
+      "X": 0,
+      "Y": 0
+    },
+    "head-tilt": {
+      "Pose": "MenuPeek",
+      "Art": "head-tilt-right",
+      "Start": 0,
+      "Length": 740,
+      "X": 0,
+      "Y": 0
+    },
+    "head-tilt-left": {
+      "Pose": "MenuPeek",
+      "Art": "head-tilt-left",
+      "Start": 0,
+      "Length": 740,
+      "X": 0,
+      "Y": 0
+    },
+    "peek-right": {
+      "Pose": "ConversationOpen",
+      "Art": "peek-right",
+      "Start": 0,
+      "Length": 1300,
+      "X": 0,
+      "Y": 0
+    },
+    "peek-left": {
+      "Pose": "ConversationOpen",
+      "Art": "peek-left",
+      "Start": 0,
+      "Length": 1300,
+      "X": 0,
+      "Y": 0
+    },
+    "conversation-close": {
+      "Pose": "ConversationClose",
+      "Art": "conversation-close",
+      "Start": 0,
+      "Length": 635,
+      "X": 0,
+      "Y": 0
+    },
+    "blink": {
+      "Pose": "EyeBlink",
+      "Art": "eye-blink",
+      "Start": 0,
+      "Length": 180,
+      "X": 0,
+      "Y": 0
+    },
+    "glance-left": {
+      "Pose": "EyeGlance",
+      "Art": "idle-glance-left",
+      "Start": 0,
+      "Length": 1150,
+      "X": 0,
+      "Y": 0
+    },
+    "glance-right": {
+      "Pose": "EyeGlance",
+      "Art": "idle-glance-right",
+      "Start": 0,
+      "Length": 1150,
+      "X": 0,
+      "Y": 0
+    },
+    "double-blink": {
+      "Pose": "EyeBlinkDouble",
+      "Art": "eye-blink",
+      "Start": 0,
+      "Length": 455,
+      "X": 0,
+      "Y": 0
+    },
+    "breeze": {
+      "Pose": "Breeze",
+      "Art": "idle-breeze",
+      "Start": 0,
+      "Length": 980,
+      "X": 0,
+      "Y": 0
+    }
+  },
+  "resources": {
+    "conversation-close": "8F229C159A5E14C31B0B8FC96B88C96FC830C747A26F33CB7D994865EECB45A9",
+    "head-tilt-left": "93F9B1C69193E7026CA097BC109513417BA892D36DE4C7336B25CB5B9206321B",
+    "head-tilt-right": "3E96F2FFCE5628FC6B91F3F40EDC9A4DC0A02958BCA4D5B88454233A98254EB3",
+    "idle-breeze": "2B8AA7AF3C157B5002216EB6D05FADD9E3524CADA11045A1716F3097701DBB3A",
+    "idle-glance-left": "22EE74F8033320A1300BB09F0B62645CFD4486219388777EED84C060378B9E5C",
+    "idle-glance-right": "23A9EE109DDB60B07E2EB716C2F183D5F2F1F3D1F75F866D05B468B1C04F735C",
+    "peek-left": "62B09EB9CFE03CAEB949EB5AB536A28A5E16A283102C288C6AAE4B4CB33E6F26",
+    "peek-right": "C23D2672DF227B2E6AE498FCE929520F8FB5D9B47C7A3392116E977E530CB03B",
+    "startup-bow": "3C9B521D315B636938B2277F436205736C18F40B78890FE6A12752C7AC7A35F8"
+  },
+  "runtimeWitness": "19837555A94EFB14B7AC0ACD21DCE5168A4CA69805808D27BBAF9EA99655A48E"
+}
