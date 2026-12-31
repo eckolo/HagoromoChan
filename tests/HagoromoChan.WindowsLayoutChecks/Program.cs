@@ -5113,8 +5113,19 @@ internal static class Program
             var standingWaist = ReadWaistPixels(standing);
             var standingEyeX = IrisCenterX(standing);
             var standingHead = CuriosityHeadGeometry(standing);
+            BitmapSource GreetingHead(string key)
+            {
+                var image=(DrawingImage)artwork.Frame(key,0d,0d,0d,1);
+                return (BitmapSource)((ImageDrawing)((DrawingGroup)image.Drawing).Children[1]).ImageSource;
+            }
+            var favoredLeft=PoseRegionPixels(new FormatConvertedBitmap(GreetingHead(LocalMotionCells.PeekLeft),PixelFormats.Bgra32,null,0),
+                new Int32Rect(0,0,288,180));
+            var favoredRight=PoseRegionPixels(new FormatConvertedBitmap(GreetingHead(LocalMotionCells.PeekRight),PixelFormats.Bgra32,null,0),
+                new Int32Rect(0,0,288,180));
+            Require(favoredLeft.AsSpan().SequenceEqual(favoredRight),"both greetings use the same non-mirrored favored head expression");
+
             foreach (var key in keys)
-            for (var cell = 0; cell < (key is "context-confusion" or "startup-bow" ? 6 : key is "peek-left" or "peek-right" ? 5 : 3); cell++)
+            for (var cell = 0; cell < (key is "context-confusion" or "startup-bow" ? 6 : key is "peek-left" or "peek-right" ? 4 : 3); cell++)
             {
                 var image = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                 Require(!ReferenceEquals(image, idle), $"unexpected fallback for {key}/{cell}");
@@ -5146,15 +5157,20 @@ internal static class Program
                         Math.Abs(model.Area / standingHead.Area - 1) <= .035 &&
                         Math.Abs(model.IrisSeparation / standingHead.IrisSeparation - 1) <= .06,
                         $"curiosity head model size {key}/{cell}: {model}");
+                    var angleChange = model.EyeAngle - standingHead.EyeAngle;
+                    Require(cell == 1 ? angleChange is < -4 and > -7 : Math.Abs(angleChange) < 1,
+                        $"question stays level; both person-facing smiles use the preferred left incline: {key}/{cell}/{angleChange:F2}");
+
                     var shift = IrisCenterX(crop) - standingEyeX;
                     var headShift = HeadCenterX(crop) - HeadCenterX(standing);
                     var towardsWindow = key == "peek-left" ? -shift : shift;
-                    if (cell is 0 or 3)
+                    if (cell == 0)
                         Require(towardsWindow is > 1 and < 12,
                             $"{key} gaze goes toward window without reverse anticipation or thrust: {cell}/{shift:F2} px");
                     else
-                        Require(Math.Abs(shift) < (cell is 1 or 4 ? .5 : 3), $"{key} return and greeting gaze must face the person: {shift:F2} px");
-                    Require(Math.Abs(headShift) < (cell is 1 or 4 ? .5 : 3),
+                        Require(Math.Abs(shift) < (cell == 1 ? 6 : cell == 3 ? .5 : 3), $"{key} return and greeting gaze must face the person: {shift:F2} px");
+                    if (cell == 1) Require(Math.Abs(shift-headShift)<1.5, "greeting pupils must face forward relative to the inclined head");
+                    Require(Math.Abs(headShift) < (cell == 1 ? 6 : .5),
                         $"{key} neck tilt must not translate head: {cell}/{headShift:F2} px");
                 }
                 var scale = child.Rect.Width / 288;
@@ -5174,7 +5190,7 @@ internal static class Program
                 var expected = RenderMascotPixels(neutral, original, height, dpiScale, lowerBodyOnly: true);
                 Require(expected.Any(value => value != 0), "the resting lower-body comparison is not blank");
                 foreach (var key in keys)
-                for (var cell = 0; cell < (key is "context-confusion" or "startup-bow" ? 6 : key is "peek-left" or "peek-right" ? 5 : 3); cell++)
+                for (var cell = 0; cell < (key is "context-confusion" or "startup-bow" ? 6 : key is "peek-left" or "peek-right" ? 4 : 3); cell++)
                 {
                     var gesture = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                     var neutralBody = (ImageDrawing)((DrawingGroup)neutral.Drawing).Children[1];
@@ -5345,7 +5361,7 @@ internal static class Program
                 return RenderMascotPixels(image, original, 260, 1);
             }
 
-            var restStart = opening ? 980 : 1020;
+            var restStart = opening ? 1300 : 1020;
             Require(!PixelsAt(restStart - 1).AsSpan().SequenceEqual(frontPixels), "the return drawing is still visible before rest");
             foreach (var ms in new[] { restStart, restStart+65, restStart+265, restStart+499 })
                 Require(PixelsAt(ms).AsSpan().SequenceEqual(frontPixels),
@@ -5367,7 +5383,7 @@ internal static class Program
         return (xmax-xmin+1,count);
     }
 
-    private static (double Width, double Area, double IrisSeparation) CuriosityHeadGeometry(BitmapSource source)
+    private static (double Width, double Area, double IrisSeparation, double EyeAngle) CuriosityHeadGeometry(BitmapSource source)
     {
         var pixels = PoseRegionPixels(new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0),
             new Int32Rect(0, 0, 288, 180));
@@ -5387,7 +5403,7 @@ internal static class Program
         Require(count>10000 && nl>=40 && nr>=40,"curiosity head and both irises visible");
         var dx=(double)rx/nr-(double)lx/nl;
         var dy=(double)ry/nr-(double)ly/nl;
-        return (x1-x0+1,count,Math.Sqrt(dx*dx+dy*dy));
+        return (x1-x0+1,count,Math.Sqrt(dx*dx+dy*dy),Math.Atan2(dy,dx)*180/Math.PI);
     }
 
     private static double IrisCenterX(BitmapSource source)

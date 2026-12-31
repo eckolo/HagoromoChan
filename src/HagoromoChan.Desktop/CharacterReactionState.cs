@@ -64,7 +64,7 @@ internal static class LocalMotionCells
     // standard artwork has one canonical bow sheet and no close duplicate.
     public static string StandardKeyFor(string key) => key == Close ? Startup : key;
     public static IReadOnlyList<string> StandardKeys { get; } = Array.AsReadOnly(Keys.Select(StandardKeyFor).Distinct(StringComparer.Ordinal).ToArray());
-    public static int CountFor(string key) => StandardKeyFor(key) switch { Startup or Confusion => 6, PeekLeft or PeekRight => 5, _ => Count };
+    public static int CountFor(string key) => StandardKeyFor(key) switch { Startup or Confusion => 6, PeekLeft or PeekRight => 4, _ => Count };
 }
 
 // ReadMessagesAsync passes the sequence-ordered desktop history after its last page succeeds.
@@ -283,17 +283,24 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         return new(false, restMs == 0 ? drawings : [.. drawings, new(restMs, true, 0, 0, ShowResting: true)]);
     }
 
-    // Two distinct intentions: notice the window, then turn back to the
-    // person before greeting with a front-facing smile and chest gesture.
-    // The hands stay down through the turning phase. The smile lingers as
-    // the hand lowers, before the existing neutral hand-off. Keep total
-    // timing and the established three-cell custom-pack playback unchanged.
-    private const int ConversationOpenDrawnMs = 980;
-    private const int ConversationOpenGreetingStartMs = 130 + 115 + 135;
+    // Two authored performances, composed by the existing event timeline.
+    // Notice: questioning expression, glance toward the actual window,
+    // straight head; give the questioning expression its own hold, then
+    // return the eyes promptly before the hand rises.
+    // Greeting: front-facing eyes and the preferred left-inclined smile with chest
+    // hand, then release. Keep the meaningful holds, not additional poses.
+    private const int ConversationOpenReturnStartMs = 420;
+    private const int ConversationOpenReturnMs = 100;
+    private const int ConversationOpenGreetingStartMs = ConversationOpenReturnStartMs + ConversationOpenReturnMs;
+    private const int ConversationOpenDrawnMs = ConversationOpenGreetingStartMs + 640 + 140;
+    private static readonly ReactionTimeline.Part[] ConversationNoticeMotion =
+        [new(ConversationOpenReturnStartMs, false, 0, 0, 0),
+         new(ConversationOpenReturnMs, false, 0, 0, 2)];
+    private static readonly ReactionTimeline.Part[] ConversationGreetingMotion =
+        [new(640, false, 0, 0, 1), new(140, false, 0, 0, 3)];
     private static readonly ReactionTimeline ConversationOpenTimeline = new(false,
-        new(130, false, 0, 0, 0), new(115, false, 0, 0, 3), new(135, false, 0, 0, 2),
-        new(480, false, 0, 0, 1), new(120, false, 0, 0, 4),
-        new(500, true, 0, 0, ShowResting: true));
+        [.. ConversationNoticeMotion, .. ConversationGreetingMotion,
+         new(500, true, 0, 0, ShowResting: true)]);
 
     // Same 200/600/220 ms user-facing duration and protected boundary. The
     // return leads with the adjacent drawn closed-eye pose, then two separate
@@ -1042,9 +1049,19 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             // No general yield boundary is added: earlier queued events,
             // unrelated gestures, custom packs and already-started greetings
             // retain their existing protected playback and queue order.
-            var skipUnstartedGreeting = eligible >= 0 &&
+            var closeBeforeGreeting = eligible >= 0 &&
                 _pending[eligible].SkipUnstartedConversationGreeting && !_visible &&
-                current.Pose == ReactionPose.ConversationOpen &&
+                current.Pose == ReactionPose.ConversationOpen;
+            // A closed window no longer warrants the long questioning hold.
+            // Advance only this still-eligible explicit close to the existing
+            // standing return pose, giving it its full 100ms. No new general
+            // yield point, no head/chest snap, and no queue reorder.
+            if (closeBeforeGreeting && current.Elapsed(nowMs) < ConversationOpenReturnStartMs)
+            {
+                current = current with { Started = nowMs - ConversationOpenReturnStartMs };
+                _finite = current;
+            }
+            var skipUnstartedGreeting = closeBeforeGreeting &&
                 current.Elapsed(nowMs) >= ConversationOpenGreetingStartMs;
             var yieldForEvent = eligible >= 0 &&
                 (current.CanYieldBetween(_pending[eligible].At, nowMs) || skipUnstartedGreeting);
