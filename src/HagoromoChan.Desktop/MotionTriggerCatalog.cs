@@ -14,7 +14,7 @@ internal sealed record ReaderPlaybackPolicy(int StableMs,int CooldownMs,int Vari
 {
     // Explicit live-set limit; authoring graph also includes inspection-only
     // targets and must never turn them into real observed work.
-    internal bool Allows(WorkActivityCells.Cell cell) => (int)cell<19 || (int)cell is 28 or 29 or 30;
+    internal bool Allows(WorkActivityCells.Cell cell) => (int)cell is >=0 and <19 or 28 or 29 or 30;
 }
 internal sealed record MotionTrigger(MotionTriggerId Id, ReactionPose CompatibilityPose, MotionRef Motion,
     bool? Visible = null, bool Coalesce = false, ReactionPose? LegacyPreviewAlias = null,
@@ -76,7 +76,7 @@ internal static class MotionTriggerCatalog
         if (!Triggers.TryGetValue(id,out var trigger))
             throw new InvalidOperationException($"Undefined motion trigger: {id}");
         var data=MotionCatalog.Resolve(trigger.Motion);
-        if(data.InspectionOnly || (trigger.Reader is { } reader &&
+        if(data.InspectionOnly || (data.WorkGraph is not null && trigger.Reader is null) || (trigger.Reader is { } reader &&
             (data.WorkGraph is null || !reader.Allows(reader.Entry) || !reader.Allows(reader.ReadTarget) ||
              !reader.Allows(reader.Exit) || reader.Variations.Count==0 || reader.Variations.Any(c=>!reader.Allows(c)))))
             throw new InvalidOperationException("Inspection-only data or an invalid live graph target cannot be activated.");
@@ -84,8 +84,10 @@ internal static class MotionTriggerCatalog
            (trigger.LookTarget==LookTargetKind.Cursor && (trigger.CursorAdmission is null || trigger.WindowHoldMs.HasValue)) ||
            (trigger.LookTarget==LookTargetKind.Window && (trigger.WindowHoldMs is null || trigger.CursorAdmission.HasValue))))
             throw new InvalidOperationException("Look trigger must refer to dynamic gaze data and its respective target admission.");
-        if (trigger.CustomMotion is MotionRef custom) _=MotionCatalog.Resolve(custom);
-        if (trigger.StandardRuntimeMotion is MotionRef standard) _=MotionCatalog.Resolve(standard);
+        foreach(var variant in new[]{trigger.CustomMotion,trigger.StandardRuntimeMotion})
+            if(variant is MotionRef reference && MotionCatalog.Resolve(reference) is { } variantData &&
+                (variantData.InspectionOnly || variantData.WorkGraph is not null))
+                throw new InvalidOperationException("Graph data cannot enter ordinary variant playback.");
         if (trigger.EarlyHandoff is { } rule &&
             (rule.TrimTo.Motion!=rule.YieldAt.Motion ||
              MotionCatalog.ResolveMarker(rule.TrimTo)>=MotionCatalog.ResolveMarker(rule.YieldAt)))

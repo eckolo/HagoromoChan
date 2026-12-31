@@ -289,7 +289,7 @@ internal static class MotionPatternCoverage
             readerData.PreferredIntervalMs!=30||inspection.PreferredIntervalMs!=30||
             readerPolicy.StableMs!=1000||readerPolicy.CooldownMs!=10000||readerPolicy.VariationMs!=7000||readerPolicy.MaxLateMs!=3000||
             (int)readerPolicy.Entry!=1||(int)readerPolicy.ReadTarget!=8||(int)readerPolicy.Exit!=0||
-            !readerPolicy.Variations.Select(c=>(int)c).SequenceEqual(new[]{9,12,10,15})||
+            !readerPolicy.Variations.Select(c=>(int)c).SequenceEqual(new[]{9,12,10,15})||readerPolicy.Allows((WorkActivityCells.Cell)(-1))||
             MotionTriggerCatalog.Triggers.Values.Count(t=>t.Reader is not null)!=1||
             MotionTriggerCatalog.Triggers.Values.Any(t=>t.Motion.Id==MotionId.WorkTransitions)||
             !ReferenceEquals(CharacterReactionState.PreviewMotions["work-research"].Timeline,readerData.Timeline)||
