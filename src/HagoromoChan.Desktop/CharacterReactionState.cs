@@ -60,7 +60,7 @@ internal static class LocalMotionCells
             [PeekLeft] = "menu-peek-left", [PeekRight] = "menu-peek-right", [TiltLeft] = "conversation-open"
         };
     public static bool Contains(string key) => Keys.Contains(key, StringComparer.Ordinal);
-    public static int CountFor(string key) => key == Confusion ? 6 : Count;
+    public static int CountFor(string key) => key switch { Confusion => 6, PeekLeft or PeekRight => 5, _ => Count };
 }
 
 // ReadMessagesAsync passes the sequence-ordered desktop history after its last page succeeds.
@@ -249,6 +249,16 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         return new(false, restMs == 0 ? drawings : [.. drawings, new(restMs, true, 0, 0, ShowResting: true)]);
     }
 
+    // Eyes lead the lean, then the head follows before the chest gesture.
+    // The return releases gaze first and then the head/hand. Keep the three
+    // previously accepted atlas cells at indices 0/1/2 for stable references;
+    // the newly authored intermediate poses at 3/4 are intentionally distinct.
+    private const int ConversationOpenDrawnMs = 980;
+    private static readonly ReactionTimeline ConversationOpenTimeline = new(false,
+        new(130, false, 0, 0, 0), new(115, false, 0, 0, 3), new(480, false, 0, 0, 1),
+        new(135, false, 0, 0, 4), new(120, false, 0, 0, 2),
+        new(500, true, 0, 0, ShowResting: true));
+
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
         [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
@@ -321,10 +331,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Coalesce: true, WhileMenuOpen: true, LeftArtwork: LocalMotionCells.TiltLeft, ShutdownPlaybackLimitMs: 580,
                 Preview: [new("head-tilt", "右の首傾げ", "右クリックメニューを開いたときの右向きの首傾げ"),
                     new("head-tilt-left", "左の首傾げ", "右クリックメニューを開いたときの左向きの首傾げ", FaceLeft: true)]),
-            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
+            new(ReactionPose.ConversationOpen, LocalMotionCells.PeekRight, ConversationOpenTimeline,
+                CustomTimeline: DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
                 Visible: true, LeftArtwork: LocalMotionCells.PeekLeft, ShutdownPlaybackLimitMs: 440,
-                Preview: [new("peek-right", "右の会話窓を見る", "キャラクターをクリックして右側の会話窓を開くとき", LengthMs: 635),
-                    new("peek-left", "左の会話窓を見る", "キャラクターをクリックして左側の会話窓を開くとき", FaceLeft: true, LengthMs: 635)]),
+                Preview: [new("peek-right", "右の会話窓を見る", "キャラクターをクリックして右側の会話窓を開くとき", LengthMs: ConversationOpenDrawnMs),
+                    new("peek-left", "左の会話窓を見る", "キャラクターをクリックして左側の会話窓を開くとき", FaceLeft: true, LengthMs: ConversationOpenDrawnMs)]),
             new(ReactionPose.ConversationClose, LocalMotionCells.Close, DrawnGesture(enterMs: 115, holdMs: 400, returnMs: 120, restMs: 500),
                 Visible: false, ShutdownPlaybackLimitMs: 450,
                 Preview: [new("conversation-close", "会話窓を閉じる仕草", "キャラクターをクリックして会話窓を閉じるとき", LengthMs: 635)]),

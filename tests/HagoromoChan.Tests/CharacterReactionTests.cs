@@ -1072,9 +1072,15 @@ internal static class CharacterReactionTests
         {
             var opened = new CharacterReactionState();
             opened.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: offset);
-            Check(opened.Sample(300) is { Pose: ReactionPose.ConversationOpen, DurationMs: 1135, ArtworkCell: 1 } frame
+            Check(opened.Sample(300) is { Pose: ReactionPose.ConversationOpen, DurationMs: 1480, ArtworkCell: 1 } frame
                   && frame.Artwork == key, "the visible conversation gets a peek in its direction");
         }
+        var customOpen = new CharacterReactionState(customArtwork: true);
+        customOpen.ConversationChanged(false,true,0,mascotClick:true);
+        Check(customOpen.Sample(0).DurationMs == 1135 &&
+              customOpen.Sample(115).ArtworkCell == 1 && customOpen.Sample(515).ArtworkCell == 2 &&
+              customOpen.Sample(635).Artwork == "frozen",
+            "legacy/custom pack opening continues to use its authored three-cell sequence");
         var queuedOpen = new CharacterReactionState();
         queuedOpen.Fail(0);
         queuedOpen.ConversationChanged(false, true, 20, mascotClick: true, conversationOffsetX: -20);
@@ -1098,19 +1104,19 @@ internal static class CharacterReactionTests
         Check(window.Sample(1).Pose == ReactionPose.Idle, "no open reaction for automatic or unchanged visibility");
         window.ObserveVisibility(false);
         window.ConversationChanged(false, true, 10, mascotClick: true);
-        Check(window.Sample(200) is { Pose: ReactionPose.ConversationOpen, Artwork: LocalMotionCells.PeekRight, ArtworkCell: 1 },
+        Check(window.Sample(200) is { Pose: ReactionPose.ConversationOpen, Artwork: LocalMotionCells.PeekRight, ArtworkCell: 3 },
             "explicit mascot open uses the existing upper-body peek");
         window.Suspend(true, 220);
         var held = window.Sample(240);
         window.Suspend(false, 260);
         window.ConversationChanged(true, false, 260, mascotClick: true);
-        Check(held.Pose == ReactionPose.ConversationOpen && window.Sample(684).Pose == ReactionPose.ConversationOpen,
+        Check(held.Pose == ReactionPose.ConversationOpen && window.Sample(1029).Pose == ReactionPose.ConversationOpen,
             "closing does not cut off the previous protected expression");
-        Check(window.Sample(685).Pose == ReactionPose.ConversationClose, "close follows the completed open");
-        Check(window.Sample(900) is { Pose: ReactionPose.ConversationClose, Artwork: LocalMotionCells.Close, ArtworkCell: 1 },
+        Check(window.Sample(1030).Pose == ReactionPose.ConversationClose, "close follows the completed open");
+        Check(window.Sample(1245) is { Pose: ReactionPose.ConversationClose, Artwork: LocalMotionCells.Close, ArtworkCell: 1 },
             "close uses a small nod instead of a shutdown farewell");
-        window.BeginShutdown(1350, true);
-        Check(window.Sample(1350).Pose == ReactionPose.Shutdown, "normal shutdown retains its existing dedicated farewell");
+        window.BeginShutdown(1695, true);
+        Check(window.Sample(1695).Pose == ReactionPose.Shutdown, "normal shutdown retains its existing dedicated farewell");
 
         CheckConversationRest();
 
@@ -1119,8 +1125,8 @@ internal static class CharacterReactionTests
             (LocalMotionCells.Startup, 1020, 0, x => x.ObserveStartup(true, true, 0)),
             (LocalMotionCells.TiltRight, 740, 0, x => x.ObserveMenu(true, -1, 0)),
             (LocalMotionCells.TiltLeft, 740, 0, x => x.ObserveMenu(true, 1, 0)),
-            (LocalMotionCells.PeekLeft, 635, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: -20)),
-            (LocalMotionCells.PeekRight, 635, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true)),
+            (LocalMotionCells.PeekLeft, 980, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true, conversationOffsetX: -20)),
+            (LocalMotionCells.PeekRight, 980, 500, x => x.ConversationChanged(false, true, 0, mascotClick: true)),
             (LocalMotionCells.Close, 635, 500, x => x.ConversationChanged(true, false, 0, mascotClick: true))
         };
         foreach (var (key, drawnMs, restMs, start) in definitions)
@@ -1128,31 +1134,48 @@ internal static class CharacterReactionTests
             var motion = new CharacterReactionState();
             start(motion);
             Check(motion.Sample(0).DurationMs == drawnMs + restMs, $"complete motion duration: {key}");
-            var exposures = new int[3];
+            var curiosity = key is LocalMotionCells.PeekLeft or LocalMotionCells.PeekRight;
+            var exposures = new int[curiosity ? 5 : 3];
             for (var ms = 0; ms < drawnMs; ms++)
             {
                 var frame = motion.Sample(ms);
-                Check(frame.Artwork == key && frame.ArtworkCell is >= 0 and < 3, "gesture has three authored cells");
+                Check(frame.Artwork == key && frame.ArtworkCell >= 0 && frame.ArtworkCell < exposures.Length, "gesture uses only authored cells");
                 exposures[frame.ArtworkCell]++;
             }
-            Check(exposures[0] is >= 100 and <= 220 && exposures[2] is >= 100 and <= 220 &&
+            if (curiosity)
+            {
+                Check(exposures.SequenceEqual(new[] {130,480,120,115,135}),
+                    "curiosity staged gaze, head follow, hold, gaze release and return have distinct exposures");
+                var preview = CharacterReactionState.PreviewMotions[key];
+                Check(preview.DurationMs == 980 && preview.Timeline.Duration == 1480,
+                    "conversation-open preview and actual event share the same drawn sequence");
+                int[] cells = [0,3,1,4,2];
+                int[] starts = [0,130,245,725,860,980];
+                for (var i=0; i<cells.Length; i++)
+                {
+                    Check(preview.Timeline.Cell(starts[i]) == cells[i] &&
+                          preview.Timeline.Cell(starts[i+1]-1) == cells[i],
+                        "preview exactly exposes each purposeful intermediate");
+                }
+            }
+            else Check(exposures[0] is >= 100 and <= 220 && exposures[2] is >= 100 and <= 220 &&
                   exposures[1] >= 400 && exposures[1] > Math.Max(exposures[0], exposures[2]),
                 $"moving drawings remain brief but visible, with a distinct held pose: {key}");
         }
         foreach (var (key, _, _, start) in definitions)
-        foreach (var skippedTick in Enumerable.Range(-1, 23))
+        foreach (var skippedTick in Enumerable.Range(-1, 33))
         {
             var motion = new CharacterReactionState();
             start(motion);
             var frames = new List<int>();
-            for (var tick = 0; tick <= 1050; tick += 50)
+            for (var tick = 0; tick <= 1600; tick += 50)
             {
                 if (tick / 50 == skippedTick) continue; // one 100 ms render gap
                 var frame = motion.Sample(tick);
                 if (frame.Artwork == key && (frames.Count == 0 || frames[^1] != frame.ArtworkCell))
                     frames.Add(frame.ArtworkCell);
             }
-            Check(frames.SequenceEqual(new[] { 0, 1, 2 }), $"all drawn phases remain visible in order: {key}");
+            Check(frames.SequenceEqual(key is LocalMotionCells.PeekLeft or LocalMotionCells.PeekRight ? new[] { 0,3,1,4,2 } : new[] { 0,1,2 }), $"all drawn phases remain visible in order: {key}");
         }
     }
 
@@ -1177,20 +1200,21 @@ internal static class CharacterReactionTests
             }
 
             var key = opened ? LocalMotionCells.PeekRight : LocalMotionCells.Close;
-            Check(At(0).Artwork == key && At(300).ArtworkCell == 1 && At(634).ArtworkCell == 2,
+            Check(At(0).Artwork == key && At(300).ArtworkCell == 1 && At(opened ? 979 : 634).ArtworkCell == 2,
                 $"the click starts the {key} motion while the pointer qualifies for downward gaze");
-            foreach (var elapsed in new[] { 635, 650, 700, 850, 1000, 1100, 1134 })
+            var restStart = opened ? 980 : 635;
+            foreach (var elapsed in new[] { restStart, restStart+15, restStart+65, restStart+215, restStart+365, restStart+465, restStart+499 })
                 Check(At(elapsed) is { Artwork: "frozen", ArtworkCell: -1, GazeX: 0, GazeY: 0 },
                     $"neutral between the last {key} drawing and cursor tracking at {elapsed} ms");
-            Check(At(1135) is { Pose: ReactionPose.Look, GazeY: 0 } &&
-                  At(1315) is { Pose: ReactionPose.Look, DirectGaze: true, GazeY: 1 },
+            Check(At(restStart+500) is { Pose: ReactionPose.Look, GazeY: 0 } &&
+                  At(restStart+680) is { Pose: ReactionPose.Look, DirectGaze: true, GazeY: 1 },
                 $"the still-present downward cursor resumes through the normal gaze intro after {key}");
         }
 
         var followUp = new CharacterReactionState();
         followUp.ConversationChanged(false, true, 0, mascotClick: true);
         followUp.Receive([Row(1, "incoming")], 600);
-        Check(followUp.Sample(634).ArtworkCell == 2 && followUp.Sample(635).Pose == ReactionPose.Jump,
+        Check(followUp.Sample(979).ArtworkCell == 2 && followUp.Sample(980).Pose == ReactionPose.Jump,
             "already queued arrivals start at the return drawing's boundary");
 
         var reply = new CharacterReactionState();
@@ -1205,28 +1229,28 @@ internal static class CharacterReactionTests
 
         var repeatedClick = new CharacterReactionState();
         repeatedClick.ConversationChanged(false, true, 0, mascotClick: true);
-        Check(repeatedClick.Sample(700).Artwork == "frozen", "neutral before a second click");
-        repeatedClick.Suspend(true, 710);
-        repeatedClick.Suspend(false, 720);
-        repeatedClick.ConversationChanged(true, false, 720, mascotClick: true);
-        Check(repeatedClick.Sample(720) is { Pose: ReactionPose.ConversationClose, ArtworkCell: 0 },
+        Check(repeatedClick.Sample(1045).Artwork == "frozen", "neutral before a second click");
+        repeatedClick.Suspend(true, 1055);
+        repeatedClick.Suspend(false, 1065);
+        repeatedClick.ConversationChanged(true, false, 1065, mascotClick: true);
+        Check(repeatedClick.Sample(1065) is { Pose: ReactionPose.ConversationClose, ArtworkCell: 0 },
             "a second click can close the conversation and start its nod during the neutral rest");
 
         var interrupted = new CharacterReactionState();
         interrupted.ConversationChanged(false, true, 0, mascotClick: true);
-        interrupted.Sample(700);
-        interrupted.Suspend(true, 710);
-        interrupted.Suspend(true, 720, dragging: true);
-        Check(interrupted.Sample(725).Pose == ReactionPose.Still, "drag takes over during neutral rest");
-        interrupted.Suspend(false, 730);
-        Check(interrupted.Sample(730).Pose == ReactionPose.Idle, "drag release has no stale neutral rest or greeting");
+        interrupted.Sample(1045);
+        interrupted.Suspend(true, 1055);
+        interrupted.Suspend(true, 1065, dragging: true);
+        Check(interrupted.Sample(1070).Pose == ReactionPose.Still, "drag takes over during neutral rest");
+        interrupted.Suspend(false, 1075);
+        Check(interrupted.Sample(1075).Pose == ReactionPose.Idle, "drag release has no stale neutral rest or greeting");
 
         var disabled = new CharacterReactionState();
         disabled.ConversationChanged(false, true, 0, mascotClick: true);
-        disabled.Sample(700);
-        disabled.SetEnabled(false, 710);
-        disabled.SetEnabled(true, 720);
-        Check(disabled.Sample(720).Pose == ReactionPose.Idle, "enabling motion does not replay a canceled neutral rest");
+        disabled.Sample(1045);
+        disabled.SetEnabled(false, 1055);
+        disabled.SetEnabled(true, 1065);
+        Check(disabled.Sample(1065).Pose == ReactionPose.Idle, "enabling motion does not replay a canceled neutral rest");
 
         var left = new CharacterReactionState();
         left.ConversationChanged(true, false, 0, mascotClick: true);

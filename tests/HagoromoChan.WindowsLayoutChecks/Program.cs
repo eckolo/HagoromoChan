@@ -5108,7 +5108,7 @@ internal static class Program
             var standingEyeX = IrisCenterX(standing);
             var standingHead = CuriosityHeadGeometry(standing);
             foreach (var key in keys)
-            for (var cell = 0; cell < (key == "context-confusion" ? 6 : 3); cell++)
+            for (var cell = 0; cell < (key == "context-confusion" ? 6 : key is "peek-left" or "peek-right" ? 5 : 3); cell++)
             {
                 var image = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                 Require(!ReferenceEquals(image, idle), $"unexpected fallback for {key}/{cell}");
@@ -5119,7 +5119,7 @@ internal static class Program
                 // The M124 hold raises one sleeve; its exact feet/hem stay
                 // fixed. The six-cell full-frame redraw keeps its independent
                 // silhouette check. All other local cells retain strict waist.
-                if (curiosity && cell == 1)
+                if (curiosity && cell is (1 or 4))
                     Require(ReadWaistPixels(standing, 326).AsSpan().SequenceEqual(ReadWaistPixels(crop, 326)),
                         $"curiosity hold must keep exact feet and hem anchor: {key}");
                 else if (key == "context-confusion")
@@ -5143,11 +5143,11 @@ internal static class Program
                     var shift = IrisCenterX(crop) - standingEyeX;
                     var headShift = HeadCenterX(crop) - HeadCenterX(standing);
                     var towardsWindow = key == "peek-left" ? -shift : shift;
-                    if (cell < 2)
+                    if (cell is 0 or 1 or 3)
                         Require(towardsWindow is > 1 and < 12,
                             $"{key} gaze goes toward window without reverse anticipation or thrust: {cell}/{shift:F2} px");
                     else
-                        Require(Math.Abs(shift) < 3, $"{key} return gaze must be nearly centered: {shift:F2} px");
+                        Require(Math.Abs(shift) < (cell == 4 ? 4 : 3), $"{key} return gaze must be nearly centered: {shift:F2} px");
                     Require(Math.Abs(headShift) < (cell == 1 ? 8 : 3),
                         $"{key} neck tilt must not translate head: {cell}/{headShift:F2} px");
                 }
@@ -5168,7 +5168,7 @@ internal static class Program
                 var expected = RenderMascotPixels(neutral, original, height, dpiScale, lowerBodyOnly: true);
                 Require(expected.Any(value => value != 0), "the resting lower-body comparison is not blank");
                 foreach (var key in keys)
-                for (var cell = 0; cell < (key == "context-confusion" ? 6 : 3); cell++)
+                for (var cell = 0; cell < (key == "context-confusion" ? 6 : key is "peek-left" or "peek-right" ? 5 : 3); cell++)
                 {
                     var gesture = (DrawingImage)artwork.Frame(key, 0d, 0d, 0d, cell);
                     var neutralBody = (ImageDrawing)((DrawingGroup)neutral.Drawing).Children[1];
@@ -5178,7 +5178,7 @@ internal static class Program
                     Require(Math.Abs(a.X - b.X) < .001 && Math.Abs(a.Y - b.Y) < .001 &&
                         Math.Abs(a.Width - b.Width) < .001 && Math.Abs(a.Height - b.Height) < .001,
                         $"rest/gesture drawing placement differs at {height}/{dpiScale}, {key}/{cell}");
-                    var curiosityHold = cell == 1 && key is ("peek-left" or "peek-right");
+                    var curiosityHold = cell is (1 or 4) && key is ("peek-left" or "peek-right");
                     if (key == "context-confusion")
                     {
                         var renderedLower = RenderMascotPixels(gesture, original, height, dpiScale, lowerBodyOnly: true);
@@ -5339,12 +5339,13 @@ internal static class Program
                 return RenderMascotPixels(image, original, 260, 1);
             }
 
-            Require(!PixelsAt(634).AsSpan().SequenceEqual(frontPixels), "the return drawing is still visible before rest");
-            foreach (var ms in new[] { 635, 700, 900, 1134 })
+            var restStart = opening ? 980 : 635;
+            Require(!PixelsAt(restStart - 1).AsSpan().SequenceEqual(frontPixels), "the return drawing is still visible before rest");
+            foreach (var ms in new[] { restStart, restStart+65, restStart+265, restStart+499 })
                 Require(PixelsAt(ms).AsSpan().SequenceEqual(frontPixels),
                     $"the full character-click {(opening ? "open" : "close")} image must face front at {ms} ms");
-            Require(PixelsAt(1135).AsSpan().SequenceEqual(frontPixels) &&
-                    PixelsAt(1315).AsSpan().SequenceEqual(downPixels),
+            Require(PixelsAt(restStart+500).AsSpan().SequenceEqual(frontPixels) &&
+                    PixelsAt(restStart+680).AsSpan().SequenceEqual(downPixels),
                 "the nearby cursor turns the character from front to down after the neutral rest");
         }
     }
