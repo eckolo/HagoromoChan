@@ -11,7 +11,7 @@ using System.Globalization;
 // types compiled into the existing Core regression assembly. Expected.cs is
 // hand-maintained. Witness hashes are observations for migration comparisons,
 // never substituted for independent expected values.
-if (args.Length != 3) throw new ArgumentException("Core DLL, compiled WPF .g.resources, native LocalActions folder");
+if (args.Length != 3) throw new ArgumentException("Core DLL, compiled WPF .g.resources, native Assets folder");
 var lib=Path.GetFullPath(args[0]);
 foreach(var dep in new[]{"HagoromoChan.Contracts.dll","HagoromoChan.Relay.dll"})
     Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(lib)!,dep));
@@ -92,7 +92,11 @@ foreach(DictionaryEntry item in actual)
     Eq(P(d,"ShutdownPlaybackLimitMs"),e.Shutdown,pose+" shutdown");Eq(P(d,"RestingOnStandard"),e.StandardRest,pose+" standard rest");
     Eq(P(d,"PreferredIntervalMs"),e.Interval,pose+" interval");Eq(P(d,"DirectArtwork"),e.Direct,pose+" direct");
     Eq(P(d,"UnreadLookFrom"),e.UnreadFrom,pose+" unread marker");Eq(P(d,"PreviewAlias")?.ToString(),e.Alias,pose+" alias");
-    var standard=P(d,"Timeline")!;var legacy=P(d,"CustomTimeline");
+    var standard=P(d,"Timeline")!;var customData=P(d,"CustomData");var legacy=customData is not null?P(customData,"Timeline"):P(d,"CustomTimeline");
+    Eq(P(d,"RestAfterMs"),e.RestAfter,pose+" trailing rest");
+    Eq(Call(d,"SamplingInterval",false),e.StandardCadence??e.Interval,pose+" standard cadence");
+    Eq(Call(d,"SamplingInterval",true),e.CustomCadence??e.Interval,pose+" custom cadence");
+    Eq(P(d,"CustomDataId")?.ToString(),e.CustomId,pose+" custom ID");
     Eq(legacy is null,e.Custom is null,pose+" custom override");
     var stdHash=TestTimeline(standard,e.Standard,pose+"/standard");
     var custHash=TestTimeline(legacy??standard,e.Custom??e.Standard,pose+"/custom");
@@ -108,7 +112,8 @@ foreach(DictionaryEntry entry in previews)
     var key=(string)entry.Key;var p=entry.Value!;var e=Expected.Previews[key];
     Eq(P(p,"Artwork"),e.Art,key+" art");Eq(P(p,"StartMs"),e.Start,key+" offset");Eq(P(p,"DurationMs"),e.Length,key+" length");
     Eq(P(p,"GazeX"),e.X,key+" x");Eq(P(p,"GazeY"),e.Y,key+" y");
-    Check(ReferenceEquals(P(p,"Timeline"),P(GetDefinition(e.Pose),"Timeline")),key+" same source");
+    if(key=="work-transitions")TestTimeline(P(p,"Timeline")!,Expected.Transitions,key+" inspection-only timeline");
+    else Check(ReferenceEquals(P(p,"Timeline"),P(GetDefinition(e.Pose),"Timeline")),key+" same source");
     for(long t=-1;t<=e.Length+1L;t++)Eq(Call(p,"TimelineTime",t),(long)e.Start+Math.Clamp(t,0,e.Length-1L),key+" time");
     object?[] parse=[new[]{"--preview-motion",key},null];
     Eq(previewSpec.GetMethod("TryParse")!.Invoke(null,parse),true,key+" actual parser");
@@ -125,25 +130,45 @@ var aliases=(IDictionary)local.GetProperty("LegacyPackKeys")!.GetValue(null)!;
 Keys(aliases.Keys,Expected.Aliases.Keys,"legacy aliases");
 foreach(var (k,v) in Expected.Aliases)Eq(aliases[k],v,k+" local alias");
 foreach(var (k,n) in Expected.Atlases)Eq(local.GetMethod("CountFor")!.Invoke(null,new[]{k}),n,k+" cells");
+Eq(local.GetMethod("StandardKeyFor")!.Invoke(null,new[]{"conversation-close"}),"startup-bow","common standard bow");
+Keys((IEnumerable)local.GetProperty("StandardKeys")!.GetValue(null)!,Expected.Atlases.Keys.Where(k=>k!="conversation-close"),"physical local keys");
 foreach(var (x,v) in new[]{("Width",288),("Height",368),("FootX",144),("FootY",360),("Count",3)})
     Eq(local.GetField(x,fields)!.GetRawConstantValue(),v,"geometry "+x);
 var resources=new SortedDictionary<string,string>();
+var physical=Expected.Atlases.Where(k=>k.Key!="conversation-close").ToDictionary(k=>"localactions/"+k.Key+".png",k=>k.Value);
+foreach(var (key,count) in Expected.ReaderAtlases)physical.Add("workactivity/"+key+".png",count);
 using(var rr=new ResourceReader(args[1]))
 {
     var it=rr.GetEnumerator();
     while(it.MoveNext())
     {
-        var name=(string)it.Key;const string prefix="assets/localactions/";
+        var name=(string)it.Key;const string prefix="assets/";
         if(!name.StartsWith(prefix)||!name.EndsWith(".png"))continue;
-        var key=name[prefix.Length..^4];Check(Expected.Atlases.ContainsKey(key),"unexpected embedded atlas "+key);
+        var key=name[prefix.Length..];
+        if(!key.StartsWith("localactions/")&&!key.StartsWith("workactivity/")&&key!="mascothalfblink.png"&&key!="mascotreactions.png")continue;
+        Check(physical.ContainsKey(key)||key=="mascothalfblink.png"||key=="mascotreactions.png","unexpected embedded atlas "+key);
         using var ms=new MemoryStream();((Stream)it.Value!).CopyTo(ms);var bytes=ms.ToArray();
-        Check(bytes.AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(args[2],key+".png"))),"embedded byte mismatch "+key);
-        Eq(BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16,4)),288*Expected.Atlases[key],key+" width");
-        Eq(BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20,4)),368,key+" height");
+        var native=key.StartsWith("localactions/")?Path.Combine(args[2],"LocalActions",key.Split('/')[1]):
+            key.StartsWith("workactivity/")?Path.Combine(args[2],"WorkActivity",key.Split('/')[1]):
+            Path.Combine(args[2],key=="mascothalfblink.png"?"MascotHalfBlink.png":"MascotReactions.png");
+        Check(bytes.AsSpan().SequenceEqual(File.ReadAllBytes(native)),"embedded byte mismatch "+key);
+        var w=physical.TryGetValue(key,out var n)?288*n:key=="mascothalfblink.png"?288:864;
+        var h=key=="mascotreactions.png"?1104:368;
+        Eq(BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16,4)),w,key+" width");
+        Eq(BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20,4)),h,key+" height");
         resources.Add(key,Convert.ToHexString(SHA256.HashData(bytes)));
     }
 }
-Keys(resources.Keys,Expected.Atlases.Keys,"embedded");report["resources"]=resources;
+Keys(resources.Keys,physical.Keys.Append("mascothalfblink.png").Append("mascotreactions.png"),"embedded");report["resources"]=resources;
+var reader=assembly.GetType("HagoromoChan.Desktop.WorkActivityCells",true)!;
+var readerCell=reader.GetNestedType("Cell",BindingFlags.Public|BindingFlags.NonPublic)!;
+var cells=Enum.GetValues(readerCell);Eq(cells.Length,32,"Reader cells");
+for(int i=0;i<32;i++)
+{
+    var c=cells.GetValue(i)!;
+    Eq(reader.GetMethod("Duration")!.Invoke(null,new[]{c}),Expected.ReaderExposure[i],"Reader exposure "+i);
+    Eq(reader.GetMethod("CanYield")!.Invoke(null,new[]{c}),Expected.ReaderYield.Contains(i),"Reader yield "+i);
+}
 object New(bool custom=false,int slot=0,Func<string,bool>? available=null)=>Activator.CreateInstance(state,
     [custom,(Func<int,int,int>)((min,max)=>min==0?Math.Min(slot,max-1):min),available])!;
 var runtimeObservations=new StringBuilder();
@@ -197,10 +222,13 @@ foreach(var e in entries)
 {
     var s=New(custom);e.Start(s);var def=Expected.Definitions[e.Pose];
     var tl=custom?def.Custom??def.Standard:def.Standard;
+    if(def.RestAfter>0)tl=new(false,[..tl.Parts,Expected.Rest(def.RestAfter)]);
+    var art=custom?def.CustomArt??e.Art:e.Pose=="ConversationClose"?"startup-bow":e.Art;
+    var cadence=(custom?def.CustomCadence:def.StandardCadence)??def.Interval??50;
     for(long ms=0;ms<tl.Duration;ms++)
     {
         var part=(Expected.Part)Find(tl,ms).Part;
-        At(s,ms,part.Rest?"Still":e.Pose,part.Rest?"frozen":e.Art,part.Rest?-1:part.Cell,tl.Duration,def.Interval??50);
+        At(s,ms,part.Rest?"Still":e.Pose,part.Rest?"frozen":art,part.Rest?-1:part.Cell,tl.Duration,cadence);
         entryFrames++;
     }
 }
@@ -223,7 +251,7 @@ foreach(bool custom in new[]{false,true})
     Near((double)P(Sample(look,181),"GazeY")!,1,"retarget without restarting");
     var close=New(custom);Conversation(close,false,true,0,true);Conversation(close,true,false,300,true);
     if(custom){At(close,634,"ConversationOpen","peek-right",2);At(close,635,"ConversationClose","conversation-close",0);}
-    else{At(close,399,"ConversationOpen","peek-right",2);At(close,400,"ConversationClose","conversation-close",0);}
+    else{At(close,399,"ConversationOpen","peek-right",2);At(close,400,"ConversationClose","startup-bow",0);}
 }
 foreach(var (slot,pose,art) in new[]{
     (0,"EyeBlink","eye-blink"),(2,"EyeBlinkDouble","eye-blink"),
@@ -246,6 +274,21 @@ var reopen=New();Conversation(reopen,false,true,0,true);Conversation(reopen,true
 At(reopen,399,"ConversationOpen","peek-right",2);At(reopen,400,"ConversationOpen","peek-right",1);
 var stopped=New();Call(stopped,"Fail",0L);Call(stopped,"BeginShutdown",1L,true);
 At(stopped,800,"Shutdown","farewell");At(stopped,1601,"Still","frozen");Eq(P(stopped,"ShutdownReady"),true,"bounded shutdown");
+// Actual Reader entrance and storage; the evidence source itself is
+// covered by the unchanged full Core ReaderWorkActivityChecks.
+var observedReader=New(available:_=>true);Call(observedReader,"ObserveStartup",true,true,0L);
+At(observedReader,1020,"Idle","frozen");
+void ObserveReader(long now,string? id="fixture")=>Call(observedReader,"ObserveReaderActivity",id,id is null?0L:now+1000,now,false);
+ObserveReader(1100);Check(P(Sample(observedReader,1100),"Pose")!.ToString()!="WorkActivity","first Reader observation");
+ObserveReader(1600);Check(P(Sample(observedReader,1600),"Pose")!.ToString()!="WorkActivity","short Reader observation");
+ObserveReader(2100);At(observedReader,2100,"WorkActivity","work-activity",1,105,30);
+for(long t=2130;t<9500;t+=30)
+{
+    ObserveReader(t);var f=Sample(observedReader,t);Eq(P(f,"Pose")!.ToString(),"WorkActivity","live Reader");
+    int cell=(int)P(f,"ArtworkCell")!;Check(cell<19||cell is 28 or 29 or 30,"Reader must not infer creation or spell");
+}
+ObserveReader(9500,null);for(long t=9500;t<13000;t+=30)Sample(observedReader,t);
+Check(P(Sample(observedReader,13000),"Pose")!.ToString()!="WorkActivity","Reader storage finishes");
 // Counts explicitly label what was sampled; native Windows rendering and
 // real pack file loading are deliberately not claimed by this Core observer.
 report["runtimeWitness"]=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(runtimeObservations.ToString())));
