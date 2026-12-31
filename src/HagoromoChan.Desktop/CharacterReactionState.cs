@@ -201,16 +201,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         bool FaceLeft = false, int StartMs = 0, int? LengthMs = null, double X = 0, double Y = 0);
     // Motion data (the reusable drawing and timing recipe) is a separate
     // registry from event activation, which owns visibility, priority,
-    // queue, rest and interruption rules. Bow is the first migrated entry;
-    // the remaining legacy inline recipes keep existing behavior.
-    private enum MotionId { Bow, CustomStartupBow, CustomCloseBow }
-    private sealed record MotionData(string Artwork, ReactionTimeline Timeline, int? PreferredIntervalMs);
+    // queue, rest and interruption rules. This legacy compatibility adapter
+    // resolves migrated trigger references; remaining recipes stay inline.
     private sealed record MotionDefinition(ReactionPose Pose, string? InlineArtwork = null, ReactionTimeline? InlineTimeline = null,
         ReactionTimeline? CustomTimeline = null, Aim Aim = Aim.None, bool? Visible = null,
         bool Coalesce = false, string? DirectArtwork = null, double? UnreadLookFrom = null,
         bool WhileMenuOpen = false, string? LeftArtwork = null, int? ShutdownPlaybackLimitMs = null,
         PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null, bool RestingOnStandard = false, int? PreferredIntervalMs = null,
-        MotionId? DataId = null, MotionId? CustomDataId = null, int RestAfterMs = 0)
+        MotionId? DataId = null, MotionId? CustomDataId = null, int RestAfterMs = 0, MotionTriggerId? TriggerId = null)
     {
         private MotionData? SharedData => DataId is MotionId id
             ? InlineArtwork is null && InlineTimeline is null && PreferredIntervalMs is null
@@ -224,7 +222,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         public int? SamplingInterval(bool custom) => (custom ? CustomData?.PreferredIntervalMs : null) ?? SharedData?.PreferredIntervalMs ?? PreferredIntervalMs;
     }
     private readonly record struct Queued(MotionDefinition Definition, long At, bool FaceLeft, bool SkipUnstartedConversationGreeting = false);
-    private readonly record struct Playing(MotionDefinition Definition, ReactionTimeline Timeline, long Started, string Artwork, long? EligibleAfter = null)
+    private readonly record struct Playing(MotionDefinition Definition, ReactionTimeline Timeline, long Started, string Artwork, long? EligibleAfter = null,
+        MotionRef? ResolvedMotion = null, MotionTriggerId? TriggerId = null, int? SamplingIntervalMs = null)
     {
         public ReactionPose Pose => Definition.Pose;
         public long Elapsed(long now) => Math.Max(0, now - Started);
@@ -236,7 +235,6 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             this with { Started = Started + duration, EligibleAfter = now };
     }
 
-    private static ReactionTimeline Clip(int ms) => new(false, new ReactionTimeline.Part(ms, false, 0, 1));
     // Discrete easing: pass quickly through the in-between drawings and let the
     // held pose read. This changes the exposure, not the artwork or its anchor.
     private static ReactionTimeline DrawnGesture(int enterMs, int holdMs, int returnMs, int restMs = 0)
@@ -266,21 +264,20 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
          new(500, true, 0, 0, ShowResting: true)]);
 
 
-    // Same 200/600/220 ms user-facing duration and protected boundary. The
-    // return leads with the adjacent drawn closed-eye pose, then two separate
-    // recovery drawings. The uneven position increments produce an ease.
-    private static readonly ReactionTimeline BowTimeline = new(false,
-        new(60, false, 0, 0, 0), new(65, false, 0, 0, 1), new(75, false, 0, 0, 2),
-        new(600, false, 0, 0, 3), new(65, false, 0, 0, 2),
-        new(85, false, 0, 0, 4), new(70, false, 0, 0, 5));
-    private static readonly IReadOnlyDictionary<MotionId, MotionData> MotionDataRegistry =
-        new System.Collections.ObjectModel.ReadOnlyDictionary<MotionId, MotionData>(new Dictionary<MotionId, MotionData>
-        {
-            [MotionId.Bow] = new(LocalMotionCells.Startup, BowTimeline, 30),
-            [MotionId.CustomStartupBow] = new(LocalMotionCells.Startup, DrawnGesture(200,600,220), 50),
-            [MotionId.CustomCloseBow] = new(LocalMotionCells.Close, DrawnGesture(115,400,120), 50)
-        });
-    private static readonly ReactionTimeline FarewellTimeline = Clip(700);
+    // Read-only compatibility view: the actual data has one owner.
+    private static readonly IReadOnlyDictionary<MotionId,MotionData> MotionDataRegistry = MotionCatalog.Data;
+
+    private static MotionDefinition FromTrigger(MotionTriggerId id)
+    {
+        var trigger = MotionTriggerCatalog.Resolve(id);
+        var data = MotionCatalog.Resolve(trigger.Motion);
+        var binding = data.Preview;
+        return new(trigger.CompatibilityPose, Visible:trigger.Visible, Coalesce:trigger.Coalesce,
+            Preview: trigger.LegacyPreviewAlias is null && binding is not null ?
+                [new(binding.Key,binding.JapaneseName,binding.Purpose,binding.FaceLeft,binding.StartMs,binding.LengthMs,binding.X,binding.Y)] : null,
+            PreviewAlias:trigger.LegacyPreviewAlias, DataId:trigger.Motion.Id, TriggerId:trigger.Id);
+    }
+
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
         [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
 
@@ -292,14 +289,12 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         new(85, false, 0, 0, 1), new(65, false, 0, 0, 0));
     private static readonly ReactionTimeline BreezeTimeline = new(false,
         new(200, false, 0, 0, 0), new(520, true, 0, 0, 1), new(260, false, 0, 0, 2));
-    private static readonly ReactionTimeline RestingTimeline = new(true, new ReactionTimeline.Part(1000, true, 0, 0));
 
     // Custom packs lack neutral internal frames; declare their safe phases with the same motion.
     private static readonly IReadOnlyDictionary<ReactionPose, MotionDefinition> Motions =
         new MotionDefinition[]
         {
-            new(ReactionPose.Still, "frozen", RestingTimeline,
-                Preview: [new("rest", "通常の静止", "演出がないときの基準姿勢。動作オフや一部の待機・切替でも表示")]),
+            FromTrigger(MotionTriggerId.RestFallback),
             new(ReactionPose.Idle, "idle", new(true,
                 new(4650, true, 0, 4650d / 4800), new(150, false, 4650d / 4800, 1)),
                 new(true, new(800, true, 0, 0), new(200, false, 0, 1)),
@@ -331,17 +326,12 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                     new("look-up", "上への視線追従", "上側のカーソルや周囲のウィンドウを目で追う", Y: -1),
                     new("look-down", "下への視線追従", "下側のカーソルや周囲のウィンドウを目で追う", Y: 1)
                 ]),
-            new(ReactionPose.Wave, "waving", Clip(600), Visible: true,
-                Preview: [new("wave", "手振り", "キャラクターのクリック以外で会話窓を開いたときの挨拶")]),
-            new(ReactionPose.Farewell, "farewell", FarewellTimeline, Visible: false,
-                Preview: [new("farewell", "お別れ", "キャラクターのクリック以外で会話窓を閉じるとき、または通常終了時")]),
-            new(ReactionPose.Review, "review", Clip(800),
-                Preview: [new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く")]),
-            new(ReactionPose.Failed, "failed", Clip(800),
-                Preview: [new("failed", "困り顔", "送信が拒否されたときなど、送信エラーを知らせる表情")]),
-            new(ReactionPose.Jump, "jumping", Clip(650), Coalesce: true,
-                Preview: [new("jump", "跳ねる", "新しいアシスタント発言が届いたときに跳ねる")]),
-            new(ReactionPose.Shutdown, "farewell", FarewellTimeline, PreviewAlias: ReactionPose.Farewell),
+            FromTrigger(MotionTriggerId.ConversationOpened),
+            FromTrigger(MotionTriggerId.ConversationClosed),
+            FromTrigger(MotionTriggerId.SendAccepted),
+            FromTrigger(MotionTriggerId.SendFailed),
+            FromTrigger(MotionTriggerId.AssistantArrival),
+            FromTrigger(MotionTriggerId.AppShutdown),
             new(ReactionPose.StartupBow, DataId: MotionId.Bow, CustomDataId: MotionId.CustomStartupBow,
                 ShutdownPlaybackLimitMs: 710, Preview: [new("startup-bow", "起動時のお辞儀", "アプリ起動後、最初の表示が整ったときの挨拶")]),
             new(ReactionPose.MenuPeek, LocalMotionCells.TiltRight, DrawnGesture(enterMs: 120, holdMs: 480, returnMs: 140),
@@ -412,13 +402,33 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private static string ArtworkOf(MotionDefinition motion, bool faceLeft) =>
         faceLeft ? motion.LeftArtwork ?? motion.Artwork : motion.Artwork;
 
-    private Playing Start(MotionDefinition motion, long now, bool faceLeft = false) =>
-        !customArtwork && motion.RestingOnStandard
-            ? new(motion, RestingTimeline, now, "frozen")
-            : new(motion, (customArtwork ? motion.CustomData?.Timeline ?? motion.CustomTimeline ?? motion.Timeline : motion.Timeline).WithRest(motion.RestAfterMs),
-                now, customArtwork ? motion.CustomData?.Artwork ?? ArtworkOf(motion, faceLeft) : ArtworkOf(motion, faceLeft));
+    private Playing Start(MotionDefinition motion, long now, bool faceLeft = false)
+    {
+        // Standard rest is a reusable MotionRef, not a redundant timeline.
+        if (!customArtwork && motion.RestingOnStandard)
+        {
+            var rest = MotionCatalog.Resolve(new(MotionId.Rest));
+            return new(motion, rest.Timeline, now, rest.Artwork, ResolvedMotion:new(MotionId.Rest),
+                TriggerId:motion.TriggerId, SamplingIntervalMs:motion.SamplingInterval(customArtwork));
+        }
+        var selectedId = customArtwork ? motion.CustomDataId ?? motion.DataId : motion.DataId;
+        var timeline = customArtwork ? motion.CustomData?.Timeline ?? motion.CustomTimeline ?? motion.Timeline : motion.Timeline;
+        var art = customArtwork ? motion.CustomData?.Artwork ?? ArtworkOf(motion,faceLeft) : ArtworkOf(motion,faceLeft);
+        MotionRef? resolved = selectedId is MotionId id ? new MotionRef(id) : null;
+        return new(motion,timeline.WithRest(motion.RestAfterMs),now,art,ResolvedMotion:resolved,
+            TriggerId:motion.TriggerId,SamplingIntervalMs:motion.SamplingInterval(customArtwork));
+    }
+
+    private static MotionDefinition TriggerDefinition(MotionTriggerId id)
+    {
+        var trigger = MotionTriggerCatalog.Resolve(id);
+        var definition = Motions[trigger.CompatibilityPose];
+        return definition.TriggerId == id ? definition :
+            throw new InvalidOperationException("Activation adapter does not match its trigger.");
+    }
 
     private Playing Start(ReactionPose pose, long now) => Start(Motions[pose], now);
+    private Playing Start(MotionTriggerId id, long now) => Start(TriggerDefinition(id), now);
 
     // The selector owns frequencies and recent selections, not artwork or playback.
     private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next);
@@ -537,13 +547,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     {
         if (_stopped || wasVisible == visible) return;
         _visible = visible;
-        var pose = (visible, mascotClick) switch
+        var entry = (visible, mascotClick) switch
         {
-            (true, true) => ReactionPose.ConversationOpen,
-            (false, true) => ReactionPose.ConversationClose,
-            (true, false) => ReactionPose.Wave,
-            _ => ReactionPose.Farewell
+            (true, true) => Motions[ReactionPose.ConversationOpen],
+            (false, true) => Motions[ReactionPose.ConversationClose],
+            (true, false) => TriggerDefinition(MotionTriggerId.ConversationOpened),
+            _ => TriggerDefinition(MotionTriggerId.ConversationClosed)
         };
+        var pose = entry.Pose;
         if (visible && !waveOnOpen && !mascotClick)
         {
             _lastGreeting = null;
@@ -557,14 +568,14 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         }
         _lastGreeting = pose;
         _lastGreetingAt = nowMs;
-        Request(pose, nowMs, faceLeft: conversationOffsetX < 0);
+        Request(entry, nowMs, faceLeft: conversationOffsetX < 0);
     }
 
     public void SendAccepted(string requestId, long nowMs)
     {
         if (_stopped || !_accepted.Add(requestId)) return;
         _awaitingReplies.Add(requestId);
-        Request(ReactionPose.Review, nowMs);
+        Request(MotionTriggerId.SendAccepted, nowMs);
     }
 
     public void Receive(IReadOnlyList<ChatMessage> newAssistantRows, long nowMs)
@@ -573,10 +584,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         foreach (var row in newAssistantRows)
             if (row.InReplyTo is not null)
                 _awaitingReplies.Remove(row.InReplyTo);
-        Request(ReactionPose.Jump, nowMs);
+        Request(MotionTriggerId.AssistantArrival, nowMs);
     }
 
-    public void Fail(long nowMs) => Request(ReactionPose.Failed, nowMs);
+    public void Fail(long nowMs) => Request(MotionTriggerId.SendFailed, nowMs);
 
     public void SetEnabled(bool enabled, long nowMs)
     {
@@ -699,9 +710,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     {
         Advance(nowMs);
         if (!_enabled || _stopped || ShutdownReady)
-            return Frame(Start(ReactionPose.Still, nowMs), nowMs, false);
+            return Frame(Start(MotionTriggerId.RestFallback, nowMs), nowMs, false);
         if (_suspension != Suspension.None)
-            return _heldFrame ?? Frame(Start(ReactionPose.Still, nowMs), nowMs, false);
+            return _heldFrame ?? Frame(Start(MotionTriggerId.RestFallback, nowMs), nowMs, false);
 
         if (_finite is { } finite)
             return Frame(finite, nowMs, false);
@@ -718,7 +729,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         var elapsed = play.Elapsed(now);
         var phase = span.PhaseTime(elapsed);
         var definition = play.Definition;
-        var interval = definition.SamplingInterval(customArtwork);
+        var interval = play.SamplingIntervalMs;
         if (span.ShowsResting(elapsed))
             return new(ReactionPose.Still, phase, span.Duration, PreferredIntervalMs: interval);
         var aim = definition.Aim;
@@ -776,11 +787,17 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         return _unread ? ReactionPose.Unread : ReactionPose.Idle;
     }
 
-    private void Request(ReactionPose pose, long nowMs, bool faceLeft = false)
+    private void Request(ReactionPose pose, long nowMs, bool faceLeft = false) =>
+        Request(Motions[pose], nowMs, faceLeft);
+
+    private void Request(MotionTriggerId id, long nowMs, bool faceLeft = false) =>
+        Request(TriggerDefinition(id), nowMs, faceLeft);
+
+    private void Request(MotionDefinition spec, long nowMs, bool faceLeft = false)
     {
         if (!_enabled || _stopped || IsClosing) return;
         Prune(nowMs);
-        var spec = Motions[pose];
+        var pose = spec.Pose;
         if (spec.Coalesce && _pending.Any(item => item.Definition.Pose == pose)) return;
         if (_pending.Count >= MaxPending)
         {
@@ -949,7 +966,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             return;
 
         _background = null;
-        _finite = Start(ReactionPose.Shutdown, nowMs);
+        _finite = Start(MotionTriggerId.AppShutdown, nowMs);
         _farewellStarted = true;
     }
 }

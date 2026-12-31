@@ -85,8 +85,62 @@ internal static class MotionPatternCoverage
             throw new InvalidOperationException("Bow activations must reference IDs, not duplicate inline data.");
         var dataField=typeof(CharacterReactionState).GetField("MotionDataRegistry",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
         if(dataField?.GetValue(null) is not System.Collections.IDictionary data ||
-           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow"}))
+           !CoversExactly(data.Keys.Cast<object>().Select(k=>k.ToString()!),new[]{"Bow","CustomStartupBow","CustomCloseBow","Rest","Farewell","Wave","Jump","Failed","Review"}))
             throw new InvalidOperationException("Independent motion data registry is not exact.");
+
+        // Independently enumerate only the migrated triggers; the other
+        // activation recipes still use the compatibility adapter.
+        var expected = new (MotionTriggerId Trigger, ReactionPose Pose, MotionId Motion)[]
+        {
+            (MotionTriggerId.RestFallback,ReactionPose.Still,MotionId.Rest),
+            (MotionTriggerId.ConversationOpened,ReactionPose.Wave,MotionId.Wave),
+            (MotionTriggerId.ConversationClosed,ReactionPose.Farewell,MotionId.Farewell),
+            (MotionTriggerId.AssistantArrival,ReactionPose.Jump,MotionId.Jump),
+            (MotionTriggerId.SendFailed,ReactionPose.Failed,MotionId.Failed),
+            (MotionTriggerId.SendAccepted,ReactionPose.Review,MotionId.Review),
+            (MotionTriggerId.AppShutdown,ReactionPose.Shutdown,MotionId.Farewell)
+        };
+        if (!ReferenceEquals(data,MotionCatalog.Data) ||
+            !CoversExactly(MotionTriggerCatalog.Triggers.Keys.Select(k=>k.ToString()),expected.Select(e=>e.Trigger.ToString())) ||
+            !CoversExactly(Enum.GetNames<MotionTriggerId>(),expected.Select(e=>e.Trigger.ToString())) ||
+            !CoversExactly(Enum.GetNames<MotionId>(),data.Keys.Cast<object>().Select(x=>x.ToString()!)))
+            throw new InvalidOperationException("Motion/trigger registry contains missing or unexpected IDs.");
+        foreach (var row in expected)
+        {
+            var trigger=MotionTriggerCatalog.Resolve(row.Trigger);
+            var activation=dictionary[row.Pose]!;
+            var recipe=MotionCatalog.Resolve(trigger.Motion);
+            if(trigger.Id!=row.Trigger || trigger.CompatibilityPose!=row.Pose || trigger.Motion.Id!=row.Motion ||
+                Value(activation,"TriggerId")?.ToString()!=row.Trigger.ToString() ||
+                Value(activation,"DataId")?.ToString()!=row.Motion.ToString() ||
+                Value(activation,"InlineArtwork") is not null || Value(activation,"InlineTimeline") is not null ||
+                Value(activation,"CustomTimeline") is not null || !ReferenceEquals(Value(activation,"Timeline"),recipe.Timeline) ||
+                !Equals(Value(activation,"Artwork"),recipe.Artwork))
+                throw new InvalidOperationException("Migrated activation must use exactly its independent expected reference.");
+        }
+        if (!ReferenceEquals(MotionCatalog.Resolve(MotionTriggerCatalog.Resolve(MotionTriggerId.ConversationClosed).Motion),
+            MotionCatalog.Resolve(MotionTriggerCatalog.Resolve(MotionTriggerId.AppShutdown).Motion)) ||
+            ReferenceEquals(MotionCatalog.Resolve(new(MotionId.Wave)),MotionCatalog.Resolve(new(MotionId.Farewell))))
+            throw new InvalidOperationException("Farewell is a shared performance; Wave is distinct.");
+        foreach(var pose in dictionary.Keys.Cast<ReactionPose>().Where(p=>!expected.Any(e=>e.Pose==p)))
+            if(Value(dictionary[pose]!,"TriggerId") is not null)
+                throw new InvalidOperationException("Unmigrated activation was silently added to the new trigger registry.");
+        try { _=MotionCatalog.Resolve(new((MotionId)(-1))); throw new ArgumentException("Missing reference accepted."); }
+        catch(InvalidOperationException) { }
+        try { _=MotionTriggerCatalog.Resolve((MotionTriggerId)(-1)); throw new ArgumentException("Missing trigger accepted."); }
+        catch(InvalidOperationException) { }
+
+        // A live instance pins the chosen trigger and performance independently
+        // of the legacy pose label. Test real event admission, not a fabricated instance.
+        var live=new CharacterReactionState();
+        live.ConversationChanged(false,true,0,mascotClick:false);
+        var frame=live.Sample(20);
+        var finite=typeof(CharacterReactionState).GetField("_finite",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(live)!;
+        if(frame.Pose!=ReactionPose.Wave || Value(finite,"TriggerId")?.ToString()!="ConversationOpened" ||
+            Value(Value(finite,"ResolvedMotion")!,"Id")?.ToString()!="Wave" ||
+            !ReferenceEquals(Value(finite,"Timeline"),MotionCatalog.Resolve(new(MotionId.Wave)).Timeline))
+            throw new InvalidOperationException("Live playback did not preserve the resolved motion and trigger.");
+
 
     }
 
