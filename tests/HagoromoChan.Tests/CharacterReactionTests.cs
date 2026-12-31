@@ -1327,6 +1327,171 @@ internal static class CharacterReactionTests
         Check(probe.Offers.IsEmpty,"no extra unsolicited offers");
     }
 
+    public static void ContextualAdmissionAndRelativeWeights()
+    {
+        // Explicit priority inventory, including contradictory test inputs:
+        // a required event wins, then an actually admitted Reader, then the
+        // verified background/optional decision. No optional context is inferred.
+        foreach(var demand in Enum.GetValues<ReactionPose>())
+        foreach(bool required in new[]{false,true})
+        foreach(bool reader in new[]{false,true})
+        foreach(bool optional in new[]{false,true})
+        {
+            var plan=ContextualAdmissionPlan.Resolve(demand,required,reader,optional);
+            var expected = required ? ContextualAdmissionKind.RequiredEvent :
+                reader ? ContextualAdmissionKind.ObservedReader :
+                demand==ReactionPose.Look ? ContextualAdmissionKind.DirectedLook :
+                demand==ReactionPose.Thinking ? ContextualAdmissionKind.AwaitingReply :
+                optional&&demand==ReactionPose.Idle ? ContextualAdmissionKind.NormalIdle :
+                optional&&demand==ReactionPose.Unread ? ContextualAdmissionKind.UnreadIdle :
+                ContextualAdmissionKind.Suppressed;
+            Check(plan.Kind==expected && plan.Background==demand &&
+                plan.AllowsOptional==(!required&&!reader&&optional&&(demand==ReactionPose.Idle||demand==ReactionPose.Unread)),
+                "typed admission keeps required, reader, gaze, waiting and optional boundaries");
+        }
+        var expectedFamilies=new (MotionTriggerId,ContextualMotionFamily,int)[]{
+            (MotionTriggerId.IdleBlink,ContextualMotionFamily.Blink,2),
+            (MotionTriggerId.IdleDoubleBlink,ContextualMotionFamily.Blink,1),
+            (MotionTriggerId.IdleGlanceLeft,ContextualMotionFamily.Glance,1),
+            (MotionTriggerId.IdleGlanceRight,ContextualMotionFamily.Glance,1),
+            (MotionTriggerId.IdleBreeze,ContextualMotionFamily.Breeze,1),
+            (MotionTriggerId.UnreadBlink,ContextualMotionFamily.Blink,136)};
+        Check(MotionIdleCatalog.Normal.Append(MotionIdleCatalog.Unread).Select(c=>(c.Trigger,c.Family,c.Weight)).SequenceEqual(expectedFamilies),
+            "independent actual six-candidate family inventory");
+        Check(Enum.GetValues<MotionTriggerId>().Where(t=>!expectedFamilies.Any(x=>x.Item1==t)).All(t=>MotionIdleCatalog.FamilyOf(t)==null),
+            "fixed trigger or nonexistent semantic family cannot influence optional frequency");
+        ContextualRecentAction H(MotionTriggerId trigger,ContextualActionAge age=ContextualActionAge.WithinTenSeconds)=>new(trigger,age);
+        IReadOnlyList<ContextualRecentAction>[] histories=[
+            [], [H(MotionTriggerId.InitialReady)], [H(MotionTriggerId.IdleBlink)], [H(MotionTriggerId.IdleDoubleBlink)],
+            [H(MotionTriggerId.IdleGlanceLeft),H(MotionTriggerId.IdleGlanceRight,ContextualActionAge.WithinThirtySeconds)],
+            [H(MotionTriggerId.IdleBreeze),H(MotionTriggerId.IdleBlink,ContextualActionAge.WithinNinetySeconds)],
+            Enumerable.Repeat(H(MotionTriggerId.UnreadBlink),8).ToArray(),
+            [H(MotionTriggerId.IdleBlink,ContextualActionAge.WithinNinetySeconds),H(MotionTriggerId.IdleBreeze)] // invalid order
+        ];
+        int masks=0;
+        for(int mask=0;mask<32;mask++)
+        foreach(var history in histories)
+        {
+            var eligible=MotionIdleCatalog.Normal.Where((_,i)=>(mask&(1<<i))!=0).ToArray();
+            var baseSlots=eligible.Sum(c=>c.Weight)+1;
+            var simple=ContextualRelativeWeights.Build(eligible,ContextualLocalSelectionMode.Legacy,history);
+            Check(simple.StillSlots==1 && simple.TotalSlots==baseSlots && simple.MotionSlots.SequenceEqual(eligible.Select(c=>c.Weight)),
+                "legacy exact weights and RNG denominator independent of history");
+            var ranked=ContextualRelativeWeights.Build(eligible,ContextualLocalSelectionMode.HistoryRelative,history);
+            Check(ranked.StillSlots is 1 or ContextualRelativeWeights.Scale && ranked.TotalSlots==ranked.StillSlots*baseSlots &&
+                  ranked.MotionSlots.Count==eligible.Length && ranked.MotionSlots.All(w=>w>0),
+                "relative weighting conserves exact still ratio and retains every eligible motion");
+            if (history.Count==0 || !ContextualActionHistory.ValidSnapshot(history) ||
+                history.All(h=>h.Trigger==MotionTriggerId.InitialReady) || eligible.Length<2)
+                Check(ranked.StillSlots==1&&ranked.MotionSlots.SequenceEqual(simple.MotionSlots),"uninformative or invalid history retains legacy");
+            masks++;
+        }
+        Check(masks==256,"32 exact availability masks × 8 histories");
+        var all=MotionIdleCatalog.Normal.ToArray();
+        var baseline=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.Legacy,[]);
+        var repeat=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.HistoryRelative,
+            [H(MotionTriggerId.IdleBlink),H(MotionTriggerId.IdleBlink,ContextualActionAge.WithinThirtySeconds)]);
+        Check(repeat.StillSlots==4096&&repeat.TotalSlots==7*4096&&
+            repeat.MotionSlots[0]+repeat.MotionSlots[1]<(baseline.MotionSlots[0]+baseline.MotionSlots[1])*4096&&
+            repeat.MotionSlots[2]>baseline.MotionSlots[2]*4096,
+            "repeated same family downweights both sibling blink candidates, transfers motion mass to alternatives");
+        var glances=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.HistoryRelative,
+            [H(MotionTriggerId.IdleGlanceLeft,ContextualActionAge.WithinThirtySeconds)]);
+        Check(glances.MotionSlots[2]==glances.MotionSlots[3]&&glances.MotionSlots[2]<4096&&glances.MotionSlots[0]>8192,
+            "direction is not invented: both sibling glances receive the same family adjustment");
+        var unknown=ContextualRelativeWeights.Build([MotionIdleCatalog.Unread],ContextualLocalSelectionMode.HistoryRelative,[]);
+        Check(unknown.TotalSlots==1&&unknown.MotionSlots.SequenceEqual(new[]{0}),"wrong-context candidate fails closed");
+    }
+
+    public static void ContextualRelativeRuntime()
+    {
+        // The actual CharacterReactionState playback path, no fabricated
+        // history, and the same RNG quantile for both strategies.
+        CharacterReactionState State(ContextualLocalSelectionMode mode)=> new(nextRandom:(min,max)=>
+            min==0 ? max/4 : min,localSelectionMode:mode);
+        var ordinary=State(ContextualLocalSelectionMode.Legacy);
+        var relative=State(ContextualLocalSelectionMode.HistoryRelative);
+        foreach(var state in new[]{ordinary,relative})
+        {
+            state.ObserveStartup(true,true,60000);state.Sample(60000);state.Sample(61020);
+            Check(state.Sample(66020).Pose==ReactionPose.EyeBlink,"no rank difference without optional playback history");
+            state.Sample(66200);
+        }
+        Check(ordinary.Sample(71200).Pose==ReactionPose.EyeBlink,"legacy identical candidate slots");
+        Check(relative.Sample(71200).Pose==ReactionPose.EyeGlance,"same slot quantile, actual recent Blink makes another family naturally eligible");
+        // Wait for the optional action to end, then verify the same required
+        // event and unread context in both modes.
+        foreach(var state in new[]{ordinary,relative})
+        {
+            state.Sample(72350);state.SetUnread(true,72500);state.Receive([Row(1,"incoming")],72500);
+            Check(state.Sample(72501).Pose==ReactionPose.Jump,"arrival is always mandatory");
+            state.Sample(73150);
+            Check(state.Sample(78150).Pose==ReactionPose.EyeBlink,"unread exact legacy 68/32 remains separate");
+            state.SetEnabled(false,78350);
+            Check(state.Sample(78351).Pose==ReactionPose.Still,"OFF suppresses both policies");
+        }
+
+        int draws=0;
+        var missing=new CharacterReactionState(nextRandom:(min,max)=>{if(min==0){draws++;Check(max==1,"missing art produces the single still slot");}return min;},
+            idleArtworkAvailable:_=>false,localSelectionMode:ContextualLocalSelectionMode.HistoryRelative);
+        missing.ObserveStartup(true,true,10000);missing.Sample(11020);missing.Sample(16020);
+        Check(missing.Sample(16021).Pose==ReactionPose.Idle&&draws==1,"no playable alternative, one explicit still draw");
+        var held=new CharacterReactionState(nextRandom:(min,max)=>{if(min==0)draws++;return min;},localSelectionMode:ContextualLocalSelectionMode.HistoryRelative);
+        held.ObserveStartup(true,true,10000);held.Sample(11020);held.ObservePanelInputHeld(true);
+        var initial=draws;held.Sample(16020);
+        Check(draws==initial,"panel input prevents any optional draw");
+        held.ObservePanelInputHeld(false);held.Sample(16021);
+        Check(held.Sample(21020).Pose==ReactionPose.Idle&&draws==initial,"release starts a fresh full quiet interval");
+        Check(held.Sample(21021).Pose==ReactionPose.EyeBlink&&draws==initial+1,"exact one draw after resumed quiet interval");
+
+        // Independent fixed clock, same seed and opportunity times, using the
+        // actual local selector and actual recent playback ledger. Duration
+        // assumptions are the already registered ordinary animations.
+        (int Repeated,int FamilyRepeated,int Still,int LongestStill,int LongestSame) Sim(ContextualLocalSelectionMode mode)
+        {
+            var repeated=0;var familyRepeated=0;var still=0;var longestStill=0;var longestSame=0;
+            for(int seed=0;seed<100;seed++)
+            {
+                var rng=new Random(seed);
+                var selector=new IdleReactionSelection((min,max)=>min==0?rng.Next(min,max):min,localSelectionMode:mode);
+                var history=new ContextualActionHistory();
+                MotionTriggerId? previous=null;
+                var stillRun=0;var sameRun=0;
+                selector.Choose(0,_=>true,history:history);
+                for(int index=1;index<=60;index++)
+                {
+                    long now=index*6500L;
+                    var picked=selector.Choose(now,_=>true,history:history);
+                    if(picked is { } candidate)
+                    {
+                        var trigger=candidate.Trigger;
+                        if(previous==trigger){repeated++;sameRun++;}else sameRun=1;
+                        if(previous is { } prev&&MotionIdleCatalog.FamilyOf(prev)==candidate.Family)familyRepeated++;
+                        longestSame=Math.Max(longestSame,sameRun);
+                        stillRun=0;previous=trigger;
+                        var duration=MotionActivationCatalog.Resolve(trigger).Timeline.Duration;
+                        history.Started(trigger,now);
+                        selector.End(now+duration,now+duration);
+                        selector.Choose(now+duration,_=>true,history:history);
+                    }
+                    else
+                    {
+                        still++;stillRun++;longestStill=Math.Max(longestStill,stillRun);
+                        previous=null;sameRun=0;
+                    }
+                }
+            }
+            return (repeated,familyRepeated,still,longestStill,longestSame);
+        }
+        var legacy=Sim(ContextualLocalSelectionMode.Legacy);
+        var changed=Sim(ContextualLocalSelectionMode.HistoryRelative);
+        Console.WriteLine($"Contextual trajectory (6000 opportunities each) legacy={legacy}; relative={changed}");
+        Check(changed.Repeated<legacy.Repeated&&changed.FamilyRepeated<legacy.FamilyRepeated,
+            "relative strategy reduces same motion and family repetition on fixed long traces");
+        Check(Math.Abs(changed.Still-legacy.Still)<300,
+            "no broad still inflation; per-opportunity same-set exact still conservation checked separately");
+    }
+
     public static void StandardIdlePlayback()
     {
         static CharacterReactionState Setup(int slot, Func<string, bool>? available = null)
