@@ -232,7 +232,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         bool Coalesce = false, string? DirectArtwork = null, double? UnreadLookFrom = null,
         bool WhileMenuOpen = false, string? LeftArtwork = null, int? ShutdownPlaybackLimitMs = null,
         PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null, bool RestingOnStandard = false, int? PreferredIntervalMs = null, ContextualReactionKind? Context = null);
-    private readonly record struct Queued(MotionDefinition Definition, long At, bool FaceLeft);
+    private readonly record struct Queued(MotionDefinition Definition, long At, bool FaceLeft,
+        bool SkipUnstartedConversationGreeting = false);
     private readonly record struct Playing(MotionDefinition Definition, ReactionTimeline Timeline, long Started, string Artwork, long? EligibleAfter = null)
     {
         public ReactionPose Pose => Definition.Pose;
@@ -255,14 +256,16 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         return new(false, restMs == 0 ? drawings : [.. drawings, new(restMs, true, 0, 0, ShowResting: true)]);
     }
 
-    // Eyes lead the lean, then the head follows before the chest gesture.
-    // The return releases gaze first and then the head/hand. Keep the three
-    // previously accepted atlas cells at indices 0/1/2 for stable references;
-    // the newly authored intermediate poses at 3/4 are intentionally distinct.
+    // Two distinct intentions: notice the window, then turn back to the
+    // person before greeting with a front-facing smile and chest gesture.
+    // The hands stay down through the turning phase. The smile lingers as
+    // the hand lowers, before the existing neutral hand-off. Keep total
+    // timing and the established three-cell custom-pack playback unchanged.
     private const int ConversationOpenDrawnMs = 980;
+    private const int ConversationOpenGreetingStartMs = 130 + 115 + 135;
     private static readonly ReactionTimeline ConversationOpenTimeline = new(false,
-        new(130, false, 0, 0, 0), new(115, false, 0, 0, 3), new(480, false, 0, 0, 1),
-        new(135, false, 0, 0, 4), new(120, false, 0, 0, 2),
+        new(130, false, 0, 0, 0), new(115, false, 0, 0, 3), new(135, false, 0, 0, 2),
+        new(480, false, 0, 0, 1), new(120, false, 0, 0, 4),
         new(500, true, 0, 0, ShowResting: true));
 
     // Same 200/600/220 ms user-facing duration and protected boundary. The
@@ -959,7 +962,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             if (greeting < 0) return;
             _pending.RemoveAt(greeting);
         }
-        _pending.Add(new Queued(spec, nowMs, faceLeft));
+        // Remember the stage at the actual explicit close observation, not
+        // its timestamp recalculated after later input holds. Only a not-yet
+        // started standard M124 greeting may be omitted. A reopened window
+        // removes this queued close through the existing visibility pruning.
+        var observedAt = _suspension == Suspension.Hold ? _suspendedAt : nowMs;
+        var skipUnstartedGreeting = !customArtwork && pose == ReactionPose.ConversationClose &&
+            _finite is { Pose: ReactionPose.ConversationOpen } opening &&
+            opening.Elapsed(observedAt) < ConversationOpenGreetingStartMs;
+        _pending.Add(new Queued(spec, nowMs, faceLeft, skipUnstartedGreeting));
         Advance(nowMs);
     }
 
@@ -993,7 +1004,17 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         if (_finite is { } current && current.Elapsed(nowMs) < current.Timeline.Duration)
         {
             MotionTrace?.Invoke("occupied", $"finite={current.Pose}");
-            var yieldForEvent = eligible >= 0 && current.CanYieldBetween(_pending[eligible].At, nowMs);
+            // For this one explicit close, finish the head/eye return but do
+            // not begin a new chest greeting towards an already closed window.
+            // No general yield boundary is added: earlier queued events,
+            // unrelated gestures, custom packs and already-started greetings
+            // retain their existing protected playback and queue order.
+            var skipUnstartedGreeting = eligible >= 0 &&
+                _pending[eligible].SkipUnstartedConversationGreeting && !_visible &&
+                current.Pose == ReactionPose.ConversationOpen &&
+                current.Elapsed(nowMs) >= ConversationOpenGreetingStartMs;
+            var yieldForEvent = eligible >= 0 &&
+                (current.CanYieldBetween(_pending[eligible].At, nowMs) || skipUnstartedGreeting);
             if (_playingContext.HasValue)
             {
                 // An ordinary gaze is passive demand, not an input event. A
