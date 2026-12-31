@@ -1,0 +1,42 @@
+{
+  "oldSha256": "7060ed617f0292eb33c90713082550cd0e13c01e66a9670320c158bcd7c95c0a",
+  "newPixelSha256": "a5601a5ea96cc2ab95d1758b92439b493cf66a61c4be573a3a3dcd76755cb1d6",
+  "shifts": [
+    0,
+    0,
+    0,
+    5,
+    -8
+  ],
+  "lowerDiffOldVsNeutral": [
+    0,
+    23135,
+    23136,
+    22998,
+    23410
+  ],
+  "lowerDiffNewVsNeutral": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "footDiffOldVsNeutral": [
+    0,
+    3092,
+    3419,
+    3085,
+    3501
+  ],
+  "headUpperExactRigid": true,
+  "unchangedCells": [
+    0,
+    5,
+    6,
+    7,
+    8
+  ],
+  "negativeControls": 3,
+  "APNG": "2 x 9, decoded exact RGB/exposure; illustrative input order"
+}
