@@ -236,7 +236,6 @@ internal sealed class BundledReactionDrawing
         var arc = Math.Sin(phase * Math.PI);
         return action switch
         {
-            "review" => Draw(Pose.Down),
             "failed" => Draw(Pose.Concerned),
             "waving" => Draw(Pose.Wave, (int)Math.Round(2 * arc)),
             "farewell" => Draw(Pose.Farewell, (int)Math.Round(9 * arc * arc)),

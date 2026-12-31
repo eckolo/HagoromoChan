@@ -5520,9 +5520,11 @@ internal static class Program
             {var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(sheet));encoder.Save(f);}
             var idle=new[]{new {file="sheet.png",x=0,y=0,durationMs=100}};
             var directions=Enumerable.Range(0,16).Select(i=>new {file="sheet.png",x=i*288,y=0,durationMs=100}).ToArray();
+            var reviewFrames=new[]{new {file="sheet.png",x=2*288,y=0,durationMs=100},
+                new {file="sheet.png",x=8*288,y=0,durationMs=300},new {file="sheet.png",x=14*288,y=0,durationMs=200}};
             File.WriteAllText(Path.Combine(pack,"pack.json"),System.Text.Json.JsonSerializer.Serialize(
                 new {version=1,baseArtwork="bundled",canvasWidth=288,canvasHeight=368,anchorX=144,anchorY=360,
-                    actions=new {idle=new {frames=idle},look=new {frames=directions}}}));
+                    actions=new {idle=new {frames=idle},look=new {frames=directions},review=new {frames=reviewFrames}}}));
             var artwork=new CharacterReactionArtwork(original,folder.FullName,bundledArtwork:true);
             Require(artwork.UsesCustomPack,"legacy 16-direction pack loads");
             for(int i=0;i<16;i++)
@@ -5537,6 +5539,12 @@ internal static class Program
             }
             var rest=artwork.Frame("look",0,0,0,-1);
             Require((BlinkSourceDrawing(rest).ImageSource as CroppedBitmap)?.SourceRect==new Int32Rect(0,0,288,368),"legacy neutral fallback");
+            foreach(var (progress,index) in new[]{(0d,2),(.2,8),(.8,14)})
+            {
+                var image=artwork.Frame("review",progress,0,0,-1);
+                Require((BlinkSourceDrawing(image).ImageSource as CroppedBitmap)?.SourceRect==new Int32Rect(index*288,0,288,368),
+                    "legacy review uses original clip progress");
+            }
         }
         finally{folder.Delete(true);}
     }
@@ -5584,6 +5592,51 @@ internal static class Program
         Console.WriteLine("PASS directional look authored lead, native fixed body, preview sequence and actual legacy 16-direction pack");
     }
 
+    private static void CheckReviewContinuity()
+    {
+        var source=BundledReactionDrawing.LoadBitmap("LocalActions/look-continuity.png");
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");var drawing=new BundledReactionDrawing(original);
+        var preview=CharacterReactionState.PreviewMotions["review"];
+        int[] times=[0,60,120,180,620,665,710],order=[0,10,11,12,11,10,0];
+        int[] handedOffTimes=[200,225,270,315,360,405,450,820,865,910];
+        int[] handedOffCells=[3,2,1,0,10,11,12,11,10,0];
+        foreach(double dpi in new double[]{1,1.25,1.5,2})
+        {
+            drawing.SetDisplayScale(Math.Min(1,260*dpi/original.PixelHeight));
+            var rest=RenderMascotPixels(drawing.RestingImage,original,260,dpi);
+            byte[]? prior=null;
+            for(int i=0;i<times.Length;i++)
+            {
+                int cell=preview.Timeline.Cell(preview.TimelineTime(times[i]));
+                Require(cell==order[i]&&preview.Artwork=="look-continuity","review uses downward look artwork");
+                var image=drawing.Frame(preview.Artwork,0,0,0,cell);
+                var selected=LookPixels((BitmapSource)BlinkSourceDrawing(image).ImageSource);
+                var expected=LookPixels(new CroppedBitmap(source,new Int32Rect(288*cell,0,288,368)));
+                Require(selected.AsSpan().SequenceEqual(expected),"review exact shared native drawing");
+                var pixels=RenderMascotPixels(image,original,260,dpi);
+                if(cell==0)Require(rest.AsSpan().SequenceEqual(pixels),"review enters/exits exactly normal");
+                if(prior is not null)Require(!prior.AsSpan().SequenceEqual(pixels),"review in-between visible");
+                prior=pixels;
+            }
+            var state=new CharacterReactionState();state.ObserveCursor((-1,0));state.Sample(0);state.Sample(60);state.Sample(120);
+            var present=state.Sample(180);
+            var left=RenderMascotPixels(drawing.Frame(present.Artwork,0,0,0,present.ArtworkCell),original,260,dpi);
+            state.SendAccepted("review-transition",200);prior=null;
+            for(int i=0;i<handedOffTimes.Length;i++)
+            {
+                var f=state.Sample(handedOffTimes[i]);
+                Require(f.Pose==ReactionPose.Review&&f.ArtworkCell==handedOffCells[i]&&f.DurationMs==800,
+                    "review takes currently shown left frame into authored down sequence");
+                var pixels=RenderMascotPixels(drawing.Frame(f.Artwork,f.ArtworkProgress,f.GazeX,f.GazeY,f.ArtworkCell),original,260,dpi);
+                if(i==0)Require(left.AsSpan().SequenceEqual(pixels),"handoff does not cut away from displayed left");
+                if(prior is not null)Require(!prior.AsSpan().SequenceEqual(pixels),"review handed-off in-betweens visible");
+                if(i==handedOffTimes.Length-1)Require(rest.AsSpan().SequenceEqual(pixels),"review handoff returns exactly normal");
+                prior=pixels;
+            }
+        }
+        Console.WriteLine("PASS review shared down art, actual inherited direction, finite preview and legacy clip fixture");
+    }
+
     private static void CheckPreviewPoseAnchors()
     {
         var atlas = BundledReactionDrawing.LoadBitmap("MascotReactions.png");
@@ -5591,6 +5644,7 @@ internal static class Program
             new Int32Rect(0, 0, 288, 368)), PixelFormats.Pbgra32, null, 0);
         CheckStartupBowContinuity();
         CheckLookContinuity();
+        CheckReviewContinuity();
         var failures = new List<string>();
         var body = new Int32Rect(0, 220, 288, 148);
         var crown = new Int32Rect(0, 0, 288, 115);

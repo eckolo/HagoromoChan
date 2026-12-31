@@ -1,0 +1,109 @@
+{
+  "down": [
+    {
+      "iris_x": 146.058,
+      "iris_y": 144.722,
+      "fixed_lower_diff": 0
+    },
+    {
+      "iris_x": 146.723,
+      "iris_y": 147.4,
+      "fixed_lower_diff": 0
+    },
+    {
+      "iris_x": 144.777,
+      "iris_y": 151.804,
+      "fixed_lower_diff": 0
+    },
+    {
+      "iris_x": 142.82,
+      "iris_y": 164.234,
+      "fixed_lower_diff": 0
+    }
+  ],
+  "negative_controls": {
+    "old_direct": true,
+    "missing_mid": true,
+    "wrong_direction": true,
+    "wrong_return": true
+  },
+  "normal_cells": [
+    0,
+    10,
+    11,
+    12,
+    11,
+    10,
+    0
+  ],
+  "normal_ms": [
+    60,
+    60,
+    60,
+    440,
+    45,
+    45,
+    90
+  ],
+  "handoff_cells": [
+    3,
+    2,
+    1,
+    0,
+    10,
+    11,
+    12,
+    11,
+    10,
+    0
+  ],
+  "handoff_ms": [
+    25,
+    45,
+    45,
+    45,
+    45,
+    45,
+    370,
+    45,
+    45,
+    90
+  ],
+  "apng": {
+    "normal": {
+      "frames": 7,
+      "durations": [
+        60,
+        60,
+        60,
+        440,
+        45,
+        45,
+        90
+      ]
+    },
+    "handoff": {
+      "frames": 10,
+      "durations": [
+        25,
+        45,
+        45,
+        45,
+        45,
+        45,
+        370,
+        45,
+        45,
+        90
+      ]
+    },
+    "old": {
+      "frames": 3,
+      "durations": [
+        72,
+        664,
+        64
+      ]
+    }
+  }
+}

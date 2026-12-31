@@ -258,6 +258,90 @@ internal static class CharacterReactionTests
             for(int i=0;i<t.Length;i++) Check(p.Timeline.Cell(p.TimelineTime(t[i]))==e[i],$"preview {key}/{t[i]}");
         }
 
+        // Review uses the same authored downward glance, without sharing the
+        // live cursor demand or extending the old finite protection.
+        var review = new CharacterReactionState();
+        review.SendAccepted("accept",0);
+        int ReviewAt(long t)
+        {
+            var f=review.Sample(t);
+            Check(f is {Pose:ReactionPose.Review, Artwork:"look-continuity",DurationMs:800,SamplingIntervalMs:30},
+                $"standard review state at {t}");
+            return f.ArtworkCell;
+        }
+        Check(ReviewAt(0)==0 && ReviewAt(59)==0 && ReviewAt(60)==10 && ReviewAt(120)==11 &&
+            ReviewAt(180)==12 && ReviewAt(619)==12 && ReviewAt(620)==11 &&
+            ReviewAt(665)==10 && ReviewAt(710)==0 && ReviewAt(799)==0,
+            "review normal-start entry, held downward face and complete return");
+        Check(review.Sample(800).Pose==ReactionPose.Thinking && review.WaitingForReply,"review ends at original 800ms deadline");
+        var previewReview=CharacterReactionState.PreviewMotions["review"];
+        Check(previewReview.Artwork=="look-continuity" && previewReview.DurationMs==800,"standard review uses same downward asset");
+        int[] reviewTimes=[0,60,120,180,620,665,710],reviewCells=[0,10,11,12,11,10,0];
+        for(int i=0;i<reviewTimes.Length;i++)
+            Check(previewReview.Timeline.Cell(previewReview.TimelineTime(reviewTimes[i]))==reviewCells[i],
+                "review exact standard preview");
+        for(int offset=0;offset<30;offset++)
+        {
+            var sampledReview=new CharacterReactionState();sampledReview.SendAccepted("sampled",0);
+            var displayed=new List<int>();
+            for(int t=offset;t<800;t+=30)
+            {
+                int cell=sampledReview.Sample(t).ArtworkCell;
+                if(displayed.Count==0||displayed[^1]!=cell)displayed.Add(cell);
+            }
+            Check(displayed.SequenceEqual(new[]{0,10,11,12,11,10,0}),
+                $"all standard review cells are observable on nominal 30ms offset={offset}");
+        }
+        var lookReview = new CharacterReactionState();
+        lookReview.ObserveCursor((-1,0));lookReview.Sample(0);lookReview.Sample(60);lookReview.Sample(120);
+        Check(lookReview.Sample(180).ArtworkCell==3,"prior left apex");
+        lookReview.SendAccepted("from-look",200);
+        // The finite accepts immediately while retaining the previously
+        // displayed head. Its new target is down, not the cursor's stale left.
+        foreach(var (t,cell) in new[]{(200,3),(225,2),(270,1),(315,0),(360,10),(405,11),(450,12)})
+            Check(lookReview.Sample(t) is {Pose:ReactionPose.Review,Artwork:"look-continuity"} f && f.ArtworkCell==cell,
+                $"review takes displayed look through latest downward direction at {t}");
+        lookReview.ObserveCursor((1,0)); // later cursor demand does not override review
+        Check(lookReview.Sample(819).ArtworkCell==12 && lookReview.Sample(820).ArtworkCell==11 &&
+            lookReview.Sample(865).ArtworkCell==10 && lookReview.Sample(910).ArtworkCell==0 &&
+            lookReview.Sample(999).ArtworkCell==0,"review remains down and returns despite later cursor input");
+        Check(lookReview.Sample(1000) is {Pose:ReactionPose.Look,ArtworkCell:0} &&
+            lookReview.Sample(1060).ArtworkCell==4,"new cursor enters after, without extending review");
+        var repeatReview=new CharacterReactionState();
+        repeatReview.SendAccepted("first",0);repeatReview.Sample(0);repeatReview.Sample(180);
+        repeatReview.SendAccepted("second",300);
+        Check(repeatReview.Sample(620).ArtworkCell==11 && repeatReview.Sample(665).ArtworkCell==10 &&
+              repeatReview.Sample(710).ArtworkCell==0 && repeatReview.Sample(799).Pose==ReactionPose.Review,
+              "queued acceptance cannot interrupt first review");
+        Check(repeatReview.Sample(800) is {Pose:ReactionPose.Review,ElapsedMs:0,ArtworkCell:0} &&
+              repeatReview.Sample(860).ArtworkCell==10 && repeatReview.Sample(1599).Pose==ReactionPose.Review &&
+              repeatReview.Sample(1600).Pose==ReactionPose.Thinking,"re-entry has fresh 800ms finite review");
+        var heldReview=new CharacterReactionState();
+        heldReview.SendAccepted("hold-review",0);heldReview.Sample(0);
+        Check(heldReview.Sample(180).ArtworkCell==12,"review apex before hold");
+        heldReview.Suspend(true,200);
+        Check(heldReview.Sample(450).ArtworkCell==12,"hold retains actual review cell");
+        heldReview.Suspend(false,600);
+        Check(heldReview.Sample(1019).ArtworkCell==12 && heldReview.Sample(1020).ArtworkCell==11 &&
+              heldReview.Sample(1065).ArtworkCell==10 && heldReview.Sample(1110).ArtworkCell==0 &&
+              heldReview.Sample(1200).Pose==ReactionPose.Thinking,"review hold pauses rather than skipping return");
+        var reviewArrival=new CharacterReactionState();reviewArrival.SendAccepted("request",0);
+        reviewArrival.Sample(0);reviewArrival.Receive([Row(1,"answer","request")],300);
+        Check(!reviewArrival.WaitingForReply && reviewArrival.Sample(799).Pose==ReactionPose.Review &&
+              reviewArrival.Sample(800).Pose==ReactionPose.Jump,"acceptance bookkeeping immediate; queued arrival follows old boundary");
+        var reviewExit=new CharacterReactionState();reviewExit.SendAccepted("exit",0);
+        reviewExit.Sample(0);reviewExit.BeginShutdown(100,animate:true);
+        Check(reviewExit.Sample(799).Pose==ReactionPose.Review &&
+              reviewExit.Sample(800).Pose==ReactionPose.Shutdown,"review keeps original normal shutdown boundary");
+        reviewExit.Sample(1500);Check(reviewExit.ShutdownReady,"shutdown completes without review re-entry");
+        var reviewOff=new CharacterReactionState();reviewOff.SendAccepted("off",0);reviewOff.Sample(180);
+        reviewOff.SetEnabled(false,200);Check(reviewOff.Sample(200).Pose==ReactionPose.Still,"motion off remains immediate");
+        reviewOff.SetEnabled(true,210);Check(reviewOff.Sample(210).Pose==ReactionPose.Thinking,"no deferred review replay");
+        var customReview=new CharacterReactionState(customArtwork:true);customReview.SendAccepted("old-review",0);
+        Check(customReview.Sample(0) is {Artwork:"review",ArtworkCell:-1,SamplingIntervalMs:50} &&
+              customReview.Sample(400).ArtworkProgress==.5 && customReview.Sample(799).ArtworkCell==-1 &&
+              customReview.Sample(800).Pose==ReactionPose.Thinking,"custom review retains old clip timeline");
+
         var startup = new CharacterReactionState();
         startup.ObserveStartup(initialized: true, firstFrameRendered: false, 0);
         Check(startup.Sample(1).Pose == ReactionPose.Idle, "a loaded but not yet painted mascot never bows");
