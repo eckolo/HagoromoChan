@@ -47,3 +47,5 @@ python3 experiments/contextual-selection/evaluate.py --endpoint http://127.0.0.1
 [候補別の意味と履歴要約・順位補正の実測](results/20270101-rank-models.md)。`semantic_rank.py --self-test`、`--split train|holdout --out <file>` はオフライン対照。実測は同じloopback制約と `--endpoint`、`--model` で実施。Sim*は実製品の候補ではなく独立の意味選択仮説。
 
 D2の基準提案は [独立評価設計](results/20270101-d2-design.md) に記録。`python3 policy_proposal_study.py --self-test`、`--out <file>` で合成時間列とレビューの対照。`--endpoint`、`--model` は確認済みのliteral loopbackモデルにのみ指定する。製品設定や基準を自動変更せず、未受入の候補を発火しない。
+
+[見直し提案の実モデル比較結果](results/20270101-d2-models.md)。実際の本人フィードバックではなく4つの合成プロフィールであり、製品の自動変更はない。

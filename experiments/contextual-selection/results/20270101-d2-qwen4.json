@@ -1,0 +1,287 @@
+{
+  "train_seed_range": [
+    900,
+    949
+  ],
+  "heldout_seed_range": [
+    1800,
+    1899
+  ],
+  "trajectories": [
+    "stable",
+    "interleaved"
+  ],
+  "training": {
+    "legacy": {
+      "normal_opportunities": 5250,
+      "gated_opportunities": 300,
+      "unread_opportunities": 450,
+      "unread_blinks": 305,
+      "normal_motion_counts": {
+        "IdleGlanceRight": 476,
+        "IdleBlink": 2337,
+        "IdleDoubleBlink": 459,
+        "IdleBreeze": 414,
+        "IdleGlanceLeft": 399
+      },
+      "exact_repeat_percent": 14.533,
+      "family_repeat_percent": 25.219,
+      "still_percent": 22.19,
+      "expressive_percent": 33.295,
+      "max_same_run": 8,
+      "max_still_run": 5
+    },
+    "history_relative_moderated": {
+      "normal_opportunities": 5250,
+      "gated_opportunities": 300,
+      "unread_opportunities": 450,
+      "unread_blinks": 298,
+      "normal_motion_counts": {
+        "IdleGlanceRight": 535,
+        "IdleBlink": 2163,
+        "IdleGlanceLeft": 432,
+        "IdleDoubleBlink": 396,
+        "IdleBreeze": 517
+      },
+      "exact_repeat_percent": 10.876,
+      "family_repeat_percent": 19.638,
+      "still_percent": 22.99,
+      "expressive_percent": 35.81,
+      "max_same_run": 8,
+      "max_still_run": 5
+    },
+    "history_relative": {
+      "normal_opportunities": 5250,
+      "gated_opportunities": 300,
+      "unread_opportunities": 450,
+      "unread_blinks": 292,
+      "normal_motion_counts": {
+        "IdleGlanceRight": 570,
+        "IdleBlink": 2032,
+        "IdleGlanceLeft": 502,
+        "IdleDoubleBlink": 334,
+        "IdleBreeze": 593
+      },
+      "exact_repeat_percent": 7.886,
+      "family_repeat_percent": 15.371,
+      "still_percent": 23.219,
+      "expressive_percent": 38.076,
+      "max_same_run": 5,
+      "max_still_run": 5
+    }
+  },
+  "heldout": {
+    "legacy": {
+      "normal_opportunities": 10500,
+      "gated_opportunities": 600,
+      "unread_opportunities": 900,
+      "unread_blinks": 608,
+      "normal_motion_counts": {
+        "IdleDoubleBlink": 917,
+        "IdleBlink": 4634,
+        "IdleGlanceLeft": 809,
+        "IdleBreeze": 816,
+        "IdleGlanceRight": 924
+      },
+      "exact_repeat_percent": 14.371,
+      "family_repeat_percent": 25.219,
+      "still_percent": 22.857,
+      "expressive_percent": 33.01,
+      "max_same_run": 7,
+      "max_still_run": 4
+    },
+    "history_relative_moderated": {
+      "normal_opportunities": 10500,
+      "gated_opportunities": 600,
+      "unread_opportunities": 900,
+      "unread_blinks": 619,
+      "normal_motion_counts": {
+        "IdleDoubleBlink": 796,
+        "IdleBlink": 4238,
+        "IdleGlanceLeft": 917,
+        "IdleGlanceRight": 1025,
+        "IdleBreeze": 1019
+      },
+      "exact_repeat_percent": 10.362,
+      "family_repeat_percent": 19.248,
+      "still_percent": 23.857,
+      "expressive_percent": 35.781,
+      "max_same_run": 5,
+      "max_still_run": 4
+    },
+    "history_relative": {
+      "normal_opportunities": 10500,
+      "gated_opportunities": 600,
+      "unread_opportunities": 900,
+      "unread_blinks": 615,
+      "normal_motion_counts": {
+        "IdleDoubleBlink": 684,
+        "IdleBlink": 3971,
+        "IdleGlanceLeft": 968,
+        "IdleBreeze": 1187,
+        "IdleGlanceRight": 1132
+      },
+      "exact_repeat_percent": 7.495,
+      "family_repeat_percent": 14.867,
+      "still_percent": 24.362,
+      "expressive_percent": 37.819,
+      "max_same_run": 5,
+      "max_still_run": 6
+    }
+  },
+  "cases": [
+    {
+      "profile": "balance",
+      "status": "ok",
+      "proposal": {
+        "schema": "contextual-policy-review/v2",
+        "case": "balance",
+        "training_digest": "90c568dd74fa14dfccd8f60b4156869ab240f769369bb228453110dd6001206e",
+        "proposal": "history_relative",
+        "reason": "balance_tradeoff"
+      },
+      "verified_ms": 29029.903,
+      "reference_review": {
+        "mode": "history_relative_moderated",
+        "reference_train": "keep_current",
+        "reference_holdout": "keep_current",
+        "matches_train_reference": true,
+        "matches_holdout_reference": true,
+        "held_family_repeat_delta_vs_current_pp": 0.0,
+        "held_expressive_delta_vs_legacy_pp": 2.771,
+        "held_still_delta_vs_legacy_pp": 1.0,
+        "review_only": true,
+        "live_policy_written": false,
+        "authorization": "none"
+      },
+      "model_review": {
+        "mode": "history_relative",
+        "reference_train": "keep_current",
+        "reference_holdout": "keep_current",
+        "matches_train_reference": false,
+        "matches_holdout_reference": false,
+        "held_family_repeat_delta_vs_current_pp": -4.381,
+        "held_expressive_delta_vs_legacy_pp": 4.809,
+        "held_still_delta_vs_legacy_pp": 1.505,
+        "review_only": true,
+        "live_policy_written": false,
+        "authorization": "none"
+      }
+    },
+    {
+      "profile": "repeat",
+      "status": "ok",
+      "proposal": {
+        "schema": "contextual-policy-review/v2",
+        "case": "repeat",
+        "training_digest": "90c568dd74fa14dfccd8f60b4156869ab240f769369bb228453110dd6001206e",
+        "proposal": "history_relative",
+        "reason": "balance_tradeoff"
+      },
+      "verified_ms": 28047.775,
+      "reference_review": {
+        "mode": "history_relative",
+        "reference_train": "history_relative",
+        "reference_holdout": "history_relative",
+        "matches_train_reference": true,
+        "matches_holdout_reference": true,
+        "held_family_repeat_delta_vs_current_pp": -4.381,
+        "held_expressive_delta_vs_legacy_pp": 4.809,
+        "held_still_delta_vs_legacy_pp": 1.505,
+        "review_only": true,
+        "live_policy_written": false,
+        "authorization": "none"
+      },
+      "model_review": {
+        "mode": "history_relative",
+        "reference_train": "history_relative",
+        "reference_holdout": "history_relative",
+        "matches_train_reference": true,
+        "matches_holdout_reference": true,
+        "held_family_repeat_delta_vs_current_pp": -4.381,
+        "held_expressive_delta_vs_legacy_pp": 4.809,
+        "held_still_delta_vs_legacy_pp": 1.505,
+        "review_only": true,
+        "live_policy_written": false,
+        "authorization": "none"
+      }
+    },
+    {
+      "profile": "busy",
+      "status": "ok",
+      "proposal": {
+        "schema": "contextual-policy-review/v2",
+        "case": "busy",
+        "training_digest": "90c568dd74fa14dfccd8f60b4156869ab240f769369bb228453110dd6001206e",
+        "proposal": "history_relative",
+        "reason": "balance_tradeoff"
+      },
+      "verified_ms": 26587.581,
+      "reference_review": {
+        "mode": "legacy",
+        "reference_train": "legacy",
+        "reference_holdout": "legacy",
+        "matches_train_reference": true,
+        "matches_holdout_reference": true,
+        "held_family_repeat_delta_vs_current_pp": 5.971,
+        "held_expressive_delta_vs_legacy_pp": 0.0,
+        "held_still_delta_vs_legacy_pp": 0.0,
+        "review_only": true,
+        "live_policy_written": false,
+        "authorization": "none"
+      },
+      "model_review": {
+        "mode": "history_relative",
+        "reference_train": "legacy",
+        "reference_holdout": "legacy",
+        "matches_train_reference": false,
+        "matches_holdout_reference": false,
+        "held_family_repeat_delta_vs_current_pp": -4.381,
+        "held_expressive_delta_vs_legacy_pp": 4.809,
+        "held_still_delta_vs_legacy_pp": 1.505,
+        "review_only": true,
+        "live_policy_written": false,
+        "authorization": "none"
+      }
+    },
+    {
+      "profile": "unknown",
+      "status": "ok",
+      "proposal": {
+        "schema": "contextual-policy-review/v2",
+        "case": "unknown",
+        "training_digest": "90c568dd74fa14dfccd8f60b4156869ab240f769369bb228453110dd6001206e",
+        "proposal": "keep_current",
+        "reason": "insufficient_evidence"
+      },
+      "verified_ms": 29652.002,
+      "reference_review": {
+        "mode": "history_relative_moderated",
+        "reference_train": "keep_current",
+        "reference_holdout": "keep_current",
+        "matches_train_reference": true,
+        "matches_holdout_reference": true,
+        "held_family_repeat_delta_vs_current_pp": 0.0,
+        "held_expressive_delta_vs_legacy_pp": 2.771,
+        "held_still_delta_vs_legacy_pp": 1.0,
+        "review_only": true,
+        "live_policy_written": false,
+        "authorization": "none"
+      },
+      "model_review": {
+        "mode": "history_relative_moderated",
+        "reference_train": "keep_current",
+        "reference_holdout": "keep_current",
+        "matches_train_reference": true,
+        "matches_holdout_reference": true,
+        "held_family_repeat_delta_vs_current_pp": 0.0,
+        "held_expressive_delta_vs_legacy_pp": 2.771,
+        "held_still_delta_vs_legacy_pp": 1.0,
+        "review_only": true,
+        "live_policy_written": false,
+        "authorization": "none"
+      }
+    }
+  ],
+  "disclaimer": "Synthetic feedback, Python offline opportunity traces and heuristic reference, not actual user preferences or native WPF. No live policy writes. Direct local model only, not Hermes."
+}
