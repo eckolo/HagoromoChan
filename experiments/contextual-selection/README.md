@@ -41,3 +41,5 @@ python3 experiments/contextual-selection/evaluate.py --endpoint http://127.0.0.1
 ## 直近実行を使う品質対照
 
 `quality_cases.json` に固定20例（8対、4対ずつtrain/holdout、補足4例）、同じ候補と状況で直近の実動作だけが違う仮説を置く。`python3 quality_compare.py --self-test` または `python3 quality_compare.py --out /tmp/quality-controls.json`。後者は同一選定機会の分布対照と合成の長時間列を測るのみ。正式ローカルモデルが確認できた環境では、従来と同じ literal loopback 限定で `--endpoint http://127.0.0.1:48973/v1/chat/completions --model local-model-alias` を追加。仮の選好ラベル、split、測定結果はモデル送信入力に含めない。単一候補は問い合わせなし。製品の実再生入口と安全境界はCoreテストで検証する。[品質対照の結果](results/20270101-quality-trajectories.md)。
+
+履歴の有無の実モデル同条件比較は [実結果](results/20270101-quality-models.md)。履歴空の対照は `python3 quality_history_control.py --endpoint http://127.0.0.1:48973/v1/chat/completions --model local-model-alias --out /tmp/quality-history-empty.json`（検証済みのローカルモデル限定）。
