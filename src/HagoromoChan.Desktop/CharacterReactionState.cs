@@ -2,7 +2,7 @@ using HagoromoChan.Contracts;
 
 namespace HagoromoChan.Desktop;
 
-internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose, EyeBlink, EyeGlance, EyeBlinkDouble, Breeze }
+internal enum ReactionPose { Still, Idle, Unread, Thinking, Look, Farewell, Wave, Review, Failed, Jump, Shutdown, StartupBow, MenuPeek, ConversationOpen, ConversationClose, EyeBlink, EyeGlance, EyeBlinkDouble, Breeze, WorkActivity }
 
 internal readonly record struct ReactionFrame(ReactionPose Pose, long ElapsedMs, int DurationMs,
     double GazeX = 0, double GazeY = 0, bool AllowsGaze = false, double ArtworkProgress = 0,
@@ -321,7 +321,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             new(ReactionPose.EyeBlinkDouble, EyeBlinkArtwork, DoubleBlinkTimeline,
                 Preview: [new("double-blink", "二度瞬き", "通常待機でときどき、開眼を挟んで二度瞬く")], PreferredIntervalMs: 30),
             new(ReactionPose.Breeze, LocalMotionCells.Breeze, BreezeTimeline,
-                Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")])
+                Preview: [new("breeze", "そよ風に気づく", "通常待機で毛先の揺れに気づき、風上を見る")]),
+            new(ReactionPose.WorkActivity, WorkActivityCells.Artwork, WorkActivityCells.ResearchPreview(),
+                Preview: [new("work-research", "巻物で調査する", "確認済みの初回一覧や明示履歴の実照合が一定時間続くとき")], PreferredIntervalMs: 30)
         }.ToDictionary(motion => motion.Pose);
 
     internal static readonly IReadOnlyDictionary<string, PreviewMotion> PreviewMotions = BuildPreviewCatalog();
@@ -355,6 +357,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                     throw new InvalidOperationException($"Duplicate preview key: {binding.Key}");
             }
         }
+        // Existing authored writing/spell sequence remains inspection-only, never a trigger.
+        var transitions = WorkActivityCells.TransitionPreview();
+        catalog.Add("work-transitions", new("work-transitions", "巻物を共有する作業姿勢",
+            "作成・術式を含む候補。通常稼働では自動再生しない",
+            WorkActivityCells.Artwork, transitions, 0, transitions.Duration));
         return new System.Collections.ObjectModel.ReadOnlyDictionary<string, PreviewMotion>(catalog);
     }
 
@@ -376,6 +383,42 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private long _panelInputUntil;
     private bool _panelInputHeld;
     private ReactionPose? _idleContext;
+    private readonly WorkActivityPlayback _workPlayback = new();
+    private string? _readerOperation, _playedReaderOperation;
+    private long _readerObservedAt, _readerExpiresAt, _readerEndedAt = long.MinValue / 2;
+    private bool _readerDirectCursor;
+
+    // The source has already checked the local actor, session, actual operation,
+    // authority and visible thread. A continuous fresh observation is still
+    // needed; an individual request never queues a future visual response.
+    public void ObserveReaderActivity(string? operation, long expiresAt, long now, bool directCursor = false)
+    {
+        _readerDirectCursor = directCursor;
+        if (_stopped || IsClosing || operation is null || expiresAt <= now)
+        {
+            _readerOperation = null;
+            _readerExpiresAt = 0;
+            return;
+        }
+        if (_readerOperation != operation || now >= _readerExpiresAt || now < _readerObservedAt)
+            _readerObservedAt = now;
+        _readerOperation = operation;
+        _readerExpiresAt = expiresAt;
+    }
+
+    private bool ReaderCurrent(long now) => _readerOperation is not null &&
+        now >= _readerObservedAt && now < _readerExpiresAt;
+    private bool ReaderQuiet(long now, bool allowIdle, int eligible) =>
+        allowIdle && !customArtwork && _startupObserved && eligible < 0 &&
+        !_menuOpen && !_panelInputHeld && now >= _panelInputUntil && !_readerDirectCursor && !_unread &&
+        !(WaitingForReply && _windowMoved is long moved && now - moved < WindowGazeHoldMs + GazeIntroMs);
+    private bool ReaderArtworkAvailable() => !customArtwork && idleArtworkAvailable?.Invoke(WorkActivityCells.Artwork) == true;
+    private void EndWork(long now)
+    {
+        if (!_workPlayback.Active) return;
+        _workPlayback.Cancel();
+        _readerEndedAt = now;
+    }
 
     public void ObservePanelInput(long nowMs) => _panelInputUntil = nowMs + PanelInputGraceMs;
     public void ObservePanelInputHeld(bool active) => _panelInputHeld = active;
@@ -508,6 +551,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         if (_suspension == next) return;
         if (_suspension == Suspension.None)
         {
+            EndWork(nowMs);
             _idleSelection.Leave();
             EndIdleGesture(nowMs);
             Advance(nowMs, allowIdle: false);
@@ -542,6 +586,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     public void BeginShutdown(long nowMs, bool animate)
     {
         if (IsClosing || _stopped) return;
+        EndWork(nowMs);
         _closingAt = nowMs;
         _idleSelection.Leave();
         _pending.Clear();
@@ -568,6 +613,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
     private void ClearVisuals(long? nowMs = null)
     {
+        EndWork(nowMs ?? _readerObservedAt);
+        _readerOperation = null;
+        _readerExpiresAt = 0;
         _idleSelection.Leave();
         if (nowMs is long time) EndIdleGesture(time);
         else _idleGesture = null;
@@ -613,6 +661,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
         if (_finite is { } finite)
             return Frame(finite, nowMs, false);
+        if (_workPlayback.Active)
+            return _workPlayback.Frame(nowMs);
         if (_idleGesture is { } gesture)
             return Frame(gesture, nowMs, false);
         return Frame(_background ?? Start(ReactionPose.Idle, nowMs), nowMs, true);
@@ -720,6 +770,20 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         Prune(nowMs);
         if (_suspension != Suspension.None) return;
         var eligible = _pending.FindIndex(item => item.Definition.WhileMenuOpen == _menuOpen);
+        if (_workPlayback.Active)
+        {
+            // Existing intentional input and finite event priorities must not
+            // queue behind a new optional prop. End immediately on these
+            // boundaries; expiry alone takes the authored storage route.
+            if (!ReaderQuiet(nowMs, allowIdle, eligible) || !ReaderArtworkAvailable())
+                EndWork(nowMs);
+            else
+            {
+                _workPlayback.Advance(nowMs, ReaderCurrent(nowMs), false);
+                if (_workPlayback.Active) return;
+                _readerEndedAt = nowMs;
+            }
+        }
         if (_finite is { } current && current.Elapsed(nowMs) < current.Timeline.Duration)
         {
             // For this one explicit close, finish the head/eye return but do
@@ -753,7 +817,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _wanted = demand;
             _wantedSince = nowMs;
         }
-        var idleEligible = allowIdle && !customArtwork && _startupObserved
+        var readerEligible = ReaderQuiet(nowMs, allowIdle, eligible) && ReaderCurrent(nowMs) &&
+            nowMs - _readerObservedAt >= 1000 && nowMs - _readerEndedAt >= 10000 &&
+            _readerOperation != _playedReaderOperation && ReaderArtworkAvailable();
+        var idleEligible = !readerEligible && allowIdle && !customArtwork && _startupObserved
             && eligible < 0 && demand is ReactionPose.Idle or ReactionPose.Unread
             && !_panelInputHeld && nowMs >= _panelInputUntil;
         if (!idleEligible || _idleContext != demand)
@@ -776,6 +843,13 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             if (!CanLeaveBackground(leading.At, nowMs)) return;
             _pending.RemoveAt(eligible);
             _finite = Start(leading.Definition, nowMs, leading.FaceLeft);
+            _background = null;
+        }
+        else if (readerEligible && CanLeaveBackground(_readerObservedAt, nowMs) && ReaderCurrent(nowMs))
+        {
+            _playedReaderOperation = _readerOperation;
+            _idleSelection.Leave();
+            _workPlayback.Start(nowMs);
             _background = null;
         }
         else if (_background is null ||

@@ -2165,6 +2165,9 @@ internal static class CloudConversationChecks
         {
             using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false })
                 { BaseAddress = new Uri(app.Urls.Single()) };
+            var emptyActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
+            Require(emptyActivity?.SessionId is null && emptyActivity?.Running.Length == 0,
+                "activity GET cannot authorize or start operation");
             var empty = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
             Require(empty?.SessionId is null && empty?.Catalog.Length == 0,
                 "Local HTTP cannot activate authorization or expose persisted records.");
@@ -2208,7 +2211,21 @@ internal static class CloudConversationChecks
             Require(afterRead?.UnreadIds?.Length == 0 && afterRead.Revision > detail.Revision,
                 "Unread changes publish a new revision and do not replay.");
 
+            // Fixture exercises the actual new GET serialization independently
+            // from the coordinator mailbox receipt test; no production worker is contacted.
+            sync.Activity.Authorize(id, "fixture-owner", DateTimeOffset.UtcNow.AddSeconds(10), () => true);
+            var op = new CloudReaderOperation(Guid.NewGuid(),"chatgpt","fixture-owner","catalog",null,null,DateTimeOffset.UtcNow.AddSeconds(5));
+            using var receipt = sync.Activity.Begin(id,op,null);
+            var activeActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
+            Require(activeActivity?.SessionId == id && activeActivity.Running.Single().OperationId == op.RequestId,
+                "actual local endpoint returns only verified running operation");
+            receipt!.Dispose();
+            var endedActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
+            Require(endedActivity?.Sequence > activeActivity!.Sequence && endedActivity?.Running.Length == 0,
+                "actual local endpoint does not retain completed operation");
             sync.Detach(id);
+            var detachedActivity = await client.GetFromJsonAsync<CloudReaderActivitySnapshot>(CloudReadHttp.Prefix + "/activity");
+            Require(detachedActivity?.SessionId is null && detachedActivity?.Running.Length == 0, "detached session fails closed");
             var detached = await client.GetFromJsonAsync<CloudReadView>(CloudReadHttp.Prefix + "/view");
             Require(detached?.SessionId is null && detached?.History.Length == 0,
                 "Detached local view contains no old conversation bodies.");
