@@ -40,7 +40,7 @@ internal static class MotionPatternCoverage
 
     internal static bool LocalPatternsMatch() =>
         CoversExactly(LocalMotionCells.Keys, LocalKeys) &&
-        LocalMotionCells.Count == 3 && LocalMotionCells.Width == 288 &&
+        LocalMotionCells.Count == 3 && LocalKeys.All(k => LocalMotionCells.CountFor(k) == (k is "peek-left" or "peek-right" ? 4 : 3)) && LocalMotionCells.Width == 288 &&
         LocalMotionCells.Height == 368 && LocalMotionCells.FootX == 144 &&
         LocalMotionCells.FootY == 360;
 
