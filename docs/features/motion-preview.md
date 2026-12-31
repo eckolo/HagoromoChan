@@ -67,3 +67,7 @@ M124の `peek-left` / `peek-right` は、視線を窓側へ先に向け、首を
 標準 `jump` は新着時の小さな跳ね（650ms）。予備の屈伸から離地・上昇・下降・着地と吸収を実作画でつなぎ、接地時の足基準と通常への復帰を保つ。空中の足の上昇は意図した動きである。カスタム立ち絵の旧 `jumping` Clip進捗は不変。検証資料は [跳躍の連続性](../../artwork-review/jump-continuity/README.md)。
 
 標準の `startup-bow` と `conversation-close` は同一のお辞儀原画・実再生定義を参照します。単発はいずれも1020msで、実際の閉窓イベントだけ復帰後の正面静止500msを持ちます。
+
+標準 `look-left/right/up/down` の単発確認は、正面から眼・顔の追従、保持、正面へ戻るまで600msを表示します。実利用時の視線は既存180ms導入後も最新の対象位置に追従し、対象変更時は現在の姿勢から中割りを経ます。カスタム16方向は既存仕様のままです。[方向追従の連続性](../../artwork-review/look-continuity/README.md)
+
+標準 `review` は受理時の内容確認800ms。下向きの方向追従と原画を共有し、眼から顔が自然に下を向き、正面へ戻ります。先行視線があっても受理開始と終了期限は変えず、現在の描画姿勢から引き継ぎます。旧custom `review` Clipは不変です。[内容確認の連続性](../../artwork-review/review-continuity/README.md)

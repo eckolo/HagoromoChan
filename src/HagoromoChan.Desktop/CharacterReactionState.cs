@@ -49,10 +49,11 @@ internal static class LocalMotionCells
     public const int Width = 288, Height = 368, Count = 3, FootX = 144, FootY = 360;
     public const string Startup = "startup-bow", PeekLeft = "peek-left", PeekRight = "peek-right",
         TiltLeft = "head-tilt-left", TiltRight = "head-tilt-right", Close = "conversation-close";
+    public const string DirectionalLook = "look-continuity";
     public const string Jump = "jumping";
     public const string GlanceLeft = "idle-glance-left", GlanceRight = "idle-glance-right", Breeze = "idle-breeze", Confusion = "context-confusion", Wave = "waving";
     public static IReadOnlyList<string> Keys { get; } = Array.AsReadOnly(new[] {
-        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze, Confusion, Wave, Jump
+        Startup, PeekLeft, PeekRight, TiltLeft, TiltRight, Close, GlanceLeft, GlanceRight, Breeze, Confusion, Wave, Jump, DirectionalLook
     });
     // Existing custom packs can continue providing cells under the old keys.
     public static IReadOnlyDictionary<string, string> LegacyPackKeys { get; } =
@@ -67,7 +68,7 @@ internal static class LocalMotionCells
     public static IReadOnlyList<string> StandardKeys { get; } = Array.AsReadOnly(Keys.Select(StandardKeyFor).Distinct(StringComparer.Ordinal).ToArray());
     // Existing/custom local sheets retain the default three cells. Standard
     // artwork can independently provide additional individually drawn poses.
-    public static int CountFor(string key) => StandardKeyFor(key) switch { Startup or Confusion => 6, PeekLeft or PeekRight => 5, Wave or Jump => 8, _ => Count };
+    public static int CountFor(string key) => StandardKeyFor(key) switch { Startup or Confusion => 6, PeekLeft or PeekRight => 5, Wave or Jump => 8, DirectionalLook => 13, _ => Count };
     // A standard-only indexed conversion of a historical progress-based
     // action must not change that key's existing custom-pack playback mode.
     public static bool UsesLegacyPackProgress(string key) => key is Wave or Jump;
@@ -213,6 +214,79 @@ internal sealed class ReactionTimeline
     }
 }
 
+// Directional art is a neutral cell plus three independently drawn stages
+// (eye lead, intermediate head, apex) for left/right/up/down. The controller
+// owns the latest demand and last shown pose, not a queue of directions.
+internal sealed class LookArtContinuation
+{
+    internal const int InitialStepMs = 60, RetargetStepMs = 45;
+    private int _cell, _target;
+    private bool _active, _initial;
+    private long _lastStep;
+    public int Cell => _cell;
+    public bool Active => _active;
+    public void Reset() { _active = _initial = false; _cell = _target = 0; _lastStep = 0; }
+    public void Pause(long duration) { if (_active) _lastStep += Math.Max(0, duration); }
+
+    // Same neutral threshold and diagonal hysteresis as the original
+    // bundled look selector, now applied to the newest direction demand.
+    internal static int Direction(double x, double y, int previous = 0)
+    {
+        var dx = Math.Abs(x); var dy = Math.Abs(y);
+        if (Math.Max(dx, dy) < .18) return 0;
+        bool horizontal = Math.Abs(dx-dy) < .13 && previous != 0
+            ? previous is 1 or 2 : dx >= dy;
+        return horizontal ? (x < 0 ? 1 : 2) : (y < 0 ? 3 : 4);
+    }
+    private static int Apex(int direction) => direction * 3;
+    private static int CellDirection(int cell) => cell == 0 ? 0 : (cell-1)/3+1;
+    private int Step()
+    {
+        if (_cell == Apex(_target)) return _cell;
+        if (_cell == 0) return _target == 0 ? 0 : Apex(_target)-2;
+        if (CellDirection(_cell) == _target) return _cell+1;
+        return (_cell-1)%3 == 0 ? 0 : _cell-1;
+    }
+
+    internal int Observe(double x, double y, long now, long elapsed)
+    {
+        var target = Direction(x,y,_target);
+        if (!_active)
+        {
+            _active = _initial = true;
+            _target = target;
+            _lastStep = now - Math.Min(Math.Max(0,elapsed),180);
+        }
+        if (target != _target)
+        {
+            // Re-route immediately from the actual last displayed cell. A
+            // burst cannot reset a countdown and never completes stale targets.
+            _target = target; _initial = false;
+            if (now - _lastStep >= RetargetStepMs && _cell != Apex(_target))
+            { _cell = Step(); _lastStep = now; }
+            return _cell;
+        }
+        int interval = _initial ? InitialStepMs : RetargetStepMs;
+        while (now - _lastStep >= interval && _cell != Apex(_target))
+        {
+            _cell = Step(); _lastStep += interval;
+        }
+        if (_cell == Apex(_target)) _initial = false;
+        return _cell;
+    }
+
+    // One-shot player uses the same authored sequence, with a short hold
+    // and visible return. Its pedagogic hold does not change live selection.
+    internal static ReactionTimeline Preview(double x,double y)
+    {
+        int apex = Apex(Direction(x,y));
+        if (apex == 0) throw new ArgumentException("Directional preview needs a target.");
+        return new(false,new(60,false,0,0,0),new(60,false,0,0,apex-2),
+            new(60,false,0,0,apex-1),new(240,false,0,0,apex),
+            new(60,false,0,0,apex-1),new(60,false,0,0,apex-2),new(60,false,0,0,0));
+    }
+}
+
 // All times come from the same monotonic UI clock. Input/data bookkeeping
 // never wait on an animation deadline.
 internal sealed class CharacterReactionState(bool customArtwork = false,
@@ -228,6 +302,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private const int MaxPending = 4;
     private const int HoldLimitMs = 1000;
     private const int GazeIntroMs = 180;
+    private const int ReviewReturnMs = 620;
     private const int PanelInputGraceMs = 350;
     private const int WindowGazeHoldMs = 1600;
     private const int WaitingCycleMs = 6000;
@@ -257,7 +332,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         bool Coalesce = false, string? DirectArtwork = null, double? UnreadLookFrom = null,
         bool WhileMenuOpen = false, string? LeftArtwork = null, int? ShutdownPlaybackLimitMs = null,
         PreviewBinding[]? Preview = null, ReactionPose? PreviewAlias = null, bool RestingOnStandard = false, int? PreferredIntervalMs = null,
-        ContextualReactionKind? Context = null, MotionId? DataId = null, MotionId? CustomDataId = null, int RestAfterMs = 0)
+        ContextualReactionKind? Context = null, MotionId? DataId = null, MotionId? CustomDataId = null, int RestAfterMs = 0, string? StandardArtwork = null)
     {
         private MotionData? SharedData => DataId is MotionId id
             ? InlineArtwork is null && InlineTimeline is null && PreferredIntervalMs is null
@@ -339,6 +414,15 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             [MotionId.CustomStartupBow] = new(LocalMotionCells.Startup, DrawnGesture(200,600,220), 30),
             [MotionId.CustomCloseBow] = new(LocalMotionCells.Close, DrawnGesture(115,400,120), 50)
         });
+
+    // The accepting-speech downward glance uses the same actual eye/face
+    // drawings as directional look, with its original 800ms protected span.
+    // The live path may inherit a previously displayed directional cell; the
+    // normal-start preview contains the same expected 180ms entry and return.
+    private static readonly ReactionTimeline ReviewTimeline = new(false,
+        new(60,false,0,0,0),new(60,false,0,0,10),new(60,false,0,0,11),
+        new(ReviewReturnMs-180,false,0,0,12),
+        new(45,false,0,0,11),new(45,false,0,0,10),new(800-ReviewReturnMs-90,false,0,0,0));
     private static readonly ReactionTimeline FarewellTimeline = Clip(700);
     private static ReactionTimeline.Part[] BlinkCells(int closeMs, int closedMs, int openMs) =>
         [new(closeMs, false, 0, 0, 0), new(closedMs, false, 0, 0, 1), new(openMs, false, 0, 0, 0)];
@@ -398,7 +482,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 Preview: [new("wave", "手振り", "キャラクターのクリック以外で会話窓を開いたときの挨拶")]),
             new(ReactionPose.Farewell, "farewell", FarewellTimeline, Visible: false,
                 Preview: [new("farewell", "お別れ", "キャラクターのクリック以外で会話窓を閉じるとき、または通常終了時")]),
-            new(ReactionPose.Review, "review", Clip(800),
+            new(ReactionPose.Review, "review", ReviewTimeline, Clip(800), StandardArtwork: LocalMotionCells.DirectionalLook,
                 Preview: [new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く")]),
             new(ReactionPose.Failed, "failed", Clip(800),
                 Preview: [new("failed", "困り顔", "送信が拒否されたときなど、送信エラーを知らせる表情")]),
@@ -456,14 +540,17 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
                 throw new InvalidOperationException($"Motion {definition.Pose} has no preview definition.");
             foreach (var binding in bindings)
             {
-                var length = binding.LengthMs ?? definition.Timeline.Duration - binding.StartMs;
-                if (binding.StartMs < 0 || length <= 0 || length > definition.Timeline.Duration - binding.StartMs ||
+                var timeline = definition.Aim == Aim.Cursor ? LookArtContinuation.Preview(binding.X,binding.Y) : definition.Timeline;
+                var length = binding.LengthMs ?? timeline.Duration - binding.StartMs;
+                if (binding.StartMs < 0 || length <= 0 || length > timeline.Duration - binding.StartMs ||
                     string.IsNullOrWhiteSpace(binding.JapaneseName) || string.IsNullOrWhiteSpace(binding.Purpose))
                     throw new InvalidOperationException($"Invalid one-shot preview metadata: {binding.Key}");
                 var artwork = binding.FaceLeft ? definition.LeftArtwork ?? throw new InvalidOperationException(
                     $"Missing left artwork for {binding.Key}") : definition.Artwork;
+                if (definition.Aim == Aim.Cursor) artwork = LocalMotionCells.DirectionalLook;
+                else if (definition.StandardArtwork is { } standard) artwork = standard;
                 if (!catalog.TryAdd(binding.Key, new(binding.Key, binding.JapaneseName, binding.Purpose, artwork,
-                    definition.Timeline, binding.StartMs, length, binding.X, binding.Y)))
+                    timeline, binding.StartMs, length, binding.X, binding.Y)))
                     throw new InvalidOperationException($"Duplicate preview key: {binding.Key}");
             }
         }
@@ -635,6 +722,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private (double X, double Y)? _cursor;
     private (double X, double Y) _lastLookTarget;
     private bool _lastLookDirect;
+    private readonly LookArtContinuation _lookArt = new();
     private long _suspendedAt;
     private ReactionFrame? _heldFrame;
     private Suspension _suspension;
@@ -784,6 +872,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             EndContextual(nowMs);
             _contextSelection.ResetMovement();
             _finite = _background = null;
+            _lookArt.Reset();
             _heldFrame = null;
             _pending.Clear();
         }
@@ -797,6 +886,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             else _workPlayback.ResumeAfterHold(duration);
             _finite = resume && _finite is { } finite ? finite.ResumeAfterHold(duration, nowMs) : null;
             _background = resume && _background is { } background ? background.ResumeAfterHold(duration, nowMs) : null;
+            if (resume) _lookArt.Pause(duration); else _lookArt.Reset();
             _heldFrame = null;
         }
         _cursor = null;
@@ -817,6 +907,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         _idleSelection.Leave();
         _pending.Clear();
         if (_suspension != Suspension.None) _finite = _background = null;
+        _lookArt.Reset();
         _heldFrame = null;
         _suspension = Suspension.None;
         if (!animate || !_enabled)
@@ -856,6 +947,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         _contextSelection.ResetMovement();
         _pending.Clear();
         _finite = _background = null;
+        _lookArt.Reset();
         _heldFrame = null;
         _cursor = null;
         _directCursor = false;
@@ -949,7 +1041,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         var interval = customArtwork && LocalMotionCells.UsesLegacyPackProgress(play.Artwork)
             ? null : definition.SamplingInterval(customArtwork);
         if (span.ShowsResting(elapsed))
+        {
+            _lookArt.Reset();
             return new(ReactionPose.Still, phase, span.Duration, PreferredIntervalMs: interval);
+        }
         var aim = definition.Aim;
         var gaze = aim switch
         {
@@ -959,10 +1054,27 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         };
         var progress = span.Progress(elapsed);
         var direct = aim == Aim.Cursor && _lastLookDirect;
+        var artwork = direct ? definition.DirectArtwork ?? play.Artwork : play.Artwork;
+        int cell = span.Cell(elapsed);
+        int? cadence = interval;
+        if (!customArtwork && (aim == Aim.Cursor || definition.StandardArtwork == LocalMotionCells.DirectionalLook))
+        {
+            artwork = LocalMotionCells.DirectionalLook;
+            // Acceptance owns the following direction without changing
+            // finite priority or its deadline. A displayed look is not
+            // discarded merely because a new finite action has started.
+            if (aim != Aim.Cursor && elapsed < 60 && _lookArt.Cell == 0)
+                _lookArt.Reset();
+            var target = aim == Aim.Cursor ? (direct ? _lastLookTarget : gaze)
+                : elapsed < ReviewReturnMs ? (0d,1d) : (0d,0d);
+            cell = _lookArt.Observe(target.Item1,target.Item2,now,elapsed);
+            cadence = 30;
+        }
+        else _lookArt.Reset();
         return new(play.Pose, phase, span.Duration, gaze.Item1, gaze.Item2,
             background && !_menuOpen, progress, direct,
-            direct ? definition.DirectArtwork ?? play.Artwork : play.Artwork,
-            definition.UnreadLookFrom is double from && progress >= from && progress < 1, span.Cell(elapsed), interval);
+            artwork,
+            definition.UnreadLookFrom is double from && progress >= from && progress < 1, cell, cadence);
     }
 
     private (double, double) CursorDirection(long elapsed)
@@ -1008,6 +1120,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
             _lastLookTarget = (_windowTarget.X * fade, _windowTarget.Y * fade - (1 - fade));
             _lastLookDirect = false;
             return ReactionPose.Look;
+        }
+        if (!customArtwork && _background?.Pose == ReactionPose.Look && _lastLookDirect)
+        {
+            _lastLookTarget = (0,0);
+            if (_lookArt.Cell != 0) return ReactionPose.Look;
         }
         if (WaitingForReply) return ReactionPose.Thinking;
         return _unread ? ReactionPose.Unread : ReactionPose.Idle;
@@ -1187,7 +1304,10 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         }
         else if (_background is null ||
             _background.Value.Pose != demand && CanLeaveBackground(_wantedSince, nowMs))
+        {
+            _lookArt.Reset();
             _background = Start(demand, nowMs);
+        }
 
         if (!idleEligible || _finite is not null || _background is not { } background || background.Pose != demand)
             return;
