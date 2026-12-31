@@ -48,8 +48,11 @@ internal sealed class CharacterReactionArtwork
         if (_idleArtwork.TryGetValue(action, out var available)) return available;
         try
         {
-            // Loading an indexed frame validates the entire atlas. Probe the final
-            // closed-eye frame for the shared single/double-blink definition.
+            // An indexed atlas is validated on load. The standard blink also
+            // has an independently drawn half lid; prepare both poses before
+            // an idle/unread blink can be scheduled.
+            if (action is CharacterReactionState.EyeBlinkArtwork or CharacterReactionState.UnreadBlinkArtwork)
+                _ = Frame(action, 0, cell: 0);
             _ = Frame(action, 0, cell: 1);
             available = true;
         }

@@ -5057,12 +5057,100 @@ internal static class Program
         return unexplained;
     }
 
+    // Independently marked anatomical regions of the original eye. The upper
+    // pupil must be covered by skin, not dimmed. The visible lower iris remains
+    // the exact original pixels; the relocated upper lash is distinctly dark.
+    private static bool HalfLidPhysicallyOccludes(byte[] open, byte[] half)
+    {
+        if (open.Length != 288*368*4 || half.Length != open.Length) return false;
+        foreach (var area in new[] { new Int32Rect(114,135,12,8), new Int32Rect(166,134,12,8) })
+        {
+            int count = 0;
+            for (int y=area.Y;y<area.Y+area.Height;++y)
+            for (int x=area.X;x<area.X+area.Width;++x)
+            {
+                int i=(y*288+x)*4;
+                int b=half[i],g=half[i+1],r=half[i+2];
+                if(r>205 && g>165 && b>128 && r-g<80 && g-b<60 && half[i+3]>245) ++count;
+            }
+            if(count<90) return false;
+        }
+        foreach (var area in new[] { new Int32Rect(115,151,12,6),new Int32Rect(166,151,12,6) })
+            for (int y=area.Y;y<area.Y+area.Height;++y)
+                if (!open.AsSpan((y*288+area.X)*4,area.Width*4).SequenceEqual(
+                    half.AsSpan((y*288+area.X)*4,area.Width*4))) return false;
+        foreach (var area in new[] { new Int32Rect(109,145,20,4),new Int32Rect(163,144,21,5) })
+        {
+            int count=0;
+            for(int y=area.Y;y<area.Y+area.Height;++y)
+            for(int x=area.X;x<area.X+area.Width;++x)
+            {
+                int i=(y*288+x)*4;
+                if(half[i+2]<85 && half[i+1]<65 && half[i]<65 && half[i+3]>245) ++count;
+            }
+            if(count<20)return false;
+        }
+        return true;
+    }
+
+    private static byte[] LegacyBlinkComposite(byte[] open, byte[] closed, double level)
+    {
+        // Negative control uses the actual previous algorithm, not a fabricated
+        // white or blank image: the two drawn poses are mixed at 48 percent.
+        var result=(byte[])open.Clone();
+        foreach (var area in ExpectedBlinkEyes)
+        for(int y=area.Y;y<area.Y+area.Height;++y)
+        for(int x=area.X;x<area.X+area.Width;++x)
+        {
+            var edge=Math.Min(Math.Min(x-area.X,area.X+area.Width-1-x),Math.Min(y-area.Y,area.Y+area.Height-1-y));
+            var strength=Math.Min(edge/5d,1)*level;
+            for(int c=0;c<4;++c)
+            {
+                int i=(y*288+x)*4+c;
+                result[i]=(byte)Math.Round(open[i]+(closed[i]-open[i])*strength);
+            }
+        }
+        return result;
+    }
+
+    private static void CheckBlinkPreviewSequences()
+    {
+        var original=BundledReactionDrawing.LoadBitmap("Mascot.png");
+        var drawing=new BundledReactionDrawing(original);
+        var half=drawing.Frame(CharacterReactionState.EyeBlinkArtwork,0,0,0,0);
+        var closed=drawing.Frame(CharacterReactionState.EyeBlinkArtwork,0,0,0,1);
+        var rest=drawing.RestingImage;
+        foreach (var (key,times,expected) in new[] {
+            ("blink",new[] {0,40,130},new[] {0,1,0}),
+            ("double-blink",new[] {0,40,130,180,310,345,410},new[] {0,1,0,-1,0,1,0})})
+        {
+            var motion=CharacterReactionState.PreviewMotions[key];
+            for(int i=0;i<times.Length;++i)
+            {
+                var at=motion.TimelineTime(times[i]);
+                var actual=motion.Timeline.ShowsResting(at)?rest:drawing.Frame(motion.Artwork,
+                    motion.Timeline.Progress(at),motion.GazeX,motion.GazeY,motion.Timeline.Cell(at));
+                Require(ReferenceEquals(actual,expected[i] switch {0=>half,1=>closed,_=>rest}),
+                    $"{key} preview at {times[i]}ms must show expected authored lid {expected[i]}.");
+            }
+        }
+        var legacy=CharacterReactionState.PreviewMotions["idle-blink-legacy"];
+        var when=legacy.TimelineTime(0);
+        var image=drawing.Frame(legacy.Artwork,legacy.Timeline.Progress(when),legacy.GazeX,legacy.GazeY,legacy.Timeline.Cell(when));
+        var source=BlinkSourceDrawing(image).ImageSource as CroppedBitmap;
+        Require(legacy.DurationMs==150 && source?.SourceRect==new Int32Rect(576,368,288,368),
+            "Legacy preview must keep the original whole-body closed pose (not standard blink).");
+    }
+
     private static void CheckStandardIdleBlink()
     {
         var original = BundledReactionDrawing.LoadBitmap("Mascot.png");
         var drawing = new CharacterReactionArtwork(original,
             Path.Combine(Path.GetTempPath(), "hagoromo-layout-" + Guid.NewGuid()), bundledArtwork: true);
         var failures = new List<string>();
+        CheckBlinkPreviewSequences();
+        var legacyAtlas=BundledReactionDrawing.LoadBitmap("MascotReactions.png");
+        var legacyClosed=BlinkSourcePixels(new CroppedBitmap(legacyAtlas,new Int32Rect(576,368,288,368)));
         foreach (bool unread in new[] { false, true })
         foreach (double dpi in new[] { 1d, 1.25d })
         {
@@ -5084,6 +5172,10 @@ internal static class Program
                 var neutral = Sample(1020);
                 var half = Sample(6020);
                 var closed = Sample(6060);
+                var reopening = Sample(6150);
+                var returned = Sample(6200);
+                Require(ReferenceEquals(half.Image,reopening.Image) && ReferenceEquals(neutral.Image,returned.Image),
+                    "Blink must actually return through half to its respective normal/unread rest.");
                 var raster = RenderMascotPixels(neutral.Image, original, height, dpi);
                 var halfRaster = RenderMascotPixels(half.Image, original, height, dpi);
                 var closedRaster = RenderMascotPixels(closed.Image, original, height, dpi);
@@ -5095,6 +5187,14 @@ internal static class Program
                 var baseline = BlinkSourceDrawing(neutral.Image);
                 var baselineBitmap = (BitmapSource)baseline.ImageSource;
                 var baselinePixels = BlinkSourcePixels(baselineBitmap);
+                var halfPixels=BlinkSourcePixels((BitmapSource)BlinkSourceDrawing(half.Image).ImageSource);
+                var closedPixels=BlinkSourcePixels((BitmapSource)BlinkSourceDrawing(closed.Image).ImageSource);
+                Require(HalfLidPhysicallyOccludes(baselinePixels,halfPixels),
+                    "The half lid must occlude the upper pupil, retain the lower iris, and draw a new lash.");
+                Require(!HalfLidPhysicallyOccludes(baselinePixels,LegacyBlinkComposite(baselinePixels,legacyClosed,.48)),
+                    "Old translucent 48 percent blink passed the physical eyelid control.");
+                Require(closedPixels.AsSpan().SequenceEqual(LegacyBlinkComposite(baselinePixels,legacyClosed,1)),
+                    "The previously accepted fully closed eye must remain exact.");
                 var baselineImage = (DrawingImage)neutral.Image;
                 // A reference bitmap with exactly the independent native eye mask
                 // is rendered with the same WPF image path, matching the filtering

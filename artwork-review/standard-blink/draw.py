@@ -40,6 +40,15 @@ ro,go,bo,ao=o.transpose(2,0,1).astype(int)
 # Retain foreground orange hair and hairline from the exact open model;
 # it occludes the eyelid and must not be replaced by skin from the old sheet.
 hair=(ro>100)&(ro>go*1.16)&(go>bo*1.06)&(ro>bo*1.30)&(go<190)&(ao>0)
+# Guard only the actual fringe boundaries, not isolated warm pixels of the
+# old lash. A broad color-key mask would leave freckles from the former lid.
+fringe=np.zeros((368,288),bool)
+for polygon in [[(98,127),(111,127),(106,134),(100,141),(98,141)],
+                [(129,127),(139,127),(139,139),(135,139),(130,134)],
+                [(146,124),(158,124),(155,131),(152,140),(146,142)],
+                [(185,124),(200,124),(200,143),(195,142),(191,135),(187,131)]]:
+    fringe |= mask_poly(polygon)>.5
+hair &= fringe
 # Reuse actual darker tones of the original illustration; no open-vs-closed
 # pose opacity crossfade. Spatial antialiasing only at the new drawn edge.
 for eye,rect in zip(EYES,RECTS):
@@ -52,6 +61,10 @@ for eye,rect in zip(EYES,RECTS):
     upper=mask_line(eye['accent'],.75)*limit*~hair
     rgba[:]=[101,56,49,255];half=blend(half,rgba,upper*.52)
 half=np.clip(np.rint(half),0,255).astype(np.uint8)
+# The actual new lash ends above this row. Do not let supersampling's filter
+# footprint perturb the visible lower iris; its original pixels are retained.
+half[151:]=o[151:]
+Image.fromarray(half).save(P/'half.png')
 # Keep the previously accepted closed drawing exactly as it was composited.
 closed=o.astype(float)
 for x0,y0,x1,y1 in RECTS:

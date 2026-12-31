@@ -824,6 +824,39 @@ internal static class CharacterReactionTests
             single.Sample(66060) is { Pose: ReactionPose.EyeBlink, ArtworkCell: 1 } &&
             single.Sample(66200).Pose == ReactionPose.Idle, "blink uses the shared eye-only timing, then returns to rest");
 
+        // Same timed path as the native raster checks, but independently
+        // executable on Core. The normal and unread poses share the authored
+        // eyelid cells, retain their own rest, and return via half on reopening.
+        foreach (bool unread in new[] {false,true})
+        {
+            var state = new CharacterReactionState(nextRandom: (min,_)=>min);
+            state.ObserveStartup(true,true,0);
+            if(unread) state.SetUnread(true,1020);
+            var resting = state.Sample(1020);
+            string blink = unread ? CharacterReactionState.UnreadBlinkArtwork : CharacterReactionState.EyeBlinkArtwork;
+            int[] times=[6020,6060,6150]; int[] expected=[0,1,0];
+            for(int i=0;i<times.Length;++i)
+            {
+                var frame=state.Sample(times[i]);
+                Check(frame.Artwork==blink && frame.ArtworkCell==expected[i],$"{blink} exact phase {i}");
+            }
+            var returned=state.Sample(6200);
+            Check(returned.Pose==resting.Pose && returned.Artwork==resting.Artwork && !returned.LooksAtUnread,
+                $"{blink} returns to its own rest unchanged");
+        }
+        var twice=CharacterReactionState.PreviewMotions["double-blink"];
+        int[] times2=[0,40,130,180,310,345,410]; int[] expected2=[0,1,0,-1,0,1,0];
+        Check(twice.DurationMs==455,"double blink retains 180/130/145 ms timing");
+        for(int i=0;i<times2.Length;++i)
+        {
+            var at=twice.TimelineTime(times2[i]);
+            Check((twice.Timeline.ShowsResting(at)?-1:twice.Timeline.Cell(at))==expected2[i],
+                $"double blink preview phase {i}");
+        }
+        var legacy=CharacterReactionState.PreviewMotions["idle-blink-legacy"];
+        Check(legacy.Artwork=="idle" && legacy.StartMs==4650 && legacy.DurationMs==150,
+            "legacy whole-body preview retains its independent old definition");
+
         var glance = Setup(3);
         glance.ObserveVisibility(true);
         Check(glance.Sample(66020) is { Pose: ReactionPose.EyeGlance, Artwork: LocalMotionCells.GlanceLeft },

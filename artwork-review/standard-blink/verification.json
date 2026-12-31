@@ -1,0 +1,147 @@
+{
+  "metrics": {
+    "normal": {
+      "new": {
+        "upperSkin": [
+          96,
+          96
+        ],
+        "lowerIrisDifference": [
+          0,
+          0
+        ],
+        "lashDark": [
+          38,
+          45
+        ],
+        "outsideDifference": 0
+      },
+      "old48": {
+        "upperSkin": [
+          24,
+          23
+        ],
+        "lowerIrisDifference": [
+          72,
+          72
+        ],
+        "lashDark": [
+          0,
+          0
+        ],
+        "outsideDifference": 0
+      },
+      "closed": {
+        "upperSkin": [
+          94,
+          96
+        ],
+        "lowerIrisDifference": [
+          72,
+          72
+        ],
+        "lashDark": [
+          0,
+          0
+        ],
+        "outsideDifference": 0
+      },
+      "negativeControls": 6
+    },
+    "unread": {
+      "new": {
+        "upperSkin": [
+          96,
+          96
+        ],
+        "lowerIrisDifference": [
+          0,
+          0
+        ],
+        "lashDark": [
+          38,
+          45
+        ],
+        "outsideDifference": 0
+      },
+      "old48": {
+        "upperSkin": [
+          24,
+          23
+        ],
+        "lowerIrisDifference": [
+          72,
+          72
+        ],
+        "lashDark": [
+          0,
+          0
+        ],
+        "outsideDifference": 0
+      },
+      "closed": {
+        "upperSkin": [
+          94,
+          96
+        ],
+        "lowerIrisDifference": [
+          72,
+          72
+        ],
+        "lashDark": [
+          0,
+          0
+        ],
+        "outsideDifference": 0
+      },
+      "negativeControls": 6
+    }
+  },
+  "apngDecoded": {
+    "single": {
+      "frames": 5,
+      "duration": [
+        1000,
+        40,
+        90,
+        50,
+        1000
+      ]
+    },
+    "double": {
+      "frames": 9,
+      "duration": [
+        1000,
+        40,
+        90,
+        50,
+        130,
+        35,
+        65,
+        45,
+        1000
+      ]
+    },
+    "unread": {
+      "frames": 7,
+      "duration": [
+        5000,
+        40,
+        90,
+        50,
+        820,
+        1000,
+        1000
+      ]
+    },
+    "legacy": {
+      "frames": 3,
+      "duration": [
+        1000,
+        150,
+        1000
+      ]
+    }
+  },
+  "halfResourceSha256": "d86143e45f129fe6517f04026e1a545acbac1abe219b805a34df5d9e1bfa0f1d"
+}
