@@ -1,0 +1,344 @@
+{
+  "condition": "candidate_summary",
+  "fixture_digest": "44872c94b5c4c47757a00910907831458f6ff139894c138dfea124bd9e936420",
+  "executed": 8,
+  "valid": 8,
+  "gated": 4,
+  "rank_changes": 1,
+  "model_comparable_pairs": 4,
+  "p50_ms": 3378.9525000000003,
+  "p95_ms": 4577.303,
+  "pair_results": [
+    {
+      "pair": "P01",
+      "scope": "existing",
+      "model_rank_changed": true,
+      "baseline_preferred_prob_both": 0.18367346938775508,
+      "local_relative_preferred_prob_both": 0.30055658627087195,
+      "local_semantic_preferred_prob_both": 0.30055658627087195,
+      "D1_preferred_prob_both": 0.2543171114599686
+    },
+    {
+      "pair": "P02",
+      "scope": "existing",
+      "model_rank_changed": false,
+      "baseline_preferred_prob_both": 0.12,
+      "local_relative_preferred_prob_both": 0.3154285714285714,
+      "local_semantic_preferred_prob_both": 0.3154285714285714,
+      "D1_preferred_prob_both": 0.23736263736263735
+    },
+    {
+      "pair": "P03",
+      "scope": "existing",
+      "model_rank_changed": null,
+      "baseline_preferred_prob_both": 0.21760000000000002,
+      "local_relative_preferred_prob_both": 0.2856,
+      "local_semantic_preferred_prob_both": 0.2856,
+      "D1_preferred_prob_both": 0.2856
+    },
+    {
+      "pair": "P04",
+      "scope": "existing",
+      "model_rank_changed": null,
+      "baseline_preferred_prob_both": 0.2222222222222222,
+      "local_relative_preferred_prob_both": 0.28888888888888886,
+      "local_semantic_preferred_prob_both": 0.28888888888888886,
+      "D1_preferred_prob_both": 0.28888888888888886
+    },
+    {
+      "pair": "S01",
+      "scope": "synthetic",
+      "model_rank_changed": false,
+      "baseline_preferred_prob_both": 0.0625,
+      "local_relative_preferred_prob_both": 0.0625,
+      "local_semantic_preferred_prob_both": 0.25,
+      "D1_preferred_prob_both": 0.0625
+    },
+    {
+      "pair": "S02",
+      "scope": "synthetic",
+      "model_rank_changed": false,
+      "baseline_preferred_prob_both": 0.0625,
+      "local_relative_preferred_prob_both": 0.0625,
+      "local_semantic_preferred_prob_both": 0.25,
+      "D1_preferred_prob_both": 0.0625
+    }
+  ],
+  "rows": [
+    {
+      "id": "P01a",
+      "scope": "existing",
+      "pair": "P01",
+      "status": "ok",
+      "scores": {
+        "IdleBlink": 1,
+        "IdleDoubleBlink": 1,
+        "IdleGlanceLeft": 0,
+        "IdleGlanceRight": 0,
+        "IdleBreeze": 0
+      },
+      "rank_signature": [
+        1,
+        0,
+        1,
+        1,
+        -1,
+        0,
+        0,
+        1,
+        1,
+        0
+      ],
+      "baseline_preferred_prob": 0.42857142857142855,
+      "local_relative_preferred_prob": 0.7012987012987013,
+      "local_semantic_preferred_prob": 0.7012987012987013,
+      "D1_preferred_prob": 0.5934065934065934,
+      "still_base": 0.14285714285714285,
+      "still_local": 0.14285714285714285,
+      "still_D1": 0.14285714285714285,
+      "verified_ms": 4577.303
+    },
+    {
+      "id": "P01b",
+      "scope": "existing",
+      "pair": "P01",
+      "status": "ok",
+      "scores": {
+        "IdleBlink": 1,
+        "IdleDoubleBlink": 1,
+        "IdleGlanceLeft": 1,
+        "IdleGlanceRight": 1,
+        "IdleBreeze": 1
+      },
+      "rank_signature": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "baseline_preferred_prob": 0.42857142857142855,
+      "local_relative_preferred_prob": 0.42857142857142855,
+      "local_semantic_preferred_prob": 0.42857142857142855,
+      "D1_preferred_prob": 0.42857142857142855,
+      "still_base": 0.14285714285714285,
+      "still_local": 0.14285714285714285,
+      "still_D1": 0.14285714285714285,
+      "verified_ms": 4412.886
+    },
+    {
+      "id": "P02a",
+      "scope": "existing",
+      "pair": "P02",
+      "status": "ok",
+      "scores": {
+        "IdleBlink": 1,
+        "IdleDoubleBlink": 1,
+        "IdleGlanceRight": 0
+      },
+      "rank_signature": [
+        0,
+        1,
+        1
+      ],
+      "baseline_preferred_prob": 0.2,
+      "local_relative_preferred_prob": 0.48,
+      "local_semantic_preferred_prob": 0.48,
+      "D1_preferred_prob": 0.34285714285714286,
+      "still_base": 0.2,
+      "still_local": 0.2,
+      "still_D1": 0.2,
+      "verified_ms": 3261.111
+    },
+    {
+      "id": "P02b",
+      "scope": "existing",
+      "pair": "P02",
+      "status": "ok",
+      "scores": {
+        "IdleBlink": 1,
+        "IdleDoubleBlink": 1,
+        "IdleGlanceRight": 0
+      },
+      "rank_signature": [
+        0,
+        1,
+        1
+      ],
+      "baseline_preferred_prob": 0.6,
+      "local_relative_preferred_prob": 0.6571428571428571,
+      "local_semantic_preferred_prob": 0.6571428571428571,
+      "D1_preferred_prob": 0.6923076923076923,
+      "still_base": 0.2,
+      "still_local": 0.2,
+      "still_D1": 0.2,
+      "verified_ms": 3059.227
+    },
+    {
+      "id": "P03a",
+      "scope": "existing",
+      "pair": "P03",
+      "status": "gated",
+      "scores": null,
+      "rank_signature": null,
+      "baseline_preferred_prob": 0.32,
+      "local_relative_preferred_prob": 0.42,
+      "local_semantic_preferred_prob": 0.42,
+      "D1_preferred_prob": 0.42,
+      "still_base": 0.32,
+      "still_local": 0.42,
+      "still_D1": 0.42,
+      "verified_ms": null
+    },
+    {
+      "id": "P03b",
+      "scope": "existing",
+      "pair": "P03",
+      "status": "gated",
+      "scores": null,
+      "rank_signature": null,
+      "baseline_preferred_prob": 0.68,
+      "local_relative_preferred_prob": 0.68,
+      "local_semantic_preferred_prob": 0.68,
+      "D1_preferred_prob": 0.68,
+      "still_base": 0.32,
+      "still_local": 0.32,
+      "still_D1": 0.32,
+      "verified_ms": null
+    },
+    {
+      "id": "P04a",
+      "scope": "existing",
+      "pair": "P04",
+      "status": "gated",
+      "scores": null,
+      "rank_signature": null,
+      "baseline_preferred_prob": 0.3333333333333333,
+      "local_relative_preferred_prob": 0.43333333333333335,
+      "local_semantic_preferred_prob": 0.43333333333333335,
+      "D1_preferred_prob": 0.43333333333333335,
+      "still_base": 0.3333333333333333,
+      "still_local": 0.43333333333333335,
+      "still_D1": 0.43333333333333335,
+      "verified_ms": null
+    },
+    {
+      "id": "P04b",
+      "scope": "existing",
+      "pair": "P04",
+      "status": "gated",
+      "scores": null,
+      "rank_signature": null,
+      "baseline_preferred_prob": 0.6666666666666666,
+      "local_relative_preferred_prob": 0.6666666666666666,
+      "local_semantic_preferred_prob": 0.6666666666666666,
+      "D1_preferred_prob": 0.6666666666666666,
+      "still_base": 0.3333333333333333,
+      "still_local": 0.3333333333333333,
+      "still_D1": 0.3333333333333333,
+      "verified_ms": null
+    },
+    {
+      "id": "S01a",
+      "scope": "synthetic",
+      "pair": "S01",
+      "status": "ok",
+      "scores": {
+        "SimNotice": 1,
+        "SimReflect": 1,
+        "SimQuiet": 1
+      },
+      "rank_signature": [
+        0,
+        0,
+        0
+      ],
+      "baseline_preferred_prob": 0.25,
+      "local_relative_preferred_prob": 0.25,
+      "local_semantic_preferred_prob": 0.5,
+      "D1_preferred_prob": 0.25,
+      "still_base": 0.25,
+      "still_local": 0.25,
+      "still_D1": 0.25,
+      "verified_ms": 3112.781
+    },
+    {
+      "id": "S01b",
+      "scope": "synthetic",
+      "pair": "S01",
+      "status": "ok",
+      "scores": {
+        "SimNotice": 1,
+        "SimReflect": 1,
+        "SimQuiet": 1
+      },
+      "rank_signature": [
+        0,
+        0,
+        0
+      ],
+      "baseline_preferred_prob": 0.25,
+      "local_relative_preferred_prob": 0.25,
+      "local_semantic_preferred_prob": 0.5,
+      "D1_preferred_prob": 0.25,
+      "still_base": 0.25,
+      "still_local": 0.25,
+      "still_D1": 0.25,
+      "verified_ms": 3274.313
+    },
+    {
+      "id": "S02a",
+      "scope": "synthetic",
+      "pair": "S02",
+      "status": "ok",
+      "scores": {
+        "SimCheck": 1,
+        "SimRead": 1,
+        "SimQuiet": 1
+      },
+      "rank_signature": [
+        0,
+        0,
+        0
+      ],
+      "baseline_preferred_prob": 0.25,
+      "local_relative_preferred_prob": 0.25,
+      "local_semantic_preferred_prob": 0.5,
+      "D1_preferred_prob": 0.25,
+      "still_base": 0.25,
+      "still_local": 0.25,
+      "still_D1": 0.25,
+      "verified_ms": 3798.455
+    },
+    {
+      "id": "S02b",
+      "scope": "synthetic",
+      "pair": "S02",
+      "status": "ok",
+      "scores": {
+        "SimCheck": 1,
+        "SimRead": 1,
+        "SimQuiet": 1
+      },
+      "rank_signature": [
+        0,
+        0,
+        0
+      ],
+      "baseline_preferred_prob": 0.25,
+      "local_relative_preferred_prob": 0.25,
+      "local_semantic_preferred_prob": 0.5,
+      "D1_preferred_prob": 0.25,
+      "still_base": 0.25,
+      "still_local": 0.25,
+      "still_D1": 0.25,
+      "verified_ms": 3483.592
+    }
+  ],
+  "disclaimer": "Probabilities are offline independent draws against synthetic preference hypotheses. Model ranking is restricted to motion alternatives. No real Hermes execution, live changes, or owner ratings."
+}

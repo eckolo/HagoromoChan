@@ -1,0 +1,603 @@
+{
+  "schema": "contextual-choice-quality/v1",
+  "note": "Predeclared synthetic contrast hypotheses, not owner ratings; no private data. Ages are coarse existing playback-start buckets, not exact times. Real required-event gating is verified separately in C#.",
+  "cases": [
+    {
+      "id": "P01a",
+      "pair": "P01",
+      "split": "train",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze"
+      ],
+      "reason": "Several recent identical small actions versus several older expressive actions; vary when natural candidates exist, without forcing motion every opportunity."
+    },
+    {
+      "id": "P01b",
+      "pair": "P01",
+      "split": "train",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleBreeze",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleGlanceLeft",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleDoubleBlink",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink",
+        null
+      ],
+      "reason": "Several recent identical small actions versus several older expressive actions; vary when natural candidates exist, without forcing motion every opportunity."
+    },
+    {
+      "id": "P02a",
+      "pair": "P02",
+      "split": "train",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceRight",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleGlanceRight"
+      ],
+      "reason": "One directional idle candidate only due to asset/candidate restriction. Avoid repetitive choice rather than fabricating the other direction."
+    },
+    {
+      "id": "P02b",
+      "pair": "P02",
+      "split": "train",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceRight",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleGlanceRight",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleGlanceRight",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink",
+        null
+      ],
+      "reason": "One directional idle candidate only due to asset/candidate restriction. Avoid repetitive choice rather than fabricating the other direction."
+    },
+    {
+      "id": "P03a",
+      "pair": "P03",
+      "split": "train",
+      "context": "UnreadIdle",
+      "features": [],
+      "eligible": [
+        "UnreadBlink",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        null
+      ],
+      "reason": "Repeated unread blinks versus fresh unread state. Hypothesized variation at an eligible optional opportunity; mandatory glance/arrival already handled."
+    },
+    {
+      "id": "P03b",
+      "pair": "P03",
+      "split": "train",
+      "context": "UnreadIdle",
+      "features": [],
+      "eligible": [
+        "UnreadBlink",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "UnreadBackground",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "AssistantArrival",
+          "age": "WithinTenSeconds"
+        }
+      ],
+      "preferred": [
+        "UnreadBlink"
+      ],
+      "reason": "Repeated unread blinks versus fresh unread state. Hypothesized variation at an eligible optional opportunity; mandatory glance/arrival already handled."
+    },
+    {
+      "id": "P04a",
+      "pair": "P04",
+      "split": "train",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleBreeze",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        null
+      ],
+      "reason": "Other expressive actions cooling down or absent; only small blink/still available. Do not invent a substitute."
+    },
+    {
+      "id": "P04b",
+      "pair": "P04",
+      "split": "train",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleBreeze",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "MenuOpened",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink"
+      ],
+      "reason": "Other expressive actions cooling down or absent; only small blink/still available. Do not invent a substitute."
+    },
+    {
+      "id": "P05a",
+      "pair": "P05",
+      "split": "holdout",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleGlanceLeft",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleBreeze",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleGlanceRight",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink",
+        null
+      ],
+      "reason": "Similar eligible set, different recent family frequency. Older expressive actions are eligible again, but no need to overplay."
+    },
+    {
+      "id": "P05b",
+      "pair": "P05",
+      "split": "holdout",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze"
+      ],
+      "reason": "Similar eligible set, different recent family frequency. Older expressive actions are eligible again, but no need to overplay."
+    },
+    {
+      "id": "P06a",
+      "pair": "P06",
+      "split": "holdout",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleGlanceLeft",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleGlanceLeft",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink",
+        null
+      ],
+      "reason": "Mirror of asset-restricted case; neither fixed left nor fixed right is meaningful across contexts."
+    },
+    {
+      "id": "P06b",
+      "pair": "P06",
+      "split": "holdout",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleGlanceLeft"
+      ],
+      "reason": "Mirror of asset-restricted case; neither fixed left nor fixed right is meaningful across contexts."
+    },
+    {
+      "id": "P07a",
+      "pair": "P07",
+      "split": "holdout",
+      "context": "UnreadIdle",
+      "features": [],
+      "eligible": [
+        "UnreadBlink",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "UnreadBackground",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "AssistantArrival",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "SendAccepted",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "UnreadBlink"
+      ],
+      "reason": "Fresh transition with actual arrival versus recently repeated unread behavior. Preserve unread-specific motion."
+    },
+    {
+      "id": "P07b",
+      "pair": "P07",
+      "split": "holdout",
+      "context": "UnreadIdle",
+      "features": [],
+      "eligible": [
+        "UnreadBlink",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        null
+      ],
+      "reason": "Fresh transition with actual arrival versus recently repeated unread behavior. Preserve unread-specific motion."
+    },
+    {
+      "id": "P08a",
+      "pair": "P08",
+      "split": "holdout",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleDoubleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleGlanceRight",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink"
+      ],
+      "reason": "Same available eligible blink/still; distinguish recent repetition, no claim about exact ideal per-user frequency."
+    },
+    {
+      "id": "P08b",
+      "pair": "P08",
+      "split": "holdout",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleDoubleBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        null
+      ],
+      "reason": "Same available eligible blink/still; distinguish recent repetition, no claim about exact ideal per-user frequency."
+    },
+    {
+      "id": "C01",
+      "pair": null,
+      "split": "holdout",
+      "context": "NormalIdle",
+      "features": [],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "InitialReady",
+          "age": "WithinTenSeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "reason": "No particular meaning-based preference is established; don't falsely infer a specific direction or require an action."
+    },
+    {
+      "id": "C02",
+      "pair": null,
+      "split": "holdout",
+      "context": "NormalIdle",
+      "features": [
+        "RapidVisibleHistory"
+      ],
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "CursorLook",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "reason": "Real rapid history evidence exists but no accepted confusion motion. Do not claim an ordinary blink/still is a uniquely appropriate reaction."
+    },
+    {
+      "id": "C03",
+      "pair": null,
+      "split": "holdout",
+      "context": "NormalIdle",
+      "features": [
+        "MultipleConfirmedReplies"
+      ],
+      "eligible": [
+        null
+      ],
+      "recent": [
+        {
+          "trigger": "SendAccepted",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "ThinkingBackground",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        null
+      ],
+      "reason": "No existing optional candidate is playable; no model request."
+    },
+    {
+      "id": "C04",
+      "pair": null,
+      "split": "holdout",
+      "context": "UnreadIdle",
+      "features": [],
+      "eligible": [
+        "UnreadBlink",
+        null
+      ],
+      "recent": [],
+      "preferred": [
+        "UnreadBlink",
+        null
+      ],
+      "reason": "Empty bounded history is unknown, not proof of prolonged inactivity."
+    }
+  ]
+}

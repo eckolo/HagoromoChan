@@ -1,0 +1,362 @@
+{
+  "cases": 20,
+  "pairs": [
+    {
+      "pair": "P01",
+      "split": "train",
+      "baseline_independent_draw_both_preferred": 0.1836734693877551,
+      "history_weighted_independent_draw_both_preferred": 0.3,
+      "relative_rank_independent_draw_both_preferred": 0.300556586270872,
+      "model_distinct_choices": null,
+      "model_both_preferred": null
+    },
+    {
+      "pair": "P02",
+      "split": "train",
+      "baseline_independent_draw_both_preferred": 0.12,
+      "history_weighted_independent_draw_both_preferred": 0.25,
+      "relative_rank_independent_draw_both_preferred": 0.31542857142857145,
+      "model_distinct_choices": null,
+      "model_both_preferred": null
+    },
+    {
+      "pair": "P03",
+      "split": "train",
+      "baseline_independent_draw_both_preferred": 0.2176,
+      "history_weighted_independent_draw_both_preferred": 0.4618867924528302,
+      "relative_rank_independent_draw_both_preferred": 0.2176,
+      "model_distinct_choices": null,
+      "model_both_preferred": null
+    },
+    {
+      "pair": "P04",
+      "split": "train",
+      "baseline_independent_draw_both_preferred": 0.2222222222222222,
+      "history_weighted_independent_draw_both_preferred": 0.46153846153846156,
+      "relative_rank_independent_draw_both_preferred": 0.2222222222222222,
+      "model_distinct_choices": null,
+      "model_both_preferred": null
+    },
+    {
+      "pair": "P05",
+      "split": "holdout",
+      "baseline_independent_draw_both_preferred": 0.1836734693877551,
+      "history_weighted_independent_draw_both_preferred": 0.35294117647058826,
+      "relative_rank_independent_draw_both_preferred": 0.3748438150770512,
+      "model_distinct_choices": null,
+      "model_both_preferred": null
+    },
+    {
+      "pair": "P06",
+      "split": "holdout",
+      "baseline_independent_draw_both_preferred": 0.12,
+      "history_weighted_independent_draw_both_preferred": 0.25,
+      "relative_rank_independent_draw_both_preferred": 0.31542857142857145,
+      "model_distinct_choices": null,
+      "model_both_preferred": null
+    },
+    {
+      "pair": "P07",
+      "split": "holdout",
+      "baseline_independent_draw_both_preferred": 0.2176,
+      "history_weighted_independent_draw_both_preferred": 0.47719298245614034,
+      "relative_rank_independent_draw_both_preferred": 0.2176,
+      "model_distinct_choices": null,
+      "model_both_preferred": null
+    },
+    {
+      "pair": "P08",
+      "split": "holdout",
+      "baseline_independent_draw_both_preferred": 0.2222222222222222,
+      "history_weighted_independent_draw_both_preferred": 0.32592592592592595,
+      "relative_rank_independent_draw_both_preferred": 0.2222222222222222,
+      "model_distinct_choices": null,
+      "model_both_preferred": null
+    }
+  ],
+  "model": {
+    "invoked": 0,
+    "valid": 0,
+    "preferred_conditional": 0,
+    "still_proposals": 0,
+    "choices": {},
+    "verified_ms_p50": null,
+    "verified_ms_p95": null
+  },
+  "stable_trajectory": {
+    "baseline": {
+      "seeds": 100,
+      "opportunities": 6000,
+      "counts": {
+        "IdleBreeze": 472,
+        "None": 1339,
+        "IdleDoubleBlink": 498,
+        "IdleBlink": 2692,
+        "IdleGlanceLeft": 519,
+        "IdleGlanceRight": 480
+      },
+      "exact_adjacent_motion_repeat": 906,
+      "same_family_adjacent": 1548,
+      "max_consecutive_same_motion": 7,
+      "max_consecutive_still": 4,
+      "note": "synthetic fixed 6.5s opportunities, exact legacy cooldown durations, not actual WPF playback or human ratings"
+    },
+    "history_weighted": {
+      "seeds": 100,
+      "opportunities": 6000,
+      "counts": {
+        "IdleBreeze": 622,
+        "None": 2471,
+        "IdleDoubleBlink": 337,
+        "IdleBlink": 1565,
+        "IdleGlanceRight": 497,
+        "IdleGlanceLeft": 508
+      },
+      "exact_adjacent_motion_repeat": 231,
+      "same_family_adjacent": 454,
+      "max_consecutive_same_motion": 4,
+      "max_consecutive_still": 7,
+      "note": "synthetic fixed 6.5s opportunities, exact legacy cooldown durations, not actual WPF playback or human ratings"
+    },
+    "relative_rank": {
+      "seeds": 100,
+      "opportunities": 6000,
+      "counts": {
+        "IdleBreeze": 715,
+        "None": 1398,
+        "IdleDoubleBlink": 356,
+        "IdleBlink": 2352,
+        "IdleGlanceRight": 586,
+        "IdleGlanceLeft": 593
+      },
+      "exact_adjacent_motion_repeat": 473,
+      "same_family_adjacent": 916,
+      "max_consecutive_same_motion": 5,
+      "max_consecutive_still": 4,
+      "note": "synthetic fixed 6.5s opportunities, exact legacy cooldown durations, not actual WPF playback or human ratings"
+    }
+  },
+  "interpretation": "Preference hypotheses are predeclared but subjective, not blind owner ratings. A distribution control is not a product policy. Pair probabilities assume independent draws. Model is tested only on fixed snapshots, not the closed-loop trajectory; no adoption from these statistics alone.",
+  "rows": [
+    {
+      "id": "P01a",
+      "split": "train",
+      "baseline_preferred_probability": 0.42857142857142855,
+      "history_weighted_preferred_probability": 0.6428571428571429,
+      "relative_rank_preferred_probability": 0.7012987012987013,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P01b",
+      "split": "train",
+      "baseline_preferred_probability": 0.42857142857142855,
+      "history_weighted_preferred_probability": 0.4666666666666667,
+      "relative_rank_preferred_probability": 0.42857142857142855,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P02a",
+      "split": "train",
+      "baseline_preferred_probability": 0.2,
+      "history_weighted_preferred_probability": 0.375,
+      "relative_rank_preferred_probability": 0.48,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P02b",
+      "split": "train",
+      "baseline_preferred_probability": 0.6,
+      "history_weighted_preferred_probability": 0.6666666666666666,
+      "relative_rank_preferred_probability": 0.6571428571428571,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P03a",
+      "split": "train",
+      "baseline_preferred_probability": 0.32,
+      "history_weighted_preferred_probability": 0.6792452830188679,
+      "relative_rank_preferred_probability": 0.32,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P03b",
+      "split": "train",
+      "baseline_preferred_probability": 0.68,
+      "history_weighted_preferred_probability": 0.68,
+      "relative_rank_preferred_probability": 0.68,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P04a",
+      "split": "train",
+      "baseline_preferred_probability": 0.3333333333333333,
+      "history_weighted_preferred_probability": 0.6923076923076923,
+      "relative_rank_preferred_probability": 0.3333333333333333,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P04b",
+      "split": "train",
+      "baseline_preferred_probability": 0.6666666666666666,
+      "history_weighted_preferred_probability": 0.6666666666666666,
+      "relative_rank_preferred_probability": 0.6666666666666666,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P05a",
+      "split": "holdout",
+      "baseline_preferred_probability": 0.42857142857142855,
+      "history_weighted_preferred_probability": 0.5294117647058824,
+      "relative_rank_preferred_probability": 0.5102040816326531,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P05b",
+      "split": "holdout",
+      "baseline_preferred_probability": 0.42857142857142855,
+      "history_weighted_preferred_probability": 0.6666666666666666,
+      "relative_rank_preferred_probability": 0.7346938775510204,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P06a",
+      "split": "holdout",
+      "baseline_preferred_probability": 0.6,
+      "history_weighted_preferred_probability": 0.6666666666666666,
+      "relative_rank_preferred_probability": 0.6571428571428571,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P06b",
+      "split": "holdout",
+      "baseline_preferred_probability": 0.2,
+      "history_weighted_preferred_probability": 0.375,
+      "relative_rank_preferred_probability": 0.48,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P07a",
+      "split": "holdout",
+      "baseline_preferred_probability": 0.68,
+      "history_weighted_preferred_probability": 0.68,
+      "relative_rank_preferred_probability": 0.68,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P07b",
+      "split": "holdout",
+      "baseline_preferred_probability": 0.32,
+      "history_weighted_preferred_probability": 0.7017543859649122,
+      "relative_rank_preferred_probability": 0.32,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P08a",
+      "split": "holdout",
+      "baseline_preferred_probability": 0.6666666666666666,
+      "history_weighted_preferred_probability": 0.4444444444444444,
+      "relative_rank_preferred_probability": 0.6666666666666666,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "P08b",
+      "split": "holdout",
+      "baseline_preferred_probability": 0.3333333333333333,
+      "history_weighted_preferred_probability": 0.7333333333333333,
+      "relative_rank_preferred_probability": 0.3333333333333333,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "C01",
+      "split": "holdout",
+      "baseline_preferred_probability": 1.0,
+      "history_weighted_preferred_probability": 1.0,
+      "relative_rank_preferred_probability": 1.0,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "C02",
+      "split": "holdout",
+      "baseline_preferred_probability": 1.0,
+      "history_weighted_preferred_probability": 1.0,
+      "relative_rank_preferred_probability": 1.0,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "C03",
+      "split": "holdout",
+      "baseline_preferred_probability": 1.0,
+      "history_weighted_preferred_probability": 1.0,
+      "relative_rank_preferred_probability": 1.0,
+      "model_status": "gated",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    },
+    {
+      "id": "C04",
+      "split": "holdout",
+      "baseline_preferred_probability": 1.0,
+      "history_weighted_preferred_probability": 1.0,
+      "relative_rank_preferred_probability": 1.0,
+      "model_status": "not_run",
+      "model_choice": null,
+      "model_preferred": null,
+      "verified_ms": null
+    }
+  ]
+}

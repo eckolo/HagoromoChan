@@ -96,8 +96,8 @@ public partial class MainWindow : Window
 
         var artwork = MascotArtwork.Load(dataDirectory, out var assetWarning, out var bundledArtwork);
         _reactionArtwork = new CharacterReactionArtwork(artwork, dataDirectory, bundledArtwork);
-        _reactions = new CharacterReactionState(_reactionArtwork.UsesCustomPack,
-            idleArtworkAvailable: _reactionArtwork.HasStandardIdleArtwork);
+        _reactions = CharacterReactionState.CreateDesktopRuntime(_reactionArtwork.UsesCustomPack,
+            _reactionArtwork.HasStandardIdleArtwork);
         _assetWarning = _reactionArtwork.Warning ?? assetWarning;
         _reactionArtwork.SetDisplayScale(Math.Min(1, (double)_preferences.Height / artwork.PixelHeight));
         MascotImage.Source = _reactionArtwork.RestingImage;
@@ -108,6 +108,8 @@ public partial class MainWindow : Window
         Topmost = _preferences.Topmost;
 
         _panels = new DesktopPanels(this, DismissSurfaces, OpenUnread, MarkRead, OpenComposer);
+        _panels.HistoryMovementCommitted += _reactions.ObserveHistoryMovement;
+        _panels.HistoryMovementReset += _reactions.ResetHistoryMovement;
         _panels.SetHistoryPreviewLines(_preferences.HistoryPreviewLines);
         _panels.SetHistoryAutoHideMinutes(_preferences.HistoryAutoHideMinutes);
         _panels.SetConversationPaperTransparency(_preferences.ConversationPaperTransparency);

@@ -233,6 +233,7 @@ internal sealed partial class DesktopPanels
         _changedStageInWheelBurst = false;
         _previousWheelSurface = null;
         _historyWheelJourney.Reset();
+        ResetHistoryMovementEvidence();
     }
 
     private bool HandleVerticalWheel(WheelSurface surface, int delta, ScrollGestureInput? physical = null)
@@ -244,9 +245,12 @@ internal sealed partial class DesktopPanels
         var now = input.Time;
         var sameGesture = _historyWheelJourney.Observe(input);
         var historySurface = surface == WheelSurface.History;
+        if (!historySurface) ResetHistoryMovementEvidence();
         var sameDirection = direction == _previousWheelDirection;
         var sameSurface = surface == _previousWheelSurface;
         var sameBurst = sameDirection && _previousWheelSurface is not null && sameGesture && now >= _previousWheelMs && now - _previousWheelMs < StageWheelQuietMs;
+        if (historySurface && (!sameDirection || !sameSurface))
+            ResetHistoryMovementEvidence();
         if (!sameDirection || !sameSurface || !(historySurface ? sameGesture : sameBurst))
             _wheelRemainder = 0;
         if (!sameBurst)
@@ -254,6 +258,17 @@ internal sealed partial class DesktopPanels
         _previousWheelDirection = direction;
         _previousWheelMs = now;
         _previousWheelSurface = surface;
+        // An owned continuation can arrive at Input priority before the
+        // previous body/card command's deferred layout. Reconcile that one
+        // pending presentation before choosing another real history move;
+        // never infer a viewport from an unarranged candidate or a wheel delta.
+        if (historySurface && MotionViewVisible && !_arranging &&
+            (_pendingMotionBody is not null || _pendingMotionCard is not null))
+        {
+            Conversation.UpdateLayout();
+            ConfirmHistoryCardMovement();
+            ConfirmHistoryBodyMovement();
+        }
         var initial = InspectVertical(direction, historySurface);
         if (historySurface && HistoryOpen && (_historyMaximum <= 0 ||
             !CaptureHistoryViewport().HasRows || initial == VerticalStep.None))
@@ -271,7 +286,7 @@ internal sealed partial class DesktopPanels
         }
         RecordConversationInput();
         if (initial == VerticalStep.History && SoleScrollableHistoryCard() is { } entry &&
-            ScrollBody(entry.Body, delta))
+            (historySurface ? ScrollObservedHistoryBody(entry, delta, input) : ScrollBody(entry.Body, delta)))
         {
             _historyWheelJourney.ConsumeBody();
             _wheelRemainder = 0;
@@ -316,13 +331,13 @@ internal sealed partial class DesktopPanels
             // A multi-notch card navigation can reveal an oversized body.
             // Recheck the actual viewport before another discrete step.
             if (historySurface && SoleScrollableHistoryCard() is { } nextBody &&
-                ScrollBody(nextBody.Body, -direction * WheelUnit))
+                ScrollObservedHistoryBody(nextBody, -direction * WheelUnit, input))
             {
                 _historyWheelJourney.ConsumeBody();
                 _wheelRemainder = 0;
                 break;
             }
-            NavigateHistory(direction, recordInput: false);
+            NavigateHistory(direction, recordInput: false, motionInput: historySurface ? input : null);
             _historyWheelJourney.ConsumeHistory();
             movedHistory = true;
             if (Math.Abs(_wheelRemainder) >= WheelUnit)

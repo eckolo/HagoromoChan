@@ -2494,6 +2494,90 @@ internal static class Program
             var travel = track.ActualHeight - track.Thumb.ActualHeight;
             Require(thumbBottom - thumbTop >= travel - 3 && travel > 20 && Math.Abs(bar.Value - max) < .01,
                 $"Surrounding rows must not compress giant-body thumb progress; top={thumbTop}, bottom={thumbBottom}, travel={travel}.");
+            var observed = new List<double>();
+            panels.HistoryMovementCommitted += (_, _, units) => observed.Add(units);
+            body.ScrollToHome();
+            Layout();
+            body.ScrollToVerticalOffset(20);
+            Layout();
+            Require(observed.Count == 0, "Programmatic offset changes are not local movement evidence.");
+            var actualBefore = body.VerticalOffset;
+            Require(actualBefore > .01 && actualBefore <= 48.01, "Fixture must begin within one real wheel step of the edge.");
+            var inputAt = Environment.TickCount64;
+            Wheel(120, inputAt, 100);
+            Require(body.VerticalOffset <= .01 && observed.Count == 1 &&
+                Math.Abs(observed[0] + actualBefore / 48) < .02,
+                "Actual clamped body offset, not wheel delta, supplies one correlated observation.");
+            Wheel(120, inputAt + 1, 100);
+            Require(observed.Count == 1, "An additional same-lease endpoint notch provides no movement evidence.");
+            panels.ResetWheelJourney();
+            Wheel(120, Environment.TickCount64, 101);
+            Require(Offered(past[^1].Id) && observed.Count == 2 && observed[1] == -1,
+                "Only a committed visible adjacent row contributes a discrete observation.");
+            ShowGiant();
+            body = Body(giant.Id);
+            max = body.ExtentHeight - body.ViewportHeight;
+            // Drive the production body event path and wire it directly to
+            // the selection state, not a synthetic six-unit offer. The real
+            // owned wheel continuation sends one notch at a time at Input
+            // priority; do not drain the dispatcher between each command.
+            // The product reconciles pending visible layout and measures only
+            // actual viewport travel, even if ScrollChanged coalesces.
+            Require(max >= 288, "Fixture must fit six real body units.");
+            body.ScrollToHome();
+            Layout();
+            panels.ResetWheelJourney();
+            var movementCount = observed.Count;
+            var reaction = new CharacterReactionState(false, (min, _) => min, _ => true);
+            reaction.ObserveStartup(true, true, 0);
+            reaction.Sample(1020);
+            reaction.ObserveCursor((0, -1));
+            Require(reaction.Sample(1500).Pose == ReactionPose.Look, "Fixture has active ordinary upward gaze.");
+            // Replay a known rapid physical input interval; actual WPF
+            // committed offsets remain genuine. This isolates the fixture
+            // from different CPU speeds while retaining the delivery path.
+            var physicalOrigin = Environment.TickCount64 - 200;
+            const long virtualOrigin = 1800;
+            long lastInput = virtualOrigin;
+            void FeedMovement(long inputAt, long committedAt, double units) => reaction.ObserveHistoryMovement(
+                virtualOrigin + inputAt - physicalOrigin, virtualOrigin + committedAt - physicalOrigin, units);
+            void ClearMovement() => reaction.ResetHistoryMovement();
+            panels.HistoryMovementCommitted += FeedMovement;
+            panels.HistoryMovementReset += ClearMovement;
+            try
+            {
+                for (int notch=0; notch<6; notch++)
+                {
+                    var at = physicalOrigin + notch * 20;
+                    lastInput = virtualOrigin + at - physicalOrigin;
+                    reaction.ObservePanelInput(lastInput);
+                    panels.ContinueOwnedWheelAt(ScrollGestureTarget.History, -120, new(at,102));
+                }
+                Layout();
+                var rapidTravel = observed.Skip(movementCount).Sum();
+                Require(observed.Count > movementCount && rapidTravel >= 5.99 &&
+                    Math.Abs(body.VerticalOffset / 48 - rapidTravel) < .02,
+                    "Six actual one-notch history commands without an idle dispatcher drain must confirm only real visible traversal.");
+                Require(reaction.CurrentContextualEvidence(lastInput+349).Features == ContextualFeature.None &&
+                    reaction.CurrentContextualEvidence(lastInput+350).Features.HasFlag(ContextualFeature.RapidVisibleHistory) &&
+                    reaction.CurrentContextualEvidence(lastInput+1499).Features.HasFlag(ContextualFeature.RapidVisibleHistory) &&
+                    reaction.CurrentContextualEvidence(lastInput+1500).Features == ContextualFeature.None,
+                    "Real WPF confirmed movement establishes exactly the quiet/expiry-qualified semantic evidence.");
+                Require(reaction.Sample(lastInput+349).Pose == ReactionPose.Look &&
+                    reaction.Sample(lastInput+350).Pose == ReactionPose.Look &&
+                    reaction.Sample(lastInput+570).Pose == ReactionPose.Look,
+                    "Unregistered confusion artwork is not fabricated, and evidence alone cannot suppress accepted gaze.");
+                Require(reaction.Sample(lastInput+1090).Pose == ReactionPose.Look,
+                    "Existing ordinary gaze remains available.");
+            }
+            finally
+            {
+                panels.HistoryMovementCommitted -= FeedMovement;
+                panels.HistoryMovementReset -= ClearMovement;
+            }
+            ShowGiant();
+            body = Body(giant.Id);
+            max = body.ExtentHeight - body.ViewportHeight;
             // Real body movement reaches the upper endpoint; a further same
             // physical lease previously selected the preceding card instead.
             body.ScrollToVerticalOffset(20);

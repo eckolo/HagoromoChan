@@ -936,6 +936,659 @@ internal static class CharacterReactionTests
         Check(Key(pacing.Choose(16180, _ => true)) == motions[1], "single blink does not restart either cooldown");
     }
 
+    // Controlled completion, not real model inference or a sleep-based timing verdict.
+    private sealed class ContextualTestProvider : IContextualInference
+    {
+        internal readonly TaskCompletionSource<ContextualInferenceSnapshot> Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<ContextualInferenceDecision> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Calls;
+        public ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Calls);
+            Started.TrySetResult(snapshot);
+            // Intentionally ignore cancellation. The boundary must still fence it.
+            return new(Result.Task);
+        }
+        internal ContextualInferenceSnapshot WaitStarted()
+        {
+            Check(Started.Task.Wait(5000), "evaluation started off the caller thread");
+            return Started.Task.Result;
+        }
+        internal void Complete(ContextualInferenceSnapshot snapshot, MotionTriggerId? choice) =>
+            Result.TrySetResult(new(snapshot.RequestId, snapshot.Version, choice));
+    }
+
+    public static void ContextualInferenceContract()
+    {
+        MotionTriggerId?[] allowed = [MotionTriggerId.IdleBlink, MotionTriggerId.IdleBreeze, null];
+        var baseline = MotionTriggerId.IdleBlink;
+        var context = ContextualSelectionContext.NormalIdle;
+        Check(new ContextualInferenceBoundary().Select(100, 1, 1000, context, baseline, allowed) == new ContextualSelectionResult(true, baseline),
+            "the baseline resolves immediately without a model");
+        foreach (var bad in new MotionTriggerId?[][] { [], [baseline], [baseline, baseline, null], [(MotionTriggerId)999, null] })
+            Check(new ContextualInferenceBoundary().Select(100, 1, 1000, context, baseline, bad) == new ContextualSelectionResult(true, null),
+                "ill-formed or unoffered baseline fails closed");
+        foreach (var (choice, badIdentity, expected) in new (MotionTriggerId?, bool, MotionTriggerId?)[] {
+            (MotionTriggerId.IdleBreeze, false, MotionTriggerId.IdleBreeze),
+            (null, false, null),
+            (MotionTriggerId.AssistantArrival, false, baseline),
+            (MotionTriggerId.IdleBreeze, true, baseline) })
+        {
+            var provider = new ContextualTestProvider();
+            var gate = new ContextualInferenceBoundary(provider);
+            Check(!gate.Select(100, 1, 1000, context, baseline, allowed).Resolved, "optional evaluation is unresolved, not no-action");
+            var snap = provider.WaitStarted();
+            Check(snap.Candidates.SequenceEqual(allowed) && snap.Deadline == 200 && snap.Context == context,
+                "only the exact bounded allowed choices and context are exposed");
+            provider.Result.TrySetResult(new(snap.RequestId+(badIdentity?1:0),snap.Version,choice));
+            Check(SpinWait.SpinUntil(() => gate.HasCompletedInference, 5000), "controlled response completed");
+            Check(gate.Select(101, 1, 1000, context, baseline, allowed) == new ContextualSelectionResult(true, expected),
+                "only fresh allowed outcomes replace baseline, including explicit no-action");
+            gate.Discard();
+        }
+        var slow = new ContextualTestProvider();
+        var limited = new ContextualInferenceBoundary(slow, 1500);
+        Check(!limited.Select(100, 2, 400, context, baseline, allowed).Resolved, "validity caps extended budget");
+        var first = slow.WaitStarted();
+        Check(first.Deadline == 400, "absolute expiry wins over configured budget");
+        Check(limited.Select(400, 2, 400, context, baseline, allowed) == new ContextualSelectionResult(true, null),
+            "expired evidence does not even return the former baseline");
+        Check(limited.Select(401, 3, 2400, context, baseline, allowed) == new ContextualSelectionResult(true, baseline) && slow.Calls == 1,
+            "a canceled but unresolved adapter cannot create a second flight");
+        slow.Complete(first, MotionTriggerId.IdleBreeze);
+        Check(SpinWait.SpinUntil(() => limited.HasCompletedInference, 5000), "old response completed");
+        limited.Discard();
+
+        var timeout = new ContextualTestProvider();
+        var timed = new ContextualInferenceBoundary(timeout);
+        timed.Select(100, 4, 1000, context, baseline, allowed);
+        var old = timeout.WaitStarted();
+        timeout.Complete(old, MotionTriggerId.IdleBreeze);
+        Check(SpinWait.SpinUntil(() => timed.HasCompletedInference, 5000), "late-result control completed");
+        Check(timed.Select(200, 4, 1000, context, baseline, allowed) == new ContextualSelectionResult(true, baseline),
+            "deadline wins even when completion is observed on its boundary");
+        foreach (var invalid in new[] {0, 2001})
+        {
+            bool rejected=false;
+            try { _=new ContextualInferenceBoundary(null,invalid); } catch (ArgumentOutOfRangeException) { rejected=true; }
+            Check(rejected, "invalid configured budgets are rejected");
+        }
+    }
+
+    public static void ContextualObservationEvidence()
+    {
+        Check(Enum.GetNames<ContextualFeature>().SequenceEqual(new[] {"None","RapidVisibleHistory","MultipleConfirmedReplies"}),
+            "independent meaning-feature coverage");
+        static ContextualObservation Scroll(int count=6,int stride=80,double units=1)
+        {
+            var evidence=new ContextualObservation();
+            for(int i=0;i<count;i++) evidence.ObserveMovement(100+i*stride,101+i*stride,units);
+            return evidence;
+        }
+        static bool Rapid(ContextualObservation e,long now)=>e.Snapshot(now).Features.HasFlag(ContextualFeature.RapidVisibleHistory);
+        static bool Await(ContextualObservation e,long now)=>e.Snapshot(now).Features.HasFlag(ContextualFeature.MultipleConfirmedReplies);
+
+        Check(HistoryMotionConfirmation.CardUnits(4, 5, 5, true) == 1 &&
+              HistoryMotionConfirmation.CardUnits(5, 4, 4, true) == -1, "committed adjacent visible rows count");
+        Check(HistoryMotionConfirmation.CardUnits(4, 5, 4, true) == 0 &&
+              HistoryMotionConfirmation.CardUnits(4, 5, 5, false) == 0 &&
+              HistoryMotionConfirmation.CardUnits(4, 9, 9, true) == 0, "no-op, hidden or unrelated jump rejected");
+
+        // Deferred and coalesced WPF callbacks are not raw wheel counts.
+        // Six commands against an unchanged actual offset can only yield
+        // one real 48-DIP step; a final offset that committed across several
+        // successive requests is counted from the last confirmed anchor.
+        var body = new HistoryBodyMotionLedger();
+        body.Request(10,20,0);
+        Check(body.Observe(0,11) is { Units: var edge } && Math.Abs(edge + 20d/48) < .0001,
+            "clamped body travel contributes only actual displacement");
+        body.Request(20,0,48);
+        Check(body.Observe(double.NaN,21) is null && !body.Pending, "nonfinite actual body observation rejects pending");
+        for(int i=0;i<6;i++) body.Request(100+i*10,0,48);
+        Check(body.Observe(0,160) is null, "uncommitted input is not history evidence");
+        Check(body.Observe(48,161) is { InputAt:150, Units:1 } &&
+              body.Observe(48,162) is null, "coalesced duplicate requests count only actual observed offset once");
+        body.Request(200,0,48); body.Request(210,48,96); body.Request(220,96,144);
+        Check(body.Observe(144,230) is { InputAt:220, Units:3 }, "coalesced different offsets retain earliest actual anchor");
+        body.Request(300,0,48); body.Request(310,48,96); body.Request(320,96,144);
+        Check(body.Observe(48,330) is { InputAt:300, Units:1 } &&
+            body.Observe(144,340) is { InputAt:320, Units:2 } &&
+            body.Observe(144,341) is null,"intermediate and coalesced final actual offsets are counted once");
+        body.Request(500,0,48);
+        Check(body.Observe(97,510) is null && !body.Pending && body.Observe(48,511) is null,
+            "unrelated actual offset invalidates pending evidence");
+        body.Request(600,0,48);body.Clear();
+        Check(body.Observe(48,610) is null,"surface reset prevents programmatic offset evidence");
+        body.Request(700,0,48);
+        Check(body.Observe(48,2200) is null,"late observation expires without confirmation");
+        body.Request(2300,0,48);body.Request(2310,48,0);
+        Check(body.Observe(0,2320) is { InputAt:2310, Units:-1 }, "reversal begins with its own actual anchor");
+
+        var source=Scroll();
+        Check(!Rapid(source,849) && Rapid(source,850) && Rapid(source,1999) && !Rapid(source,2000),
+            "confirmed movement has exact quiet and absolute expiry boundaries");
+        Check(!Rapid(Scroll(5),850) && Rapid(Scroll(12,70,.5),1220) &&
+            !Rapid(Scroll(6,201),1455) && !Rapid(Scroll(6,350),2300),
+            "independent thresholds for actual displacement, rolling window and separate bursts");
+        source.ObserveMovement(600,601,-1);
+        Check(!Rapid(source,950),"direction reversal resets burst");
+        source=Scroll();source.ResetMovement();
+        Check(!Rapid(source,850),"projection or surface reset invalidates evidence");
+        source=new();
+        source.ObserveMovement(100,1600,6);source.ObserveMovement(200,199,6);
+        source.ObserveMovement(300,300,double.PositiveInfinity);
+        Check(!Rapid(source,1850),"delayed, future and nonfinite observations do not create evidence");
+
+        var wait=new ContextualObservation();
+        wait.ObserveAwaiting(2,100,200);
+        Check(!Await(wait,2199)&&Await(wait,2200),"confirmed count has two-second dwell");
+        wait.ObserveAwaiting(2,2100,2200);
+        Check(Await(wait,3099)&&Await(wait,7099)&&!Await(wait,7100),"absolute request-time freshness");
+        wait.ObserveAwaiting(2,7200,7201);
+        Check(!Await(wait,7201)&&Await(wait,9201),"observed gap restarts dwell");
+        wait.ObserveAwaiting(null,9300,9300);wait.ObserveAwaiting(3,9200,9301);
+        Check(!Await(wait,9500),"unknown invalidates and stale data cannot resurrect");
+        wait.ObserveAwaiting(3,9400,14400);
+        Check(!Await(wait,16500),"late result cannot renew evidence");
+        wait.ObserveAwaiting(2,16600,16600);wait.ObserveAwaiting(null,16600,16600);
+        Check(!Await(wait,18600),"failure on same monotonic tick invalidates the preceding count");
+        wait.ObserveAwaiting(2,16600,16601);
+        Check(!Await(wait,18601),"equal-request replay cannot restore invalidated count");
+        wait.ObserveAwaiting(2,20000,20000);
+        wait.InvalidateAwaitingAfterReply(22000);
+        wait.ObserveAwaiting(2,21999,22001);
+        Check(!Await(wait,22001),"reply fences old in-flight status requests");
+        wait.ObserveAwaiting(2,22001,22001);
+        Check(!Await(wait,24000)&&Await(wait,24001),"fresh count starts new dwell instead of inferred decrement");
+
+        source=Scroll();source.ObserveAwaiting(2,0,0);
+        source.ObserveMovement(510,511,1);
+        var flags=source.Snapshot(2000);
+        Check(flags.Features==(ContextualFeature.RapidVisibleHistory|ContextualFeature.MultipleConfirmedReplies) && flags.ValidUntil==2010,
+            "independent concurrent evidence combines with earliest expiry, no duplicate action");
+        var oldVersion=flags.Version;
+        source.Reset(2001);
+        source.ObserveMovement(1999,2002,8);source.ObserveAwaiting(2,1999,2003);
+        Check(source.Snapshot(2400).Features==ContextualFeature.None && source.Snapshot(2400).Version!=oldVersion,
+            "explicit reset fences earlier WPF confirmations and status requests");
+
+        foreach(var custom in new[]{false,true})
+        {
+            var state=new CharacterReactionState(custom, (min,_)=>min, _=>true);
+            state.ObserveStartup(true,true,0);state.Sample(1020);
+            state.ObserveAwaitingReplies(2,1100,1110);
+            for(int i=0;i<6;i++)state.ObserveHistoryMovement(2500+i*70,2501+i*70,1);
+            state.ObservePanelInput(2850);
+            Check(state.CurrentContextualEvidence(3200).Features==(ContextualFeature.RapidVisibleHistory|ContextualFeature.MultipleConfirmedReplies),
+                "actual reaction entry accepts both observations");
+            Check(state.Sample(3200).Pose==ReactionPose.Idle,
+                "facts do not fabricate an approved confusion action or an unrelated waiting pose");
+            state.ObserveCursor((1,0));
+            Check(state.Sample(3300).Pose==ReactionPose.Look,"normal gaze is unchanged absent a viable contextual trigger");
+            state.Receive([Row(1,"proactive")],3400);
+            Check(state.CurrentContextualEvidence(3400).Features.HasFlag(ContextualFeature.MultipleConfirmedReplies),
+                "proactive message is not a reply and does not falsely invalidate authoritative count");
+            Check(state.Sample(3500).Pose==ReactionPose.Jump,"normal arrival uses established priority");
+            state.Receive([Row(2,"reply","request")],3510);
+            Check(!state.CurrentContextualEvidence(3510).Features.HasFlag(ContextualFeature.MultipleConfirmedReplies),
+                "confirmed reply invalidates authoritative count");
+            state.SetEnabled(false,3600);
+            Check(state.Sample(3601).Pose==ReactionPose.Still&&state.CurrentContextualEvidence(3601).Features==ContextualFeature.None,
+                "OFF remains authoritative for selection and evidence");
+        }
+
+        var provider=new ContextualTestProvider();
+        var selector=new IdleReactionSelection((min,_)=>min,provider);
+        selector.Choose(0,_=>true);
+        var fresh=new ContextualEvidence(20,ContextualFeature.MultipleConfirmedReplies,5080);
+        selector.Choose(5000,_=>true,evidence:fresh);
+        var offer=provider.WaitStarted();
+        Check(offer.Features==ContextualFeature.MultipleConfirmedReplies&&offer.Deadline==5080 &&
+            !offer.Candidates.Contains(MotionTriggerId.AssistantArrival),"semantic features and bounded expiry only, no mandatory or unregistered action");
+        provider.Complete(offer,MotionTriggerId.IdleBreeze);
+        Check(SpinWait.SpinUntil(()=>selector.ContextualInferenceCompleted,5000),"controlled response completed");
+        Check(selector.Choose(5001,_=>true,evidence:new ContextualEvidence(21,ContextualFeature.None,long.MaxValue)) is null,
+            "updated evidence invalidates old selection even when eligible artwork is unchanged");
+    }
+
+    public static void ContextualIdlePlayback()
+    {
+        // Use the ordinary production entry, actual existing trigger catalog,
+        // unchanged standard artwork/time, no special preview or confusion pose.
+        var provider=new ContextualTestProvider();
+        var state=new CharacterReactionState(nextRandom:(min,_)=>min,contextualInference:provider);
+        state.ObserveStartup(true,true,60000);
+        state.Sample(60000);
+        state.Sample(61020);
+        Check(state.Sample(66020).Pose==ReactionPose.Idle, "waiting for model never starts an unapproved action");
+        var offered=provider.WaitStarted();
+        MotionTriggerId?[] independent=[MotionTriggerId.IdleBlink,MotionTriggerId.IdleDoubleBlink,
+            MotionTriggerId.IdleGlanceLeft,MotionTriggerId.IdleGlanceRight,MotionTriggerId.IdleBreeze,null];
+        Check(offered.Candidates.SequenceEqual(independent) && offered.Context==ContextualSelectionContext.NormalIdle,
+            "all five existing available optional triggers plus no-action, no fixed event or unaccepted art");
+        provider.Complete(offered,MotionTriggerId.IdleBreeze);
+        Check(SpinWait.SpinUntil(()=>state.ContextualInferenceCompleted,5000),"controlled production request completed");
+        Check(state.Sample(66021) is {Pose:ReactionPose.Breeze,Artwork:LocalMotionCells.Breeze},"valid model choice reaches ordinary shared renderer");
+
+        // Expired/changed state never uses the former result. Input and
+        // arrival remain governed by existing priorities; no model workload
+        // can delay or fabricate a reply or mandatory reaction.
+        var held=new ContextualTestProvider();
+        var input=new CharacterReactionState(nextRandom:(min,_)=>min,contextualInference:held);
+        input.ObserveStartup(true,true,60000);input.Sample(60000);input.Sample(61020);input.Sample(66020);
+        var prior=held.WaitStarted();
+        input.ObservePanelInputHeld(true);
+        Check(input.Sample(66021).Pose==ReactionPose.Idle,"held input cancels pending optional choice");
+        input.Receive([Row(1,"incoming")],66022);
+        Check(input.Sample(66022).Pose==ReactionPose.Jump,"mandatory arrival not delayed by inference");
+        held.Complete(prior,MotionTriggerId.IdleBreeze);
+        Check(input.Sample(66680).Pose!=ReactionPose.Breeze,"discarded result cannot fire afterward");
+
+        var missing=new ContextualTestProvider();
+        var selector=new IdleReactionSelection((min,_)=>min,missing);
+        selector.Choose(0,_=>true);selector.Choose(5000,_=>true);
+        var before=missing.WaitStarted();
+        missing.Complete(before,MotionTriggerId.IdleBreeze);
+        Check(SpinWait.SpinUntil(()=>selector.ContextualInferenceCompleted,5000),"availability-change response completed");
+        Check(selector.Choose(5001,c=>c.Trigger!=MotionTriggerId.IdleBreeze) is null,
+            "losing a candidate invalidates the old evaluation and schedules new quiet time");
+        var unreadProvider=new ContextualTestProvider();
+        var unread=new IdleReactionSelection((min,_)=>min,unreadProvider);
+        unread.Choose(0,_=>true,unread:true);unread.Choose(5000,_=>true,unread:true);
+        var unreadOffer=unreadProvider.WaitStarted();
+        Check(unreadOffer.Context==ContextualSelectionContext.UnreadIdle &&
+            unreadOffer.Candidates.SequenceEqual(new MotionTriggerId?[]{MotionTriggerId.UnreadBlink,null}),
+            "unread never offers ordinary glance/breeze or other contexts");
+        unreadProvider.Complete(unreadOffer,MotionTriggerId.IdleBreeze);
+        Check(SpinWait.SpinUntil(()=>unread.ContextualInferenceCompleted,5000),"invalid unread response completed");
+        Check(unread.Choose(5001,_=>true,unread:true)?.Trigger==MotionTriggerId.UnreadBlink,
+            "unoffered response falls back to the current deterministic baseline");
+
+        var timeoutProvider=new ContextualTestProvider();
+        int actualDraws=0;
+        var timeouts=new IdleReactionSelection((min,max)=>min==0?(++actualDraws>0?max-1:0):min,timeoutProvider);
+        timeouts.Choose(0,_=>true);
+        Check(timeouts.Choose(5000,_=>true) is null,"optional request is pending");
+        var timed=timeoutProvider.WaitStarted();
+        Check(timeouts.Choose(5050,_=>true) is null && actualDraws==1,"pending evaluation does not redraw random choice");
+        Check(timeouts.Choose(5100,_=>true) is null && actualDraws==1,"timeout preserves the preselected explicit still baseline");
+        timeoutProvider.Complete(timed,MotionTriggerId.IdleBreeze);
+        Check(timeouts.Choose(10099,_=>true) is null && actualDraws==1,"timeout starts a fresh full quiet interval");
+    }
+
+    private sealed class HistoryChoiceProbe : IContextualInference
+    {
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<ContextualInferenceSnapshot> Offers = new();
+        public ValueTask<ContextualInferenceDecision> InferAsync(ContextualInferenceSnapshot snapshot, CancellationToken cancellationToken)
+        {
+            Offers.Enqueue(snapshot);
+            // Synthetic adapter: demonstrates distinct choices on the ordinary
+            // runtime path. This is not a claim about the naturalness of either.
+            MotionTriggerId? choice = snapshot.Context == ContextualSelectionContext.UnreadIdle
+                ? MotionTriggerId.UnreadBlink
+                : snapshot.RecentActions.FirstOrDefault().Trigger == MotionTriggerId.IdleBlink
+                    ? MotionTriggerId.IdleBreeze : MotionTriggerId.IdleBlink;
+            if (!snapshot.Candidates.Contains(choice)) choice = null;
+            return ValueTask.FromResult(new ContextualInferenceDecision(snapshot.RequestId,snapshot.Version,choice));
+        }
+    }
+
+    public static void ContextualRecentPlaybackHistory()
+    {
+        var history = new ContextualActionHistory();
+        history.Started(MotionTriggerId.InitialReady,0);
+        history.Started(MotionTriggerId.IdleBlink,10000);
+        history.Started(MotionTriggerId.IdleBreeze,30000);
+        history.Started(MotionTriggerId.IdleBreeze,30000); // duplicate observation
+        history.Started(MotionTriggerId.IdleBackground,31000);
+        history.Started(MotionTriggerId.RestFallback,32000);
+        history.Started((MotionTriggerId)999,33000);
+        var snapshot = history.Snapshot(40000);
+        Check(snapshot.SequenceEqual(new ContextualRecentAction[] {
+            new(MotionTriggerId.IdleBreeze,ContextualActionAge.WithinThirtySeconds),
+            new(MotionTriggerId.IdleBlink,ContextualActionAge.WithinNinetySeconds),
+            new(MotionTriggerId.InitialReady,ContextualActionAge.WithinNinetySeconds) }),
+            "history is newest first with coarse age boundaries, no duplicate/fallback/background noise");
+        Check(history.Snapshot(90000).Count==2 && history.Snapshot(120000).Count==0,
+            "90s retention expires exactly, prior immutable snapshot remains intact");
+        Check(snapshot.Count==3,"published snapshot must not change on expiry");
+        for(int i=0;i<10;i++)history.Started(i%2==0?MotionTriggerId.IdleBlink:MotionTriggerId.IdleDoubleBlink,130000+i);
+        Check(history.Snapshot(130009).Count==8 && history.Snapshot(130009)[0].Trigger==MotionTriggerId.IdleDoubleBlink,
+            "bounded recent starts retain most recent eight");
+        Check(history.Snapshot(129999).Count==0,"clock reversal fences all prior starts");
+
+        var invalid = new ContextualTestProvider();
+        MotionTriggerId?[] options=[MotionTriggerId.IdleBlink,MotionTriggerId.IdleBreeze,null];
+        var gate = new ContextualInferenceBoundary(invalid);
+        foreach(var bad in new IReadOnlyList<ContextualRecentAction>[] {
+            new ContextualRecentAction[]{new(MotionTriggerId.RestFallback,ContextualActionAge.WithinTenSeconds)},
+            new ContextualRecentAction[]{new(MotionTriggerId.IdleBlink,(ContextualActionAge)99)},
+            new ContextualRecentAction[]{new(MotionTriggerId.IdleBlink,ContextualActionAge.WithinNinetySeconds),new(MotionTriggerId.IdleBreeze,ContextualActionAge.WithinTenSeconds)},
+            Enumerable.Repeat(new ContextualRecentAction(MotionTriggerId.IdleBlink,ContextualActionAge.WithinTenSeconds),9).ToArray() })
+            Check(gate.Select(100,1,1000,ContextualSelectionContext.NormalIdle,MotionTriggerId.IdleBlink,options,
+                recentActions:bad)==new ContextualSelectionResult(true,null),"malformed history cannot start an inference");
+        Check(invalid.Calls==0,"invalid evidence did not call provider");
+
+        var held = new ContextualTestProvider();
+        var selector = new IdleReactionSelection((min,_)=>min,held);
+        history.Clear();
+        history.Started(MotionTriggerId.IdleBlink,100);
+        selector.Choose(100,_=>true,history:history);
+        selector.Choose(5100,_=>true,history:history);
+        var offer=held.WaitStarted();
+        Check(offer.RecentActions.SequenceEqual(new ContextualRecentAction[]{new(MotionTriggerId.IdleBlink,ContextualActionAge.WithinTenSeconds)}),
+            "model sees actual prior playback even with unchanged allowed candidates");
+        history.Started(MotionTriggerId.AssistantArrival,5101);
+        held.Complete(offer,MotionTriggerId.IdleBreeze);
+        Check(SpinWait.SpinUntil(()=>selector.ContextualInferenceCompleted,5000),"old inference completes in test");
+        Check(selector.Choose(5101,_=>true,history:history)==null && offer.RecentActions.Count==1,
+            "changed history rejects old response, immutable prior message does not grow");
+
+        // A real ordinary runtime trajectory, not a direct call to the policy,
+        // with the same normal candidates but a different actual recent action.
+        var probe=new HistoryChoiceProbe();
+        var state=new CharacterReactionState(nextRandom:(min,_)=>min,contextualInference:probe);
+        ContextualInferenceSnapshot FinishOffer(long due, ReactionPose before, ReactionPose after)
+        {
+            Check(state.Sample(due).Pose==before,"prior visual state remains ready while evaluating");
+            Check(SpinWait.SpinUntil(()=>state.ContextualInferenceCompleted,5000),"history-aware probe completed");
+            Check(probe.Offers.TryDequeue(out var result),"probe recorded exactly one offer");
+            Check(state.Sample(due+1).Pose==after,"probe choice reaches ordinary playback");
+            return result;
+        }
+        state.ObserveStartup(true,true,60000);state.Sample(60000);state.Sample(61020);
+        var first=FinishOffer(66020,ReactionPose.Idle,ReactionPose.EyeBlink);
+        Check(first.RecentActions.Select(x=>x.Trigger).SequenceEqual(new[]{MotionTriggerId.InitialReady}),
+            "startup recorded once, repeated sample and idle base not counted");
+        state.Sample(66201);
+        var second=FinishOffer(71201,ReactionPose.Idle,ReactionPose.Breeze);
+        Check(second.Candidates.SequenceEqual(first.Candidates) && second.Context==first.Context &&
+            second.RecentActions.SequenceEqual(new ContextualRecentAction[] {
+                new(MotionTriggerId.IdleBlink,ContextualActionAge.WithinTenSeconds),
+                new(MotionTriggerId.InitialReady,ContextualActionAge.WithinThirtySeconds) }),
+            "same candidates, same context, different playback history produces distinct valid choice");
+        state.Sample(72182);
+        state.SetUnread(true,73000);state.Receive([Row(1,"incoming")],73000);
+        Check(state.Sample(73001).Pose==ReactionPose.Jump,"arrival remains actual mandatory event");
+        state.Sample(73650);
+        var third=FinishOffer(78650,ReactionPose.Unread,ReactionPose.EyeBlink);
+        Check(third.Context==ContextualSelectionContext.UnreadIdle &&
+            third.Candidates.SequenceEqual(new MotionTriggerId?[]{MotionTriggerId.UnreadBlink,null}) &&
+            third.RecentActions[0].Trigger==MotionTriggerId.UnreadBackground &&
+            third.RecentActions.Any(x=>x.Trigger==MotionTriggerId.AssistantArrival) &&
+            third.RecentActions.Any(x=>x.Trigger==MotionTriggerId.IdleBreeze),
+            "real state transition records meaningful activity while restricting unread choices");
+        state.SetEnabled(false,79000);
+        Check(state.Sample(79001).Pose==ReactionPose.Still,"OFF stays authoritative");
+        state.SetUnread(false,79002);
+        state.SetEnabled(true,79003);
+        var afterOff=FinishOffer(84003,ReactionPose.Idle,ReactionPose.EyeBlink);
+        Check(afterOff.RecentActions.Count==0,"OFF resets optional history, does not rehydrate old activity");
+        Check(probe.Offers.IsEmpty,"no extra unsolicited offers");
+    }
+
+    public static void ContextualAdmissionAndRelativeWeights()
+    {
+        // Explicit priority inventory, including contradictory test inputs:
+        // a required event wins, then an actually admitted Reader, then the
+        // verified background/optional decision. No optional context is inferred.
+        foreach(var demand in Enum.GetValues<ReactionPose>())
+        foreach(bool required in new[]{false,true})
+        foreach(bool reader in new[]{false,true})
+        foreach(bool optional in new[]{false,true})
+        {
+            var plan=ContextualAdmissionPlan.Resolve(demand,required,reader,optional);
+            var expected = required ? ContextualAdmissionKind.RequiredEvent :
+                reader ? ContextualAdmissionKind.ObservedReader :
+                demand==ReactionPose.Look ? ContextualAdmissionKind.DirectedLook :
+                demand==ReactionPose.Thinking ? ContextualAdmissionKind.AwaitingReply :
+                optional&&demand==ReactionPose.Idle ? ContextualAdmissionKind.NormalIdle :
+                optional&&demand==ReactionPose.Unread ? ContextualAdmissionKind.UnreadIdle :
+                ContextualAdmissionKind.Suppressed;
+            Check(plan.Kind==expected && plan.Background==demand &&
+                plan.AllowsOptional==(!required&&!reader&&optional&&(demand==ReactionPose.Idle||demand==ReactionPose.Unread)),
+                "typed admission keeps required, reader, gaze, waiting and optional boundaries");
+        }
+        var expectedFamilies=new (MotionTriggerId,ContextualMotionFamily,int)[]{
+            (MotionTriggerId.IdleBlink,ContextualMotionFamily.Blink,2),
+            (MotionTriggerId.IdleDoubleBlink,ContextualMotionFamily.Blink,1),
+            (MotionTriggerId.IdleGlanceLeft,ContextualMotionFamily.Glance,1),
+            (MotionTriggerId.IdleGlanceRight,ContextualMotionFamily.Glance,1),
+            (MotionTriggerId.IdleBreeze,ContextualMotionFamily.Breeze,1),
+            (MotionTriggerId.UnreadBlink,ContextualMotionFamily.Blink,136)};
+        Check(MotionIdleCatalog.Normal.Append(MotionIdleCatalog.Unread).Select(c=>(c.Trigger,c.Family,c.Weight)).SequenceEqual(expectedFamilies),
+            "independent actual six-candidate family inventory");
+        var expectedExpanded=expectedFamilies.Take(5).Concat(new (MotionTriggerId,ContextualMotionFamily,int)[]{
+            (MotionTriggerId.IdleTiltLeft,ContextualMotionFamily.Tilt,1),
+            (MotionTriggerId.IdleTiltRight,ContextualMotionFamily.Tilt,1)}).ToArray();
+        Check(MotionIdleCatalog.Expanded.Select(c=>(c.Trigger,c.Family,c.Weight)).SequenceEqual(expectedExpanded),
+            "only the two ordinary-idle test tilt aliases expand the repertoire");
+        Check(Enum.GetValues<MotionTriggerId>().Where(t=>!expectedFamilies.Any(x=>x.Item1==t)&&
+            !expectedExpanded.Any(x=>x.Item1==t)).All(t=>MotionIdleCatalog.FamilyOf(t)==null),
+            "fixed trigger or nonexistent semantic family cannot influence optional frequency");
+        ContextualRecentAction H(MotionTriggerId trigger,ContextualActionAge age=ContextualActionAge.WithinTenSeconds)=>new(trigger,age);
+        IReadOnlyList<ContextualRecentAction>[] histories=[
+            [], [H(MotionTriggerId.InitialReady)], [H(MotionTriggerId.IdleBlink)], [H(MotionTriggerId.IdleDoubleBlink)],
+            [H(MotionTriggerId.IdleGlanceLeft),H(MotionTriggerId.IdleGlanceRight,ContextualActionAge.WithinThirtySeconds)],
+            [H(MotionTriggerId.IdleBreeze),H(MotionTriggerId.IdleBlink,ContextualActionAge.WithinNinetySeconds)],
+            Enumerable.Repeat(H(MotionTriggerId.UnreadBlink),8).ToArray(),
+            [H(MotionTriggerId.IdleBlink,ContextualActionAge.WithinNinetySeconds),H(MotionTriggerId.IdleBreeze)] // invalid order
+        ];
+        int masks=0;
+        for(int mask=0;mask<32;mask++)
+        foreach(var history in histories)
+        foreach(var mode in new[]{ContextualLocalSelectionMode.HistoryRelative,ContextualLocalSelectionMode.HistoryRelativeModerated})
+        {
+            var eligible=MotionIdleCatalog.Normal.Where((_,i)=>(mask&(1<<i))!=0).ToArray();
+            var baseSlots=eligible.Sum(c=>c.Weight)+1;
+            var simple=ContextualRelativeWeights.Build(eligible,ContextualLocalSelectionMode.Legacy,history);
+            Check(simple.StillSlots==1 && simple.TotalSlots==baseSlots && simple.MotionSlots.SequenceEqual(eligible.Select(c=>c.Weight)),
+                "legacy exact weights and RNG denominator independent of history");
+            var ranked=ContextualRelativeWeights.Build(eligible,mode,history);
+            Check(ranked.StillSlots is 1 or ContextualRelativeWeights.Scale && ranked.TotalSlots==ranked.StillSlots*baseSlots &&
+                  ranked.MotionSlots.Count==eligible.Length && ranked.MotionSlots.All(w=>w>0),
+                "relative weighting conserves exact still ratio and retains every eligible motion");
+            if (history.Count==0 || !ContextualActionHistory.ValidSnapshot(history) ||
+                history.All(h=>h.Trigger==MotionTriggerId.InitialReady) || eligible.Length<2)
+                Check(ranked.StillSlots==1&&ranked.MotionSlots.SequenceEqual(simple.MotionSlots),"uninformative or invalid history retains legacy");
+            masks++;
+        }
+        Check(masks==512,"32 exact availability masks × 8 histories × 2 relative modes");
+        int expandedMasks=0;
+        foreach(var history in histories.Append(new[]{H(MotionTriggerId.IdleTiltRight)}))
+        for(int mask=0;mask<128;mask++)
+        {
+            var eligible=MotionIdleCatalog.Expanded.Where((_,i)=>(mask&(1<<i))!=0).ToArray();
+            var oldMass=eligible.Where(c=>MotionIdleCatalog.Normal.Contains(c)).Sum(c=>c.Weight);
+            var targetMass=oldMass>0?oldMass:eligible.Sum(c=>c.Weight);
+            var flat=ContextualRelativeWeights.Build(eligible,ContextualLocalSelectionMode.ExpandedLegacy,history);
+            var full=ContextualRelativeWeights.Build(eligible,ContextualLocalSelectionMode.HistoryRelativeExpanded,history);
+            foreach(var plan in new[]{flat,full})
+                Check(plan.TotalSlots==plan.StillSlots*(targetMass+1)&&
+                    plan.MotionSlots.Count==eligible.Length&&plan.MotionSlots.All(w=>w>0),
+                    "expanded candidates reuse the original idle motion mass, every eligible motion remains selectable");
+            expandedMasks++;
+        }
+        Check(expandedMasks==1152,"128 availability masks × 9 histories in both expanded modes");
+        var tilts=MotionIdleCatalog.Expanded.Skip(5).ToArray();
+        var blocked=ContextualRelativeWeights.Build(tilts,ContextualLocalSelectionMode.HistoryRelative,[]);
+        Check(blocked.TotalSlots==1&&blocked.MotionSlots.All(w=>w==0),"ordinary full correction must reject an extra-only repertoire");
+        var all=MotionIdleCatalog.Normal.ToArray();
+        var baseline=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.Legacy,[]);
+        var repeat=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.HistoryRelative,
+            [H(MotionTriggerId.IdleBlink),H(MotionTriggerId.IdleBlink,ContextualActionAge.WithinThirtySeconds)]);
+        Check(repeat.StillSlots==4096&&repeat.TotalSlots==7*4096&&
+            repeat.MotionSlots[0]+repeat.MotionSlots[1]<(baseline.MotionSlots[0]+baseline.MotionSlots[1])*4096&&
+            repeat.MotionSlots[2]>baseline.MotionSlots[2]*4096,
+            "repeated same family downweights both sibling blink candidates, transfers motion mass to alternatives");
+        var glances=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.HistoryRelative,
+            [H(MotionTriggerId.IdleGlanceLeft,ContextualActionAge.WithinThirtySeconds)]);
+        Check(glances.MotionSlots[2]==glances.MotionSlots[3]&&glances.MotionSlots[2]<4096&&glances.MotionSlots[0]>8192,
+            "direction is not invented: both sibling glances receive the same family adjustment");
+        var unknown=ContextualRelativeWeights.Build([MotionIdleCatalog.Unread],ContextualLocalSelectionMode.HistoryRelative,[]);
+        Check(unknown.TotalSlots==1&&unknown.MotionSlots.SequenceEqual(new[]{0}),"wrong-context candidate fails closed");
+    }
+
+    public static void ContextualRelativeRuntime()
+    {
+        // The actual CharacterReactionState playback path, no fabricated
+        // history, and the same RNG quantile for both strategies.
+        CharacterReactionState State(ContextualLocalSelectionMode mode)=> new(nextRandom:(min,max)=>
+            min==0 ? max/4 : min,localSelectionMode:mode);
+        var ordinary=State(ContextualLocalSelectionMode.Legacy);
+        var relative=State(ContextualLocalSelectionMode.HistoryRelative);
+        foreach(var state in new[]{ordinary,relative})
+        {
+            state.ObserveStartup(true,true,60000);state.Sample(60000);state.Sample(61020);
+            Check(state.Sample(66020).Pose==ReactionPose.EyeBlink,"no rank difference without optional playback history");
+            state.Sample(66200);
+        }
+        Check(ordinary.Sample(71200).Pose==ReactionPose.EyeBlink,"legacy identical candidate slots");
+        Check(relative.Sample(71200).Pose==ReactionPose.EyeGlance,"same slot quantile, actual recent Blink makes another family naturally eligible");
+        // Wait for the optional action to end, then verify the same required
+        // event and unread context in both modes.
+        foreach(var state in new[]{ordinary,relative})
+        {
+            state.Sample(72350);state.SetUnread(true,72500);state.Receive([Row(1,"incoming")],72500);
+            Check(state.Sample(72501).Pose==ReactionPose.Jump,"arrival is always mandatory");
+            state.Sample(73150);
+            Check(state.Sample(78150).Pose==ReactionPose.EyeBlink,"unread exact legacy 68/32 remains separate");
+            state.SetEnabled(false,78350);
+            Check(state.Sample(78351).Pose==ReactionPose.Still,"OFF suppresses both policies");
+        }
+
+        int draws=0;
+        var missing=new CharacterReactionState(nextRandom:(min,max)=>{if(min==0){draws++;Check(max==1,"missing art produces the single still slot");}return min;},
+            idleArtworkAvailable:_=>false,localSelectionMode:ContextualLocalSelectionMode.HistoryRelative);
+        missing.ObserveStartup(true,true,10000);missing.Sample(11020);missing.Sample(16020);
+        Check(missing.Sample(16021).Pose==ReactionPose.Idle&&draws==1,"no playable alternative, one explicit still draw");
+        var held=new CharacterReactionState(nextRandom:(min,max)=>{if(min==0)draws++;return min;},localSelectionMode:ContextualLocalSelectionMode.HistoryRelative);
+        held.ObserveStartup(true,true,10000);held.Sample(11020);held.ObservePanelInputHeld(true);
+        var initial=draws;held.Sample(16020);
+        Check(draws==initial,"panel input prevents any optional draw");
+        held.ObservePanelInputHeld(false);held.Sample(16021);
+        Check(held.Sample(21020).Pose==ReactionPose.Idle&&draws==initial,"release starts a fresh full quiet interval");
+        Check(held.Sample(21021).Pose==ReactionPose.EyeBlink&&draws==initial+1,"exact one draw after resumed quiet interval");
+
+        // Independent fixed clock, same seed and opportunity times, using the
+        // actual local selector and actual recent playback ledger. Duration
+        // assumptions are the already registered ordinary animations.
+        (int Repeated,int FamilyRepeated,int Still,int LongestStill,int LongestSame) Sim(ContextualLocalSelectionMode mode)
+        {
+            var repeated=0;var familyRepeated=0;var still=0;var longestStill=0;var longestSame=0;
+            var counts=MotionIdleCatalog.ForMode(mode).ToDictionary(c=>c.Trigger,_=>0);
+            for(int seed=0;seed<100;seed++)
+            {
+                var rng=new Random(seed);
+                var selector=new IdleReactionSelection((min,max)=>min==0?rng.Next(min,max):min,localSelectionMode:mode);
+                var history=new ContextualActionHistory();
+                MotionTriggerId? previous=null;
+                var stillRun=0;var sameRun=0;
+                selector.Choose(0,_=>true,history:history);
+                for(int index=1;index<=60;index++)
+                {
+                    long now=index*6500L;
+                    var picked=selector.Choose(now,_=>true,history:history);
+                    if(picked is { } candidate)
+                    {
+                        var trigger=candidate.Trigger;
+                        counts[trigger]++;
+                        if(previous==trigger){repeated++;sameRun++;}else sameRun=1;
+                        if(previous is { } prev&&MotionIdleCatalog.FamilyOf(prev)==candidate.Family)familyRepeated++;
+                        longestSame=Math.Max(longestSame,sameRun);
+                        stillRun=0;previous=trigger;
+                        var duration=MotionActivationCatalog.Resolve(trigger).Timeline.Duration;
+                        history.Started(trigger,now);
+                        selector.End(now+duration,now+duration);
+                        selector.Choose(now+duration,_=>true,history:history);
+                    }
+                    else
+                    {
+                        still++;stillRun++;longestStill=Math.Max(longestStill,stillRun);
+                        previous=null;sameRun=0;
+                    }
+                }
+            }
+            Check(counts.Values.Sum()+still==6000,"long trace opportunities are fully accounted for");
+            Console.WriteLine($"Contextual trajectory {mode}: {string.Join(", ", counts.Select(p=>$"{p.Key}={p.Value}"))}, still={still}");
+            return (repeated,familyRepeated,still,longestStill,longestSame);
+        }
+        var legacy=Sim(ContextualLocalSelectionMode.Legacy);
+        var changed=Sim(ContextualLocalSelectionMode.HistoryRelative);
+        var moderated=Sim(ContextualLocalSelectionMode.HistoryRelativeModerated);
+        var expandedFlat=Sim(ContextualLocalSelectionMode.ExpandedLegacy);
+        var expandedFull=Sim(ContextualLocalSelectionMode.HistoryRelativeExpanded);
+        Console.WriteLine($"Contextual trajectory (6000 opportunities each) legacy={legacy}; relative={changed}; moderated={moderated}; expanded-legacy={expandedFlat}; expanded-relative={expandedFull}");
+        Check(expandedFull.Repeated<expandedFlat.Repeated&&expandedFull.FamilyRepeated<expandedFlat.FamilyRepeated,
+            "full correction reduces repetition independently of introducing the two test tilts");
+        foreach(var trial in new[]{changed,moderated})
+        {
+            Check(trial.Repeated<legacy.Repeated&&trial.FamilyRepeated<legacy.FamilyRepeated,
+                "relative strategy reduces same motion and family repetition on fixed long traces");
+            Check(Math.Abs(trial.Still-legacy.Still)<300,
+                "no broad still inflation; per-opportunity same-set exact still conservation checked separately");
+        }
+    }
+
+    public static void ContextualDesktopRuntimeBinding()
+    {
+        var desktop=CharacterReactionState.CreateDesktopRuntime(false,art=>art is not LocalMotionCells.TiltLeft and not LocalMotionCells.TiltRight,(min,max)=>min==0?max/4:min);
+        var control=new CharacterReactionState(nextRandom:(min,max)=>min==0?max/4:min);
+        foreach(var state in new[]{desktop,control})
+        {
+            state.ObserveStartup(true,true,60000);state.Sample(60000);state.Sample(61020);
+            Check(state.Sample(66020).Pose==ReactionPose.EyeBlink,"ordinary desktop starts with the same permitted choice");
+            state.Sample(66200);
+        }
+        Check(desktop.Sample(71200).Pose==ReactionPose.EyeGlance &&
+            control.Sample(71200).Pose==ReactionPose.EyeBlink,
+            "desktop factory actually enables relative policy while explicit legacy control remains available");
+        var custom=CharacterReactionState.CreateDesktopRuntime(true,_=>true,(min,max)=>min==0?
+            throw new InvalidOperationException("custom pack must not run standard optional selector"):min);
+        custom.ObserveStartup(true,true,60000);custom.Sample(61020);
+        Check(custom.Sample(70000).Pose==ReactionPose.Idle,"desktop runtime custom pack retains legacy waiting path");
+    }
+
+
+    public static void ContextualExpandedIdleTiltRuntime()
+    {
+        CharacterReactionState Runtime(int numerator) => CharacterReactionState.CreateDesktopRuntime(false,_=>true,
+            (min,max)=>min==0?(int)((long)max*numerator/100):min);
+        CharacterReactionState Ready(int fraction)
+        {
+            var state=Runtime(fraction);
+            state.ObserveStartup(true,true,60000);state.Sample(60000);state.Sample(61020);
+            return state;
+        }
+        foreach(var (fraction,art) in new[]{(70,LocalMotionCells.TiltLeft),(80,LocalMotionCells.TiltRight)})
+        {
+            var state=Ready(fraction);
+            Check(state.Sample(66019).Pose==ReactionPose.Idle,"expanded gesture does not shorten quiet interval");
+            Check(state.Sample(66020) is {Pose:ReactionPose.MenuPeek,ArtworkCell:0} entry&&entry.Artwork==art,
+                "actual desktop factory selects existing tilt art without opening the menu");
+            Check(state.Sample(66140) is {ArtworkCell:1} held&&held.Artwork==art,"existing three-cell tilt timeline unchanged");
+            Check(state.Sample(66620) is {ArtworkCell:2} exit&&exit.Artwork==art,"existing tilt exit cell");
+            Check(state.Sample(66760).Pose==ReactionPose.Idle,"idle tilt ends normally even with menu closed");
+            Check(state.Sample(71760).Pose!=ReactionPose.MenuPeek,"shared cooldown prevents an immediate second tilt");
+        }
+        var available=Ready(70);
+        available.ObserveMenu(true,0,66010);
+        Check(available.Sample(66020).Pose==ReactionPose.MenuPeek&&available.Sample(68000).Pose==ReactionPose.Still,
+            "real menu event wins and stays held, rather than being replaced with an optional tilt");
+        available.ObserveMenu(false,0,68001);
+        Check(available.Sample(73000).Pose==ReactionPose.Idle,"menu close preserves fresh quiet interval");
+
+        var missing=CharacterReactionState.CreateDesktopRuntime(false,art=>art is not LocalMotionCells.TiltLeft and not LocalMotionCells.TiltRight,
+            (min,max)=>min==0?Math.Min(6,max-1):min);
+        missing.ObserveStartup(true,true,60000);missing.Sample(61020);
+        Check(missing.Sample(66020).Pose!=ReactionPose.MenuPeek,"missing tilt artwork never begins optional tilt");
+        var blocked=Ready(70);
+        blocked.ObservePanelInputHeld(true);
+        Check(blocked.Sample(66020).Pose==ReactionPose.Idle,"input prevents optional tilt");
+        blocked.SetEnabled(false,66021);
+        Check(blocked.Sample(70000).Pose==ReactionPose.Still,"disabled motion prevents optional tilt");
+    }
+
     public static void StandardIdlePlayback()
     {
         static CharacterReactionState Setup(int slot, Func<string, bool>? available = null)

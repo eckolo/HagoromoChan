@@ -1,0 +1,42 @@
+{
+  "groups": {
+    "mandatory_event": [
+      "ConversationOpened",
+      "ConversationClosed",
+      "AssistantArrival",
+      "SendFailed",
+      "SendAccepted",
+      "AppShutdown",
+      "InitialReady",
+      "MenuOpened",
+      "MascotConversationOpened",
+      "MascotConversationClosed"
+    ],
+    "background": [
+      "RestFallback",
+      "IdleBackground",
+      "ThinkingBackground",
+      "UnreadBackground"
+    ],
+    "optional_normal": [
+      "IdleBlink",
+      "IdleDoubleBlink",
+      "IdleGlanceLeft",
+      "IdleGlanceRight",
+      "IdleBreeze"
+    ],
+    "optional_unread": [
+      "UnreadBlink"
+    ],
+    "directed_gaze": [
+      "CursorLook",
+      "WindowLook"
+    ],
+    "observed_reader": [
+      "ReaderObserved"
+    ]
+  },
+  "trigger_count": 23,
+  "optional_count": 6,
+  "coverage": "classification only; not runtime selection quality"
+}

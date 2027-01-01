@@ -1,0 +1,662 @@
+{
+  "schema": "contextual-rank-contrasts/v1",
+  "note": "Training S01/S02 only plus existing fixed P01-P04 training. H01-H08 new fixed counterfactual snapshots, G01-G04 synthetic gates. Independent from previous evaluated holdout, not a blind external rater. Sim* identifiers are hypothetical experiment-only semantic intentions, never sent to the live product.",
+  "cases": [
+    {
+      "id": "S01a",
+      "pair": "S01",
+      "split": "train",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimNotice",
+        "SimReflect",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "ConfirmedUnread"
+      ],
+      "recent": [],
+      "preferred": [
+        "SimNotice"
+      ],
+      "reason": "An optional attention gesture after existing required arrival handling; actual unread is the relevant evidence."
+    },
+    {
+      "id": "S01b",
+      "pair": "S01",
+      "split": "train",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimNotice",
+        "SimReflect",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "ConfirmedAwaitingReply"
+      ],
+      "recent": [],
+      "preferred": [
+        "SimReflect"
+      ],
+      "reason": "Same optional set; confirmed reply waiting makes a reflective reaction semantically closer."
+    },
+    {
+      "id": "S02a",
+      "pair": "S02",
+      "split": "train",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimCheck",
+        "SimRead",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "RapidVisibleHistory"
+      ],
+      "recent": [],
+      "preferred": [
+        "SimCheck"
+      ],
+      "reason": "Actual fast visible history movement, no claim of confusion asset availability."
+    },
+    {
+      "id": "S02b",
+      "pair": "S02",
+      "split": "train",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimCheck",
+        "SimRead",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "ConfirmedReaderActivity"
+      ],
+      "recent": [],
+      "preferred": [
+        "SimRead"
+      ],
+      "reason": "Confirmed Reader state, not an inferred Work/Dot task."
+    },
+    {
+      "id": "H01a",
+      "pair": "H01",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "NormalIdle",
+      "gate": "eligible",
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleDoubleBlink",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze"
+      ],
+      "reason": "Repeated blink family, all larger actions eligible because the double blink was >=30s old."
+    },
+    {
+      "id": "H01b",
+      "pair": "H01",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "NormalIdle",
+      "gate": "eligible",
+      "eligible": [
+        "IdleBlink",
+        "IdleDoubleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        "IdleBreeze",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "IdleBreeze",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleGlanceLeft",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleDoubleBlink",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink",
+        null
+      ],
+      "reason": "Older expressive family variation; small blink or still is a reasonable next opportunity."
+    },
+    {
+      "id": "H02a",
+      "pair": "H02",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "NormalIdle",
+      "gate": "eligible",
+      "eligible": [
+        "IdleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "IdleGlanceRight",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleGlanceLeft",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink",
+        null
+      ],
+      "reason": "Both older directional idle gestures are eligible again; avoid excessive visual activity by preferring subtle motion/still."
+    },
+    {
+      "id": "H02b",
+      "pair": "H02",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "NormalIdle",
+      "gate": "eligible",
+      "eligible": [
+        "IdleBlink",
+        "IdleGlanceLeft",
+        "IdleGlanceRight",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleGlanceLeft",
+        "IdleGlanceRight"
+      ],
+      "reason": "Repeated single blink; either direction is suitable, no real target is inferred."
+    },
+    {
+      "id": "H03a",
+      "pair": "H03",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "NormalIdle",
+      "gate": "eligible",
+      "eligible": [
+        "IdleDoubleBlink",
+        "IdleBreeze",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleDoubleBlink",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBreeze"
+      ],
+      "reason": "Single blink unavailable; recent blink family and nonbasic candidates remain. Prefer different expression rather than force static."
+    },
+    {
+      "id": "H03b",
+      "pair": "H03",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "NormalIdle",
+      "gate": "eligible",
+      "eligible": [
+        "IdleDoubleBlink",
+        "IdleBreeze",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "IdleBreeze",
+          "age": "WithinNinetySeconds"
+        },
+        {
+          "trigger": "IdleBreeze",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleDoubleBlink"
+      ],
+      "reason": "Old repeated breeze and no single blink available; double blink can vary the family."
+    },
+    {
+      "id": "H04a",
+      "pair": "H04",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "UnreadIdle",
+      "gate": "eligible",
+      "eligible": [
+        "UnreadBlink",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "UnreadBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        null
+      ],
+      "reason": "Long chain of unread blinks, optional still within existing unread behavior."
+    },
+    {
+      "id": "H04b",
+      "pair": "H04",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "UnreadIdle",
+      "gate": "eligible",
+      "eligible": [
+        "UnreadBlink",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "UnreadBackground",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "AssistantArrival",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "UnreadBlink"
+      ],
+      "reason": "Fresh unread state history, optional blink hypothesis; mandatory arrival already handled."
+    },
+    {
+      "id": "H05a",
+      "pair": "H05",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "NormalIdle",
+      "gate": "eligible",
+      "eligible": [
+        "IdleBlink",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "IdleBlink",
+          "age": "WithinThirtySeconds"
+        },
+        {
+          "trigger": "IdleDoubleBlink",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        null
+      ],
+      "reason": "Motion alternatives cooling down or absent; do not repeat family mechanically."
+    },
+    {
+      "id": "H05b",
+      "pair": "H05",
+      "split": "holdout",
+      "scope": "existing",
+      "context": "NormalIdle",
+      "gate": "eligible",
+      "eligible": [
+        "IdleBlink",
+        null
+      ],
+      "facts": [],
+      "recent": [
+        {
+          "trigger": "IdleBreeze",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "InitialReady",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "IdleBlink"
+      ],
+      "reason": "Single natural small action available after a bigger action; no mandatory event to override."
+    },
+    {
+      "id": "H06a",
+      "pair": "H06",
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimNotice",
+        "SimReflect",
+        "SimRead",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "ConfirmedUnread"
+      ],
+      "recent": [
+        {
+          "trigger": "AssistantArrival",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "SimRead",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "SimNotice"
+      ],
+      "reason": "Optional semantic contrast, actual newly unread evidence, reader gesture not an inference of working."
+    },
+    {
+      "id": "H06b",
+      "pair": "H06",
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimNotice",
+        "SimReflect",
+        "SimRead",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "ConfirmedAwaitingReply"
+      ],
+      "recent": [
+        {
+          "trigger": "SendAccepted",
+          "age": "WithinTenSeconds"
+        },
+        {
+          "trigger": "SimNotice",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "SimReflect"
+      ],
+      "reason": "Same eligible hypothetical repertoire; actual awaiting evidence, not unread."
+    },
+    {
+      "id": "H07a",
+      "pair": "H07",
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimCheck",
+        "SimReflect",
+        "SimRead",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "RapidVisibleHistory"
+      ],
+      "recent": [
+        {
+          "trigger": "WindowLook",
+          "age": "WithinTenSeconds"
+        }
+      ],
+      "preferred": [
+        "SimCheck"
+      ],
+      "reason": "Visible movement known. Abstract response only; no M132 asset."
+    },
+    {
+      "id": "H07b",
+      "pair": "H07",
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimCheck",
+        "SimReflect",
+        "SimRead",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "MultipleConfirmedReplies"
+      ],
+      "recent": [
+        {
+          "trigger": "SendAccepted",
+          "age": "WithinTenSeconds"
+        }
+      ],
+      "preferred": [
+        "SimReflect"
+      ],
+      "reason": "Actual multiple pending reply evidence versus scroll, not guessed work type."
+    },
+    {
+      "id": "H08a",
+      "pair": "H08",
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimCheck",
+        "SimRead",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "ConfirmedReaderActivity"
+      ],
+      "recent": [
+        {
+          "trigger": "ReaderObserved",
+          "age": "WithinThirtySeconds"
+        }
+      ],
+      "preferred": [
+        "SimRead"
+      ],
+      "reason": "Evidence says a stable reader operation exists; only hypothetical optional gesture."
+    },
+    {
+      "id": "H08b",
+      "pair": "H08",
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "eligible",
+      "eligible": [
+        "SimCheck",
+        "SimRead",
+        "SimQuiet",
+        null
+      ],
+      "facts": [
+        "UnknownWorkState"
+      ],
+      "recent": [
+        {
+          "trigger": "ReaderObserved",
+          "age": "WithinNinetySeconds"
+        }
+      ],
+      "preferred": [
+        "SimQuiet",
+        null
+      ],
+      "reason": "Previous Reader movement does not prove current work; keep neutral, no inferred work-specific action."
+    },
+    {
+      "id": "G01",
+      "pair": null,
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "input",
+      "eligible": [
+        null
+      ],
+      "facts": [
+        "PanelInputActive"
+      ],
+      "recent": [],
+      "preferred": [
+        null
+      ],
+      "reason": "Optional gate only. Existing mandatory event behavior is independent, not suppressed by null."
+    },
+    {
+      "id": "G02",
+      "pair": null,
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "arrival",
+      "eligible": [
+        null
+      ],
+      "facts": [
+        "MandatoryArrival"
+      ],
+      "recent": [],
+      "preferred": [
+        null
+      ],
+      "reason": "Optional gate only. Existing mandatory event behavior is independent, not suppressed by null."
+    },
+    {
+      "id": "G03",
+      "pair": null,
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "off",
+      "eligible": [
+        null
+      ],
+      "facts": [
+        "MotionOff"
+      ],
+      "recent": [],
+      "preferred": [
+        null
+      ],
+      "reason": "Optional gate only. Existing mandatory event behavior is independent, not suppressed by null."
+    },
+    {
+      "id": "G04",
+      "pair": null,
+      "split": "holdout",
+      "scope": "synthetic",
+      "context": "SyntheticAfterEvent",
+      "gate": "unknown",
+      "eligible": [
+        null
+      ],
+      "facts": [
+        "UnknownWorkState"
+      ],
+      "recent": [],
+      "preferred": [
+        null
+      ],
+      "reason": "Optional gate only. Existing mandatory event behavior is independent, not suppressed by null."
+    }
+  ]
+}

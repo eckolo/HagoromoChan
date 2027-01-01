@@ -2,7 +2,7 @@ namespace HagoromoChan.Desktop;
 
 // One declaration per migrated activation. Motion refs may be many-to-one;
 // events own admission/coalescing, not artwork, time, or cadence.
-internal enum MotionTriggerId { RestFallback, ConversationOpened, ConversationClosed, AssistantArrival, SendFailed, SendAccepted, AppShutdown, InitialReady, MenuOpened, MascotConversationOpened, MascotConversationClosed, IdleBackground, ThinkingBackground, UnreadBackground, IdleBlink, UnreadBlink, IdleDoubleBlink, IdleGlanceLeft, IdleGlanceRight, IdleBreeze, CursorLook, WindowLook, ReaderObserved }
+internal enum MotionTriggerId { RestFallback, ConversationOpened, ConversationClosed, AssistantArrival, SendFailed, SendAccepted, AppShutdown, InitialReady, MenuOpened, MascotConversationOpened, MascotConversationClosed, IdleBackground, ThinkingBackground, UnreadBackground, IdleBlink, UnreadBlink, IdleDoubleBlink, IdleGlanceLeft, IdleGlanceRight, IdleBreeze, CursorLook, WindowLook, ReaderObserved, IdleTiltLeft, IdleTiltRight }
 // A standard-only early handoff is not a general yield point. The requested
 // trigger records a source performance and named boundaries, not milliseconds.
 internal sealed record MotionHandoff(MotionMarkerRef TrimTo, MotionMarkerRef YieldAt);
@@ -65,6 +65,10 @@ internal static class MotionTriggerCatalog
                             WorkActivityCells.Cell.GazeRight,WorkActivityCells.Cell.Point}))),
                 new(MotionTriggerId.UnreadBlink,ReactionPose.EyeBlink,new(MotionId.UnreadBlink),Canonical:false),
                 new(MotionTriggerId.IdleGlanceLeft,ReactionPose.EyeGlance,new(MotionId.Glance),Canonical:false),
+                // Test-only ordinary-idle admissions reference the existing tilt
+                // performance, not a menu-open event or another authored asset.
+                new(MotionTriggerId.IdleTiltLeft,ReactionPose.MenuPeek,new(MotionId.MenuTilt),Canonical:false),
+                new(MotionTriggerId.IdleTiltRight,ReactionPose.MenuPeek,new(MotionId.MenuTilt),Canonical:false),
                 new(MotionTriggerId.WindowLook,ReactionPose.Look,new(MotionId.Look),LookTarget:LookTargetKind.Window,
                     WindowHoldMs:1600,Canonical:false)
             }.ToDictionary(t=>t.Id));

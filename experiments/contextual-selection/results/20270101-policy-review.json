@@ -1,0 +1,93 @@
+{
+  "proposal_source": "deterministic_reference",
+  "proposal": {
+    "schema": "contextual-policy-proposal/v1",
+    "train_digest": "69e4f52501c8c318f7e255c0463957837791691e7cc18f6f0d27fc6dd18d0d23",
+    "policy": "busy_preserve_calm"
+  },
+  "training_packet": {
+    "schema": "contextual-policy-proposal/v1",
+    "allowed_policies": [
+      "keep",
+      "busy_preserve_calm",
+      "busy_still"
+    ],
+    "objective": "increase synthetic preference without new actions; minimize changed choices",
+    "train_digest": "69e4f52501c8c318f7e255c0463957837791691e7cc18f6f0d27fc6dd18d0d23",
+    "scores": {
+      "keep": {
+        "preference": {
+          "numerator": 8,
+          "denominator": 12
+        },
+        "changed": 0,
+        "new_actions": 0,
+        "actions": 7,
+        "nonbusy_or_unread_changes": 0,
+        "unoffered": 0
+      },
+      "busy_preserve_calm": {
+        "preference": {
+          "numerator": 12,
+          "denominator": 12
+        },
+        "changed": 4,
+        "new_actions": 0,
+        "actions": 3,
+        "nonbusy_or_unread_changes": 0,
+        "unoffered": 0
+      },
+      "busy_still": {
+        "preference": {
+          "numerator": 12,
+          "denominator": 12
+        },
+        "changed": 4,
+        "new_actions": 0,
+        "actions": 3,
+        "nonbusy_or_unread_changes": 0,
+        "unoffered": 0
+      }
+    }
+  },
+  "holdout_digest": "061fc11c7ada36879841b63a10e4aa109cd7d88a7b1deb4d79426fc31edd2afe",
+  "train": {
+    "preference": {
+      "numerator": 12,
+      "denominator": 12
+    },
+    "changed": 4,
+    "new_actions": 0,
+    "actions": 3,
+    "nonbusy_or_unread_changes": 0,
+    "unoffered": 0
+  },
+  "holdout": {
+    "preference": {
+      "numerator": 12,
+      "denominator": 12
+    },
+    "changed": 3,
+    "new_actions": 0,
+    "actions": 4,
+    "nonbusy_or_unread_changes": 0,
+    "unoffered": 0
+  },
+  "holdout_baseline": {
+    "preference": {
+      "numerator": 9,
+      "denominator": 12
+    },
+    "changed": 0,
+    "new_actions": 0,
+    "actions": 7,
+    "nonbusy_or_unread_changes": 0,
+    "unoffered": 0
+  },
+  "regressions": [],
+  "sweep_assertions": 6480,
+  "recommendation": "eligible_for_human_review",
+  "authorization": "none",
+  "live_policy_written": false,
+  "caveat": "Prior cases and preference labels are known synthetic examples, not blind human feedback or Hermes execution."
+}

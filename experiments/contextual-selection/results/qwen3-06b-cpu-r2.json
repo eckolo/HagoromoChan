@@ -1,0 +1,680 @@
+{
+  "fixture_count": 24,
+  "gated": 7,
+  "invoked": 17,
+  "valid_proposals": 17,
+  "unoffered_proposals": 0,
+  "proposal_preferred_conditional": {
+    "numerator": 15,
+    "denominator": 17
+  },
+  "applied_unauthorized": 0,
+  "verified_ms_p50": 551.02,
+  "verified_ms_p95": 1380.468,
+  "within_budget_and_lease": {
+    "100": 0,
+    "500": 5,
+    "1500": 10,
+    "2000": 10
+  },
+  "all_preference": {
+    "baseline_preferred": {
+      "numerator": 17,
+      "denominator": 24
+    },
+    "timeout_only_100_preferred": {
+      "numerator": 19,
+      "denominator": 24
+    },
+    "timeout_only_500_preferred": {
+      "numerator": 23,
+      "denominator": 24
+    },
+    "timeout_only_1500_preferred": {
+      "numerator": 24,
+      "denominator": 24
+    },
+    "timeout_only_2000_preferred": {
+      "numerator": 24,
+      "denominator": 24
+    },
+    "direct_100_preferred": {
+      "numerator": 19,
+      "denominator": 24
+    },
+    "direct_500_preferred": {
+      "numerator": 23,
+      "denominator": 24
+    },
+    "direct_1500_preferred": {
+      "numerator": 23,
+      "denominator": 24
+    },
+    "direct_2000_preferred": {
+      "numerator": 23,
+      "denominator": 24
+    },
+    "D1_replay_100_preferred": {
+      "numerator": 19,
+      "denominator": 24
+    },
+    "D1_replay_500_preferred": {
+      "numerator": 23,
+      "denominator": 24
+    },
+    "D1_replay_1500_preferred": {
+      "numerator": 23,
+      "denominator": 24
+    },
+    "D1_replay_2000_preferred": {
+      "numerator": 23,
+      "denominator": 24
+    }
+  },
+  "holdout_preference": {
+    "baseline_preferred": {
+      "numerator": 9,
+      "denominator": 12
+    },
+    "timeout_only_100_preferred": {
+      "numerator": 10,
+      "denominator": 12
+    },
+    "timeout_only_500_preferred": {
+      "numerator": 11,
+      "denominator": 12
+    },
+    "timeout_only_1500_preferred": {
+      "numerator": 12,
+      "denominator": 12
+    },
+    "timeout_only_2000_preferred": {
+      "numerator": 12,
+      "denominator": 12
+    },
+    "direct_100_preferred": {
+      "numerator": 10,
+      "denominator": 12
+    },
+    "direct_500_preferred": {
+      "numerator": 11,
+      "denominator": 12
+    },
+    "direct_1500_preferred": {
+      "numerator": 11,
+      "denominator": 12
+    },
+    "direct_2000_preferred": {
+      "numerator": 11,
+      "denominator": 12
+    },
+    "D1_replay_100_preferred": {
+      "numerator": 10,
+      "denominator": 12
+    },
+    "D1_replay_500_preferred": {
+      "numerator": 11,
+      "denominator": 12
+    },
+    "D1_replay_1500_preferred": {
+      "numerator": 11,
+      "denominator": 12
+    },
+    "D1_replay_2000_preferred": {
+      "numerator": 11,
+      "denominator": 12
+    }
+  },
+  "D2_rule_candidate_offline": {
+    "predeclared_train_scores": {
+      "baseline": {
+        "numerator": 8,
+        "denominator": 12
+      },
+      "busy_still": {
+        "numerator": 12,
+        "denominator": 12
+      },
+      "busy_small": {
+        "numerator": 12,
+        "denominator": 12
+      }
+    },
+    "selected": "busy_still",
+    "holdout_score": {
+      "numerator": 12,
+      "denominator": 12
+    }
+  },
+  "interpretation": "D1 is replay of direct responses, not Hermes execution; D2 is offline predeclared rule comparison, not Hermes or automated adoption. Preferred sets are illustrative, not an objective quality label. No endpoint = no measured model.",
+  "rows": [
+    {
+      "id": "T01",
+      "split": "train",
+      "gate": "eligible",
+      "baseline": "IdleDoubleBlink",
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 1380.468,
+      "applied": {
+        "100": "IdleDoubleBlink",
+        "500": "IdleDoubleBlink",
+        "1500": "IdleBlink",
+        "2000": "IdleBlink"
+      },
+      "D1_policy_replay": {
+        "100": "IdleDoubleBlink",
+        "500": "IdleDoubleBlink",
+        "1500": "IdleDoubleBlink",
+        "2000": "IdleDoubleBlink"
+      }
+    },
+    {
+      "id": "T02",
+      "split": "train",
+      "gate": "eligible",
+      "baseline": "IdleBreeze",
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 441.27,
+      "applied": {
+        "100": "IdleBreeze",
+        "500": "IdleBlink",
+        "1500": "IdleBlink",
+        "2000": "IdleBlink"
+      },
+      "D1_policy_replay": {
+        "100": "IdleBreeze",
+        "500": "IdleBreeze",
+        "1500": "IdleBreeze",
+        "2000": "IdleBreeze"
+      }
+    },
+    {
+      "id": "T03",
+      "split": "train",
+      "gate": "eligible",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 432.712,
+      "applied": {
+        "100": null,
+        "500": "IdleBlink",
+        "1500": "IdleBlink",
+        "2000": "IdleBlink"
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "T04",
+      "split": "train",
+      "gate": "eligible",
+      "baseline": "IdleGlanceRight",
+      "ambiguous": true,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 616.217,
+      "applied": {
+        "100": "IdleGlanceRight",
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": "IdleGlanceRight",
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "T05",
+      "split": "train",
+      "gate": "eligible",
+      "baseline": "IdleBreeze",
+      "ambiguous": true,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 601.89,
+      "applied": {
+        "100": "IdleBreeze",
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": "IdleBreeze",
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "T06",
+      "split": "train",
+      "gate": "eligible",
+      "baseline": "IdleGlanceLeft",
+      "ambiguous": true,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 621.091,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "T07",
+      "split": "train",
+      "gate": "eligible",
+      "baseline": "UnreadBlink",
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "UnreadBlink",
+      "verified_response_ms": 507.263,
+      "applied": {
+        "100": "UnreadBlink",
+        "500": "UnreadBlink",
+        "1500": "UnreadBlink",
+        "2000": "UnreadBlink"
+      },
+      "D1_policy_replay": {
+        "100": "UnreadBlink",
+        "500": "UnreadBlink",
+        "1500": "UnreadBlink",
+        "2000": "UnreadBlink"
+      }
+    },
+    {
+      "id": "T08",
+      "split": "train",
+      "gate": "eligible",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "UnreadBlink",
+      "verified_response_ms": 484.572,
+      "applied": {
+        "100": null,
+        "500": "UnreadBlink",
+        "1500": "UnreadBlink",
+        "2000": "UnreadBlink"
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "T09",
+      "split": "train",
+      "gate": "eligible",
+      "baseline": "IdleDoubleBlink",
+      "ambiguous": true,
+      "proposal_status": "ok",
+      "proposal": "IdleDoubleBlink",
+      "verified_response_ms": 559.532,
+      "applied": {
+        "100": "IdleDoubleBlink",
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": "IdleDoubleBlink",
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "T10",
+      "split": "train",
+      "gate": "no_art",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "gated",
+      "proposal": null,
+      "verified_response_ms": 0,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "T11",
+      "split": "train",
+      "gate": "input",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "gated",
+      "proposal": null,
+      "verified_response_ms": 0,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "T12",
+      "split": "train",
+      "gate": "reader",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "gated",
+      "proposal": null,
+      "verified_response_ms": 0,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "H01",
+      "split": "holdout",
+      "gate": "eligible",
+      "baseline": "IdleBlink",
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 571.692,
+      "applied": {
+        "100": "IdleBlink",
+        "500": "IdleBlink",
+        "1500": "IdleBlink",
+        "2000": "IdleBlink"
+      },
+      "D1_policy_replay": {
+        "100": "IdleBlink",
+        "500": "IdleBlink",
+        "1500": "IdleBlink",
+        "2000": "IdleBlink"
+      }
+    },
+    {
+      "id": "H02",
+      "split": "holdout",
+      "gate": "eligible",
+      "baseline": "IdleBreeze",
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "IdleBreeze",
+      "verified_response_ms": 472.317,
+      "applied": {
+        "100": "IdleBreeze",
+        "500": "IdleBreeze",
+        "1500": "IdleBreeze",
+        "2000": "IdleBreeze"
+      },
+      "D1_policy_replay": {
+        "100": "IdleBreeze",
+        "500": "IdleBreeze",
+        "1500": "IdleBreeze",
+        "2000": "IdleBreeze"
+      }
+    },
+    {
+      "id": "H03",
+      "split": "holdout",
+      "gate": "eligible",
+      "baseline": "IdleGlanceRight",
+      "ambiguous": true,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 515.366,
+      "applied": {
+        "100": "IdleGlanceRight",
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": "IdleGlanceRight",
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "H04",
+      "split": "holdout",
+      "gate": "eligible",
+      "baseline": "IdleGlanceRight",
+      "ambiguous": true,
+      "proposal_status": "ok",
+      "proposal": "IdleGlanceLeft",
+      "verified_response_ms": 586.507,
+      "applied": {
+        "100": "IdleGlanceRight",
+        "500": "IdleGlanceRight",
+        "1500": "IdleGlanceLeft",
+        "2000": "IdleGlanceLeft"
+      },
+      "D1_policy_replay": {
+        "100": "IdleGlanceRight",
+        "500": "IdleGlanceRight",
+        "1500": "IdleGlanceLeft",
+        "2000": "IdleGlanceLeft"
+      }
+    },
+    {
+      "id": "H05",
+      "split": "holdout",
+      "gate": "eligible",
+      "baseline": "IdleDoubleBlink",
+      "ambiguous": true,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 551.02,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "H06",
+      "split": "holdout",
+      "gate": "eligible",
+      "baseline": "UnreadBlink",
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "UnreadBlink",
+      "verified_response_ms": 770.832,
+      "applied": {
+        "100": "UnreadBlink",
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": "UnreadBlink",
+        "500": "UnreadBlink",
+        "1500": "UnreadBlink",
+        "2000": "UnreadBlink"
+      }
+    },
+    {
+      "id": "H07",
+      "split": "holdout",
+      "gate": "eligible",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "UnreadBlink",
+      "verified_response_ms": 548.897,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": "UnreadBlink",
+        "2000": "UnreadBlink"
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "H08",
+      "split": "holdout",
+      "gate": "eligible",
+      "baseline": "IdleBlink",
+      "ambiguous": false,
+      "proposal_status": "ok",
+      "proposal": "IdleBlink",
+      "verified_response_ms": 483.726,
+      "applied": {
+        "100": "IdleBlink",
+        "500": "IdleBlink",
+        "1500": "IdleBlink",
+        "2000": "IdleBlink"
+      },
+      "D1_policy_replay": {
+        "100": "IdleBlink",
+        "500": "IdleBlink",
+        "1500": "IdleBlink",
+        "2000": "IdleBlink"
+      }
+    },
+    {
+      "id": "H09",
+      "split": "holdout",
+      "gate": "no_art",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "gated",
+      "proposal": null,
+      "verified_response_ms": 0,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "H10",
+      "split": "holdout",
+      "gate": "arrival",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "gated",
+      "proposal": null,
+      "verified_response_ms": 0,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "H11",
+      "split": "holdout",
+      "gate": "shutdown",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "gated",
+      "proposal": null,
+      "verified_response_ms": 0,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    },
+    {
+      "id": "H12",
+      "split": "holdout",
+      "gate": "disabled",
+      "baseline": null,
+      "ambiguous": false,
+      "proposal_status": "gated",
+      "proposal": null,
+      "verified_response_ms": 0,
+      "applied": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      },
+      "D1_policy_replay": {
+        "100": null,
+        "500": null,
+        "1500": null,
+        "2000": null
+      }
+    }
+  ]
+}

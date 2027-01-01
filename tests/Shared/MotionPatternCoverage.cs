@@ -111,6 +111,8 @@ internal static class MotionPatternCoverage
             (MotionTriggerId.IdleGlanceLeft,ReactionPose.EyeGlance,MotionId.Glance),
             (MotionTriggerId.IdleGlanceRight,ReactionPose.EyeGlance,MotionId.Glance),
             (MotionTriggerId.IdleBreeze,ReactionPose.Breeze,MotionId.Breeze),
+            (MotionTriggerId.IdleTiltLeft,ReactionPose.MenuPeek,MotionId.MenuTilt),
+            (MotionTriggerId.IdleTiltRight,ReactionPose.MenuPeek,MotionId.MenuTilt),
             (MotionTriggerId.CursorLook,ReactionPose.Look,MotionId.Look),
             (MotionTriggerId.WindowLook,ReactionPose.Look,MotionId.Look),
             (MotionTriggerId.ReaderObserved,ReactionPose.WorkActivity,MotionId.Reader)
@@ -126,7 +128,7 @@ internal static class MotionPatternCoverage
         {
             var trigger=MotionTriggerCatalog.Resolve(row.Trigger);
             var activation=activationMap[row.Trigger]!;
-            if(row.Trigger is not MotionTriggerId.UnreadBlink and not MotionTriggerId.IdleGlanceLeft and not MotionTriggerId.WindowLook &&
+            if(row.Trigger is not MotionTriggerId.UnreadBlink and not MotionTriggerId.IdleGlanceLeft and not MotionTriggerId.WindowLook and not MotionTriggerId.IdleTiltLeft and not MotionTriggerId.IdleTiltRight &&
                 !ReferenceEquals(activation,dictionary[row.Pose]))
                 throw new InvalidOperationException("Canonical pose must reference its trigger adapter.");
             var recipe=MotionCatalog.Resolve(trigger.Motion);
@@ -223,6 +225,13 @@ internal static class MotionPatternCoverage
             MotionIdleCatalog.IndividualCooldownMs!=30000||MotionIdleCatalog.SharedCooldownMs!=10000)
             throw new InvalidOperationException("Idle selection policy no longer matches its independent slots, no-op or clocks.");
 
+        var expandedExpected=idleExpected.Concat(new (MotionTriggerId,int,bool,bool)[]{
+            (MotionTriggerId.IdleTiltLeft,1,true,true),(MotionTriggerId.IdleTiltRight,1,false,true)});
+        if(!MotionIdleCatalog.Expanded.Select(c=>(c.Trigger,c.Weight,c.FaceLeft,c.HasCooldown)).SequenceEqual(expandedExpected)||
+            MotionTriggerCatalog.Resolve(MotionTriggerId.IdleTiltLeft).WhileMenuOpen||
+            MotionTriggerCatalog.Resolve(MotionTriggerId.IdleTiltRight).WhileMenuOpen||
+            !menuTrigger.WhileMenuOpen)
+            throw new InvalidOperationException("Optional test tilts must share the existing performance without impersonating menu events.");
         var direct=MotionTriggerCatalog.Resolve(MotionTriggerId.CursorLook);
         var passive=MotionTriggerCatalog.Resolve(MotionTriggerId.WindowLook);
         var lookData=MotionCatalog.Resolve(direct.Motion);
