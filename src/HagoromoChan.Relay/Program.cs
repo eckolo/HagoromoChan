@@ -24,26 +24,24 @@ if (args is ["--mcp-stdio"] or ["--cloud-reader-stdio"])
 var managedSession = Environment.GetEnvironmentVariable(RuntimeControl.SessionVariable);
 bool prepareAttachments;
 bool? enableCloudConversations = null;
+bool enableAssistantContext = false;
+var localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HagoromoChan");
+var profileName = string.IsNullOrEmpty(managedSession) ? null : Environment.GetEnvironmentVariable(RuntimeControl.ProfileNameVariable);
+var legacyRoot = Environment.GetEnvironmentVariable("HAGOROMO_DATA_DIR");
 if (!string.IsNullOrEmpty(managedSession) &&
-    args is [RuntimeControl.ManagedAttachmentSetting, "on" or "off", RuntimeControl.ManagedCloudConversationsSetting, "on" or "off" or "inherit"])
+    RuntimeControl.TryParseManagedRelayArguments(args, out prepareAttachments, out enableCloudConversations, out enableAssistantContext))
 {
-    prepareAttachments = args[1] == "on";
-    enableCloudConversations = args[3] switch { "on" => true, "off" => false, _ => null };
-}
-else if (!string.IsNullOrEmpty(managedSession) &&
-    args is [RuntimeControl.ManagedAttachmentSetting, "on" or "off"])
-{
-    // The Launcher passes its resolved settings, not a second user-facing switch.
-    prepareAttachments = args[1] == "on";
+    // Settings are resolved by the launcher, and a second independent local
+    // profile check is required before enabling assistant state access.
 }
 else if (args.Length == 0 && string.IsNullOrEmpty(managedSession))
 {
     try
     {
-        var localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HagoromoChan");
-        var profile = RuntimeProfile.Resolve(localRoot, null, Environment.GetEnvironmentVariable("HAGOROMO_DATA_DIR"));
+        var profile = RuntimeProfile.Resolve(localRoot, null, legacyRoot);
         prepareAttachments = profile.AttachmentsEnabled;
         enableCloudConversations = profile.CloudConversationsEnabled;
+        enableAssistantContext = profile.AssistantContextEnabled;
     }
     catch (Exception error) when (error is ArgumentException or InvalidDataException)
     {
@@ -84,6 +82,10 @@ catch (Exception error) when (error is IOException or UnauthorizedAccessExceptio
     // existing Dot or normal SSP. Never print credential / scope data.
     Console.Error.WriteLine("クラウド会話読取の設定が無効です。読取は無効のまま通常接続を起動します。");
 }
+var contextActivation = new AssistantContextActivation(enableAssistantContext,
+    () => AssistantContextActivation.MatchesProfile(localRoot, profileName, legacyRoot, settings.DataDirectory) &&
+        CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(settings.ReadToken()), tokenBytes));
+var contextEnabled = contextActivation.Current().HasValue;
 var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>
 {
@@ -105,44 +107,38 @@ if (readerGrant is { } grant)
         service.GetRequiredService<CloudReaderGateway>()));
     builder.Services.AddHostedService<CloudReaderWakeDispatcher>();
 }
+if (contextEnabled)
+{
+    builder.Services.AddSingleton(new AssistantContextExchange(contextActivation.Current,
+        () => (Environment.TickCount64, DateTimeOffset.UtcNow)));
+    builder.Services.AddSingleton(service => new AssistantContextMcpHandler(
+        service.GetRequiredService<AssistantContextExchange>(), new WebhookClient()));
+    builder.Services.AddSingleton(service => new AssistantContextLocalService(
+        service.GetRequiredService<AssistantContextExchange>(), service.GetRequiredService<AssistantContextMcpHandler>(),
+        () => Environment.TickCount64));
+}
 if (prepareAttachments)
     builder.Services.AddSingleton<AttachmentPreparation>();
 builder.Services.AddSingleton<WebhookClient>();
 builder.Services.AddSingleton(service => new McpHandler(store, service.GetRequiredService<WebhookClient>(),
     service.GetRequiredService<ILogger<McpHandler>>(), prepareAttachments ? service.GetRequiredService<AttachmentPreparation>() : null,
     readerGrant?.SharedConnection == true ? service.GetRequiredService<CloudReaderMcpHandler>() : null,
-    () => readerGrant?.SharedConnection == true && readerGrant.IsStillConfigured(settings, localToken)));
+    () => readerGrant?.SharedConnection == true && readerGrant.IsStillConfigured(settings, localToken),
+    contextEnabled ? service.GetRequiredService<AssistantContextMcpHandler>() : null));
 builder.Services.AddHostedService<EventDispatcher>();
 builder.Services.AddHostedService<WorkWakeDispatcher>();
 var app = builder.Build();
 
 app.Use(async (context, next) =>
 {
-    if (context.Connection.RemoteIpAddress is null ||
-        !IPAddress.IsLoopback(context.Connection.RemoteIpAddress) ||
-        context.Request.Headers.ContainsKey("Origin"))
+    if (RelayAccessPolicy.Failure(context, tokenBytes,
+        authorization => readerGrant is { SharedConnection: false } &&
+            readerGrant.Matches(authorization) && readerGrant.IsStillConfigured(settings, localToken)) is int failure)
     {
-        context.Response.StatusCode = StatusCodes.Status403Forbidden;
-        return;
-    }
-
-    if (context.Request.Path != "/health")
-    {
-        var authorization = context.Request.Headers.Authorization.ToString();
-        var supplied = authorization.StartsWith("Bearer ", StringComparison.Ordinal)
-            ? Encoding.ASCII.GetBytes(authorization[7..]) : Array.Empty<byte>();
-        // The independent worker's local bearer is intentionally invalid
-        // for Dot and ordinary Desktop APIs (and vice versa).
-        var isReader = context.Request.Path.StartsWithSegments("/cloud-reader");
-        var authorized = isReader ? readerGrant is { SharedConnection: false } &&
-            readerGrant.Matches(authorization) && readerGrant.IsStillConfigured(settings, localToken) :
-            CryptographicOperations.FixedTimeEquals(supplied, tokenBytes);
-        if (!authorized)
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        context.Response.StatusCode = failure;
+        if (failure == StatusCodes.Status401Unauthorized)
             await context.Response.WriteAsJsonAsync(new ApiError("ローカル接続キーが一致しません。"));
-            return;
-        }
+        return;
     }
 
     context.Response.Headers.CacheControl = "no-store";
@@ -194,6 +190,7 @@ app.MapPost("/api/retry", (ChatStore store) =>
 
 app.MapCloudImportRoutes();
 app.MapCloudReadRoutes();
+if (contextEnabled) app.MapAssistantContextRoutes();
 
 if (readerGrant is { SharedConnection: false })
 {
@@ -246,4 +243,5 @@ app.MapPost("/mcp", async (HttpRequest request, McpHandler handler, Cancellation
 // Standalone Linux/Windows debug runs retain their existing console shutdown.
 using var managedStop = OperatingSystem.IsWindows()
     ? RuntimeControl.WatchStop(app.Lifetime.StopApplication) : null;
-await app.RunAsync();
+try { await app.RunAsync(); }
+finally { contextActivation.Revoke(); }

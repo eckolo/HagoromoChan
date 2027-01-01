@@ -28,6 +28,7 @@ internal static class RuntimeProfileChecks
                   "overlaid DataDirectory is relative to settings, not the working directory");
             Check(!Directory.Exists(shared), "resolving settings has no writes to the data directory");
             Check(!inherited.AttachmentsEnabled, "attachment transport is disabled by default");
+            Check(!inherited.AssistantContextEnabled, "assistant context is disabled by default");
             Check(inherited.CloudConversationsEnabled, "ordinary existing profiles enable cloud capability by default");
             File.WriteAllText(baseFile, """{"DataDirectory":"../shared data","AttachmentsEnabled":true}""");
             File.WriteAllText(profileFile, "{}");
@@ -61,6 +62,27 @@ internal static class RuntimeProfileChecks
             Reject(() => RuntimeProfile.Resolve(root, "develop", null), "cloud option requires a JSON boolean");
             File.WriteAllText(profileFile, """{"CloudConversationsEnabled":false,"cloudconversationsenabled":true}""");
             Reject(() => RuntimeProfile.Resolve(root, "develop", null), "duplicate cloud option");
+            File.WriteAllText(baseFile, """{"AssistantContextEnabled":true,"CloudConversationsEnabled":false,"AttachmentsEnabled":true}""");
+            File.WriteAllText(profileFile, "{}");
+            var context = RuntimeProfile.Resolve(root, "develop", null);
+            Check(context.AssistantContextEnabled && !context.CloudConversationsEnabled && context.AttachmentsEnabled,
+                "assistant context inherits independently");
+            var args = RuntimeControl.ManagedRelayArguments(context);
+            Check(RuntimeControl.ManagedRelayArguments(context with {AssistantContextEnabled=false}).SequenceEqual(args[..4]),
+                "normal default launcher command remains exactly the old four arguments");
+            Check(RuntimeControl.TryParseManagedRelayArguments(args, out var attachments, out var cloud, out var enabledContext) &&
+                attachments && cloud == false && enabledContext, "actual launcher arguments round-trip explicit opt-in");
+            Check(RuntimeControl.TryParseManagedRelayArguments(args[..2], out _, out var oldCloud, out var oldContext) &&
+                oldCloud is null && !oldContext, "legacy two flags cannot opt in");
+            Check(RuntimeControl.TryParseManagedRelayArguments(args[..4], out _, out oldCloud, out oldContext) &&
+                oldCloud == false && !oldContext, "legacy four flags cannot opt in");
+            Check(!RuntimeControl.TryParseManagedRelayArguments([..args[..5], "yes"], out _, out _, out _), "noncanonical opt-in rejected");
+            File.WriteAllText(profileFile, """{"AssistantContextEnabled":false}""");
+            Check(!RuntimeProfile.Resolve(root, "develop", null).AssistantContextEnabled, "explicit overlay off");
+            File.WriteAllText(profileFile, """{"AssistantContextEnabled":"true"}""");
+            Reject(() => RuntimeProfile.Resolve(root,"develop",null), "assistant context requires JSON boolean");
+            File.WriteAllText(profileFile, """{"AssistantContextEnabled":true,"assistantcontextenabled":false}""");
+            Reject(() => RuntimeProfile.Resolve(root,"develop",null), "duplicate assistant context option");
             File.WriteAllText(profileFile, """{"FutureOverlay":true,"AttachmentsEnabled":123}""");
             Reject(() => RuntimeProfile.Resolve(root, "develop", null), "an unknown key must not mask an invalid known value");
             File.WriteAllText(profileFile, """{"FutureOverlay":""");

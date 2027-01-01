@@ -21,6 +21,34 @@ public static class RuntimeControl
 {
     public const string ManagedAttachmentSetting = "--managed-attachments";
     public const string ManagedCloudConversationsSetting = "--managed-cloud-conversations";
+    public const string ManagedAssistantContextSetting = "--managed-assistant-context";
+    public const string ProfileNameVariable = "HAGOROMO_MANAGED_PROFILE";
+
+    public static string[] ManagedRelayArguments(RuntimeProfile profile)
+    {
+        string[] original = [ManagedAttachmentSetting, profile.AttachmentsEnabled ? "on" : "off",
+            ManagedCloudConversationsSetting, profile.CloudConversationsEnabled ? "on" : "off"];
+        // Keep the default command byte-for-byte compatible with older relays.
+        return profile.AssistantContextEnabled ? [..original, ManagedAssistantContextSetting, "on"] : original;
+    }
+
+    // Legacy launchers never opt into the new facility.
+    public static bool TryParseManagedRelayArguments(string[] args, out bool attachments,
+        out bool? cloudConversations, out bool assistantContext)
+    {
+        attachments = assistantContext = false; cloudConversations = null;
+        if (args is [ManagedAttachmentSetting, "on" or "off"])
+        { attachments = args[1] == "on"; return true; }
+        if (args is [ManagedAttachmentSetting, "on" or "off", ManagedCloudConversationsSetting, "on" or "off" or "inherit"] ||
+            args is [ManagedAttachmentSetting, "on" or "off", ManagedCloudConversationsSetting, "on" or "off" or "inherit",
+                ManagedAssistantContextSetting, "on" or "off"])
+        {
+            attachments = args[1] == "on";
+            cloudConversations = args[3] switch { "on" => true, "off" => false, _ => null };
+            assistantContext = args.Length == 6 && args[5] == "on"; return true;
+        }
+        return false;
+    }
     public const string SessionVariable = "HAGOROMO_MANAGED_SESSION";
     public const string StopVariable = "HAGOROMO_STOP_EVENT";
     public const string PipeVariable = "HAGOROMO_CONTROL_PIPE";

@@ -1,0 +1,90 @@
+namespace HagoromoChan.Contracts;
+
+// Same-machine view; authoritative monotonic values use host TickCount64 (not
+// a remote producer's clock). Exact V1 bytes, not a re-serialized object.
+public sealed record AssistantContextLocalLease(Guid OperationId, long ExpiresAtMs, byte[] SnapshotJson);
+public sealed record AssistantContextLocalView(bool Enabled, Guid? SessionId, Guid? PendingOperationId,
+    long ObservedAtMs, DateTimeOffset ObservedAtUtc, AssistantContextLocalLease? Lease);
+public static class AssistantContextHttp
+{
+    public const string Prefix = "/api/assistant-context";
+}
+
+// Desktop-side validation of a locally authenticated view. It never initiates
+// a query and does not let an identical poll renew a lease or revive a cleared
+// generation. Call serially on the owning dispatcher.
+public sealed class AssistantContextLocalObservation
+{
+    public const int MaxRoundTripMs = 2000;
+    private Guid session, operation;
+    private long generation, lastViewMs = -1, sourceExpiry;
+    private long? lastClockMs;
+    private DateTimeOffset lastClockUtc;
+    private byte[]? exact;
+    private AssistantContextLease? current;
+
+    public void Clear() => current = null;
+
+    private bool Clock(long nowMs, DateTimeOffset utc)
+    {
+        if (nowMs < 0 || nowMs > long.MaxValue - 300000 || utc.Offset != TimeSpan.Zero ||
+            lastClockMs is long previous && (nowMs < previous || utc < lastClockUtc ||
+                Math.Abs((utc - lastClockUtc).TotalMilliseconds - (nowMs - previous)) > AssistantContextCache.MaxClockDriftMs))
+        { Clear(); return false; }
+        lastClockMs = nowMs;
+        lastClockUtc = utc;
+        return true;
+    }
+
+    public bool Observe(AssistantContextLocalView? view, long sentMs, DateTimeOffset sentUtc,
+        long receivedMs, DateTimeOffset receivedUtc)
+    {
+        if (!Clock(receivedMs, receivedUtc) || view is null || sentMs < 0 || receivedMs < sentMs ||
+            receivedMs - sentMs > MaxRoundTripMs || sentUtc.Offset != TimeSpan.Zero || receivedUtc < sentUtc ||
+            Math.Abs((receivedUtc - sentUtc).TotalMilliseconds - (receivedMs - sentMs)) > AssistantContextCache.MaxClockDriftMs ||
+            view.ObservedAtUtc.Offset != TimeSpan.Zero || view.ObservedAtMs < sentMs || view.ObservedAtMs > receivedMs ||
+            view.ObservedAtUtc < sentUtc || view.ObservedAtUtc > receivedUtc || view.ObservedAtMs < lastViewMs)
+        { Clear(); return false; }
+        long previousView = lastViewMs;
+        lastViewMs = view.ObservedAtMs;
+        if (!view.Enabled || view.SessionId is not Guid nextSession || nextSession == Guid.Empty)
+        { Clear(); return false; }
+        if (nextSession != session)
+        {
+            if (session != Guid.Empty && view.ObservedAtMs <= previousView) { Clear(); return false; }
+            session = nextSession; operation = Guid.Empty; generation = 0; exact = null; current = null;
+        }
+        if (view.Lease is not { } lease || lease.OperationId == Guid.Empty || lease.SnapshotJson is null ||
+            !AssistantContextCodec.TryParse(lease.SnapshotJson, out var snapshot) || snapshot is null ||
+            snapshot.ObservedAtUtc > view.ObservedAtUtc || lease.ExpiresAtMs <= receivedMs ||
+            lease.ExpiresAtMs > view.ObservedAtMs + 1000L * snapshot.ValidForSeconds)
+        { Clear(); return false; }
+        var utcRemaining = (snapshot.ObservedAtUtc.AddSeconds(snapshot.ValidForSeconds) - receivedUtc).TotalMilliseconds;
+        if (utcRemaining <= 0) { Clear(); return false; }
+        var expiry = Math.Min(lease.ExpiresAtMs, receivedMs + (long)Math.Floor(utcRemaining));
+        if (expiry <= receivedMs) { Clear(); return false; }
+        if (snapshot.Generation < generation || snapshot.Generation == generation &&
+            (operation != lease.OperationId || exact is null || !lease.SnapshotJson.AsSpan().SequenceEqual(exact) ||
+             sourceExpiry != lease.ExpiresAtMs))
+        { Clear(); return false; }
+        if (snapshot.Generation == generation)
+        {
+            // Same bytes, same generation, same source deadline. A clock
+            // observation may shorten the local lease, never extend it.
+            if (current is null || receivedMs >= current.ExpiresAtMs) { Clear(); return false; }
+            if (expiry < current.ExpiresAtMs) current = new(snapshot, expiry);
+            return true;
+        }
+        generation = snapshot.Generation; operation = lease.OperationId; sourceExpiry = lease.ExpiresAtMs;
+        exact = (byte[])lease.SnapshotJson.Clone(); current = new(snapshot, expiry);
+        return true;
+    }
+
+    public AssistantContextLease? Current(long nowMs, DateTimeOffset utc)
+    {
+        if (!Clock(nowMs, utc) || current is not null &&
+            (nowMs >= current.ExpiresAtMs || utc >= current.Snapshot.ObservedAtUtc.AddSeconds(current.Snapshot.ValidForSeconds)))
+            Clear();
+        return current;
+    }
+}

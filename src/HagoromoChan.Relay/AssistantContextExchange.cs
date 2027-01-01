@@ -19,13 +19,15 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     private long deadlineMs;
     private Guid lastCompleted;
     private string? lastState;
+    private Guid leaseOperation;
+    private byte[]? leaseJson;
     private long? lastMs;
     private DateTimeOffset lastUtc;
 
     private void Clear()
     {
         registration = null; boundGrant = null; session = Guid.Empty; pending = null;
-        lastCompleted = Guid.Empty; lastState = null; lastMs = null; cache.Stop();
+        lastCompleted = Guid.Empty; lastState = null; lastMs = null; leaseOperation = Guid.Empty; leaseJson = null; cache.Stop();
     }
 
     private bool Check()
@@ -41,7 +43,7 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
         if (pending is not null && (ms >= deadlineMs || utc >= pending.DeadlineUtc))
         {
             cache.Cancel(session, pending.OperationId, ms, utc);
-            pending = null;
+            leaseOperation = Guid.Empty; leaseJson = null; pending = null;
         }
         return true;
     }
@@ -138,22 +140,43 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
             if (lastCompleted == operation)
             {
                 if (lastState != state)
-                { cache.InvalidateCurrent(); return AssistantContextReceipt.Conflict; }
-                return state == "available" ? cache.Accept(session, operation, json!, ms, utc)
-                    : AssistantContextReceipt.Duplicate;
+                { cache.InvalidateCurrent(); leaseOperation = Guid.Empty; leaseJson = null; return AssistantContextReceipt.Conflict; }
+                if (state != "available") return AssistantContextReceipt.Duplicate;
+                var duplicate = cache.Accept(session, operation, json!, ms, utc);
+                if (duplicate != AssistantContextReceipt.Duplicate) { leaseOperation = Guid.Empty; leaseJson = null; }
+                return duplicate;
             }
             pending = null;
             if (state == "available")
             {
                 var receipt = cache.Accept(session, operation, json!, ms, utc);
                 if (receipt == AssistantContextReceipt.Accepted)
-                { lastCompleted = operation; lastState = state; }
+                { lastCompleted = operation; lastState = state; leaseOperation = operation; leaseJson = (byte[])json!.Clone(); }
+                else { leaseOperation = Guid.Empty; leaseJson = null; }
                 return receipt;
             }
+            leaseOperation = Guid.Empty; leaseJson = null;
             if (!cache.Cancel(session, operation, ms, utc)) return AssistantContextReceipt.Stale;
             if (state == "not_authorized") { deniedGrant = boundGrant; Clear(); return AssistantContextReceipt.Accepted; }
             lastCompleted = operation; lastState = state;
             return AssistantContextReceipt.Accepted;
+        }
+    }
+
+    public AssistantContextLocalView LocalView()
+    {
+        lock (gate)
+        {
+            var active = Check();
+            var (ms, utc) = clock();
+            var enabled = CurrentGrant().HasValue;
+            if (!enabled) { Clear(); return new(false, null, null, ms, utc, null); }
+            var current = active ? cache.Current(ms, utc) : null;
+            if (current is null) { leaseOperation = Guid.Empty; leaseJson = null; }
+            var lease = current is not null && leaseJson is not null && leaseOperation != Guid.Empty
+                ? new AssistantContextLocalLease(leaseOperation, current.ExpiresAtMs, (byte[])leaseJson.Clone()) : null;
+            return new(enabled, active ? session : null, active ? pending?.OperationId : null,
+                ms, utc, lease);
         }
     }
 

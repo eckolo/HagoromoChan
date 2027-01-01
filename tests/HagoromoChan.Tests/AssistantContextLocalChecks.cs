@@ -1,0 +1,191 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using HagoromoChan.Contracts;
+using HagoromoChan.Relay;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+internal static class AssistantContextLocalChecks
+{
+    private static void Check(bool ok, string reason) { if (!ok) throw new InvalidOperationException(reason); }
+    private sealed class Fixture : WebhookClient
+    {
+        public int Verifies, Sends;
+        public AssistantContextWake? Wake;
+        public override Task VerifyAsync(Subscription registration, CancellationToken token)
+        { Verifies++; return Task.CompletedTask; }
+        internal override Task SendAssistantContextWakeAsync(Subscription registration, AssistantContextWake wake, CancellationToken token)
+        { Sends++; Wake=wake; return Task.CompletedTask; }
+    }
+
+    public static void ActivationAndObservation()
+    {
+        var directory = Path.Combine(Path.GetTempPath(),"assistant-context-settings-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(directory,"settings"));
+        var file = Path.Combine(directory,"settings","appsettings.json");
+        try
+        {
+            File.WriteAllText(file, """{"AssistantContextEnabled":true}""");
+            bool Configured()=>AssistantContextActivation.MatchesProfile(directory,null,null,directory);
+            var off = new AssistantContextActivation(false,Configured);
+            Check(off.Current() is null, "startup off cannot be remotely enabled");
+            var on = new AssistantContextActivation(true,Configured);
+            var epoch = on.Current(); Check(epoch is not null && on.Current()==epoch, "stable local epoch");
+            File.WriteAllText(file,"""{"AssistantContextEnabled":false}""");
+            Check(on.Current() is null,"observed opt-out revokes");
+            File.WriteAllText(file,"""{"AssistantContextEnabled":true}""");
+            Check(on.Current() is null && new AssistantContextActivation(true,Configured).Current()!=epoch,
+                "same process does not silently reactivate; restart gets fresh epoch");
+            var malformed = new AssistantContextActivation(true,Configured);
+            File.WriteAllText(file,"""{"AssistantContextEnabled":"true"}""");
+            Check(malformed.Current() is null,"malformed profile fails closed");
+            File.WriteAllText(file,"""{"AssistantContextEnabled":true,"DataDirectory":"../other"}""");
+            Check(new AssistantContextActivation(true,Configured).Current() is null,"changed data root invalidates");
+        }
+        finally { Directory.Delete(directory,true); }
+
+        DateTimeOffset start = new(2027,1,1,0,0,0,TimeSpan.Zero);
+        var session=Guid.NewGuid(); var operation=Guid.NewGuid();
+        byte[] snapshot = Snapshot(start,1);
+        AssistantContextLocalView View(long at, byte[] bytes, long expires=180000, Guid? s=null, Guid? op=null) =>
+            new(true,s??session,null,at,start.AddMilliseconds(at),new(op??operation,expires,bytes));
+        var reader=new AssistantContextLocalObservation();
+        bool Observe(AssistantContextLocalView view,long sent,long received) => reader.Observe(view,sent,start.AddMilliseconds(sent),received,start.AddMilliseconds(received));
+        Check(Observe(View(1000,snapshot),999,1001),"same-host observation accepted");
+        var lease=reader.Current(1001,start.AddMilliseconds(1001));
+        Check(lease?.Snapshot.Generation==1 && lease.ExpiresAtMs==180000,"exact validated snapshot and original expiry");
+        Check(Observe(View(2000,snapshot),1999,2001)&&ReferenceEquals(lease,reader.Current(2001,start.AddMilliseconds(2001))),"identical view does not replace or renew lease");
+        Check(!Observe(View(3000,snapshot,180001),2999,3001)&&reader.Current(3001,start.AddMilliseconds(3001)) is null,"extended deadline conflict clears");
+        Check(!Observe(View(4000,snapshot),3999,4001),"cleared generation not revived");
+        var newer=Snapshot(start.AddMilliseconds(5000),2); var op2=Guid.NewGuid();
+        Check(Observe(View(5000,newer,185000,op:op2),4999,5001),"new generation gives fresh lease");
+        Check(reader.Current(185000,start.AddMilliseconds(185000)) is null,"no access at expiry");
+        var other=Guid.NewGuid(); var latest=Snapshot(start.AddMilliseconds(186000),1);
+        Check(Observe(View(186000,latest,366000,other,Guid.NewGuid()),185999,186001),"later process session resets generation boundary");
+        Check(!Observe(View(5000,newer,185000,op:op2),186002,186003),"old HTTP view cannot resurrect old session");
+        var invalid=new AssistantContextLocalObservation();
+        Check(!invalid.Observe(View(1000,snapshot),0,start,4000,start.AddMilliseconds(4000)),"slow HTTP reply rejected");
+        var disabled=new AssistantContextLocalObservation();
+        Check(!disabled.Observe(View(1000,snapshot) with { Enabled=false },999,start.AddMilliseconds(999),1001,start.AddMilliseconds(1001))&&
+            disabled.Current(1001,start.AddMilliseconds(1001)) is null,"disabled view never yields lease");
+    }
+
+    private static byte[] Snapshot(DateTimeOffset utc, int generation) =>
+        JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema_version=1, generation, observed_at_utc=utc.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'"),
+            valid_for_seconds=180, coverage="partial",
+            work=new { active_known=1, waiting_owner_known=0, waiting_external_known=2, queued_known=(int?)null, scheduled_known=(int?)null,
+                phase="verification",phase_evidence="self_observed",recent_outcome="unknown" },
+            expression=new { origin="persona_estimate",valence=60,energy=40,focus=80,tension=25,engagement=50,curiosity=65,satisfaction=(int?)null }
+        });
+
+    public static void HttpRoundTrip()=>HttpRoundTripAsync().GetAwaiter().GetResult();
+    private static async Task HttpRoundTripAsync()
+    {
+        var token=new string('a',64); var key=Encoding.ASCII.GetBytes(token);
+        var epoch=DateTimeOffset.UtcNow; long clock=0;
+        DateTimeOffset Utc()=>epoch.AddMilliseconds(clock);
+        bool enabled=true;
+        var activation=new AssistantContextActivation(true,()=>enabled);
+        var exchange=new AssistantContextExchange(activation.Current,()=> (clock,Utc()));
+        var fixture=new Fixture();
+        using var context=new AssistantContextMcpHandler(exchange,fixture);
+        var local=new AssistantContextLocalService(exchange,context,()=>clock);
+        using var store=new ChatStore(":memory:");
+        using var normal=new Fixture();
+        var handler=new McpHandler(store,normal,null,null,assistantContext:context);
+        var ordinaryStatus=store.GetStatus();
+        var builder=WebApplication.CreateBuilder(Array.Empty<string>());
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(server=>server.Listen(IPAddress.Loopback,0));
+        builder.Services.AddSingleton(local);
+        await using var app=builder.Build();
+        app.Use(async (http,next)=>
+        {
+            if (RelayAccessPolicy.Failure(http,key,auth=>auth=="Bearer reader") is int error) { http.Response.StatusCode=error; return; }
+            http.Response.Headers.CacheControl="no-store";
+            await next();
+        });
+        app.MapAssistantContextRoutes();
+        app.MapPost("/mcp", async (HttpRequest request)=>
+        {
+            using var doc=await JsonDocument.ParseAsync(request.Body);
+            return Results.Json(await handler.HandleAsync(doc.RootElement,CancellationToken.None));
+        });
+        await app.StartAsync();
+        try
+        {
+            var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var client=new HttpClient(new SocketsHttpHandler { AllowAutoRedirect=false,UseProxy=false }) { BaseAddress=new Uri(address) };
+            var prefix=AssistantContextHttp.Prefix;
+            async Task<HttpResponseMessage> Call(HttpMethod method,string path,string? auth= "valid",bool origin=false,HttpContent? body=null)
+            {
+                using var request=new HttpRequestMessage(method,path) { Content=body };
+                if (auth is not null) request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",auth=="valid"?token:auth);
+                if (origin) request.Headers.Add("Origin","https://example.invalid");
+                return await client.SendAsync(request);
+            }
+            async Task<JsonElement> Rpc(string method,object args)
+            {
+                using var response=await Call(HttpMethod.Post,"/mcp",body:JsonContent.Create(new { jsonrpc="2.0",id=1,method,@params=args }));
+                return await response.Content.ReadFromJsonAsync<JsonElement>();
+            }
+            async Task<AssistantContextLocalView> View()
+            {
+                using var response=await Call(HttpMethod.Get,prefix+"/view");
+                Check(response.StatusCode==HttpStatusCode.OK && response.Headers.CacheControl?.NoStore==true,"authenticated no-store view");
+                return (await response.Content.ReadFromJsonAsync<AssistantContextLocalView>())!;
+            }
+            using(var unauth=await Call(HttpMethod.Get,prefix+"/view",null))
+                Check(unauth.StatusCode==HttpStatusCode.Unauthorized,"local bearer required");
+            using(var wrong=await Call(HttpMethod.Post,prefix+"/request","reader"))
+                Check(wrong.StatusCode==HttpStatusCode.Unauthorized,"independent Reader credential not local context grant");
+            using(var origin=await Call(HttpMethod.Get,prefix+"/view",origin:true))
+                Check(origin.StatusCode==HttpStatusCode.Forbidden,"browser Origin denied");
+            using(var before=await Call(HttpMethod.Post,prefix+"/request"))
+                Check(before.StatusCode==HttpStatusCode.Forbidden && fixture.Sends==0,"no wake before verified subscription");
+            Check((await View()).Lease is null,"view cannot dispatch");
+            var subscribe=await Rpc("events/subscribe",new { name=AssistantContextMcpHandler.EventName,arguments=new { channel_id=AssistantContextMcpHandler.ChannelId },
+                delivery=new {mode="webhook",url="https://example.com/assistant-test",secret="whsec_"+Convert.ToBase64String(new byte[32])} });
+            Check(subscribe.TryGetProperty("result",out _) && fixture.Verifies==1,"independently verified subscription via real MCP route");
+            using(var extra=await Call(HttpMethod.Post,prefix+"/request?callback=https://example.invalid"))
+                Check(extra.StatusCode==HttpStatusCode.BadRequest,"query cannot supply callback");
+            using(var body=await Call(HttpMethod.Post,prefix+"/request",body:JsonContent.Create(new { action="wake" })))
+                Check(body.StatusCode==HttpStatusCode.BadRequest && fixture.Sends==0,"arbitrary body rejected");
+            using(var request=await Call(HttpMethod.Post,prefix+"/request"))
+                Check(request.StatusCode==HttpStatusCode.Accepted && fixture.Sends==1,"one locally authenticated HTTP query");
+            Check(fixture.Wake is not null && (await View()).PendingOperationId==fixture.Wake.OperationId,"view reports real pending ID without wake");
+            var wake=fixture.Wake!;
+            using(var repeated=await Call(HttpMethod.Post,prefix+"/request"))
+                Check(repeated.StatusCode==HttpStatusCode.TooManyRequests && fixture.Sends==1,"five-minute window prevents replay");
+            clock=1000;
+            using var snap=JsonDocument.Parse(Snapshot(Utc(),1));
+            var answer=await Rpc("tools/call",new { name="complete_assistant_context",arguments=new {
+                session_id=wake.SessionId,operation_id=wake.OperationId,state="available",snapshot=snap.RootElement } });
+            Check(answer.TryGetProperty("result",out _),"result on exact MCP route accepted");
+            var view=await View();
+            Check(view.SessionId==wake.SessionId&&view.Lease?.OperationId==wake.OperationId && view.Lease.ExpiresAtMs==180000 &&
+                  view.Lease.SnapshotJson.SequenceEqual(Encoding.UTF8.GetBytes(snap.RootElement.GetRawText())),"exact accepted payload and deadline on local HTTP");
+            clock=2000;
+            var same=await View();
+            Check(same.Lease?.ExpiresAtMs==view.Lease!.ExpiresAtMs && same.Lease.SnapshotJson.SequenceEqual(view.Lease.SnapshotJson)
+                && fixture.Sends==1 && store.GetStatus()==ordinaryStatus,"poll no renewal, no extra wake, no conversation effects");
+            enabled=false;
+            Check((await View()) is {Enabled:false,SessionId:null,Lease:null},"active profile revocation invalidates view");
+            enabled=true;
+            Check((await View()) is {Enabled:false,SessionId:null,Lease:null},"latched until restart");
+            using(var stopped=await Call(HttpMethod.Post,prefix+"/request"))
+                Check(stopped.StatusCode==HttpStatusCode.Forbidden,"revoked request refused");
+        }
+        finally { await app.StopAsync(); }
+    }
+}

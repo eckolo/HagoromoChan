@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace HagoromoChan.Contracts;
 
-public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile, string? ProfileFile, bool AttachmentsEnabled, bool CloudConversationsEnabled = true)
+public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile, string? ProfileFile, bool AttachmentsEnabled, bool CloudConversationsEnabled = true, bool AssistantContextEnabled = false)
 {
     public static RuntimeProfile Resolve(string localRoot, string? profile, string? legacyRoot)
     {
@@ -21,14 +21,15 @@ public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile,
         var root = overrideSettings.DataDirectory ?? baseSettings.DataDirectory;
         var attachments = overrideSettings.AttachmentsEnabled ?? baseSettings.AttachmentsEnabled ?? false;
         var cloudConversations = overrideSettings.CloudConversationsEnabled ?? baseSettings.CloudConversationsEnabled ?? true;
+        var assistantContext = overrideSettings.AssistantContextEnabled ?? baseSettings.AssistantContextEnabled ?? false;
         if (!hasBase && overlay is null && !string.IsNullOrWhiteSpace(legacyRoot))
             root = Path.GetFullPath(legacyRoot);
         if (root is not null && Path.IsPathRooted(root) && !Path.IsPathFullyQualified(root))
             throw new InvalidDataException("DataDirectory must be absolute or relative to the settings directory.");
-        return new(Path.GetFullPath(root ?? localRoot, dir), profile, hasBase ? defaults : null, overlay, attachments, cloudConversations);
+        return new(Path.GetFullPath(root ?? localRoot, dir), profile, hasBase ? defaults : null, overlay, attachments, cloudConversations, assistantContext);
     }
 
-    private static (string? DataDirectory, bool? AttachmentsEnabled, bool? CloudConversationsEnabled) Read(string path)
+    private static (string? DataDirectory, bool? AttachmentsEnabled, bool? CloudConversationsEnabled, bool? AssistantContextEnabled) Read(string path)
     {
         try
         {
@@ -37,6 +38,7 @@ public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile,
             string? root = null;
             bool? attachments = null;
             bool? cloudConversations = null;
+            bool? assistantContext = null;
             foreach (var item in json.RootElement.EnumerateObject())
             {
                 if (item.Name.Equals("DataDirectory", StringComparison.OrdinalIgnoreCase))
@@ -59,9 +61,15 @@ public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile,
                         throw new JsonException();
                     cloudConversations = item.Value.GetBoolean();
                 }
+                else if (item.Name.Equals("AssistantContextEnabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (assistantContext is not null || item.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        throw new JsonException();
+                    assistantContext = item.Value.GetBoolean();
+                }
                 // Newer versions may add settings. Unknown keys cannot affect an older runtime.
             }
-            return (root, attachments, cloudConversations);
+            return (root, attachments, cloudConversations, assistantContext);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

@@ -51,6 +51,40 @@ internal sealed class RelayClient : IDisposable
             ?? throw new InvalidDataException("クラウド履歴の応答が空です。");
     }
 
+    // Explicit local context trial; never called by ordinary message polling.
+    public async Task<AssistantContextLocalView?> GetAssistantContextViewAsync(CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, AssistantContextHttp.Prefix + "/view");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+            await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
+        using var result = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (result.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) return null;
+        result.EnsureSuccessStatusCode();
+        const int maximumViewBytes = 16384;
+        if (result.Content.Headers.ContentLength > maximumViewBytes) throw new InvalidDataException("Assistant state view is too large.");
+        await using var stream = await result.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var block = new byte[4096];
+        int read;
+        while ((read = await stream.ReadAsync(block, cancellationToken).ConfigureAwait(false)) != 0)
+        {
+            if (buffer.Length + read > maximumViewBytes) throw new InvalidDataException("Assistant state view is too large.");
+            buffer.Write(block, 0, read);
+        }
+        return JsonSerializer.Deserialize<AssistantContextLocalView>(buffer.ToArray(), new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ?? throw new InvalidDataException("Assistant state view is empty.");
+    }
+
+    public async Task<HttpStatusCode> RequestAssistantContextAsync(CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, AssistantContextHttp.Prefix + "/request");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+            await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
+        using var result = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        // Do not retry an uncertain dispatch. Observe the independent view.
+        return result.StatusCode;
+    }
+
     public Task<CloudReaderActivitySnapshot> GetCloudReaderActivityAsync(CancellationToken cancellationToken) =>
         SendAsync<CloudReaderActivitySnapshot>(HttpMethod.Get, CloudReadHttp.Prefix + "/activity", null, cancellationToken);
 
