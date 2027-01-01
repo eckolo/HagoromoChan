@@ -1216,6 +1216,187 @@ internal static class CharacterReactionTests
         Check(timeouts.Choose(10099,_=>true) is null && actualDraws==1,"timeout starts a fresh full quiet interval");
     }
 
+    public static void ContextualRankOnlyInference()
+    {
+        // Independent expectations: normal repertoire before expanded tilt,
+        // and the unread-front blink from the unread artwork, not from a
+        // model-generated list. A controlled backend is not a real LLM run.
+        MotionTriggerId[] ordinary = [MotionTriggerId.IdleBlink, MotionTriggerId.IdleDoubleBlink,
+            MotionTriggerId.IdleGlanceLeft, MotionTriggerId.IdleGlanceRight, MotionTriggerId.IdleBreeze];
+        foreach(var sole in ordinary)
+        {
+            var unused = new ContextualTestProvider();
+            int draws = 0;
+            var selection = new IdleReactionSelection((min,_)=>{if(min==0)++draws;return min;}, unused,
+                inferencePurpose:ContextualInferencePurpose.RankOnly);
+            selection.Choose(0,c=>c.Trigger==sole);
+            Check(selection.Choose(5000,c=>c.Trigger==sole)?.Trigger==sole && draws==1 && unused.Calls==0,
+                "one eligible motion is synchronous, even with an installed rank-only adapter");
+        }
+        {
+            var unused = new ContextualTestProvider();
+            var none = new IdleReactionSelection((min,_)=>min,unused,inferencePurpose:ContextualInferencePurpose.RankOnly);
+            none.Choose(0,_=>false);
+            Check(none.Choose(5000,_=>false)==null && unused.Calls==0,"unavailable artwork stays local no-action");
+        }
+        {
+            // The first local draw is explicitly still. A model must not
+            // create a gesture from that result, even with five assets.
+            var controlled = new ContextualTestProvider();
+            int draws=0;
+            var selection = new IdleReactionSelection((min,max)=>min==0 && ++draws==1?max-1:min,controlled,
+                inferencePurpose:ContextualInferencePurpose.RankOnly);
+            selection.Choose(0,_=>true);
+            Check(selection.Choose(5000,_=>true)==null && draws==1 && controlled.Calls==0,"local still is not offered");
+            Check(selection.Choose(9999,_=>true)==null && draws==1,"still restarts the existing interval");
+            Check(selection.Choose(10000,_=>true)==null && draws==2,"a later admitted motion can be ranked");
+            var offer=controlled.WaitStarted();
+            Check(offer.Purpose==ContextualInferencePurpose.RankOnly &&
+                offer.Candidates.SequenceEqual(ordinary.Select(x=>(MotionTriggerId?)x)),"rank request contains only playable alternatives");
+            controlled.Complete(offer,MotionTriggerId.IdleGlanceRight);
+            Check(SpinWait.SpinUntil(()=>selection.ContextualInferenceCompleted,5000),"rank response completed");
+            Check(selection.Choose(10001,_=>true)?.Trigger==MotionTriggerId.IdleGlanceRight && draws==2,
+                "eligible ranking changes only the admitted motion, with no redraw");
+        }
+        {
+            var controlled=new ContextualTestProvider();int draws=0;
+            var selection=new IdleReactionSelection((min,_)=>min==0&&++draws==1?2:min,controlled,
+                inferencePurpose:ContextualInferencePurpose.RankOnly);
+            selection.Choose(0,_=>true);selection.Choose(5000,_=>true);
+            var offer=controlled.WaitStarted();controlled.Complete(offer,MotionTriggerId.IdleDoubleBlink);
+            Check(SpinWait.SpinUntil(()=>selection.ContextualInferenceCompleted,5000),"cooldown setup ranking completed");
+            Check(selection.Choose(5001,_=>true)?.Trigger==MotionTriggerId.IdleDoubleBlink,"real non-basic motion admitted");
+            selection.End(5456,5456);selection.Choose(5456,_=>true);
+            Check(selection.Choose(10456,_=>true)?.Trigger==MotionTriggerId.IdleBlink&&controlled.Calls==1&&draws==2,
+                "shared cooldown leaves a single blink and never submits a second rank offer");
+        }
+        {
+            var unused=new ContextualTestProvider();
+            var boundary=new ContextualInferenceBoundary(unused,purpose:ContextualInferencePurpose.RankOnly);
+            Check(boundary.Select(100,1,1000,ContextualSelectionContext.UnreadIdle,MotionTriggerId.UnreadBlink,
+                [MotionTriggerId.UnreadBlink])==new ContextualSelectionResult(true,MotionTriggerId.UnreadBlink)&&unused.Calls==0,
+                "boundary independently refuses to query for a sole motion");
+            Check(boundary.Select(100,1,1000,ContextualSelectionContext.NormalIdle,null,
+                [MotionTriggerId.IdleBlink,null])==new ContextualSelectionResult(true,null)&&unused.Calls==0,
+                "malformed rank offer cannot make a local still choice actionable");
+        }
+        foreach(MotionTriggerId? invalid in new MotionTriggerId?[]{null,MotionTriggerId.AssistantArrival,MotionTriggerId.UnreadBlink})
+        {
+            var controlled=new ContextualTestProvider();
+            var selection=new IdleReactionSelection((min,_)=>min,controlled,inferencePurpose:ContextualInferencePurpose.RankOnly);
+            selection.Choose(0,_=>true);selection.Choose(5000,_=>true);
+            var offer=controlled.WaitStarted();controlled.Complete(offer,invalid);
+            Check(SpinWait.SpinUntil(()=>selection.ContextualInferenceCompleted,5000),"invalid rank response completed");
+            Check(selection.Choose(5001,_=>true)?.Trigger==MotionTriggerId.IdleBlink,
+                "null and out-of-repertoire rank responses cannot suppress or replace the local choice");
+        }
+        {
+            var slow=new ContextualTestProvider();
+            var selection=new IdleReactionSelection((min,_)=>min,slow,inferencePurpose:ContextualInferencePurpose.RankOnly);
+            selection.Choose(0,_=>true);selection.Choose(5000,_=>true);
+            var offer=slow.WaitStarted();
+            Check(selection.Choose(5100,_=>true)?.Trigger==MotionTriggerId.IdleBlink,"rank timeout retains the local motion");
+            slow.Complete(offer,MotionTriggerId.IdleBreeze);
+        }
+        {
+            // Actual CharacterReactionState entry for unread: only a single
+            // optional blink; even if the provider exists, all existing timing
+            // and the next gaze stay exactly local. No normal-idle ranking.
+            var unused=new ContextualTestProvider();
+            var state=new CharacterReactionState(nextRandom:(min,max)=>min==0?min:max-1,
+                idleArtworkAvailable:art=>art==CharacterReactionState.UnreadBlinkArtwork,
+                contextualInference:unused,inferencePurpose:ContextualInferencePurpose.RankOnly);
+            state.ObserveStartup(true,true,0);state.SetUnread(true,1020);
+            Check(state.Sample(7020) is {Pose:ReactionPose.Unread,LooksAtUnread:true},"unread gaze remains fixed");
+            Check(state.Sample(9019).Pose==ReactionPose.Unread&&
+                state.Sample(9020).Artwork==CharacterReactionState.UnreadBlinkArtwork&&unused.Calls==0,
+                "actual unread blink needs no rank query");
+            Check(state.Sample(9200).Pose==ReactionPose.Unread&&state.Sample(14020).LooksAtUnread,
+                "rank opt-in does not change unread schedule");
+            Check(state.Sample(17200).Artwork==CharacterReactionState.UnreadBlinkArtwork,"next unread blink is unchanged");
+            state.Receive([Row(2,"arrived")],17205);
+            Check(state.Sample(17380).Pose==ReactionPose.Jump&&unused.Calls==0,
+                "fixed arrival starts at the established blink boundary with no rank query");
+        }
+        {
+            // Actual normal playback, expanded repertoire. Cancel an offer
+            // while it is in flight; a required event must not await it.
+            var controlled=new ContextualTestProvider();
+            var state=new CharacterReactionState(nextRandom:(min,_)=>min,contextualInference:controlled,
+                localSelectionMode:ContextualLocalSelectionMode.HistoryRelativeExpanded,
+                inferencePurpose:ContextualInferencePurpose.RankOnly);
+            state.ObserveStartup(true,true,60000);state.Sample(60000);state.Sample(61020);
+            Check(state.Sample(66020).Pose==ReactionPose.Idle,"rank request retains background until resolved");
+            var offer=controlled.WaitStarted();
+            Check(offer.Candidates.SequenceEqual(ordinary.Concat(new[]{MotionTriggerId.IdleTiltLeft,MotionTriggerId.IdleTiltRight})
+                .Select(x=>(MotionTriggerId?)x)),"the accepted expanded repertoire, no null or mandatory event");
+            state.ObservePanelInputHeld(true);state.Sample(66021);state.Receive([Row(1,"incoming")],66022);
+            Check(state.Sample(66022).Pose==ReactionPose.Jump,"input invalidates the offer and fixed arrival wins immediately");
+            controlled.Complete(offer,MotionTriggerId.IdleTiltRight);
+            Check(state.Sample(66680).Pose!=ReactionPose.MenuPeek,"discarded rank response never acts later");
+        }
+    }
+
+    public static void ContextualNonIdleOpportunities()
+    {
+        CharacterReactionState Make(ContextualTestProvider? provider=null)
+        {
+            var state=new CharacterReactionState(nextRandom:(min,_)=>min,idleArtworkAvailable:_=>true,
+                contextualInference:provider,inferencePurpose:ContextualInferencePurpose.RankOnly);
+            state.ObserveStartup(true,true,0);state.Sample(1020);return state;
+        }
+        // The actual WPF entry supplies both real panel input and committed
+        // movement. These are their monotonic confirmed inputs, not simulated
+        // screen rendering or an assertion about real user input timing.
+        var historyModel=new ContextualTestProvider();var history=Make(historyModel);
+        history.ObservePanelInput(2000);history.ObserveHistoryMovement(2000,2001,3);history.Sample(2001);
+        history.ObservePanelInput(2100);history.ObserveHistoryMovement(2100,2101,3);history.Sample(2101);
+        Check(history.Sample(2450).Pose==ReactionPose.Idle&&
+            history.CurrentContextualEvidence(2450).Features==ContextualFeature.RapidVisibleHistory&&historyModel.Calls==0,
+            "confirmed rapid history is real, but the local post-input rest does not offer a motion");
+        Check(history.CurrentContextualEvidence(3600).Features==ContextualFeature.None&&history.Sample(7449).Pose==ReactionPose.Idle,
+            "rapid-history evidence expires before a fresh five-second quiet interval ends");
+        history.Sample(7450);var historyOffer=historyModel.WaitStarted();
+        Check(historyOffer.Features==ContextualFeature.None,"do not resurrect rapid browsing as a current motion context");
+        historyModel.Complete(historyOffer,MotionTriggerId.IdleBlink);
+        // Real local waiting state and authoritative count are different
+        // inputs. Repeated fresh count evidence must not invent confusion or
+        // add an idle gesture to the established waiting animation.
+        var waitingModel=new ContextualTestProvider();var waiting=Make(waitingModel);var waitingControl=Make();
+        foreach(var state in new[]{waiting,waitingControl})
+        {
+            state.SendAccepted("a",2000);state.Sample(2800);state.SendAccepted("b",3000);
+            state.ObserveAwaitingReplies(2,3100,3100);state.Sample(3100);
+            state.ObserveAwaitingReplies(2,5000,5000);
+        }
+        Check(waiting.WaitingForReply&&waiting.CurrentContextualEvidence(5100).Features==ContextualFeature.MultipleConfirmedReplies,
+            "confirmed multiple replies are independent of animation choice");
+        for(long now=5100;now<=8000;now+=100)
+            Check(waiting.Sample(now)==waitingControl.Sample(now),"rank adapter leaves waiting and its finite event timing identical");
+        Check(waitingModel.Calls==0,"awaiting replies has no alternate rankable motion");
+        foreach(var state in new[]{waiting,waitingControl})state.ObserveCursor((1,0));
+        for(long now=8100;now<=8600;now+=100)
+            Check(waiting.Sample(now)==waitingControl.Sample(now),"actual target gaze is not ranked against unrelated candidates");
+        Check(waitingModel.Calls==0,"target gaze is a fixed priority, not an optional ranking");
+
+        // Reader activation is independently verified and has an authored
+        // variation sequence. Its observed operation does not establish a
+        // semantic reason to prefer pointing, blinking or a particular side.
+        var readerModel=new ContextualTestProvider();var reader=Make(readerModel);var readerControl=Make();
+        foreach(var now in new long[]{1100,1600,2100})
+        {
+            foreach(var state in new[]{reader,readerControl})state.ObserveReaderActivity("fixture",now+1000,now);
+            Check(reader.Sample(now)==readerControl.Sample(now),"Reader admission stays local and identical");
+        }
+        Check(reader.Sample(2100).Pose==ReactionPose.WorkActivity,"confirmed Reader really starts");
+        for(long now=2130;now<=9500;now+=30)
+        {
+            foreach(var state in new[]{reader,readerControl})state.ObserveReaderActivity("fixture",now+1000,now);
+            Check(reader.Sample(now)==readerControl.Sample(now),"Reader graph, variation order and timings unchanged");
+        }
+        Check(readerModel.Calls==0,"Reader variations are not passed to the model without distinct verified meanings");
+    }
+
     private sealed class HistoryChoiceProbe : IContextualInference
     {
         internal readonly System.Collections.Concurrent.ConcurrentQueue<ContextualInferenceSnapshot> Offers = new();

@@ -142,9 +142,9 @@ internal static class MotionCatalog
             { MotionId.Review, new("review", Clip(800), null,
                 new("review", "内容確認", "中継が発言を受け付け、回答待ちに入るときに下を向く"),FixedLook:LookDirection.Down) },
             { MotionId.MenuTilt, new(LocalMotionCells.TiltRight, DrawnGesture(120,480,140), null,
-                new("head-tilt", "右の首傾げ", "右クリックメニューを開いたときの右向きの首傾げ"),
+                new("head-tilt", "右の首傾げ", "右クリックメニューまたは通常待機での右向きの首傾げ"),
                 Array.AsReadOnly(new MotionPreviewBinding[]{
-                    new("head-tilt-left", "左の首傾げ", "右クリックメニューを開いたときの左向きの首傾げ",FaceLeft:true)}),
+                    new("head-tilt-left", "左の首傾げ", "右クリックメニューまたは通常待機での左向きの首傾げ",FaceLeft:true)}),
                 LeftArtwork:LocalMotionCells.TiltLeft) },
             { MotionId.Curiosity, Curiosity() },
             { MotionId.CustomCuriosity, new(LocalMotionCells.PeekRight,DrawnGesture(115,400,120),null,

@@ -115,6 +115,8 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CharacterReactionTests.ActionBoundariesAndShutdown", "Indexed idle expressions and bounded idempotent shutdown", CharacterReactionTests.ActionBoundariesAndShutdown),
     ("Core.CharacterReactionTests.StandardIdleSelection", "Quiet intervals, weights, cooldowns and no-op slots", CharacterReactionTests.StandardIdleSelection),
     ("Core.CharacterReactionTests.ContextualInferenceContract", "Bounded optional selection rejects stale, unoffered and invalid results", CharacterReactionTests.ContextualInferenceContract),
+    ("Core.CharacterReactionTests.ContextualRankOnlyInference", "Rank-only inference cannot change local action admission or consult an adapter for singleton states", CharacterReactionTests.ContextualRankOnlyInference),
+    ("Core.CharacterReactionTests.ContextualNonIdleOpportunities", "Observed browsing, waiting, directed gaze and Reader do not invent rankable opportunities", CharacterReactionTests.ContextualNonIdleOpportunities),
     ("Core.CharacterReactionTests.ContextualAdmissionAndRelativeWeights", "Typed motion admission and relative history weighting preserve eligible sets and still mass", CharacterReactionTests.ContextualAdmissionAndRelativeWeights),
     ("Core.CharacterReactionTests.ContextualDesktopRuntimeBinding", "Ordinary desktop factory uses the comparison relative policy and preserves custom compatibility", CharacterReactionTests.ContextualDesktopRuntimeBinding),
     ("Core.CharacterReactionTests.ContextualExpandedIdleTiltRuntime", "Actual desktop runtime offers the two existing tilt cells without simulating a menu event", CharacterReactionTests.ContextualExpandedIdleTiltRuntime),

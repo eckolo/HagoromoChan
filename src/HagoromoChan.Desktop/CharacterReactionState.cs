@@ -190,7 +190,8 @@ internal sealed class ReactionTimeline
 internal sealed class CharacterReactionState(bool customArtwork = false,
     Func<int, int, int>? nextRandom = null, Func<string, bool>? idleArtworkAvailable = null,
     IContextualInference? contextualInference = null, int contextualInferenceBudgetMs = ContextualInferenceBoundary.DefaultBudgetMs,
-    ContextualLocalSelectionMode localSelectionMode = ContextualLocalSelectionMode.Legacy)
+    ContextualLocalSelectionMode localSelectionMode = ContextualLocalSelectionMode.Legacy,
+    ContextualInferencePurpose inferencePurpose = ContextualInferencePurpose.DirectChoice)
 {
     // Fixed comparison candidate: the ordinary desktop entry uses the local
     // history-relative policy. The constructor remains an explicit legacy
@@ -275,7 +276,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private Playing Start(MotionTriggerId id,long now) => Start(MotionActivationCatalog.Resolve(id),now);
 
     // The selector owns frequencies and recent selections, not artwork or playback.
-    private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next, contextualInference, contextualInferenceBudgetMs, localSelectionMode);
+    private readonly IdleReactionSelection _idleSelection = new(nextRandom ?? Random.Shared.Next, contextualInference, contextualInferenceBudgetMs, localSelectionMode, inferencePurpose);
     internal bool ContextualInferenceCompleted => _idleSelection.ContextualInferenceCompleted;
     private readonly ContextualObservation _contextualObservation = new();
     private readonly ContextualActionHistory _recentActions = new();
@@ -862,7 +863,8 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 // An event cannot queue or resume an ordinary idle gesture.
 internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextualInference? contextualInference = null,
     int contextualInferenceBudgetMs = ContextualInferenceBoundary.DefaultBudgetMs,
-    ContextualLocalSelectionMode localSelectionMode = ContextualLocalSelectionMode.Legacy)
+    ContextualLocalSelectionMode localSelectionMode = ContextualLocalSelectionMode.Legacy,
+    ContextualInferencePurpose inferencePurpose = ContextualInferencePurpose.DirectChoice)
 {
     internal readonly record struct Candidate(MotionTriggerId Trigger, int Weight, ContextualMotionFamily Family, bool FaceLeft = false,
         bool HasCooldown = false)
@@ -871,6 +873,8 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
     }
     private readonly ContextualLocalSelectionMode _localSelectionMode = Enum.IsDefined(localSelectionMode) ? localSelectionMode :
         throw new ArgumentOutOfRangeException(nameof(localSelectionMode));
+    private readonly ContextualInferencePurpose _inferencePurpose = Enum.IsDefined(inferencePurpose) ? inferencePurpose :
+        throw new ArgumentOutOfRangeException(nameof(inferencePurpose));
     private long? _due;
     private readonly Dictionary<Candidate, long> _lastEndByCandidate = [];
     private long? _lastNonBasicEnd;
@@ -878,7 +882,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
     private long _version;
     private readonly ContextualInferenceBoundary? _inference = contextualInferenceBudgetMs is < 1 or > ContextualInferenceBoundary.MaximumBudgetMs
         ? throw new ArgumentOutOfRangeException(nameof(contextualInferenceBudgetMs))
-        : contextualInference is null ? null : new(contextualInference, contextualInferenceBudgetMs);
+        : contextualInference is null ? null : new(contextualInference, contextualInferenceBudgetMs, inferencePurpose);
     private sealed record Pending(long Version, long ValidUntil, bool Unread, Candidate? Fallback, Candidate[] Options, ContextualEvidence Evidence, IReadOnlyList<ContextualRecentAction> RecentActions);
     private Pending? _pending;
     internal bool ContextualInferenceCompleted => _inference?.HasCompletedInference == true;
@@ -946,13 +950,19 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
             var fallback = unread
                 ? next(0, MotionIdleCatalog.UnreadTotalWeight) < MotionIdleCatalog.Unread.Weight && options.Length != 0 ? options[0] : (Candidate?)null
                 : DrawNormal(options, recent);
-            if (options.Length == 0) return Finish(now, fallback);
+            // D1 ranks a real locally-admitted choice, not whether to act.
+            // Unread has at most one motion; no-action, missing assets and
+            // cooldown-reduced singleton sets need no asynchronous query.
+            if (options.Length == 0 || _inferencePurpose == ContextualInferencePurpose.RankOnly &&
+                (fallback is null || options.Length < 2)) return Finish(now, fallback);
             _pending = new(++_version, Math.Min(currentEvidence.ValidUntil, now + ContextualInferenceBoundary.MaximumBudgetMs + 1), unread, fallback, options, currentEvidence, recent);
             pending = _pending;
         }
         var result = _inference.Select(now, pending.Version, pending.ValidUntil,
             unread ? ContextualSelectionContext.UnreadIdle : ContextualSelectionContext.NormalIdle,
-            pending.Fallback?.Trigger, options.Select(c => (MotionTriggerId?)c.Trigger).Append(null).ToArray(), pending.Evidence.Features, pending.RecentActions);
+            pending.Fallback?.Trigger, (_inferencePurpose == ContextualInferencePurpose.RankOnly
+                ? options.Select(c => (MotionTriggerId?)c.Trigger)
+                : options.Select(c => (MotionTriggerId?)c.Trigger).Append(null)).ToArray(), pending.Evidence.Features, pending.RecentActions);
         if (!result.Resolved) return null;
         var selected = result.Choice is { } trigger ? options.Single(c => c.Trigger == trigger) : (Candidate?)null;
         return Finish(now, selected);

@@ -3,6 +3,10 @@ namespace HagoromoChan.Desktop;
 // Meaning-level state and registered candidate identities only. No conversation
 // text, thread/window IDs, artwork, raw input or authority to execute a motion.
 internal enum ContextualSelectionContext { NormalIdle, UnreadIdle }
+// DirectChoice remains a controlled comparison mode. RankOnly cannot turn a
+// local no-action into a gesture, suppress an admitted gesture, or query a
+// provider to make a decision which has only one eligible motion.
+internal enum ContextualInferencePurpose { DirectChoice, RankOnly }
 internal enum ContextualActionAge { WithinTenSeconds, WithinThirtySeconds, WithinNinetySeconds }
 internal readonly record struct ContextualRecentAction(MotionTriggerId Trigger, ContextualActionAge Age);
 
@@ -58,7 +62,7 @@ internal sealed class ContextualActionHistory
 }
 internal readonly record struct ContextualInferenceSnapshot(long RequestId, long Version,
     long Deadline, ContextualSelectionContext Context, ContextualFeature Features, IReadOnlyList<MotionTriggerId?> Candidates,
-    IReadOnlyList<ContextualRecentAction> RecentActions);
+    IReadOnlyList<ContextualRecentAction> RecentActions, ContextualInferencePurpose Purpose = ContextualInferencePurpose.DirectChoice);
 internal readonly record struct ContextualInferenceDecision(long RequestId, long Version, MotionTriggerId? Choice);
 internal interface IContextualInference
 {
@@ -68,11 +72,14 @@ internal interface IContextualInference
 // null is an explicit eligible "do nothing", not an unresolved asynchronous
 // request. The caller supplies a deterministic baseline and gates eligibility.
 internal readonly record struct ContextualSelectionResult(bool Resolved, MotionTriggerId? Choice);
-internal sealed class ContextualInferenceBoundary(IContextualInference? alternative = null, int budgetMs = ContextualInferenceBoundary.DefaultBudgetMs)
+internal sealed class ContextualInferenceBoundary(IContextualInference? alternative = null, int budgetMs = ContextualInferenceBoundary.DefaultBudgetMs,
+    ContextualInferencePurpose purpose = ContextualInferencePurpose.DirectChoice)
 {
     internal const int DefaultBudgetMs = 100, MaximumBudgetMs = 2000;
     private readonly int _budget = budgetMs is >= 1 and <= MaximumBudgetMs ? budgetMs :
         throw new ArgumentOutOfRangeException(nameof(budgetMs));
+    private readonly ContextualInferencePurpose _purpose = Enum.IsDefined(purpose) ? purpose :
+        throw new ArgumentOutOfRangeException(nameof(purpose));
     private Task<ContextualInferenceDecision>? _flight;
     private CancellationTokenSource? _cancellation;
     private Task? _cancelling;
@@ -89,17 +96,21 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
         ContextualFeature features = ContextualFeature.None, IReadOnlyList<ContextualRecentAction>? recentActions = null)
     {
         recentActions ??= [];
-        // Candidate set is bounded and closed. A no-action choice is explicitly
-        // provided by the local admission policy. Nothing reaches an adapter
-        // when the evidence or supported candidate identities are invalid.
+        // Candidate set is bounded and closed. Direct-choice comparisons
+        // explicitly offer no-action; rank-only offers playable alternatives
+        // only, after the local policy has selected a non-null motion. Nothing
+        // reaches an adapter when the evidence or candidate identities are invalid.
         if (now < 0 || version < 0 || validUntil <= now || !Enum.IsDefined(context) ||
             (features & ~(ContextualFeature.RapidVisibleHistory | ContextualFeature.MultipleConfirmedReplies)) != 0 ||
-            candidates.Count is < 1 or > 32 || !candidates.Contains(null) || !candidates.Contains(fallback) ||
+            candidates.Count is < 1 or > 32 || !candidates.Contains(fallback) ||
+            (_purpose == ContextualInferencePurpose.DirectChoice ? !candidates.Contains(null) :
+                !fallback.HasValue || candidates.Contains(null)) ||
             candidates.Distinct().Count() != candidates.Count ||
             candidates.Any(c => c.HasValue && !Enum.IsDefined(c.Value)) || !ContextualActionHistory.ValidSnapshot(recentActions))
         { Discard(); return new(true, null); }
 
-        if (alternative is null) return new(true, fallback);
+        if (alternative is null || _purpose == ContextualInferencePurpose.RankOnly && candidates.Count == 1)
+        { Discard(); return new(true, fallback); }
         if (_snapshot is not { } previous || previous.Version != version ||
             previous.Context != context || previous.Features != features || _validUntil != validUntil || _fallback != fallback ||
             !previous.Candidates.SequenceEqual(candidates) || !previous.RecentActions.SequenceEqual(recentActions))
@@ -110,7 +121,7 @@ internal sealed class ContextualInferenceBoundary(IContextualInference? alternat
             if (_flight is not null) return new(true, fallback);
             var deadline = now + Math.Min((long)_budget, validUntil - now);
             var snapshot = new ContextualInferenceSnapshot(++_requestId, version, deadline, context, features,
-                Array.AsReadOnly(candidates.ToArray()), Array.AsReadOnly(recentActions.ToArray()));
+                Array.AsReadOnly(candidates.ToArray()), Array.AsReadOnly(recentActions.ToArray()), _purpose);
             _snapshot = snapshot;
             _validUntil = validUntil;
             _fallback = fallback;

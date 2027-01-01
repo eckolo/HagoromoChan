@@ -65,7 +65,7 @@ internal static class MotionTriggerCatalog
                             WorkActivityCells.Cell.GazeRight,WorkActivityCells.Cell.Point}))),
                 new(MotionTriggerId.UnreadBlink,ReactionPose.EyeBlink,new(MotionId.UnreadBlink),Canonical:false),
                 new(MotionTriggerId.IdleGlanceLeft,ReactionPose.EyeGlance,new(MotionId.Glance),Canonical:false),
-                // Test-only ordinary-idle admissions reference the existing tilt
+                // Ordinary-idle admissions reference the existing tilt
                 // performance, not a menu-open event or another authored asset.
                 new(MotionTriggerId.IdleTiltLeft,ReactionPose.MenuPeek,new(MotionId.MenuTilt),Canonical:false),
                 new(MotionTriggerId.IdleTiltRight,ReactionPose.MenuPeek,new(MotionId.MenuTilt),Canonical:false),
