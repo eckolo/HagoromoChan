@@ -197,7 +197,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     // control and custom packs still follow the existing compatibility path.
     internal static CharacterReactionState CreateDesktopRuntime(bool customArtwork,
         Func<string,bool> idleArtworkAvailable, Func<int,int,int>? nextRandom = null) =>
-        new(customArtwork, nextRandom, idleArtworkAvailable, localSelectionMode:ContextualLocalSelectionMode.HistoryRelativeModerated);
+        new(customArtwork, nextRandom, idleArtworkAvailable, localSelectionMode:ContextualLocalSelectionMode.HistoryRelativeExpanded);
 
     private const int QueueLifetimeMs = 3000;
     private const int MaxPending = 4;
@@ -969,7 +969,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
     private Candidate[] EligibleNormal(long now, Func<Candidate, bool> available)
     {
         bool sharedCoolingDown = _lastNonBasicEnd is { } last && now - last < MotionIdleCatalog.SharedCooldownMs;
-        return MotionIdleCatalog.Normal.Where(option => !(
+        return MotionIdleCatalog.ForMode(_localSelectionMode).Where(option => !(
             option.HasCooldown && (sharedCoolingDown || (_lastEndByCandidate.TryGetValue(option, out var ended) &&
                 now - ended < MotionIdleCatalog.IndividualCooldownMs))) && available(option)).ToArray();
     }

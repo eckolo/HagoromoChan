@@ -117,6 +117,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CharacterReactionTests.ContextualInferenceContract", "Bounded optional selection rejects stale, unoffered and invalid results", CharacterReactionTests.ContextualInferenceContract),
     ("Core.CharacterReactionTests.ContextualAdmissionAndRelativeWeights", "Typed motion admission and relative history weighting preserve eligible sets and still mass", CharacterReactionTests.ContextualAdmissionAndRelativeWeights),
     ("Core.CharacterReactionTests.ContextualDesktopRuntimeBinding", "Ordinary desktop factory uses the comparison relative policy and preserves custom compatibility", CharacterReactionTests.ContextualDesktopRuntimeBinding),
+    ("Core.CharacterReactionTests.ContextualExpandedIdleTiltRuntime", "Actual desktop runtime offers the two existing tilt cells without simulating a menu event", CharacterReactionTests.ContextualExpandedIdleTiltRuntime),
     ("Core.CharacterReactionTests.ContextualRelativeRuntime", "History relative choice runs through actual playback with unchanged gates and fixed long trajectories", CharacterReactionTests.ContextualRelativeRuntime),
     ("Core.CharacterReactionTests.ContextualRecentPlaybackHistory", "Actual recent playback history changes bounded optional choices without affecting priority", CharacterReactionTests.ContextualRecentPlaybackHistory),
     ("Core.CharacterReactionTests.ContextualObservationEvidence", "Actual movement and authoritative reply evidence are fresh without implying a motion", CharacterReactionTests.ContextualObservationEvidence),

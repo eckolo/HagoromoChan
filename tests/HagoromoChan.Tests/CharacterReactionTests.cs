@@ -1358,7 +1358,13 @@ internal static class CharacterReactionTests
             (MotionTriggerId.UnreadBlink,ContextualMotionFamily.Blink,136)};
         Check(MotionIdleCatalog.Normal.Append(MotionIdleCatalog.Unread).Select(c=>(c.Trigger,c.Family,c.Weight)).SequenceEqual(expectedFamilies),
             "independent actual six-candidate family inventory");
-        Check(Enum.GetValues<MotionTriggerId>().Where(t=>!expectedFamilies.Any(x=>x.Item1==t)).All(t=>MotionIdleCatalog.FamilyOf(t)==null),
+        var expectedExpanded=expectedFamilies.Take(5).Concat(new (MotionTriggerId,ContextualMotionFamily,int)[]{
+            (MotionTriggerId.IdleTiltLeft,ContextualMotionFamily.Tilt,1),
+            (MotionTriggerId.IdleTiltRight,ContextualMotionFamily.Tilt,1)}).ToArray();
+        Check(MotionIdleCatalog.Expanded.Select(c=>(c.Trigger,c.Family,c.Weight)).SequenceEqual(expectedExpanded),
+            "only the two ordinary-idle test tilt aliases expand the repertoire");
+        Check(Enum.GetValues<MotionTriggerId>().Where(t=>!expectedFamilies.Any(x=>x.Item1==t)&&
+            !expectedExpanded.Any(x=>x.Item1==t)).All(t=>MotionIdleCatalog.FamilyOf(t)==null),
             "fixed trigger or nonexistent semantic family cannot influence optional frequency");
         ContextualRecentAction H(MotionTriggerId trigger,ContextualActionAge age=ContextualActionAge.WithinTenSeconds)=>new(trigger,age);
         IReadOnlyList<ContextualRecentAction>[] histories=[
@@ -1388,6 +1394,25 @@ internal static class CharacterReactionTests
             masks++;
         }
         Check(masks==512,"32 exact availability masks × 8 histories × 2 relative modes");
+        int expandedMasks=0;
+        foreach(var history in histories.Append(new[]{H(MotionTriggerId.IdleTiltRight)}))
+        for(int mask=0;mask<128;mask++)
+        {
+            var eligible=MotionIdleCatalog.Expanded.Where((_,i)=>(mask&(1<<i))!=0).ToArray();
+            var oldMass=eligible.Where(c=>MotionIdleCatalog.Normal.Contains(c)).Sum(c=>c.Weight);
+            var targetMass=oldMass>0?oldMass:eligible.Sum(c=>c.Weight);
+            var flat=ContextualRelativeWeights.Build(eligible,ContextualLocalSelectionMode.ExpandedLegacy,history);
+            var full=ContextualRelativeWeights.Build(eligible,ContextualLocalSelectionMode.HistoryRelativeExpanded,history);
+            foreach(var plan in new[]{flat,full})
+                Check(plan.TotalSlots==plan.StillSlots*(targetMass+1)&&
+                    plan.MotionSlots.Count==eligible.Length&&plan.MotionSlots.All(w=>w>0),
+                    "expanded candidates reuse the original idle motion mass, every eligible motion remains selectable");
+            expandedMasks++;
+        }
+        Check(expandedMasks==1152,"128 availability masks × 9 histories in both expanded modes");
+        var tilts=MotionIdleCatalog.Expanded.Skip(5).ToArray();
+        var blocked=ContextualRelativeWeights.Build(tilts,ContextualLocalSelectionMode.HistoryRelative,[]);
+        Check(blocked.TotalSlots==1&&blocked.MotionSlots.All(w=>w==0),"ordinary full correction must reject an extra-only repertoire");
         var all=MotionIdleCatalog.Normal.ToArray();
         var baseline=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.Legacy,[]);
         var repeat=ContextualRelativeWeights.Build(all,ContextualLocalSelectionMode.HistoryRelative,
@@ -1451,7 +1476,7 @@ internal static class CharacterReactionTests
         (int Repeated,int FamilyRepeated,int Still,int LongestStill,int LongestSame) Sim(ContextualLocalSelectionMode mode)
         {
             var repeated=0;var familyRepeated=0;var still=0;var longestStill=0;var longestSame=0;
-            var counts=MotionIdleCatalog.Normal.ToDictionary(c=>c.Trigger,_=>0);
+            var counts=MotionIdleCatalog.ForMode(mode).ToDictionary(c=>c.Trigger,_=>0);
             for(int seed=0;seed<100;seed++)
             {
                 var rng=new Random(seed);
@@ -1491,7 +1516,11 @@ internal static class CharacterReactionTests
         var legacy=Sim(ContextualLocalSelectionMode.Legacy);
         var changed=Sim(ContextualLocalSelectionMode.HistoryRelative);
         var moderated=Sim(ContextualLocalSelectionMode.HistoryRelativeModerated);
-        Console.WriteLine($"Contextual trajectory (6000 opportunities each) legacy={legacy}; relative={changed}; moderated={moderated}");
+        var expandedFlat=Sim(ContextualLocalSelectionMode.ExpandedLegacy);
+        var expandedFull=Sim(ContextualLocalSelectionMode.HistoryRelativeExpanded);
+        Console.WriteLine($"Contextual trajectory (6000 opportunities each) legacy={legacy}; relative={changed}; moderated={moderated}; expanded-legacy={expandedFlat}; expanded-relative={expandedFull}");
+        Check(expandedFull.Repeated<expandedFlat.Repeated&&expandedFull.FamilyRepeated<expandedFlat.FamilyRepeated,
+            "full correction reduces repetition independently of introducing the two test tilts");
         foreach(var trial in new[]{changed,moderated})
         {
             Check(trial.Repeated<legacy.Repeated&&trial.FamilyRepeated<legacy.FamilyRepeated,
@@ -1503,7 +1532,7 @@ internal static class CharacterReactionTests
 
     public static void ContextualDesktopRuntimeBinding()
     {
-        var desktop=CharacterReactionState.CreateDesktopRuntime(false,_=>true,(min,max)=>min==0?max/4:min);
+        var desktop=CharacterReactionState.CreateDesktopRuntime(false,art=>art is not LocalMotionCells.TiltLeft and not LocalMotionCells.TiltRight,(min,max)=>min==0?max/4:min);
         var control=new CharacterReactionState(nextRandom:(min,max)=>min==0?max/4:min);
         foreach(var state in new[]{desktop,control})
         {
@@ -1511,13 +1540,53 @@ internal static class CharacterReactionTests
             Check(state.Sample(66020).Pose==ReactionPose.EyeBlink,"ordinary desktop starts with the same permitted choice");
             state.Sample(66200);
         }
-        Check(desktop.Sample(71200).Pose==ReactionPose.EyeBlinkDouble &&
+        Check(desktop.Sample(71200).Pose==ReactionPose.EyeGlance &&
             control.Sample(71200).Pose==ReactionPose.EyeBlink,
             "desktop factory actually enables relative policy while explicit legacy control remains available");
         var custom=CharacterReactionState.CreateDesktopRuntime(true,_=>true,(min,max)=>min==0?
             throw new InvalidOperationException("custom pack must not run standard optional selector"):min);
         custom.ObserveStartup(true,true,60000);custom.Sample(61020);
         Check(custom.Sample(70000).Pose==ReactionPose.Idle,"desktop runtime custom pack retains legacy waiting path");
+    }
+
+
+    public static void ContextualExpandedIdleTiltRuntime()
+    {
+        CharacterReactionState Runtime(int numerator) => CharacterReactionState.CreateDesktopRuntime(false,_=>true,
+            (min,max)=>min==0?(int)((long)max*numerator/100):min);
+        CharacterReactionState Ready(int fraction)
+        {
+            var state=Runtime(fraction);
+            state.ObserveStartup(true,true,60000);state.Sample(60000);state.Sample(61020);
+            return state;
+        }
+        foreach(var (fraction,art) in new[]{(70,LocalMotionCells.TiltLeft),(80,LocalMotionCells.TiltRight)})
+        {
+            var state=Ready(fraction);
+            Check(state.Sample(66019).Pose==ReactionPose.Idle,"expanded gesture does not shorten quiet interval");
+            Check(state.Sample(66020) is {Pose:ReactionPose.MenuPeek,ArtworkCell:0} entry&&entry.Artwork==art,
+                "actual desktop factory selects existing tilt art without opening the menu");
+            Check(state.Sample(66140) is {ArtworkCell:1} held&&held.Artwork==art,"existing three-cell tilt timeline unchanged");
+            Check(state.Sample(66620) is {ArtworkCell:2} exit&&exit.Artwork==art,"existing tilt exit cell");
+            Check(state.Sample(66760).Pose==ReactionPose.Idle,"idle tilt ends normally even with menu closed");
+            Check(state.Sample(71760).Pose!=ReactionPose.MenuPeek,"shared cooldown prevents an immediate second tilt");
+        }
+        var available=Ready(70);
+        available.ObserveMenu(true,0,66010);
+        Check(available.Sample(66020).Pose==ReactionPose.MenuPeek&&available.Sample(68000).Pose==ReactionPose.Still,
+            "real menu event wins and stays held, rather than being replaced with an optional tilt");
+        available.ObserveMenu(false,0,68001);
+        Check(available.Sample(73000).Pose==ReactionPose.Idle,"menu close preserves fresh quiet interval");
+
+        var missing=CharacterReactionState.CreateDesktopRuntime(false,art=>art is not LocalMotionCells.TiltLeft and not LocalMotionCells.TiltRight,
+            (min,max)=>min==0?Math.Min(6,max-1):min);
+        missing.ObserveStartup(true,true,60000);missing.Sample(61020);
+        Check(missing.Sample(66020).Pose!=ReactionPose.MenuPeek,"missing tilt artwork never begins optional tilt");
+        var blocked=Ready(70);
+        blocked.ObservePanelInputHeld(true);
+        Check(blocked.Sample(66020).Pose==ReactionPose.Idle,"input prevents optional tilt");
+        blocked.SetEnabled(false,66021);
+        Check(blocked.Sample(70000).Pose==ReactionPose.Still,"disabled motion prevents optional tilt");
     }
 
     public static void StandardIdlePlayback()

@@ -28,8 +28,8 @@ internal readonly record struct ContextualAdmissionPlan(ContextualAdmissionKind 
     }
 }
 
-internal enum ContextualMotionFamily { Blink, Glance, Breeze }
-internal enum ContextualLocalSelectionMode { Legacy, HistoryRelative, HistoryRelativeModerated }
+internal enum ContextualMotionFamily { Blink, Glance, Breeze, Tilt }
+internal enum ContextualLocalSelectionMode { Legacy, HistoryRelative, HistoryRelativeModerated, ExpandedLegacy, HistoryRelativeExpanded }
 
 internal readonly record struct ContextualWeightPlan(IReadOnlyList<int> MotionSlots, int StillSlots)
 {
@@ -47,40 +47,40 @@ internal static class ContextualRelativeWeights
     internal static ContextualWeightPlan Build(IReadOnlyList<IdleReactionSelection.Candidate> eligible,
         ContextualLocalSelectionMode mode, IReadOnlyList<ContextualRecentAction> history)
     {
-        if (eligible.Count > MotionIdleCatalog.Normal.Count ||
+        var roster = MotionIdleCatalog.ForMode(mode);
+        if (eligible.Count > roster.Count ||
             eligible.Distinct().Count() != eligible.Count ||
-            eligible.Any(c => !MotionIdleCatalog.Normal.Contains(c)))
+            eligible.Any(c => !roster.Contains(c)))
             return new(Array.AsReadOnly(new int[eligible.Count]), MotionIdleCatalog.StillWeight);
         var baseline = eligible.Select(c => c.Weight).ToArray();
+        var extra = MotionIdleCatalog.IsExpanded(mode) && eligible.Any(c => !MotionIdleCatalog.Normal.Contains(c));
+        // Reuse the ordinary eligible motion mass when adding an optional
+        // tilt. An all-new-only asset set is eligible on its own; this avoids
+        // suppressing an available extra when original assets are missing.
+        var originalMass = eligible.Where(c => MotionIdleCatalog.Normal.Contains(c)).Sum(c => c.Weight);
+        var targetMass = extra && originalMass > 0 ? originalMass : baseline.Sum();
         ContextualWeightPlan Legacy() => new(Array.AsReadOnly(baseline), MotionIdleCatalog.StillWeight);
-        if (mode is not (ContextualLocalSelectionMode.HistoryRelative or ContextualLocalSelectionMode.HistoryRelativeModerated) || eligible.Count < 2 ||
-            !ContextualActionHistory.ValidSnapshot(history))
-            return Legacy();
-
-        // The bounded history is already ordered and coarse; only actual
-        // optional-motion families contribute, not arbitrary fixed events.
-        var repetition = eligible.Select(c => history.Where(h => MotionIdleCatalog.FamilyOf(h.Trigger) == c.Family)
+        bool ranked = mode is ContextualLocalSelectionMode.HistoryRelative or ContextualLocalSelectionMode.HistoryRelativeModerated
+            or ContextualLocalSelectionMode.HistoryRelativeExpanded;
+        var validHistory = ranked && eligible.Count >= 2 && ContextualActionHistory.ValidSnapshot(history);
+        var repetition = validHistory ? eligible.Select(c => history.Where(h => MotionIdleCatalog.FamilyOf(h.Trigger) == c.Family)
             .Sum(h => h.Age switch
             {
                 ContextualActionAge.WithinTenSeconds => 3,
                 ContextualActionAge.WithinThirtySeconds => 2,
                 _ => 1
-            })).ToArray();
-        // If the history does not distinguish options, keep the exact
-        // original draw range and slot mapping (including no history).
-        if (repetition.Distinct().Count() == 1) return Legacy();
+            })).ToArray() : new int[eligible.Count];
+        var distinguishes = validHistory && repetition.Distinct().Count() > 1;
+        if (!extra && !distinguishes) return Legacy();
 
-        var adjusted = eligible.Select((c,i) => (2m * c.Weight) / (2 + repetition[i])).ToArray();
-        var motionMass = checked(baseline.Sum() * Scale);
+        var adjusted = eligible.Select((c,i) => distinguishes ? (2m * c.Weight) / (2 + repetition[i]) : c.Weight).ToArray();
+        var motionMass = checked(targetMass * Scale);
         var sum = adjusted.Sum();
         var ideal = adjusted.Select((w,i) =>
         {
-            var ranked = w * motionMass / sum;
-            // Keep a share of the previously approved relative emphasis.
-            // This is an independently compared local candidate, not another
-            // still gate or a change in playback/cooldown.
+            var rankedSlots = w * motionMass / sum;
             return mode == ContextualLocalSelectionMode.HistoryRelativeModerated
-                ? (ranked + baseline[i] * Scale) / 2m : ranked;
+                ? (rankedSlots + baseline[i] * Scale) / 2m : rankedSlots;
         }).ToArray();
         var integer = ideal.Select(w => (int)decimal.Floor(w)).ToArray();
         // Largest remainder, deterministic stable catalogue order for ties.
@@ -88,7 +88,8 @@ internal static class ContextualRelativeWeights
         // playable candidate retains at least one slot. Fail closed to legacy
         // on a violated assumption rather than dropping a candidate.
         var remainder = motionMass - integer.Sum();
-        if (remainder < 0 || remainder > integer.Length || integer.Any(x => x < 1)) return Legacy();
+        if (remainder < 0 || remainder > integer.Length || integer.Any(x => x < 1))
+            return extra ? new(Array.AsReadOnly(new int[eligible.Count]), MotionIdleCatalog.StillWeight) : Legacy();
         foreach(var i in Enumerable.Range(0,integer.Length)
             .OrderByDescending(i=>ideal[i]-integer[i]).ThenBy(i=>i).Take(remainder))
             integer[i]++;
