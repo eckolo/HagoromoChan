@@ -121,6 +121,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.AssistantContextExchangeChecks.Protocol", "Independent signed context wake and exact result, local grant and ordinary route regression", AssistantContextExchangeChecks.Protocol),
     ("Core.AssistantContextChecks.Contract", "Assistant context closed schema and observed versus expressive fields", AssistantContextChecks.Contract),
     ("Core.AssistantContextChecks.FreshnessAndCorrelation", "Assistant context lease rejects replay, expired and mismatched evidence", AssistantContextChecks.FreshnessAndCorrelation),
+    ("Core.AssistantContextChecks.RuntimeIntervalSelection", "Actual desktop optional idle uses bounded background without changing admission", AssistantContextChecks.RuntimeIntervalSelection),
     ("Core.AssistantContextChecks.IntervalPolicy", "Interval background changes eligible relative choices without changing admission", AssistantContextChecks.IntervalPolicy),
     ("Core.CharacterReactionTests.ContextualNonIdleOpportunities", "Observed browsing, waiting, directed gaze and Reader do not invent rankable opportunities", CharacterReactionTests.ContextualNonIdleOpportunities),
     ("Core.CharacterReactionTests.ContextualAdmissionAndRelativeWeights", "Typed motion admission and relative history weighting preserve eligible sets and still mass", CharacterReactionTests.ContextualAdmissionAndRelativeWeights),

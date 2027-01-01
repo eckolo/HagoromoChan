@@ -23,6 +23,7 @@ public static class RuntimeControl
     public const string ManagedCloudConversationsSetting = "--managed-cloud-conversations";
     public const string ManagedAssistantContextSetting = "--managed-assistant-context";
     public const string ProfileNameVariable = "HAGOROMO_MANAGED_PROFILE";
+    public const string AssistantContextVariable = "HAGOROMO_MANAGED_ASSISTANT_CONTEXT";
 
     public static string[] ManagedRelayArguments(RuntimeProfile profile)
     {

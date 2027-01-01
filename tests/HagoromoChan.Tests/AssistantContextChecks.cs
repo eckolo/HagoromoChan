@@ -168,4 +168,85 @@ internal static class AssistantContextChecks
         }
         Check(masks==320,"independent 32+128 masks, both profiles");
     }
+    public static void RuntimeIntervalSelection()
+    {
+        var focused=Change(Change(Change(Change(Change(Sample,"\"focus\":80","\"focus\":90"),"\"energy\":45","\"energy\":20"),
+            "\"tension\":25","\"tension\":70"),"\"curiosity\":65","\"curiosity\":20"),"\"engagement\":50","\"engagement\":30");
+        var relaxed=Change(Change(Change(Change(Change(Sample,"\"focus\":80","\"focus\":15"),"\"energy\":45","\"energy\":90"),
+            "\"tension\":25","\"tension\":10"),"\"curiosity\":65","\"curiosity\":90"),"\"engagement\":50","\"engagement\":80");
+        var (_,focus,_,_)=Fresh(focused);var (_,relax,_,_)=Fresh(relaxed);
+        CharacterReactionState Setup(int slot,AssistantContextLease? lease,Func<string,bool>? available=null)
+        {
+            var state=CharacterReactionState.CreateDesktopRuntime(false,available??(_=>true),(min,max)=>min==0?Math.Min(slot,max-1):min);
+            state.ObserveAssistantContext(lease,60000);
+            state.ObserveStartup(true,true,60000);
+            Check(state.Sample(60000).Pose==ReactionPose.StartupBow,"background cannot replace startup");
+            Check(state.Sample(61020).Pose==ReactionPose.Idle,"background cannot shorten quiet");
+            Check(state.Sample(66019).Pose==ReactionPose.Idle,"quiet boundary remains");
+            return state;
+        }
+        var baseline=Setup(6500,null);var focusedState=Setup(6500,focus);var relaxedState=Setup(6500,relax);
+        var a=baseline.Sample(66020);var b=focusedState.Sample(66020);var c=relaxedState.Sample(66020);
+        Console.WriteLine($"Desktop actual normal selection slot6500: baseline={a.Pose}/{a.Artwork}; focused={b.Pose}/{b.Artwork}; relaxed={c.Pose}/{c.Artwork}");
+        Check(a.Pose==ReactionPose.EyeBlinkDouble&&b.Pose==ReactionPose.EyeBlink&&c.Pose==ReactionPose.EyeBlinkDouble,
+            "same real desktop slot uses fresh background without changing eligible action set");
+        foreach(var lease in new[]{focus,relax})
+        {
+            var still=Setup(28000,lease);
+            Check(still.Sample(66020).Pose==ReactionPose.Idle,"same still slot remains still");
+            var blocked=Setup(6500,lease);blocked.ObservePanelInputHeld(true);
+            Check(blocked.Sample(66020).Pose==ReactionPose.Idle,"input wins over remote evidence");
+            var menu=Setup(6500,lease);menu.ObserveMenu(true,0,66010);
+            Check(menu.Sample(66020).Pose==ReactionPose.MenuPeek,"real menu wins over expression");
+            var cleared=Setup(6500,lease);cleared.ObserveAssistantContext(null,66020);
+            Check(cleared.Sample(66020).Pose==ReactionPose.EyeBlinkDouble,"revoked local view immediately restores baseline");
+            var expired=Setup(6500,lease);expired.ObserveAssistantContext(lease,180000);
+            Check(expired.Sample(180000).Pose==ReactionPose.EyeBlinkDouble,"expired profile cannot affect actual draw");
+        }
+        var noTilt=Setup(22000,focus,art=>art is not LocalMotionCells.TiltLeft and not LocalMotionCells.TiltRight);
+        Check(noTilt.Sample(66020).Artwork is not (LocalMotionCells.TiltLeft or LocalMotionCells.TiltRight),"missing optional assets remain absent");
+        var legacy=new IdleReactionSelection((min,max)=>min==0?Math.Min(1,max-1):min);
+        var legacyBaseline=new IdleReactionSelection((min,max)=>min==0?Math.Min(1,max-1):min);
+        legacy.ObserveAssistantContext(focus,1000);legacy.Choose(1000,_=>true);legacyBaseline.Choose(1000,_=>true);
+        Check(legacy.Choose(6000,_=>true)==legacyBaseline.Choose(6000,_=>true),"legacy control unchanged");
+        var unread=new IdleReactionSelection((min,max)=>min,localSelectionMode:ContextualLocalSelectionMode.HistoryRelativeExpanded);
+        var unreadBaseline=new IdleReactionSelection((min,max)=>min,localSelectionMode:ContextualLocalSelectionMode.HistoryRelativeExpanded);
+        unread.ObserveAssistantContext(relax,1000);unread.Choose(1000,_=>true,unread:true);unreadBaseline.Choose(1000,_=>true,unread:true);
+        Check(unread.Choose(6000,_=>true,unread:true)==unreadBaseline.Choose(6000,_=>true,unread:true),"fixed unread control unchanged");
+        var interval=new IdleReactionSelection((min,max)=>min,localSelectionMode:ContextualLocalSelectionMode.HistoryRelativeExpanded);
+        interval.ObserveAssistantContext(focus,1000);interval.Choose(1000,_=>true);interval.Choose(6000,_=>true);
+        var created=interval.BackgroundProfile;
+        Check(created is not null && created.ExpiresAtMs==66000,"actual selector creates one profile with fixed interval");
+        interval.End(6200,6200);interval.ObserveAssistantContext(focus,6200);interval.Choose(6200,_=>true);interval.Choose(11200,_=>true);
+        Check(ReferenceEquals(created,interval.BackgroundProfile),"actual selector reuses profile on later ordinary motion");
+        interval.End(11400,11400);interval.Choose(11400,_=>true);interval.ObserveAssistantContext(focus,66000);interval.Choose(66000,_=>true);
+        Check(interval.BackgroundProfile is { } renewed && !ReferenceEquals(created,renewed)&& renewed.ExpiresAtMs==126000,
+            "new local interval is derived only after previous expiry without a new query");
+        // The pure selector is the actual desktop's draw boundary. Run equal
+        // normalized slots for both backgrounds and confirm fixed still mass,
+        // unavailable assets, singleton and unread controls.
+        var expected=MotionIdleCatalog.Expanded.ToArray();
+        int fBlink=0,rBlink=0,fTilt=0,rTilt=0,stillCount=0;
+        for(int slot=0;slot<28672;slot+=32)
+        {
+            IdleReactionSelection.Candidate? Select(AssistantContextLease lease)
+            {
+                var selector=new IdleReactionSelection((min,max)=>min==0?Math.Min(slot,max-1):min,localSelectionMode:ContextualLocalSelectionMode.HistoryRelativeExpanded);
+                selector.ObserveAssistantContext(lease,1000);
+                selector.Choose(1000,_=>true);
+                return selector.Choose(6000,_=>true);
+            }
+            var f=Select(focus);var r=Select(relax);
+            Check(f.HasValue==r.HasValue,"all sampled still slots identical");
+            if(!f.HasValue){stillCount++;continue;}
+            if(r is not { } rc)throw new InvalidOperationException("different still slot");
+            Check(expected.Contains(f.Value)&&expected.Contains(rc),"only existing real admitted candidates");
+            if(f.Value.Family==ContextualMotionFamily.Blink)fBlink++;
+            if(rc.Family==ContextualMotionFamily.Blink)rBlink++;
+            if(f.Value.Family==ContextualMotionFamily.Tilt)fTilt++;
+            if(rc.Family==ContextualMotionFamily.Tilt)rTilt++;
+        }
+        Check(fBlink>rBlink&&rTilt>fTilt&&stillCount==128,"actual selector distribution differs meaningfully without extra action frequency");
+    }
+
 }

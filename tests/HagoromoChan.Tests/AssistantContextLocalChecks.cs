@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using HagoromoChan.Contracts;
+using HagoromoChan.Desktop;
 using HagoromoChan.Relay;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -85,7 +86,7 @@ internal static class AssistantContextLocalChecks
             valid_for_seconds=180, coverage="partial",
             work=new { active_known=1, waiting_owner_known=0, waiting_external_known=2, queued_known=(int?)null, scheduled_known=(int?)null,
                 phase="verification",phase_evidence="self_observed",recent_outcome="unknown" },
-            expression=new { origin="persona_estimate",valence=60,energy=40,focus=80,tension=25,engagement=50,curiosity=65,satisfaction=(int?)null }
+            expression=new { origin="persona_estimate",valence=60,energy=20,focus=90,tension=70,engagement=30,curiosity=20,satisfaction=(int?)null }
         });
 
     public static void HttpRoundTrip()=>HttpRoundTripAsync().GetAwaiter().GetResult();
@@ -175,6 +176,12 @@ internal static class AssistantContextLocalChecks
             var view=await View();
             Check(view.SessionId==wake.SessionId&&view.Lease?.OperationId==wake.OperationId && view.Lease.ExpiresAtMs==180000 &&
                   view.Lease.SnapshotJson.SequenceEqual(Encoding.UTF8.GetBytes(snap.RootElement.GetRawText())),"exact accepted payload and deadline on local HTTP");
+            var desktopObservation=new AssistantContextLocalObservation();
+            Check(desktopObservation.Observe(view,999,epoch.AddMilliseconds(999),1001,epoch.AddMilliseconds(1001)), "actual local HTTP view is valid Desktop evidence");
+            var selected=CharacterReactionState.CreateDesktopRuntime(false,_=>true,(min,max)=>min==0?Math.Min(6500,max-1):min);
+            selected.ObserveAssistantContext(desktopObservation.Current(1001,epoch.AddMilliseconds(1001)),1001);
+            selected.ObserveStartup(true,true,1001); selected.Sample(1001); selected.Sample(2021);
+            Check(selected.Sample(7021).Pose==ReactionPose.EyeBlink, "actual HTTP snapshot changes same actual Desktop normal draw");
             clock=2000;
             var same=await View();
             Check(same.Lease?.ExpiresAtMs==view.Lease!.ExpiresAtMs && same.Lease.SnapshotJson.SequenceEqual(view.Lease.SnapshotJson)

@@ -164,7 +164,8 @@ public partial class MainWindow : Window
             StartDesktopRetreat();
             await RestorePendingAsync();
             RefreshStatus();
-            await Task.WhenAll(PollAsync(_lifetime.Token), PollCloudAsync(_lifetime.Token));
+            await Task.WhenAll(PollAsync(_lifetime.Token), PollCloudAsync(_lifetime.Token),
+                PollAssistantContextAsync(_lifetime.Token));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {

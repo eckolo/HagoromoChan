@@ -250,6 +250,7 @@ internal sealed class Supervisor : IDisposable
         ["HAGOROMO_DATA_DIR"] = _root,
         [RuntimeControl.SessionVariable] = _session,
         [RuntimeControl.ProfileNameVariable] = _settings.Name,
+        [RuntimeControl.AssistantContextVariable] = _settings.AssistantContextEnabled ? "on" : null,
         [RuntimeControl.PipeVariable] = _pipe,
         [RuntimeControl.StopVariable] = stopName,
         ["CONTROL_PLANE_API_KEY"] = null,

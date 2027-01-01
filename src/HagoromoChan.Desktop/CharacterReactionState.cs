@@ -283,6 +283,11 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     internal ContextualEvidence CurrentContextualEvidence(long now) => _enabled && !_stopped && !IsClosing
         ? _contextualObservation.Snapshot(now) : ContextualEvidence.Empty;
 
+    // Read-only background evidence. The real idle admission and playback
+    // stay in their existing paths; this cannot start a forced action.
+    public void ObserveAssistantContext(AssistantContextLease? lease, long now) =>
+        _idleSelection.ObserveAssistantContext(_enabled && !_stopped && !IsClosing ? lease : null, now);
+
     public void ObserveHistoryMovement(long inputAt, long committedAt, double signedUnits)
     {
         if (_enabled && !_stopped && !IsClosing && _suspension == Suspension.None)
@@ -517,6 +522,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
         if (IsClosing || _stopped) return;
         EndWork(nowMs);
         _closingAt = nowMs;
+        _idleSelection.ObserveAssistantContext(null, nowMs);
         _contextualObservation.Reset(nowMs);
         _idleSelection.Leave();
         _pending.Clear();
@@ -544,6 +550,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     private void ClearVisuals(long? nowMs = null)
     {
         _contextualObservation.Reset(nowMs ?? 0);
+        _idleSelection.ObserveAssistantContext(null, nowMs ?? 0);
         _recentActions.Clear();
         EndWork(nowMs ?? _readerObservedAt);
         _readerOperation = null;
@@ -884,6 +891,18 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
         ? throw new ArgumentOutOfRangeException(nameof(contextualInferenceBudgetMs))
         : contextualInference is null ? null : new(contextualInference, contextualInferenceBudgetMs, inferencePurpose);
     private sealed record Pending(long Version, long ValidUntil, bool Unread, Candidate? Fallback, Candidate[] Options, ContextualEvidence Evidence, IReadOnlyList<ContextualRecentAction> RecentActions);
+    private AssistantContextLease? _assistantLease;
+    private AssistantIntervalProfile? _assistantProfile;
+    internal AssistantIntervalProfile? BackgroundProfile => _assistantProfile;
+    internal void ObserveAssistantContext(AssistantContextLease? lease, long now)
+    {
+        if (_inference is not null || _localSelectionMode != ContextualLocalSelectionMode.HistoryRelativeExpanded ||
+            lease is null || now < 0 || now >= lease.ExpiresAtMs)
+            lease = null;
+        if (!ReferenceEquals(_assistantLease, lease))
+        { _assistantLease = lease; _assistantProfile = null; }
+    }
+
     private Pending? _pending;
     internal bool ContextualInferenceCompleted => _inference?.HasCompletedInference == true;
 
@@ -926,7 +945,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
             // The explicit comparison mode can rank admitted alternatives.
             var chosen = unread
                 ? next(0, MotionIdleCatalog.UnreadTotalWeight) < MotionIdleCatalog.Unread.Weight && available(MotionIdleCatalog.Unread) ? MotionIdleCatalog.Unread : (Candidate?)null
-                : DrawNormal(EligibleNormal(now, available), _localSelectionMode != ContextualLocalSelectionMode.Legacy ? history?.Snapshot(now) : null);
+                : DrawNormal(EligibleNormal(now, available), _localSelectionMode != ContextualLocalSelectionMode.Legacy ? history?.Snapshot(now) : null, now, useBackground: true);
             return Finish(now, chosen);
         }
 
@@ -949,7 +968,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
             // and model latency must not repeatedly consume random draws.
             var fallback = unread
                 ? next(0, MotionIdleCatalog.UnreadTotalWeight) < MotionIdleCatalog.Unread.Weight && options.Length != 0 ? options[0] : (Candidate?)null
-                : DrawNormal(options, recent);
+                : DrawNormal(options, recent, now, useBackground: false);
             // D1 ranks a real locally-admitted choice, not whether to act.
             // Unread has at most one motion; no-action, missing assets and
             // cooldown-reduced singleton sets need no asynchronous query.
@@ -984,9 +1003,22 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
                 now - ended < MotionIdleCatalog.IndividualCooldownMs))) && available(option)).ToArray();
     }
 
-    private Candidate? DrawNormal(Candidate[] eligible, IReadOnlyList<ContextualRecentAction>? history)
+    private Candidate? DrawNormal(Candidate[] eligible, IReadOnlyList<ContextualRecentAction>? history, long now, bool useBackground)
     {
         var plan = ContextualRelativeWeights.Build(eligible, _localSelectionMode, history ?? []);
+        if (useBackground && _assistantLease is { } lease && now < lease.ExpiresAtMs)
+        {
+            if (_assistantProfile is null || now >= _assistantProfile.ExpiresAtMs)
+            {
+                // Persona estimates are expressive only. If absent, the
+                // independently observed work rule is the bounded fallback.
+                var source = lease.Snapshot.Expression.Origin == AssistantExpressionOrigin.PersonaEstimate
+                    ? AssistantIntervalSource.PersonaExpression : AssistantIntervalSource.ObservedWork;
+                _assistantProfile = AssistantIntervalProfile.Create(lease, source, now);
+            }
+            if (_assistantProfile is { } profile)
+                plan = profile.Apply(lease, now, eligible, plan);
+        }
         var slot = next(0, plan.TotalSlots);
         for(int i=0;i<eligible.Length;i++)
         {
