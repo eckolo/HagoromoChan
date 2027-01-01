@@ -15,6 +15,7 @@ public sealed class McpHandler
     private readonly AttachmentPreparation? attachmentPreparation;
     private readonly CloudReaderMcpHandler? cloudReader;
     private readonly Func<bool>? cloudReaderEnabled;
+    private readonly AssistantContextMcpHandler? assistantContext;
     private bool SharedCloudReaderEnabled => cloudReader is not null && cloudReaderEnabled?.Invoke() == true;
 
     public McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger = null)
@@ -22,7 +23,7 @@ public sealed class McpHandler
 
     internal McpHandler(ChatStore store, WebhookClient webhooks, ILogger<McpHandler>? logger,
         AttachmentPreparation? attachmentPreparation, CloudReaderMcpHandler? cloudReader = null,
-        Func<bool>? cloudReaderEnabled = null)
+        Func<bool>? cloudReaderEnabled = null, AssistantContextMcpHandler? assistantContext = null)
     {
         this.store = store;
         WorkPull = new(store);
@@ -31,6 +32,7 @@ public sealed class McpHandler
         this.attachmentPreparation = attachmentPreparation;
         this.cloudReader = cloudReader;
         this.cloudReaderEnabled = cloudReaderEnabled;
+        this.assistantContext = assistantContext;
     }
 
     public const string EventName = "message.created";
@@ -71,6 +73,9 @@ public sealed class McpHandler
 
             // Dispatch only the exact names in the explicit shared opt-in.
             // Normal/Work events and their storage are never delegated.
+            if (AssistantContextMcpHandler.Handles(method.GetString()!, parameters))
+                return assistantContext is null ? Error(id.Clone(), -32001, "Assistant context is not enabled for this connection.")
+                    : await assistantContext.HandleAsync(request, cancellationToken);
             if (CloudReaderMcpHandler.Handles(method.GetString()!, parameters))
             {
                 if (!SharedCloudReaderEnabled)
@@ -320,6 +325,7 @@ public sealed class McpHandler
             annotations = new { readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false }
         });
         tools.AddRange(CloudReaderMcpHandler.ToolDefinitions());
+        if (assistantContext is not null) tools.AddRange(AssistantContextMcpHandler.ToolDefinitions());
         return new { tools };
     }
 
@@ -837,6 +843,7 @@ public sealed class McpHandler
                 }
             };
         events.AddRange(CloudReaderMcpHandler.EventDefinitions());
+        if (assistantContext is not null) events.AddRange(AssistantContextMcpHandler.EventDefinitions());
         return new { events = events.ToArray() };
     }
 

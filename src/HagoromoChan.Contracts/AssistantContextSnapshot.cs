@@ -193,6 +193,14 @@ public sealed class AssistantContextCache
         _lastGeneration=snapshot.Generation;_lastAccepted=request;_acceptedDigest=SHA256.HashData(json.Span);
         _current=new(snapshot,expires);return AssistantContextReceipt.Accepted;
     }
+    // A matching negative result or timeout invalidates the previous lease
+    // without resetting the generation floor or accepting an unmatched result.
+    public bool Cancel(Guid session,Guid request,long nowMs,DateTimeOffset nowUtc)
+    {
+        if(session==Guid.Empty||session!=_session||_pending?.Id!=request)return false;
+        var valid=Sample(nowMs,nowUtc);_pending=null;_current=null;return valid;
+    }
+    public void InvalidateCurrent()=>_current=null;
     public AssistantContextLease? Current(long nowMs,DateTimeOffset nowUtc)=>
         _session!=Guid.Empty&&Sample(nowMs,nowUtc)?_current:null;
 }

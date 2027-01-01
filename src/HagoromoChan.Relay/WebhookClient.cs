@@ -169,6 +169,24 @@ public class WebhookClient : IDisposable
         await PostAsync(subscription, eventId, body, readResponse: false, cancellationToken);
     }
 
+    internal static byte[] AssistantContextWakeBody(AssistantContextWake wake, DateTimeOffset timestamp) =>
+        JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            eventId = "assistant_context_" + wake.OperationId.ToString("D"),
+            name = AssistantContextMcpHandler.EventName,
+            timestamp,
+            data = new { channel_id = AssistantContextMcpHandler.ChannelId,
+                session_id = wake.SessionId, operation_id = wake.OperationId }
+        });
+
+    internal virtual async Task SendAssistantContextWakeAsync(Subscription subscription, AssistantContextWake wake,
+        CancellationToken cancellationToken)
+    {
+        var eventId = "assistant_context_" + wake.OperationId.ToString("D");
+        await PostAsync(subscription, eventId, AssistantContextWakeBody(wake, DateTimeOffset.UtcNow),
+            readResponse: false, cancellationToken);
+    }
+
     private static object[] BuildInlineContext(PendingDelivery delivery)
     {
         var messages = new List<object>();
