@@ -13,3 +13,4 @@
 - [起動・終了と実行環境](runtime-management.md)
 - [キャラクターの反応と視線](character-reactions.md)
 - [キャラクター動作の再生](animation-playback.md)
+- [羽衣本体の背景状態とキャラクターの区間選定（設計候補）](assistant-context.md)
