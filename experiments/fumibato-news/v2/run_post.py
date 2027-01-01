@@ -40,6 +40,8 @@ def run(q):
     # archive receipt creation explicitly permits old content, but not stale
     # report claims/autonomous replies. The historical flag stays true there.
     v=validated(q["post"],role,now,prior_eval,True if op=="archive_receive_record" else q.get("historical",False),q.get("receive_record"))
+    if op=="source_diagnostics":
+        return p.source_count_diagnostics(v)
     if op=="validate":
         if q.get("box") is not None:c.require(q["box"]==("received" if q.get("receive_record") is not None else "inbox"),"scope")
         return v
@@ -79,7 +81,12 @@ def main():
     try:
         raw=sys.stdin.buffer.read(4194305);c.require(len(raw)<=4194304,"input_too_large")
         q=json.loads(raw.decode("utf8"),object_pairs_hook=c._pairs)
-        ans=run(q)
+        # Configuration is an explicit command-line option, never JSON input.
+        args=sys.argv[1:]
+        c.require(not args or (len(args)==2 and args[0]=="--v21-effective-at"),"invalid_source_policy")
+        cutoff=args[1] if args else None
+        with p.source_policy(cutoff):
+            ans=run(q)
         print(json.dumps({"ok":True,"result":ans},ensure_ascii=False,allow_nan=False));return 0
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError,UnicodeError,RecursionError) as ex:
         print(json.dumps({"ok":False,"error":getattr(ex,"code","invalid_input")}))

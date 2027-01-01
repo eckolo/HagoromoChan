@@ -5,6 +5,8 @@ V1 remains historical and independent.
 from __future__ import annotations
 
 import datetime as dt
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import ipaddress
 import json
@@ -352,7 +354,49 @@ def validate_item(item, start, end, coverage):
     return kinds
 
 
+# Only the trusted host/CLI can opt into the negotiated contract. The payload
+# cannot choose its own rule. A cutoff preserves the old rule for older issues,
+# including archived originals subsequently read under the new CLI.
+_V21_EFFECTIVE_AT = ContextVar("v21_effective_at", default=None)
+
+@contextmanager
+def source_policy(effective_at=None):
+    cutoff = None if effective_at is None else utc(effective_at)
+    token = _V21_EFFECTIVE_AT.set(cutoff)
+    try:
+        yield
+    finally:
+        _V21_EFFECTIVE_AT.reset(token)
+
+def source_policy_for(created):
+    cutoff = _V21_EFFECTIVE_AT.get()
+    return "v2.1" if cutoff is not None and created >= cutoff else "v2"
+
+def source_count_diagnostics(v):
+    # Validated structure only. Counts cannot establish individual source reads.
+    h = v["header"]
+    req(h["kind"] != "letter", "letter_news")
+    coverage = h["news"]["coverage"]
+    seen = {a: {p: set() for p in ("official_web", "x")} for a in AXES}
+    refs = {a: {p: 0 for p in ("official_web", "x")} for a in AXES}
+    for item in h["news"]["items"]:
+        axis = item["axis"]
+        for src in item["original_sources"]:
+            sid = source_id(src["url"])
+            provider = "x" if sid.startswith("x:") else "official_web"
+            seen[axis][provider].add(sid)
+            refs[axis][provider] += 1
+    return {"validation_policy": source_policy_for(utc(h["created_at"])),
+            "source_retrieval_proven_by_counts": False,
+            "axes": {a: {p: {"n_checked": coverage[a][p]["n_checked"],
+                              "unique_citations": len(seen[a][p]),
+                              "citation_references": refs[a][p],
+                              "n_checked_less_than_unique_citations":
+                              coverage[a][p]["n_checked"] < len(seen[a][p])}
+                          for p in ("official_web", "x")} for a in AXES}}
+
 def validate_news(news, start, end, created):
+    strict_source_counts = source_policy_for(created) == "v2"
     keys(news, ("coverage", "items"))
     coverage = news["coverage"]
     keys(coverage, AXES)
@@ -377,12 +421,14 @@ def validate_news(news, start, end, created):
         all_ids.add(item["item_id"])
         counts[axis] += 1
         for provider in ("official_web", "x"):
-            req(not (src[provider] & seen[axis][provider]), "duplicate_source")
+            if strict_source_counts:
+                req(not (src[provider] & seen[axis][provider]), "duplicate_source")
             seen[axis][provider] |= src[provider]
     for axis in AXES:
         ac = coverage[axis]
-        req(all(ac[p]["n_checked"] >= len(seen[axis][p]) for p in ("official_web", "x")),
-            "coverage_conflict")
+        if strict_source_counts:
+            req(all(ac[p]["n_checked"] >= len(seen[axis][p]) for p in ("official_web", "x")),
+                "coverage_conflict")
         complete = all(ac[p]["status"] == "complete" for p in ("official_web", "x"))
         expected = "items" if counts[axis] else (
                    "no_news" if complete and ac["omitted_count"] == 0 else "unavailable")
