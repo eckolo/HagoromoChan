@@ -46,3 +46,39 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Update.ps1 -Target
 ## 固定候補の事前検査
 
 製品固定版 4feaa59350d7e0b41e67c0c73fd35f33c51c9c00 のみを親に使用。SDK10.0.405、Core157/157、Windows対象3 Release各0/0。試験cap消費を取り除く負対照は0/1 exit1、元byte復元後Core157/157。実Program一時プロファイルの省略ON・明示OFF・手動のみ各health200、view200/404/200、購読なしauto POST403/404/403。実遠隔起床は0。最初のcap負対照はコンパイル時点で拒否されたため、消費値falseの負対照で実検査の失敗を検出し直した。Windows実機と実自動起床は未実施。
+
+## 自動通信未受信後の独立診断候補（2027-01-02 JST）
+
+初回自動試験はWindows Test.ps1 All PASS、固定試験枝全更新・通常起動・一回同意後、12分の観測で専用イベント受信0、complete 0。専用購読を停止・読戻しした。停止後の局所GETは enabled=true、sessionId=null、pendingOperationId=null、leaseなし。固定コードの解除処理は登録とsession/pending/leaseを消去するため、**試験中のsession有無はこの観測から判断しない**。GET出力時のPowerShell strict modeによるnull lease参照エラーも通信失敗ではない。原因未確定。既存試験は再起動・再発火せず終了した。
+
+この診断候補は固定試験枝 cce40ea0fec0c0c4aed528b2502635982afaf033 を基点とする独立の仮改修であり、製品枝・main・素材・状態選定方式・既存の通常購読は変更しない。ローカル権限・通常のMCP接続・exact session・排他・300秒共有レート・310秒起動待ち・失敗backoff・一回capは維持。診断試験だけ、正規登録成立から追加120秒のquietを設ける。登録が起動310秒直前/以後でも局所GETで成立を確認する時間を設け、quietでcapを消費しない。手動照会の境界は変更しない。GET自体は予約・更新・外部送信をしない。
+
+### read-only 診断と分類
+
+認証付き同一PCの `GET /api/assistant-context/diagnostics` は診断試験のみ提供（通常構成では404、通常Bearer以外は401、Originは403）。同じローカルgrant内のbounded in-memory分類だけを取得する。私的なURL・credential・session/operation ID・原文・タスク/表現データを含めない。別grant・失効で履歴を消去する。購読解除でも同じgrantでは実履歴を保持し、解除後も確認できる。
+
+- enabled / automaticEnabled：局所機能とautoの現認可。sessionPresent / pendingPresent / leasePresent：その時点の正規メールボックスの有無。trialCapConsumed：実際の試験プロセスの単発予約消費。sessionAgeMs：同一登録の実monotonic経過。sessionQuietMs：試験だけの追加待ち。
+- history.subscriptionAttempts、lastVerifiedUtc、subscription（Attempted / Verified / VerificationFailed / Invalid / GrantRejected / UnsubscribeUnmatched）、removal（Replaced / Unsubscribed / GrantChanged / Expired / InvalidClock / CallbackAuthorizationLost / NotAuthorized / Disabled）を分ける。クラウドの有効表示はRelayでのチャレンジ成功の代用にしない。
+- history.automaticAttempts と automatic：実際に局所auto POST入口へ来た要求の判定。SessionQuiet / TrialConsumed / NotOptedIn / PresentationInactive / NoSession / WrongSession / Pending / Throttled / Reserved / NotDispatched / WakeReturned などを区別。要求が来ていない場合に表示活性やDesktop内部の判断を推測しない。
+- dispatch：Started / CallbackReturned / CallbackFailed / Cancelled / UnknownFailure。局所HTTPの202やWakeReturnedはcallback成功やDot処理成功ではない。確認されたHTTPエラー番号だけを保持（成功はexact番号を捏造しない）。originはautomatic/manual。completionは正規受領/明示unavailable/認可失効/期限切れなど別の事実である。
+- 観測時刻は診断カテゴリの記録時刻でありremote発行時刻を推測しない。診断は永続化しない。Relay再起動で履歴・登録・capが変わるので以後も再起動の自動再試験は禁止。
+
+### 次の一回限定試験（新たな本人同意時のみ）
+
+1. 固定診断候補を通常プロファイルで起動し、本人が通常接続・表示・アニメーション有効、一時PowerShell準備、**新たな一回の試験への同意**を連絡する。製品版の設定変更はしない。明示false優先。
+2. 羽衣は専用タスクだけを有効化し、局所診断を直ちに確認する。以下のコマンドはプロファイル名を必要な場合だけ合わせる。正規sessionPresent=true・history.subscription.Outcome=Verified・enabled/automaticEnabled=true・cap未消費を実観測する前に「通信試験開始済み」と扱わない。60秒以内に正規登録成立を確認できなければ、原則そこで専用タスクを停止し、観測した分類をもとに次を判断する。追加のquiet120秒はautoが予約する前の診断時間であって正規購読成立を推測する理由ではない。
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    . .\scripts\Runtime.ps1
+    $root = Get-HagoromoRoot
+    $headers = @{ Authorization = ('Bearer ' + [IO.File]::ReadAllText((Join-Path $root 'relay.token')).Trim()) }
+    Invoke-RestMethod -Uri 'http://127.0.0.1:48732/api/assistant-context/diagnostics' -Headers $headers -TimeoutSec 2 |
+        ConvertTo-Json -Depth 6 -Compress
+}
+```
+
+3. 一回だけの実eventを互いに観測、正規pendingの同一operationと期限、completeのaccepted/first_completionを確認。成功時は既存の固定GET-only手順で同一IDと値を読む。未受信なら専用セッション成立後の観測期間（上限12分）の途中と停止直前/停止後の診断を同じコマンドで必要な一回だけ得る。再発火や手動POSTで置換しない。停止後のsessionなしだけから試験中の不成立を断定しない。通常購読・設定・既存履歴は不変。
+
+新しい試験の実接続、クラウド再購読時にRelayまで到達するか、原因の確定、Windows実機は未検証。今回の候補を製品に自動統合しない。

@@ -11,6 +11,8 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     Func<(long MonotonicMs, DateTimeOffset Utc)> clock)
 {
     private readonly object gate = new();
+    public AssistantContextDiagnostics Diagnostics { get; } = new();
+    private long? verifiedAtMs;
     private readonly AssistantContextCache cache = new();
     private Guid? boundGrant, deniedGrant;
     private Subscription? registration;
@@ -24,8 +26,10 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     private long? lastMs;
     private DateTimeOffset lastUtc;
 
-    private void Clear()
+    private void Clear(ContextRemovalDiagnostic? reason = null)
     {
+        if(reason is { } observed && registration is not null)Diagnostics.Removal(observed,clock().Utc);
+        verifiedAtMs=null;
         registration = null; boundGrant = null; session = Guid.Empty; pending = null;
         lastCompleted = Guid.Empty; lastState = null; lastMs = null; leaseOperation = Guid.Empty; leaseJson = null; cache.Stop();
     }
@@ -33,15 +37,18 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     private bool Check()
     {
         var (ms, utc) = clock();
-        if (boundGrant is null || localGrant() != boundGrant || registration is null ||
-            utc >= registration.RefreshBefore || utc.Offset != TimeSpan.Zero || ms < 0 ||
+        if (boundGrant is null || registration is null) { Clear(); return false; }
+        if (localGrant() != boundGrant) { Clear(ContextRemovalDiagnostic.GrantChanged); return false; }
+        if (utc >= registration.RefreshBefore) { Clear(ContextRemovalDiagnostic.Expired); return false; }
+        if (utc.Offset != TimeSpan.Zero || ms < 0 ||
             ms > long.MaxValue - AssistantContextCache.MaxRequestMs - 300000 ||
             lastMs is long previous && (ms < previous || utc < lastUtc ||
                 Math.Abs((utc - lastUtc).TotalMilliseconds - (ms - previous)) > AssistantContextCache.MaxClockDriftMs))
-        { Clear(); return false; }
+        { Clear(ContextRemovalDiagnostic.InvalidClock); return false; }
         lastMs = ms; lastUtc = utc;
         if (pending is not null && (ms >= deadlineMs || utc >= pending.DeadlineUtc))
         {
+            Diagnostics.Completion(ContextCompletionDiagnostic.PendingExpired,utc);
             cache.Cancel(session, pending.OperationId, ms, utc);
             leaseOperation = Guid.Empty; leaseJson = null; pending = null;
         }
@@ -52,7 +59,9 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     {
         lock (gate)
         {
-            return localGrant() is Guid value && value != Guid.Empty && value != deniedGrant ? value : null;
+            var current=localGrant() is Guid value && value != Guid.Empty && value != deniedGrant ? (Guid?)value : null;
+            Diagnostics.ObserveScope(current);
+            return current;
         }
     }
 
@@ -64,27 +73,45 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
         {
             if (grant == Guid.Empty || CurrentGrant() != grant || verified.RefreshBefore <= clock().Utc)
                 return false;
-            Clear();
+            Clear(ContextRemovalDiagnostic.Replaced);
             boundGrant = grant; registration = verified; session = Guid.NewGuid();
             cache.StartSession(session);
-            return Check();
+            bool accepted=Check();
+            if(accepted)
+            { verifiedAtMs=clock().MonotonicMs; Diagnostics.Subscription(ContextSubscriptionDiagnostic.Verified,clock().Utc); }
+            return accepted;
         }
     }
 
     public void Remove(string id)
     {
-        lock (gate) { if (registration?.Id == id) Clear(); }
+        lock (gate)
+        {
+            if(registration?.Id==id)Clear(ContextRemovalDiagnostic.Unsubscribed);
+            else Diagnostics.Subscription(ContextSubscriptionDiagnostic.UnsubscribeUnmatched,clock().Utc);
+        }
     }
 
     public void Disable()
     {
-        lock (gate) Clear();
+        lock (gate) Clear(ContextRemovalDiagnostic.Disabled);
+    }
+
+    // Age of THAT verified scope only. No new authorization or wake.
+    public long? VerifiedAgeMs(Guid requestedSession)
+    {
+        lock(gate)
+        {
+            if(!Check()||session!=requestedSession||verifiedAtMs is not long registered)return null;
+            var current=clock().MonotonicMs;
+            return current>=registered?current-registered:null;
+        }
     }
 
     // Dispatch at most once. An ambiguous transport failure is not a license
     // to replay a wake; an exact late response may still arrive before expiry.
     public async Task<AssistantContextWake?> RequestAsync(
-        Func<Subscription, AssistantContextWake, CancellationToken, Task> send, CancellationToken token, Guid? expectedSession = null)
+        Func<Subscription, AssistantContextWake, CancellationToken, Task> send, CancellationToken token, Guid? expectedSession = null,bool automatic=false)
     {
         AssistantContextWake wake;
         Task dispatch;
@@ -97,24 +124,32 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
             if (!cache.TryBegin(session, wake.OperationId, ms, utc)) return null;
             pending = new(session, wake.OperationId, utc.AddSeconds(30)); deadlineMs = ms + 30000;
             lastCompleted = Guid.Empty; lastState = null;
+            Diagnostics.Dispatch(ContextDispatchDiagnostic.Started,utc,automatic);
             try { dispatch = send(registration!, wake, token); }
-            catch (WebhookDeliveryException failure) { DispatchFailure(wake, failure); return wake; }
+            catch (WebhookDeliveryException failure) { DispatchFailure(wake, failure,automatic); return wake; }
+            catch { Diagnostics.Dispatch(ContextDispatchDiagnostic.UnknownFailure,clock().Utc,automatic); throw; }
         }
-        try { await dispatch; }
-        catch (WebhookDeliveryException failure) { DispatchFailure(wake, failure); }
-        catch (OperationCanceledException) { }
+        try
+        {
+            await dispatch;
+            lock(gate) if(session==wake.SessionId)Diagnostics.Dispatch(ContextDispatchDiagnostic.CallbackReturned,clock().Utc,automatic);
+        }
+        catch (WebhookDeliveryException failure) { DispatchFailure(wake, failure,automatic); }
+        catch (OperationCanceledException) { lock(gate) if(session==wake.SessionId)Diagnostics.Dispatch(ContextDispatchDiagnostic.Cancelled,clock().Utc,automatic); }
+        catch { lock(gate) if(session==wake.SessionId)Diagnostics.Dispatch(ContextDispatchDiagnostic.UnknownFailure,clock().Utc,automatic); throw; }
         return wake;
     }
 
-    private void DispatchFailure(AssistantContextWake wake, WebhookDeliveryException failure)
+    private void DispatchFailure(AssistantContextWake wake, WebhookDeliveryException failure,bool automatic)
     {
         // Only a confirmed callback authorization/expiry failure closes this
         // session. A timeout or transient failure is an uncertain delivery.
-        if (failure.StatusCode is not (401 or 403 or 410)) return;
         lock (gate)
         {
-            if (session == wake.SessionId && pending?.OperationId == wake.OperationId)
-                Clear();
+            if(session!=wake.SessionId)return;
+            Diagnostics.Dispatch(ContextDispatchDiagnostic.CallbackFailed,clock().Utc,automatic,failure.StatusCode);
+            if (failure.StatusCode is (401 or 403 or 410) && pending?.OperationId == wake.OperationId)
+                Clear(ContextRemovalDiagnostic.CallbackAuthorizationLost);
         }
     }
 
@@ -152,13 +187,14 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
             {
                 var receipt = cache.Accept(session, operation, json!, ms, utc);
                 if (receipt == AssistantContextReceipt.Accepted)
-                { lastCompleted = operation; lastState = state; leaseOperation = operation; leaseJson = (byte[])json!.Clone(); }
-                else { leaseOperation = Guid.Empty; leaseJson = null; }
+                { lastCompleted = operation; lastState = state; leaseOperation = operation; leaseJson = (byte[])json!.Clone(); Diagnostics.Completion(ContextCompletionDiagnostic.Available,utc); }
+                else { leaseOperation = Guid.Empty; leaseJson = null; Diagnostics.Completion(ContextCompletionDiagnostic.Rejected,utc); }
                 return receipt;
             }
             leaseOperation = Guid.Empty; leaseJson = null;
             if (!cache.Cancel(session, operation, ms, utc)) return AssistantContextReceipt.Stale;
-            if (state == "not_authorized") { deniedGrant = boundGrant; Clear(); return AssistantContextReceipt.Accepted; }
+            if (state == "not_authorized") { Diagnostics.Completion(ContextCompletionDiagnostic.NotAuthorized,utc); deniedGrant = boundGrant; Clear(ContextRemovalDiagnostic.NotAuthorized); return AssistantContextReceipt.Accepted; }
+            Diagnostics.Completion(ContextCompletionDiagnostic.Unavailable,utc);
             lastCompleted = operation; lastState = state;
             return AssistantContextReceipt.Accepted;
         }
@@ -178,6 +214,17 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
                 ? new AssistantContextLocalLease(leaseOperation, current.ExpiresAtMs, (byte[])leaseJson.Clone()) : null;
             return new(enabled, active ? session : null, active ? pending?.OperationId : null,
                 ms, utc, lease);
+        }
+    }
+
+    public (AssistantContextLocalView View,long? SessionAgeMs,AssistantContextDiagnosticHistory? History) DiagnosticSnapshot()
+    {
+        lock(gate)
+        {
+            var view=LocalView();
+            long? age=view.SessionId is not null && verifiedAtMs is long start && view.ObservedAtMs>=start
+                ?view.ObservedAtMs-start:null;
+            return (view,age,view.Enabled?Diagnostics.Snapshot():null);
         }
     }
 

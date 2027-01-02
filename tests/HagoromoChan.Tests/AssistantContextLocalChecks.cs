@@ -20,11 +20,12 @@ internal static class AssistantContextLocalChecks
     private sealed class Fixture : WebhookClient
     {
         public int Verifies, Sends;
+        public int? VerificationFailureStatus, DispatchFailureStatus;
         public AssistantContextWake? Wake;
         public override Task VerifyAsync(Subscription registration, CancellationToken token)
-        { Verifies++; return Task.CompletedTask; }
+        { Verifies++; if(VerificationFailureStatus is int status)throw new WebhookDeliveryException("fixture",false,status); return Task.CompletedTask; }
         internal override Task SendAssistantContextWakeAsync(Subscription registration, AssistantContextWake wake, CancellationToken token)
-        { Sends++; Wake=wake; return Task.CompletedTask; }
+        { Sends++; Wake=wake; if(DispatchFailureStatus is int status)throw new WebhookDeliveryException("fixture",true,status); return Task.CompletedTask; }
     }
 
     public static void ActivationAndObservation()
@@ -248,6 +249,120 @@ internal static class AssistantContextLocalChecks
         Check((await service.RequestAsync(CancellationToken.None)).Result=="accepted"&&fixture.Sends==2,"manual legacy request route unaffected by trial-only auto cap");
     }
 
+    public static void AutomaticDiagnosticTrial()=>AutomaticDiagnosticTrialAsync().GetAwaiter().GetResult();
+    private static async Task AutomaticDiagnosticTrialAsync()
+    {
+        var token=new string('a',64);var key=Encoding.ASCII.GetBytes(token);
+        var epoch=DateTimeOffset.UtcNow;long clock=0;
+        Guid? grant=Guid.NewGuid();
+        var exchange=new AssistantContextExchange(()=>grant,()=> (clock,epoch.AddMilliseconds(clock)));
+        var fixture=new Fixture();
+        using var handler=new AssistantContextMcpHandler(exchange,fixture);
+        var service=new AssistantContextLocalService(exchange,handler,()=>clock,()=>true,
+            oneAutomaticReservationOnly:true,trialSessionQuietMs:120000);
+        var builder=WebApplication.CreateBuilder(Array.Empty<string>());
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(server=>server.Listen(IPAddress.Loopback,0));
+        builder.Services.AddSingleton(service);
+        await using var app=builder.Build();
+        app.Use(async(http,next)=>
+        {
+            if(RelayAccessPolicy.Failure(http,key,auth=>auth=="Bearer reader") is int error)
+            {http.Response.StatusCode=error;return;}
+            http.Response.Headers.CacheControl="no-store";await next();
+        });
+        app.MapAssistantContextRoutes();
+        app.MapPost("/mcp",async(HttpRequest request)=>
+        {
+            using var doc=await JsonDocument.ParseAsync(request.Body);
+            return Results.Json(await handler.HandleAsync(doc.RootElement,CancellationToken.None));
+        });
+        await app.StartAsync();
+        try
+        {
+            var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var client=new HttpClient(new SocketsHttpHandler{AllowAutoRedirect=false,UseProxy=false}){BaseAddress=new Uri(address)};
+            var prefix=AssistantContextHttp.Prefix;
+            async Task<HttpResponseMessage> Call(HttpMethod method,string path,string? auth="valid",bool origin=false,object? body=null)
+            {
+                using var request=new HttpRequestMessage(method,path);
+                if(body is not null)request.Content=JsonContent.Create(body);
+                if(auth is not null)request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",auth=="valid"?token:auth);
+                if(origin)request.Headers.Add("Origin","https://example.invalid");
+                return await client.SendAsync(request);
+            }
+            async Task<JsonElement> Rpc(string method,object args)
+            {
+                using var response=await Call(HttpMethod.Post,"/mcp",body:new{jsonrpc="2.0",id=1,method,@params=args});
+                return await response.Content.ReadFromJsonAsync<JsonElement>();
+            }
+            async Task<JsonElement> Diagnostic()
+            {
+                using var response=await Call(HttpMethod.Get,prefix+"/diagnostics");
+                Check(response.StatusCode==HttpStatusCode.OK&&response.Headers.CacheControl?.NoStore==true,"local no-store diagnostic");
+                return await response.Content.ReadFromJsonAsync<JsonElement>();
+            }
+            string outcome(JsonElement d,string name)=>d.GetProperty("history").GetProperty(name).GetProperty("outcome").GetString()!;
+            var args=new{name=AssistantContextMcpHandler.EventName,arguments=new{channel_id=AssistantContextMcpHandler.ChannelId},
+                delivery=new{mode="webhook",url="https://example.com/diagnostic-secret-callback",secret="whsec_"+Convert.ToBase64String(new byte[32])}};
+            using(var anon=await Call(HttpMethod.Get,prefix+"/diagnostics",null))Check(anon.StatusCode==HttpStatusCode.Unauthorized,"diagnostic anonymous denied");
+            using(var reader=await Call(HttpMethod.Get,prefix+"/diagnostics","reader"))Check(reader.StatusCode==HttpStatusCode.Unauthorized,"diagnostic Reader denied");
+            using(var origin=await Call(HttpMethod.Get,prefix+"/diagnostics",origin:true))Check(origin.StatusCode==HttpStatusCode.Forbidden,"diagnostic Origin denied");
+            var before=await Diagnostic();
+            Check(before.GetProperty("enabled").GetBoolean()&&!before.GetProperty("sessionPresent").GetBoolean()&&fixture.Sends==0,"preflight reports missing session without wake");
+            var invalid=await Rpc("events/subscribe",new{name=AssistantContextMcpHandler.EventName,arguments=new {channel_id="wrong"},
+                delivery=new{mode="webhook",url="https://example.com/invalid",secret="whsec_"+Convert.ToBase64String(new byte[32])}});
+            Check(invalid.TryGetProperty("error",out _)&&outcome(await Diagnostic(),"subscription")=="Invalid"&&fixture.Verifies==0,"invalid subscription is distinct and never verifies");
+            fixture.VerificationFailureStatus=403;
+            var failed=await Rpc("events/subscribe",args);
+            Check(failed.TryGetProperty("error",out _),"fixture callback verification failure");
+            var diag=await Diagnostic();
+            Check(outcome(diag,"subscription")=="VerificationFailed"&&diag.GetProperty("history").GetProperty("subscription").GetProperty("httpStatus").GetInt32()==403&&!diag.GetProperty("sessionPresent").GetBoolean(),"diagnostic exact subscribe failure");
+            fixture.VerificationFailureStatus=null;clock=300000;
+            Check((await Rpc("events/subscribe",args)).TryGetProperty("result",out _),"fixture challenged subscription");
+            diag=await Diagnostic();
+            Check(outcome(diag,"subscription")=="Verified"&&diag.GetProperty("sessionPresent").GetBoolean()&&diag.GetProperty("sessionAgeMs").GetInt64()==0,"verified active scope before auto");
+            Guid session=service.View().SessionId!.Value;
+            string path=prefix+"/request/automatic/"+session.ToString("D");
+            clock=310000;
+            using(var quiet=await Call(HttpMethod.Post,path))Check(quiet.StatusCode==HttpStatusCode.Forbidden&&fixture.Sends==0,"late subscription has diagnostic quiet interval");
+            diag=await Diagnostic();
+            Check(outcome(diag,"automatic")=="SessionQuiet"&&!diag.GetProperty("trialCapConsumed").GetBoolean(),"quiet did not consume cap");
+            clock=419999;
+            using(var early=await Call(HttpMethod.Post,path))Check(early.StatusCode==HttpStatusCode.Forbidden&&fixture.Sends==0,"one ms before active-scope quiet edge");
+            clock=420000;
+            fixture.DispatchFailureStatus=503;
+            using(var first=await Call(HttpMethod.Post,path))Check(first.StatusCode==HttpStatusCode.Accepted&&fixture.Sends==1,"local accepted does not imply callback success");
+            diag=await Diagnostic();
+            Check(diag.GetProperty("trialCapConsumed").GetBoolean()&&outcome(diag,"dispatch")=="CallbackFailed"&&
+                diag.GetProperty("history").GetProperty("dispatch").GetProperty("httpStatus").GetInt32()==503&&
+                diag.GetProperty("history").GetProperty("dispatch").GetProperty("origin").GetString()=="automatic","confirmed failure separate from local acceptance");
+            for(int i=0;i<5;i++)await Diagnostic();
+            Check(fixture.Sends==1,"diagnostic GET has no dispatch side effect");
+            clock=451000;
+            diag=await Diagnostic();
+            Check(outcome(diag,"completion")=="PendingExpired","actual pending expiry observable");
+            Check((await Rpc("events/unsubscribe",args)).TryGetProperty("result",out _),"unsubscribe removes scope");
+            diag=await Diagnostic();
+            Check(outcome(diag,"removal")=="Unsubscribed"&&!diag.GetProperty("sessionPresent").GetBoolean()&&outcome(diag,"dispatch")=="CallbackFailed",
+                "same grant retains exact history after unsubscribe");
+            Check(!diag.GetRawText().Contains("diagnostic-secret-callback")&&!diag.GetRawText().Contains("whsec_")&&
+                !diag.GetRawText().Contains(session.ToString("D"))&&!diag.GetRawText().Contains(fixture.Wake!.OperationId.ToString("D")),"diagnostic redacts callback and private IDs");
+            clock=900000;
+            Check((await Rpc("events/subscribe",args)).TryGetProperty("result",out _),"independent fresh challenged session");
+            clock=1020000;var newSession=service.View().SessionId!.Value;
+            using(var retry=await Call(HttpMethod.Post,prefix+"/request/automatic/"+newSession.ToString("D")))Check(retry.StatusCode==HttpStatusCode.Forbidden&&fixture.Sends==1,"new session cannot re-open cap");
+            Check(outcome(await Diagnostic(),"automatic")=="TrialConsumed","cap refusal is distinct");
+            grant=null;
+            diag=await Diagnostic();
+            Check(!diag.GetProperty("enabled").GetBoolean()&&diag.GetProperty("history").ValueKind==JsonValueKind.Null,"revocation hides previous scope history");
+            grant=Guid.NewGuid();
+            diag=await Diagnostic();
+            Check(diag.GetProperty("enabled").GetBoolean()&&diag.GetProperty("history").GetProperty("dispatchAttempts").GetInt32()==0,"new local scope cannot inherit old private diagnostic history");
+        }
+        finally{await app.StopAsync();}
+    }
+
     public static void AutomaticReservationSharedGate() => AutomaticReservationSharedGateAsync().GetAwaiter().GetResult();
     private static async Task AutomaticReservationSharedGateAsync()
     {
@@ -376,6 +491,8 @@ internal static class AssistantContextLocalChecks
                 Check(response.StatusCode==HttpStatusCode.OK && response.Headers.CacheControl?.NoStore==true,"authenticated no-store view");
                 return (await response.Content.ReadFromJsonAsync<AssistantContextLocalView>())!;
             }
+            using(var notTrial=await Call(HttpMethod.Get,prefix+"/diagnostics"))
+                Check(notTrial.StatusCode==HttpStatusCode.NotFound,"non-trial local service cannot expose diagnostics");
             using(var unauth=await Call(HttpMethod.Get,prefix+"/view",null))
                 Check(unauth.StatusCode==HttpStatusCode.Unauthorized,"local bearer required");
             using(var wrong=await Call(HttpMethod.Post,prefix+"/request","reader"))
@@ -395,6 +512,7 @@ internal static class AssistantContextLocalChecks
             using(var request=await Call(HttpMethod.Post,prefix+"/request"))
                 Check(request.StatusCode==HttpStatusCode.Accepted && fixture.Sends==1,"one locally authenticated HTTP query");
             Check(fixture.Wake is not null && (await View()).PendingOperationId==fixture.Wake.OperationId,"view reports real pending ID without wake");
+            Check(exchange.Diagnostics.Snapshot()?.Dispatch is {Outcome:"CallbackReturned",Origin:"manual",HttpStatus:null},"actual callback return is manual and does not fabricate exact HTTP status");
             var wake=fixture.Wake!;
             using(var repeated=await Call(HttpMethod.Post,prefix+"/request"))
                 Check(repeated.StatusCode==HttpStatusCode.TooManyRequests && fixture.Sends==1,"five-minute window prevents replay");

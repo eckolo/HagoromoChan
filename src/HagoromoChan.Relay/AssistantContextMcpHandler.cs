@@ -15,8 +15,8 @@ internal sealed class AssistantContextMcpHandler(AssistantContextExchange exchan
     private readonly SemaphoreSlim subscribe = new(1, 1);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public Task<AssistantContextWake?> RequestAsync(CancellationToken token, Guid? expectedSession = null) =>
-        exchange.RequestAsync((registration, wake, ct) => webhooks.SendAssistantContextWakeAsync(registration, wake, ct), token, expectedSession);
+    public Task<AssistantContextWake?> RequestAsync(CancellationToken token, Guid? expectedSession = null,bool automatic=false) =>
+        exchange.RequestAsync((registration, wake, ct) => webhooks.SendAssistantContextWakeAsync(registration, wake, ct), token, expectedSession,automatic);
 
     public static bool Handles(string method, JsonElement p) =>
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String &&
@@ -79,12 +79,24 @@ internal sealed class AssistantContextMcpHandler(AssistantContextExchange exchan
         var id = request.GetProperty("id").Clone();
         object Error(int code, string message) => new { jsonrpc = "2.0", id, error = new { code, message } };
         object Result(object result) => new { jsonrpc = "2.0", id, result };
+        bool subscribeAttempt=false;
+        object InvalidSubscription(string message)
+        {
+            if(subscribeAttempt)exchange.Diagnostics.Subscription(ContextSubscriptionDiagnostic.Invalid,DateTimeOffset.UtcNow);
+            return Error(-32602,message);
+        }
         try
         {
             Unique(request);
             var p = request.GetProperty("params");
             Unique(p);
             var method = String(request, "method");
+            if(method=="events/subscribe")
+            {
+                subscribeAttempt=true;
+                _=exchange.CurrentGrant();
+                exchange.Diagnostics.Subscription(ContextSubscriptionDiagnostic.Attempted,DateTimeOffset.UtcNow);
+            }
             if (method == "tools/call")
             {
                 var name = String(p, "name");
@@ -109,13 +121,13 @@ internal sealed class AssistantContextMcpHandler(AssistantContextExchange exchan
                     return Error(receipt == AssistantContextReceipt.Unmatched ? -32001 : -32602, "Context result rejected.");
                 return Result(ToolResult(new { accepted = true, first_completion = receipt == AssistantContextReceipt.Accepted }));
             }
-            if (String(p, "name") != EventName) return Error(-32602, "Wrong context event.");
+            if (String(p, "name") != EventName) return InvalidSubscription("Wrong context event.");
             var arguments = p.GetProperty("arguments");
             Exact(arguments, "channel_id");
-            if (String(arguments, "channel_id") != ChannelId) return Error(-32602, "Wrong context channel.");
+            if (String(arguments, "channel_id") != ChannelId) return InvalidSubscription("Wrong context channel.");
             var delivery = p.GetProperty("delivery");
             Unique(delivery);
-            if (String(delivery, "mode") != "webhook") return Error(-32602, "Wrong delivery mode.");
+            if (String(delivery, "mode") != "webhook") return InvalidSubscription("Wrong delivery mode.");
             var url = WebhookClient.ValidateCallbackUri(String(delivery, "url")).AbsoluteUri;
             var subscriptionId = "assistant_context_" + Convert.ToHexStringLower(SHA256.HashData(
                 Encoding.UTF8.GetBytes(url + "\n" + EventName + "\n" + ChannelId)));
@@ -124,27 +136,33 @@ internal sealed class AssistantContextMcpHandler(AssistantContextExchange exchan
             {
                 if (method == "events/unsubscribe") { exchange.Remove(subscriptionId); return Result(new { }); }
                 if (method != "events/subscribe") return Error(-32601, "Unknown context method.");
-                if (exchange.CurrentGrant() is not Guid grant) return Error(-32001, "Context query is disabled.");
+                if (exchange.CurrentGrant() is not Guid grant)
+                { exchange.Diagnostics.Subscription(ContextSubscriptionDiagnostic.GrantRejected,DateTimeOffset.UtcNow); return Error(-32001, "Context query is disabled."); }
                 if (p.TryGetProperty("cursor", out var cursor) && cursor.ValueKind != JsonValueKind.Null)
-                    return Error(-32602, "Context events do not replay.");
+                    return InvalidSubscription("Context events do not replay.");
                 var duration = TimeSpan.FromDays(7);
                 if (p.TryGetProperty("ttlMs", out var ttl) && ttl.ValueKind != JsonValueKind.Null)
                 {
-                    if (!ttl.TryGetInt64(out var ms) || ms <= 0) return Error(-32602, "Invalid context subscription lifetime.");
+                    if (!ttl.TryGetInt64(out var ms) || ms <= 0) return InvalidSubscription("Invalid context subscription lifetime.");
                     duration = TimeSpan.FromMilliseconds(Math.Min(ms, duration.TotalMilliseconds));
                 }
                 var registration = new Subscription(subscriptionId, url, String(delivery, "secret"), DateTimeOffset.UtcNow.Add(duration));
                 WebhookClient.ValidateSubscription(registration);
                 await webhooks.VerifyAsync(registration, token);
                 registration = registration with { RefreshBefore = DateTimeOffset.UtcNow.Add(duration) };
-                if (!exchange.RegisterVerified(grant, registration)) return Error(-32001, "Authorization changed during verification.");
+                if (!exchange.RegisterVerified(grant, registration))
+                { exchange.Diagnostics.Subscription(ContextSubscriptionDiagnostic.GrantRejected,DateTimeOffset.UtcNow); return Error(-32001, "Authorization changed during verification."); }
                 return Result(new { id = registration.Id, refreshBefore = registration.RefreshBefore, cursor = (string?)null, truncated = false });
             }
             finally { subscribe.Release(); }
         }
-        catch (WebhookDeliveryException) { return Error(-32015, "Context callback verification failed."); }
+        catch (WebhookDeliveryException failure)
+        {
+            if(subscribeAttempt)exchange.Diagnostics.Subscription(ContextSubscriptionDiagnostic.VerificationFailed,DateTimeOffset.UtcNow,failure.StatusCode);
+            return Error(-32015, "Context callback verification failed.");
+        }
         catch (Exception e) when (e is ValidationException or JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException)
-        { return Error(-32602, "Invalid context parameters."); }
+        { return InvalidSubscription("Invalid context parameters."); }
     }
 
     private static object ToolResult(object value) => new

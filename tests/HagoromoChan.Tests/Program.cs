@@ -122,6 +122,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.AssistantContextLocalChecks.HeldBackgroundContinuity", "Retain last accepted art background without extending actual lease", AssistantContextLocalChecks.HeldBackgroundContinuity),
     ("Core.AssistantContextLocalChecks.CoarsePresentationRefresh", "Coarse local presentation gate uses validated scope not held art", AssistantContextLocalChecks.CoarsePresentationRefresh),
     ("Core.AssistantContextLocalChecks.OneAutomaticReservationTrial", "Trial automatic reservation consumes once across failure and scope change", AssistantContextLocalChecks.OneAutomaticReservationTrial),
+    ("Core.AssistantContextLocalChecks.AutomaticDiagnosticTrial", "Trial-only local diagnostic separates verified session, quiet window, callback, expiry and revocation", AssistantContextLocalChecks.AutomaticDiagnosticTrial),
     ("Core.AssistantContextLocalChecks.AutomaticReservationSharedGate", "Candidate automatic and manual requests share exact relay gate", AssistantContextLocalChecks.AutomaticReservationSharedGate),
     ("Core.AssistantContextLocalChecks.HttpRoundTrip", "Local authenticated assistant context HTTP and MCP fixture round trip", AssistantContextLocalChecks.HttpRoundTrip),
     ("Core.AssistantContextExchangeChecks.Protocol", "Independent signed context wake and exact result, local grant and ordinary route regression", AssistantContextExchangeChecks.Protocol),
