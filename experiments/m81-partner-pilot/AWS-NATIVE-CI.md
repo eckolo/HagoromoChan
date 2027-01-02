@@ -95,3 +95,15 @@ Python 3.12.16、元の68件＋CI単体20件で88/88。正規Gitから取得し�
 公式参考：
 - [CodePipeline action/resource](https://docs.aws.amazon.com/service-authorization/latest/reference/list_codepipeline.html)、[CodeBuild action/resource](https://docs.aws.amazon.com/service-authorization/latest/reference/list_codebuild.html)
 - [S3 action/condition keys](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html)、[conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html)
+
+## 9. code-only版のテンプレート登録候補
+
+`native_release_template.py` は、前段の正式なZIP登録結果と独立Git照合済みのtemplate.jsonから、コードだけを更新するための固定テンプレート版を組み立てる候補。ZIP registrarのroleはJSON書込み不可であり、template登録は別承認/別限定role。CIロールからの書込み・同じroleの権限拡張は行わない。
+
+1. 固定レビューとregistrarのreceiptを照合する（scope/pilot期限、Git SHA、review hash、release bucket/account、独立ZIP digest、exact VersionId、未配置状態）。既存版と同じcommitまたはZIP digestなら通常コード更新は作らず停止する。レビューのtemplate.json SHA-256を実byteと照合し、重複JSON key/非有限数値を拒否する。
+2. 既存release bindingのexact template/version/ZIPを同一account、versioning Enabled、唯一履歴・VersionId指定・実byte/hashで読戻す。既存templateのbyteは同じ独立sourceを旧bindingで既存bootstrapと同じシリアライズしたものと完全一致する必要がある。旧版へのrollback用ZIPも再確認。新ZIPも独立digestのexact版で再確認する。構造の変更は別IaCレビューへ隔離し、この手順で置換しない。
+3. 新bindingで既存renderer `bootstrap_policy.render_template` を使用。template全体を比較し、既存のArtifactKey/ArtifactVersionのAllowedValues以外は完全同一。両Parameter参照はDotFunction/BotFunctionのCode S3Key/S3ObjectVersionだけ、S3Bucket参照も正規形状。直接/別output/条件等の他箇所に参照が無いことを検査。変更後テンプレートが1 MiB以内、SHA256を確定し、JSON登録計画のhashにscope・前版・Git・ZIP/version・template digestを結合。
+4. 独立した版登録承認を別途確認してから、同じ計画をreadbackし、exact digest.json keyに履歴/削除markerが一切無いときのみExpectedBucketOwner・IfNoneMatch:*・ChecksumSHA256付きで一回PUT。既存key/不明時には新規作成を繰返さず、別のread-only照合へ。結果のVersionId/Checksum、唯一履歴、同版の生byte/hash一致で `release_authority.binding` に対応する完全なcandidate release {git_commit,zip_sha256,zip_version,template_sha256,template_version} を返す。
+5. 出力は登録済みのみ、`aws_action_authorized:false`。実CFN作成/実行、IAM・承認・rollbackは実施しない。実登録前に別template roleのimmutable ceiling・exact binding・期限・bucket policy・write retry無効・耐久一回台帳を確定し、正規変更セットadapterの全詳細と独立本人承認を分離して検証する。既存初回read-only preflightとbootstrap固定配布物は保持する。
+
+検証：固定Gitの実template.jsonと合成旧新ZIP/S3で旧129＋新17=146/146。構造差分/独立source digest/新ZIP実byte hash/既存template key履歴の4負対照は期待どおり失敗、元byte復元146/146。旧ZIP、旧template、候補ZIPの版照合とJSONの一度の条件付き登録、成否不明/no retry、既存release binding形状を検証。実AWS API、リソース、料金はなし。次はCFNの実 `DescribeChangeSet` と既存 `release_handoff.exact_code_changes` を結ぶ正規readback adapterおよび別の承認境界、template専用限定roleとtrusted runner配置。実アプリが存在する、役割が移管済みであるとみなさない。
