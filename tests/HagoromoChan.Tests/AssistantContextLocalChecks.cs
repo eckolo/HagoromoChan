@@ -339,9 +339,33 @@ internal static class AssistantContextLocalChecks
                 diag.GetProperty("history").GetProperty("dispatch").GetProperty("origin").GetString()=="automatic","confirmed failure separate from local acceptance");
             for(int i=0;i<5;i++)await Diagnostic();
             Check(fixture.Sends==1,"diagnostic GET has no dispatch side effect");
-            clock=451000;
+            // An HTTP callback return/failure does not shorten the response
+            // window. Simulate the observed cloud scheduling delay on this route.
+            clock=466000;
+            var pending=fixture.Wake!;
+            object readArgs(Guid op)=>new {name="get_pending_assistant_context",arguments=new{session_id=pending.SessionId,operation_id=op}};
+            var wrongRead=await Rpc("tools/call",readArgs(Guid.NewGuid()));
             diag=await Diagnostic();
-            Check(outcome(diag,"completion")=="PendingExpired","actual pending expiry observable");
+            Check(wrongRead.TryGetProperty("error",out var wrongError)&&wrongError.GetProperty("code").GetInt32()==-32001&&
+                outcome(diag,"read")=="Mismatched"&&diag.GetProperty("pendingRemainingMs").GetInt64()==74000,
+                "wrong exact ID cannot consume delayed pending; local diagnostic redacted");
+            var lateRead=await Rpc("tools/call",readArgs(pending.OperationId));
+            diag=await Diagnostic();
+            Check(lateRead.TryGetProperty("result",out var lateResult)&&
+                lateResult.GetProperty("structuredContent").GetProperty("deadline_utc").GetDateTimeOffset()==epoch.AddMilliseconds(540000)&&
+                outcome(diag,"read")=="Matched"&&diag.GetProperty("pendingPresent").GetBoolean()&&
+                fixture.Sends==1,"46s delayed exact read remains valid, no dispatch repeat");
+            clock=539999;
+            Check((await Diagnostic()).GetProperty("pendingRemainingMs").GetInt64()==1,"bounded pending has only one ms left");
+            clock=540000;
+            diag=await Diagnostic();
+            Check(outcome(diag,"completion")=="PendingExpired"&&diag.GetProperty("pendingRemainingMs").ValueKind==JsonValueKind.Null,
+                "actual finite expiry observable");
+            var expiredRead=await Rpc("tools/call",readArgs(pending.OperationId));
+            diag=await Diagnostic();
+            Check(expiredRead.TryGetProperty("error",out var expiredError)&&
+                expiredError.GetRawText()==wrongError.GetRawText()&&outcome(diag,"read")=="Expired",
+                "exact expired diagnostic distinguished without changing remote error");
             Check((await Rpc("events/unsubscribe",args)).TryGetProperty("result",out _),"unsubscribe removes scope");
             diag=await Diagnostic();
             Check(outcome(diag,"removal")=="Unsubscribed"&&!diag.GetProperty("sessionPresent").GetBoolean()&&outcome(diag,"dispatch")=="CallbackFailed",
@@ -554,6 +578,19 @@ internal static class AssistantContextLocalChecks
             using(var manualAgain=await Call(HttpMethod.Post,prefix+"/request"))
                 Check(manualAgain.StatusCode==HttpStatusCode.TooManyRequests&&fixture.Sends==2,"manual and automatic routes share rate");
             Check((await View()).PendingOperationId==fixture.Wake!.OperationId&&fixture.Sends==2,"GET does not wake or complete");
+            var automaticWake=fixture.Wake!;
+            clock=356000;
+            var delayed=await Rpc("tools/call",new{name="get_pending_assistant_context",arguments=new{
+                session_id=automaticWake.SessionId,operation_id=automaticWake.OperationId}});
+            Check(delayed.TryGetProperty("result",out var delayedResult)&&
+                delayedResult.GetProperty("structuredContent").GetProperty("deadline_utc").GetDateTimeOffset()==epoch.AddMilliseconds(430000),
+                "delayed cloud read succeeds on real automatic endpoint");
+            using var delayedSnapshot=JsonDocument.Parse(Snapshot(Utc(),2));
+            var delayedAnswer=await Rpc("tools/call",new{name="complete_assistant_context",arguments=new{
+                session_id=automaticWake.SessionId,operation_id=automaticWake.OperationId,state="available",snapshot=delayedSnapshot.RootElement}});
+            var delayedView=await View();
+            Check(delayedAnswer.TryGetProperty("result",out _)&&delayedView.Lease?.OperationId==automaticWake.OperationId&&
+                delayedView.Lease.ExpiresAtMs==490000&&fixture.Sends==2,"delayed automatic completion leaves original request-clock freshness");
             enabled=false;
             Check((await View()) is {Enabled:false,SessionId:null,Lease:null},"active profile revocation invalidates view");
             enabled=true;

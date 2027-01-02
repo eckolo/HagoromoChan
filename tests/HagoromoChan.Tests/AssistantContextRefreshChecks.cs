@@ -20,12 +20,13 @@ internal static class AssistantContextRefreshChecks
             normal with { LeaseExpiresAtMs=startup+31000 },normal with { LeaseExpiresAtMs=-1 }};
         foreach(var v in invalid)Check(policy.TryReserve(v,startup) is null,"unavailable, inactive or fresh input cannot reserve");
         var first=policy.TryReserve(normal,startup);
-        Check(first is { Number:1 }&&first.Value.DeadlineMs==startup+window,"one authenticated coarse reservation");
+        Check(window==120000&&window<step&&first is { Number:1 }&&first.Value.DeadlineMs==startup+120000,
+            "one authenticated coarse reservation, fixed 120s budget below rate floor");
         Check(policy.TryReserve(normal,startup) is null,"duplicate tick cannot reserve");
         var other=first!.Value with { Number=99 };
         Check(!policy.Complete(other,AssistantRefreshOutcome.VerifiedSnapshot,startup+1000),"wrong reservation not accepted");
-        Check(policy.Complete(first.Value,AssistantRefreshOutcome.VerifiedSnapshot,startup+2000),"exact verified completion");
-        Check(!policy.Complete(first.Value,AssistantRefreshOutcome.VerifiedSnapshot,startup+2000),"completion cannot renew");
+        Check(policy.Complete(first.Value,AssistantRefreshOutcome.VerifiedSnapshot,startup+46000),"delayed exact verified completion");
+        Check(!policy.Complete(first.Value,AssistantRefreshOutcome.VerifiedSnapshot,startup+46000),"completion cannot renew");
         Check(policy.TryReserve(normal,startup+step-1) is null,"minimum interval rounded conservatively above five minutes");
         var second=policy.TryReserve(normal,startup+step);
         Check(second is { Number:2 },"next window independent of motion count");

@@ -125,12 +125,16 @@ internal static class AssistantContextExchangeChecks
               !Ok(await Call("tools/call", Read(wake with { OperationId = Guid.NewGuid() }))) &&
               Value(await Call("tools/call", Read(wake))).GetProperty("operation_id").GetGuid() == wake.OperationId,
               "exact authorized pending read");
-        ms = 1000;
+        // Simulate a cloud run queued beyond the old 30s mailbox window.
+        ms = 46000;
+        var lateRead=await Call("tools/call",Read(wake));
+        Check(Ok(lateRead)&&Value(lateRead).GetProperty("deadline_utc").GetDateTimeOffset()==epoch.AddSeconds(120),
+            "46s delayed authorized read, exact 120s UTC deadline");
         var snap = Snapshot(1);
         Check(!Ok(await Call("tools/call", Write(wake with { OperationId = Guid.NewGuid() }, snap))) &&
             Value(await Call("tools/call",Write(wake,snap))).GetProperty("first_completion").GetBoolean() &&
             exchange.Current()?.Snapshot.Work.ActiveKnown == 1, "response only to matching operation");
-        ms = 2000;
+        ms = 47000;
         Check(!Value(await Call("tools/call",Write(wake,snap))).GetProperty("first_completion").GetBoolean() &&
               exchange.Current()?.ExpiresAtMs == 180000, "duplicate does not refresh lease");
         var second = (await context.RequestAsync(CancellationToken.None))!;
@@ -142,9 +146,13 @@ internal static class AssistantContextExchangeChecks
         var fourth = (await context.RequestAsync(CancellationToken.None))!;
         Check(await context.RequestAsync(CancellationToken.None) is null && fixture.Wakes.Count == 4 &&
             Ok(await Call("tools/call",Read(fourth))), "unknown delivery remains observable, not repeated");
-        ms += 30000;
+        ms += 119999;
+        Check(Ok(await Call("tools/call",Read(fourth)))&&await context.RequestAsync(CancellationToken.None) is null,
+            "one exact pending through final millisecond; no new dispatch");
+        ms++;
         Check(!Ok(await Call("tools/call",Write(fourth,Snapshot(3)))) &&
-            !Ok(await Call("tools/call",Read(fourth))) && exchange.Current() is null, "deadline rejects late result");
+            !Ok(await Call("tools/call",Read(fourth))) && exchange.Current() is null, "120s deadline rejects late result");
+        Check(exchange.Diagnostics.Snapshot()?.Read?.Outcome=="Expired","exact expired read distinguished locally");
         fixture.Unknown = false;
         var fifth = (await context.RequestAsync(CancellationToken.None))!;
         grant = null;
@@ -169,7 +177,7 @@ internal static class AssistantContextExchangeChecks
         Check(Ok(await Call("tools/call",Write(eighth,Snapshot(2)))) && exchange.Current() is not null,
               "fresh generation after conflict");
         var ninth = (await context.RequestAsync(CancellationToken.None))!;
-        ms += 30000;
+        ms += 120000;
         Check(exchange.Current() is null && !Ok(await Call("tools/call",Read(ninth))), "timeout clears previously valid context");
         var tenth = (await context.RequestAsync(CancellationToken.None))!;
         var unsub = new { name = AssistantContextMcpHandler.EventName,
@@ -182,6 +190,21 @@ internal static class AssistantContextExchangeChecks
         var eleventh = (await context.RequestAsync(CancellationToken.None))!;
         Check(!Ok(await Call("tools/call",Read(eleventh))) && await context.RequestAsync(CancellationToken.None) is null,
             "confirmed expired callback closes session rather than dispatching again");
+        Check(Ok(await Call("events/subscribe",Subscribe())), "fresh verified registration for shared-reservation edge");
+        fixture.Expired=false;
+        var reservationMs=ms+120000;
+        ms+=125;
+        var bounded=(await context.RequestAsync(CancellationToken.None,exchange.LocalView().SessionId,true,reservationMs))!;
+        Check(Value(await Call("tools/call",Read(bounded))).GetProperty("deadline_utc").GetDateTimeOffset()==epoch.AddMilliseconds(reservationMs),
+            "exchange cannot restart the automatic reservation clock");
+        ms=reservationMs-1;
+        Check(Ok(await Call("tools/call",Read(bounded))),"shared deadline one millisecond before boundary");
+        ms++;
+        Check(!Ok(await Call("tools/call",Read(bounded)))&&
+            !Ok(await Call("tools/call",Write(bounded,Snapshot(1)))),"shared deadline rejects exact boundary");
+        int count=fixture.Wakes.Count;
+        Check(await context.RequestAsync(CancellationToken.None,exchange.LocalView().SessionId,true,reservationMs) is null&&fixture.Wakes.Count==count,
+            "already expired reservation cannot dispatch");
         Check(store.GetSubscription()==dotBefore && store.GetWorkWakeRegistration()==workBefore &&
             JsonSerializer.Serialize(store.GetContext(message.Id))==before &&
             JsonSerializer.Serialize(store.ReadMessages()) == messagesBefore && store.GetStatus() == statusBefore && ordinary.Wakes.Count==0,

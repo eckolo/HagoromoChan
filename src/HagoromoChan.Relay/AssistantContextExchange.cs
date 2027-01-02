@@ -10,6 +10,9 @@ internal sealed record AssistantContextPending(Guid SessionId, Guid OperationId,
 internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     Func<(long MonotonicMs, DateTimeOffset Utc)> clock)
 {
+    // Diagnostic candidate: a bounded cloud wake may queue behind other work.
+    // Keep the existing cache ceiling, freshness and shared request floor.
+    internal const int ResponseWindowMs = AssistantContextCache.MaxRequestMs;
     private readonly object gate = new();
     public AssistantContextDiagnostics Diagnostics { get; } = new();
     private long? verifiedAtMs;
@@ -19,7 +22,7 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     private Guid session;
     private AssistantContextPending? pending;
     private long deadlineMs;
-    private Guid lastCompleted;
+    private Guid lastCompleted, lastExpired;
     private string? lastState;
     private Guid leaseOperation;
     private byte[]? leaseJson;
@@ -31,7 +34,7 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
         if(reason is { } observed && registration is not null)Diagnostics.Removal(observed,clock().Utc);
         verifiedAtMs=null;
         registration = null; boundGrant = null; session = Guid.Empty; pending = null;
-        lastCompleted = Guid.Empty; lastState = null; lastMs = null; leaseOperation = Guid.Empty; leaseJson = null; cache.Stop();
+        lastCompleted = lastExpired = Guid.Empty; lastState = null; lastMs = null; leaseOperation = Guid.Empty; leaseJson = null; cache.Stop();
     }
 
     private bool Check()
@@ -48,6 +51,7 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
         lastMs = ms; lastUtc = utc;
         if (pending is not null && (ms >= deadlineMs || utc >= pending.DeadlineUtc))
         {
+            lastExpired = pending.OperationId;
             Diagnostics.Completion(ContextCompletionDiagnostic.PendingExpired,utc);
             cache.Cancel(session, pending.OperationId, ms, utc);
             leaseOperation = Guid.Empty; leaseJson = null; pending = null;
@@ -111,7 +115,7 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     // Dispatch at most once. An ambiguous transport failure is not a license
     // to replay a wake; an exact late response may still arrive before expiry.
     public async Task<AssistantContextWake?> RequestAsync(
-        Func<Subscription, AssistantContextWake, CancellationToken, Task> send, CancellationToken token, Guid? expectedSession = null,bool automatic=false)
+        Func<Subscription, AssistantContextWake, CancellationToken, Task> send, CancellationToken token, Guid? expectedSession = null,bool automatic=false, long? reservationDeadlineMs=null)
     {
         AssistantContextWake wake;
         Task dispatch;
@@ -120,10 +124,16 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
             if (token.IsCancellationRequested || !Check() || pending is not null ||
                 expectedSession is Guid expected && expected != session) return null;
             var (ms, utc) = clock();
+            // The automatic reservation may precede the exchange lock. It
+            // cannot acquire a second, later window during dispatch.
+            int timeoutMs = reservationDeadlineMs is long reserved
+                ? reserved <= ms ? 0 : (int)Math.Min(reserved-ms, ResponseWindowMs)
+                : ResponseWindowMs;
             wake = new(session, Guid.NewGuid());
-            if (!cache.TryBegin(session, wake.OperationId, ms, utc)) return null;
-            pending = new(session, wake.OperationId, utc.AddSeconds(30)); deadlineMs = ms + 30000;
-            lastCompleted = Guid.Empty; lastState = null;
+            if (!cache.TryBegin(session, wake.OperationId, ms, utc, timeoutMs)) return null;
+            pending = new(session, wake.OperationId, utc.AddMilliseconds(timeoutMs));
+            deadlineMs = ms + timeoutMs;
+            lastCompleted = lastExpired = Guid.Empty; lastState = null;
             Diagnostics.Dispatch(ContextDispatchDiagnostic.Started,utc,automatic);
             try { dispatch = send(registration!, wake, token); }
             catch (WebhookDeliveryException failure) { DispatchFailure(wake, failure,automatic); return wake; }
@@ -156,8 +166,19 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     public AssistantContextPending? Get(Guid requestedSession, Guid operation)
     {
         lock (gate)
-            return Check() && pending is { } p && p.SessionId == requestedSession &&
+        {
+            bool active = Check();
+            var found = active && pending is { } p && p.SessionId == requestedSession &&
                 p.OperationId == operation ? p : null;
+            var outcome = !active ? ContextReadDiagnostic.NoSession :
+                requestedSession != session ? ContextReadDiagnostic.Mismatched :
+                found is not null ? ContextReadDiagnostic.Matched :
+                operation != Guid.Empty && operation == lastExpired ? ContextReadDiagnostic.Expired :
+                pending is not null ? ContextReadDiagnostic.Mismatched : ContextReadDiagnostic.NoPending;
+            // Private local diagnostic only. The remote failure stays generic.
+            Diagnostics.Read(outcome,clock().Utc);
+            return found;
+        }
     }
 
     public AssistantContextReceipt Complete(Guid requestedSession, Guid operation, string state, byte[]? json)
@@ -217,14 +238,17 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
         }
     }
 
-    public (AssistantContextLocalView View,long? SessionAgeMs,AssistantContextDiagnosticHistory? History) DiagnosticSnapshot()
+    public (AssistantContextLocalView View,long? SessionAgeMs,long? PendingRemainingMs,AssistantContextDiagnosticHistory? History) DiagnosticSnapshot()
     {
         lock(gate)
         {
             var view=LocalView();
             long? age=view.SessionId is not null && verifiedAtMs is long start && view.ObservedAtMs>=start
                 ?view.ObservedAtMs-start:null;
-            return (view,age,view.Enabled?Diagnostics.Snapshot():null);
+            long? remaining = pending is { } p && view.PendingOperationId == p.OperationId
+                ? Math.Max(0,Math.Min(deadlineMs-view.ObservedAtMs,
+                    (long)Math.Floor((p.DeadlineUtc-view.ObservedAtUtc).TotalMilliseconds))) : null;
+            return (view,age,remaining,view.Enabled?Diagnostics.Snapshot():null);
         }
     }
 

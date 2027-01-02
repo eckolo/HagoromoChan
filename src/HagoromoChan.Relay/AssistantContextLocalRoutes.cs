@@ -25,7 +25,7 @@ internal sealed class AssistantContextLocalService(AssistantContextExchange exch
         return new { enabled=view.Enabled, automaticEnabled=view.Enabled && automaticEnabled?.Invoke()==true,
             sessionPresent=view.SessionId.HasValue, pendingPresent=view.PendingOperationId.HasValue, leasePresent=view.Lease is not null,
             trialCapConsumed=view.Enabled && Volatile.Read(ref automaticTrialConsumed),
-            sessionAgeMs=evidence.SessionAgeMs,
+            sessionAgeMs=evidence.SessionAgeMs, pendingRemainingMs=evidence.PendingRemainingMs,
             sessionQuietMs=trialSessionQuietMs, history=evidence.History };
     }
 
@@ -100,7 +100,7 @@ internal sealed class AssistantContextLocalService(AssistantContextExchange exch
             // The manual and automatic request paths both consume this exact
             // shared slot before any side-effecting dispatch.
             lastRequest = now;
-            var wake = await handler.RequestAsync(stopping, reservation?.Session,automatic);
+            var wake = await handler.RequestAsync(stopping, reservation?.Session,automatic,reservation?.DeadlineMs);
             if (wake is null)
             {
                 if (reservation is { } reserved)

@@ -15,8 +15,8 @@ internal sealed class AssistantContextMcpHandler(AssistantContextExchange exchan
     private readonly SemaphoreSlim subscribe = new(1, 1);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public Task<AssistantContextWake?> RequestAsync(CancellationToken token, Guid? expectedSession = null,bool automatic=false) =>
-        exchange.RequestAsync((registration, wake, ct) => webhooks.SendAssistantContextWakeAsync(registration, wake, ct), token, expectedSession,automatic);
+    public Task<AssistantContextWake?> RequestAsync(CancellationToken token, Guid? expectedSession = null,bool automatic=false,long? reservationDeadlineMs=null) =>
+        exchange.RequestAsync((registration, wake, ct) => webhooks.SendAssistantContextWakeAsync(registration, wake, ct), token, expectedSession,automatic,reservationDeadlineMs);
 
     public static bool Handles(string method, JsonElement p) =>
         p.ValueKind == JsonValueKind.Object && p.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String &&

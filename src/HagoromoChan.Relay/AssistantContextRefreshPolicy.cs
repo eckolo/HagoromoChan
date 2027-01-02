@@ -27,7 +27,7 @@ internal sealed class AssistantContextRefreshPolicy
     internal const long MinimumIntervalMs=310000;
     internal const long StartupQuietMs=MinimumIntervalMs;
     internal const long FailureBackoffMs=620000;
-    internal const long ReplyWindowMs=30000;
+    internal const long ReplyWindowMs=AssistantContextExchange.ResponseWindowMs;
     internal const long RefreshLeadMs=30000;
 
     private readonly object gate = new();

@@ -1,15 +1,15 @@
 using System;
 using System.IO;
-using System.Linq;
-using System.Diagnostics;
+using System.Collections.Generic;
 
 namespace HagoromoChan.Testing;
 
 internal enum TestDiagnosticLevel { Warning, Error, Critical }
 
 /// <summary>Only the catch site knows whether the test can continue.
-/// Exception messages, Data, ToString(), file paths and inner exception
-/// payloads are not a safe diagnostic contract, even in an automated test.</summary>
+/// The closed test runner reports exception summaries at the selected severity
+/// and full exception stack traces at Debug, independent of test result records.
+/// This helper is test-only: it never enumerates Exception.Data or environments.</summary>
 internal static class TestDiagnostic
 {
     // Use an explicit UTF-8 pipe contract without changing the attached
@@ -26,17 +26,36 @@ internal static class TestDiagnostic
         Exception exception, TextWriter? output = null, string? syntheticAssertion = null)
     {
         output ??= Console.Out;
-        var location = new StackTrace(exception, true).GetFrames()
-            .Select(frame => (Method: frame.GetMethod(), Line: frame.GetFileLineNumber()))
-            .Where(frame => frame.Method is not null)
-            .Take(6)
-            .Select(frame => $"{frame.Method!.DeclaringType?.Name}.{frame.Method.Name}:{frame.Line}");
-        var text = $"{level.ToString().ToUpperInvariant()} {stage}: {exception.GetType().FullName} " +
-            $"(HRESULT=0x{exception.HResult:X8}; frames={string.Join(" <- ", location)})";
-        // Explicit opt-in only for assertions constructed from isolated
-        // synthetic fixtures, never an arbitrary caught exception message.
-        if (syntheticAssertion is not null)
-            text += ": " + syntheticAssertion.Replace('\r', ' ').Replace('\n', ' ');
-        output.WriteLine(text);
+        var severity = level.ToString().ToUpperInvariant();
+        // An exception message may contain CR/LF and text resembling a test
+        // result. Keep every emitted line inside its diagnostic envelope.
+        static string SingleLine(string value) => value.Replace('\r', ' ').Replace('\n', ' ');
+        var pending = new Queue<(Exception Error, string Relation)>();
+        pending.Enqueue((exception, "exception"));
+        while (pending.TryDequeue(out var item))
+        {
+            var error = item.Error;
+            var summary = $"{severity} {SingleLine(stage)} {item.Relation}: {error.GetType().FullName} " +
+                $"(HRESULT=0x{error.HResult:X8}): {SingleLine(error.Message)}";
+            if (ReferenceEquals(error, exception) && syntheticAssertion is not null &&
+                !string.Equals(syntheticAssertion, error.Message, StringComparison.Ordinal))
+                summary += ": " + SingleLine(syntheticAssertion);
+            output.WriteLine(summary);
+            // All stack lines, including multiline frames, have a Debug
+            // prefix so the runner can filter without changing final status.
+            var stack = error.StackTrace;
+            if (string.IsNullOrEmpty(stack))
+                output.WriteLine($"DEBUG {SingleLine(stage)} {item.Relation} stack: <unavailable>");
+            else
+                foreach (var line in stack.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+                    output.WriteLine($"DEBUG {SingleLine(stage)} {item.Relation} stack: {line}");
+            if (error is AggregateException aggregate)
+            {
+                for (var i = 0; i < aggregate.InnerExceptions.Count; i++)
+                    pending.Enqueue((aggregate.InnerExceptions[i], item.Relation + $".inner[{i}]"));
+            }
+            else if (error.InnerException is { } inner)
+                pending.Enqueue((inner, item.Relation + ".inner"));
+        }
     }
 }

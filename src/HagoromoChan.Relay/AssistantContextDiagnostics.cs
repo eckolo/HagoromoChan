@@ -7,13 +7,14 @@ internal enum ContextSubscriptionDiagnostic { Attempted, Verified, VerificationF
 internal enum ContextRemovalDiagnostic { Replaced, Unsubscribed, GrantChanged, Expired, InvalidClock, CallbackAuthorizationLost, NotAuthorized, Disabled }
 internal enum ContextAutomaticDiagnostic { Attempted, Busy, NoSession, WrongSession, Cancelled, Throttled, Pending, TrialConsumed, SessionQuiet, NotOptedIn, PresentationInactive, NotDue, Reserved, NotDispatched, WakeReturned, Exception }
 internal enum ContextDispatchDiagnostic { Started, CallbackReturned, CallbackFailed, Cancelled, UnknownFailure }
+internal enum ContextReadDiagnostic { Matched, Mismatched, NoSession, NoPending, Expired }
 internal enum ContextCompletionDiagnostic { PendingExpired, Available, Unavailable, NotAuthorized, Rejected }
 
 internal sealed record ContextDiagnosticEvent(string Outcome, DateTimeOffset Utc, int? HttpStatus = null, string? Origin = null);
 internal sealed record AssistantContextDiagnosticHistory(
     int SubscriptionAttempts, DateTimeOffset? LastVerifiedUtc, ContextDiagnosticEvent? Subscription,
     ContextDiagnosticEvent? Removal, int AutomaticAttempts, ContextDiagnosticEvent? Automatic,
-    int DispatchAttempts, ContextDiagnosticEvent? Dispatch, ContextDiagnosticEvent? Completion);
+    int DispatchAttempts, ContextDiagnosticEvent? Dispatch, ContextDiagnosticEvent? Completion, ContextDiagnosticEvent? Read);
 
 // Separate lock; call sites never acquire exchange/service locks from inside
 // this object. Historical evidence is retained after unsubscribe for the SAME
@@ -24,7 +25,7 @@ internal sealed class AssistantContextDiagnostics
     private Guid? scope;
     private int subscriptionAttempts, automaticAttempts, dispatchAttempts;
     private DateTimeOffset? lastVerifiedUtc;
-    private ContextDiagnosticEvent? subscription, removal, automatic, dispatch, completion;
+    private ContextDiagnosticEvent? subscription, removal, automatic, dispatch, completion, read;
 
     public void ObserveScope(Guid? active)
     {
@@ -33,7 +34,7 @@ internal sealed class AssistantContextDiagnostics
             if(scope == active) return;
             scope=active;
             subscriptionAttempts=automaticAttempts=dispatchAttempts=0;
-            lastVerifiedUtc=null;subscription=removal=automatic=dispatch=completion=null;
+            lastVerifiedUtc=null;subscription=removal=automatic=dispatch=completion=read=null;
         }
     }
 
@@ -69,11 +70,13 @@ internal sealed class AssistantContextDiagnostics
             dispatch=new(outcome.ToString(),utc,Status(status),isAutomatic?"automatic":"manual");
         }
     }
+    public void Read(ContextReadDiagnostic outcome,DateTimeOffset utc)
+    { lock(gate) { if(scope is not null)read=new(outcome.ToString(),utc); } }
     public void Completion(ContextCompletionDiagnostic outcome,DateTimeOffset utc)
     { lock(gate) { if(scope is not null)completion=new(outcome.ToString(),utc); } }
     public AssistantContextDiagnosticHistory? Snapshot()
     {
         lock(gate) return scope is null?null:new(subscriptionAttempts,lastVerifiedUtc,subscription,removal,
-            automaticAttempts,automatic,dispatchAttempts,dispatch,completion);
+            automaticAttempts,automatic,dispatchAttempts,dispatch,completion,read);
     }
 }
