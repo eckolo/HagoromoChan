@@ -125,6 +125,8 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.AssistantContextLocalChecks.HttpRoundTrip", "Local authenticated assistant context HTTP and MCP fixture round trip", AssistantContextLocalChecks.HttpRoundTrip),
     ("Core.AssistantContextExchangeChecks.ReservationDeadline", "Single anchored operation window and authorization expiry", AssistantContextExchangeChecks.ReservationDeadline),
     ("Core.AssistantContextExchangeChecks.Protocol", "Independent signed context wake and exact result, local grant and ordinary route regression", AssistantContextExchangeChecks.Protocol),
+    ("Core.AssistantContextWitnessChecks.ExactPipeline", "Historical correlation from relay to desktop to selection without live resurrection", AssistantContextWitnessChecks.ExactPipeline),
+    ("Core.AssistantContextWitnessChecks.RetentionAndFailure", "Bounded per-profile diagnostic retention and safe failure", AssistantContextWitnessChecks.RetentionAndFailure),
     ("Core.AssistantContextChecks.Contract", "Assistant context closed schema and observed versus expressive fields", AssistantContextChecks.Contract),
     ("Core.AssistantContextChecks.FreshnessAndCorrelation", "Assistant context lease rejects replay, expired and mismatched evidence", AssistantContextChecks.FreshnessAndCorrelation),
     ("Core.AssistantContextChecks.RuntimeIntervalSelection", "Actual desktop optional idle uses bounded background without changing admission", AssistantContextChecks.RuntimeIntervalSelection),

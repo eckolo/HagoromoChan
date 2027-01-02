@@ -6,8 +6,10 @@ namespace HagoromoChan.Desktop;
 
 public partial class MainWindow
 {
-    private readonly AssistantContextLocalObservation _assistantContext = new();
+    private readonly AssistantContextLocalObservation _assistantContext;
+    private AssistantContextWitnessJournal? _assistantWitness;
     private bool _assistantContextPolling;
+    private void RecordAssistantWitness(AssistantContextWitness item) => _assistantWitness?.Record(item);
 
     private bool AssistantContextOptedIn()
     {
@@ -51,6 +53,12 @@ public partial class MainWindow
     private async Task PollAssistantContextAsync(CancellationToken token)
     {
         if (!AssistantContextOptedIn()) return;
+        try
+        {
+            _assistantWitness=new AssistantContextWitnessJournal(_runtimeDirectory,AssistantContextWitnessWriter.Desktop);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { /* A diagnostic file cannot prevent the optional presentation loop. */ }
         _assistantContextPolling = true;
         bool automatic=AutomaticAssistantContextOptedIn();
         var pacing=new AssistantContextPresentationRefresh(Environment.TickCount64);
@@ -87,6 +95,12 @@ public partial class MainWindow
                 await Task.Delay(1000,token);
             }
         }
-        finally { _assistantContextPolling = false; _assistantContext.ClearBackground(); }
+        finally
+        {
+            _assistantContextPolling = false; _assistantContext.ClearBackground();
+            var journal=_assistantWitness;
+            _assistantWitness=null;
+            if(journal is not null) await journal.DisposeAsync();
+        }
     }
 }

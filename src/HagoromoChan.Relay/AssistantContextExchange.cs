@@ -8,7 +8,7 @@ internal sealed record AssistantContextPending(Guid SessionId, Guid OperationId,
 // Separate volatile mailbox. The local grant is an opaque activation epoch,
 // never a permission inferred from an event or tool call. No ChatStore access.
 internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
-    Func<(long MonotonicMs, DateTimeOffset Utc)> clock)
+    Func<(long MonotonicMs, DateTimeOffset Utc)> clock, Action<AssistantContextWitness>? witness = null)
 {
     private readonly object gate = new();
     private readonly AssistantContextCache cache = new();
@@ -159,7 +159,14 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
             {
                 var receipt = cache.Accept(session, operation, json!, ms, utc);
                 if (receipt == AssistantContextReceipt.Accepted)
-                { lastCompleted = operation; lastState = state; leaseOperation = operation; leaseJson = (byte[])json!.Clone(); }
+                {
+                    lastCompleted = operation; lastState = state; leaseOperation = operation; leaseJson = (byte[])json!.Clone();
+                    // The exact live cache accepted the bytes. Historical
+                    // observation is queued separately; duplicates never renew it.
+                    if(cache.Current(ms,utc) is { } accepted)
+                        AssistantContextWitness.Emit(witness,new(new(session,operation,accepted.Snapshot.Generation),
+                            AssistantContextWitnessStage.RelayAccepted,utc));
+                }
                 else { leaseOperation = Guid.Empty; leaseJson = null; }
                 return receipt;
             }

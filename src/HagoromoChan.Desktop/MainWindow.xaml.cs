@@ -79,6 +79,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _runtimeDirectory = dataDirectory;
+        _assistantContext = new(RecordAssistantWitness);
         _relay = new RelayClient(dataDirectory);
         _pendingStore = new PendingMessageStore(dataDirectory);
         _preferencesStore = new DesktopPreferencesStore(dataDirectory);

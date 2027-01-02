@@ -164,6 +164,8 @@ public partial class MainWindow
             _reactions.ObserveHeldAssistantBackground(_assistantContextPolling && AnimationsEnabled && !_localExitQueued
                 ? _assistantContext.HeldBackground : null, now);
             var frame = _reactions.Sample(now);
+            if (_assistantContextPolling)
+                _assistantContext.RecordSelection(_reactions.LastConsumedAssistantBackground,DateTimeOffset.UtcNow);
             if (_localExitQueued && _reactions.ShutdownReady)
             {
                 FinishLocalExit();

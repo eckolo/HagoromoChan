@@ -44,7 +44,7 @@ public sealed class AssistantContextHeldBackground
 // Desktop-side validation of a locally authenticated view. It never initiates
 // a query and does not let an identical poll renew a lease or revive a cleared
 // generation. Call serially on the owning dispatcher.
-public sealed class AssistantContextLocalObservation
+public sealed class AssistantContextLocalObservation(Action<AssistantContextWitness>? witness = null)
 {
     public const int MaxRoundTripMs = 2000;
     private Guid session, operation;
@@ -56,6 +56,17 @@ public sealed class AssistantContextLocalObservation
 
     private AssistantContextHeldBackground? held;
     public AssistantContextHeldBackground? HeldBackground => held;
+    // Separate correlation, not stored on the selection-only background.
+    public AssistantContextWitnessKey? HeldWitness { get; private set; }
+    private bool consumed;
+    private DateTimeOffset heldObservedAtUtc;
+    public void RecordSelection(AssistantContextHeldBackground? used, DateTimeOffset utc)
+    {
+        if(consumed || used is null || !ReferenceEquals(used,held) || HeldWitness is not { } key ||
+            utc.Offset!=TimeSpan.Zero || utc<heldObservedAtUtc) return;
+        consumed=true;
+        AssistantContextWitness.Emit(witness,new(key,AssistantContextWitnessStage.SelectionConsumed,utc));
+    }
     public AssistantContextRefreshHint? RefreshHint { get; private set; }
 
     // Transport failures revoke the fresh lease, not artistic continuity.
@@ -63,7 +74,7 @@ public sealed class AssistantContextLocalObservation
 
     // Actual opt-out/revocation or verified changed scope invalidates the
     // retained background; it cannot later be revived by an old generation.
-    public void ClearBackground() { Clear(); held = null; }
+    public void ClearBackground() { Clear(); held = null; HeldWitness=null; consumed=false; }
 
     private bool Clock(long nowMs, DateTimeOffset utc)
     {
@@ -127,6 +138,9 @@ public sealed class AssistantContextLocalObservation
         generation = snapshot.Generation; operation = lease.OperationId; sourceExpiry = lease.ExpiresAtMs;
         exact = (byte[])lease.SnapshotJson.Clone(); current = new(snapshot, expiry);
         held = new(snapshot);
+        HeldWitness=new(nextSession,operation,generation);
+        heldObservedAtUtc=receivedUtc; consumed=false;
+        AssistantContextWitness.Emit(witness,new(HeldWitness.Value,AssistantContextWitnessStage.DesktopObserved,receivedUtc));
         RefreshHint=new(nextSession,view.PendingOperationId.HasValue,expiry);
         return true;
     }

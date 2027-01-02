@@ -114,8 +114,11 @@ if (readerGrant is { } grant)
 }
 if (contextEnabled)
 {
-    builder.Services.AddSingleton(new AssistantContextExchange(contextActivation.Current,
-        () => (Environment.TickCount64, DateTimeOffset.UtcNow)));
+    builder.Services.AddSingleton(_ => new AssistantContextWitnessJournal(settings.DataDirectory,
+        AssistantContextWitnessWriter.Relay));
+    builder.Services.AddSingleton(service => new AssistantContextExchange(contextActivation.Current,
+        () => (Environment.TickCount64, DateTimeOffset.UtcNow),
+        service.GetRequiredService<AssistantContextWitnessJournal>().Record));
     builder.Services.AddSingleton(service => new AssistantContextMcpHandler(
         service.GetRequiredService<AssistantContextExchange>(), new WebhookClient()));
     builder.Services.AddSingleton(service => new AssistantContextLocalService(

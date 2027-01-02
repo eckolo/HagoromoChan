@@ -290,6 +290,7 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
 
     public void ObserveHeldAssistantBackground(AssistantContextHeldBackground? held, long now) =>
         _idleSelection.ObserveHeldAssistantBackground(_enabled && !_stopped && !IsClosing ? held : null, now);
+    internal AssistantContextHeldBackground? LastConsumedAssistantBackground => _idleSelection.LastConsumedAssistantBackground;
 
     public void ObserveHistoryMovement(long inputAt, long committedAt, double signedUnits)
     {
@@ -898,13 +899,14 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
     private AssistantContextHeldBackground? _assistantHeld;
     private AssistantIntervalProfile? _assistantProfile;
     internal AssistantIntervalProfile? BackgroundProfile => _assistantProfile;
+    internal AssistantContextHeldBackground? LastConsumedAssistantBackground { get; private set; }
     internal void ObserveAssistantContext(AssistantContextLease? lease, long now)
     {
         if (_inference is not null || _localSelectionMode != ContextualLocalSelectionMode.HistoryRelativeExpanded ||
             lease is null || now < 0 || now >= lease.ExpiresAtMs)
             lease = null;
         if (_assistantHeld is not null || !ReferenceEquals(_assistantLease, lease))
-        { _assistantHeld = null; _assistantLease = lease; _assistantProfile = null; }
+        { _assistantHeld = null; _assistantLease = lease; _assistantProfile = null; LastConsumedAssistantBackground=null; }
     }
 
     internal void ObserveHeldAssistantBackground(AssistantContextHeldBackground? held, long now)
@@ -912,7 +914,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
         if (_inference is not null || _localSelectionMode != ContextualLocalSelectionMode.HistoryRelativeExpanded || now < 0)
             held = null;
         if (_assistantLease is not null || !ReferenceEquals(_assistantHeld, held))
-        { _assistantLease = null; _assistantHeld = held; _assistantProfile = null; }
+        { _assistantLease = null; _assistantHeld = held; _assistantProfile = null; LastConsumedAssistantBackground=null; }
     }
 
     private Pending? _pending;
@@ -1027,7 +1029,12 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
                 _assistantProfile = AssistantIntervalProfile.CreateHeld(held, source, now);
             }
             if (_assistantProfile is { } heldProfile)
+            {
                 plan = heldProfile.ApplyHeld(held, now, eligible, plan);
+                // The eligible draw actually consulted this profile. This
+                // does not prove that a visible motion was selected or drawn.
+                LastConsumedAssistantBackground=held;
+            }
         }
         else if (useBackground && _assistantLease is { } lease && now < lease.ExpiresAtMs)
         {
