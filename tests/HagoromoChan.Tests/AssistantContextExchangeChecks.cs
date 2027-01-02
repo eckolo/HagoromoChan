@@ -26,6 +26,40 @@ internal static class AssistantContextExchangeChecks
         }
     }
 
+    public static void ReservationDeadline() => ReservationDeadlineAsync().GetAwaiter().GetResult();
+    private static async Task ReservationDeadlineAsync()
+    {
+        var epoch=DateTimeOffset.UtcNow; long ms=0;
+        var grant=Guid.NewGuid();
+        var exchange=new AssistantContextExchange(()=>grant,()=> (ms,epoch.AddMilliseconds(ms)));
+        var fixture=new Fixture();
+        using var handler=new AssistantContextMcpHandler(exchange,fixture);
+        var registration=new Subscription("assistant_context_timing","https://example.com/timing",
+            "whsec_"+Convert.ToBase64String(new byte[32]),epoch.AddDays(1));
+        Check(exchange.RegisterVerified(grant,registration),"timing fixture registration");
+        var session=exchange.LocalView().SessionId!.Value;
+        ms=120000;
+        var wake=await handler.RequestAsync(CancellationToken.None,session,0);
+        Check(wake is not null && fixture.Wakes.Count==1 &&
+            exchange.Get(session,wake.OperationId)?.DeadlineUtc==epoch.AddMilliseconds(300000),
+            "delayed dispatch uses original reservation deadline");
+        ms=299999;
+        Check(exchange.Get(session,wake!.OperationId) is not null,"pending until exact operation edge");
+        ms=300000;
+        Check(exchange.Get(session,wake.OperationId) is null,"no dispatch-time renewal");
+        Check(await handler.RequestAsync(CancellationToken.None,session,0) is null && fixture.Wakes.Count==1,
+              "expired reservation cannot create wake");
+        var shortRegistration=registration with {RefreshBefore=epoch.AddMilliseconds(305000)};
+        Check(exchange.RegisterVerified(grant,shortRegistration),"short independent authorization registration");
+        var shortSession=exchange.LocalView().SessionId!.Value;
+        ms=301000;
+        var limited=await handler.RequestAsync(CancellationToken.None,shortSession,ms);
+        Check(limited is not null && exchange.Get(shortSession,limited.OperationId)?.DeadlineUtc==shortRegistration.RefreshBefore,
+              "authorization deadline shortens operation");
+        ms=305000;
+        Check(exchange.Get(shortSession,limited!.OperationId) is null, "authorization remains fail closed");
+    }
+
     public static void Protocol() => ProtocolAsync().GetAwaiter().GetResult();
     private static async Task ProtocolAsync()
     {
@@ -132,7 +166,7 @@ internal static class AssistantContextExchangeChecks
             exchange.Current()?.Snapshot.Work.ActiveKnown == 1, "response only to matching operation");
         ms = 2000;
         Check(!Value(await Call("tools/call",Write(wake,snap))).GetProperty("first_completion").GetBoolean() &&
-              exchange.Current()?.ExpiresAtMs == 180000, "duplicate does not refresh lease");
+              exchange.Current()?.ExpiresAtMs == 181000, "duplicate does not refresh lease");
         var second = (await context.RequestAsync(CancellationToken.None))!;
         Check(!Ok(await Call("tools/call",Write(wake,Snapshot(2)))) && exchange.Current() is not null, "old reply cannot clear newer pending");
         Check(Ok(await Call("tools/call",Write(second,null,"unavailable"))) && exchange.Current() is null, "unavailable invalidates but leaves generation floor");
@@ -142,7 +176,7 @@ internal static class AssistantContextExchangeChecks
         var fourth = (await context.RequestAsync(CancellationToken.None))!;
         Check(await context.RequestAsync(CancellationToken.None) is null && fixture.Wakes.Count == 4 &&
             Ok(await Call("tools/call",Read(fourth))), "unknown delivery remains observable, not repeated");
-        ms += 30000;
+        ms += HagoromoChan.Contracts.AssistantContextCache.ReplyWindowMs;
         Check(!Ok(await Call("tools/call",Write(fourth,Snapshot(3)))) &&
             !Ok(await Call("tools/call",Read(fourth))) && exchange.Current() is null, "deadline rejects late result");
         fixture.Unknown = false;
@@ -169,7 +203,7 @@ internal static class AssistantContextExchangeChecks
         Check(Ok(await Call("tools/call",Write(eighth,Snapshot(2)))) && exchange.Current() is not null,
               "fresh generation after conflict");
         var ninth = (await context.RequestAsync(CancellationToken.None))!;
-        ms += 30000;
+        ms += HagoromoChan.Contracts.AssistantContextCache.ReplyWindowMs;
         Check(exchange.Current() is null && !Ok(await Call("tools/call",Read(ninth))), "timeout clears previously valid context");
         var tenth = (await context.RequestAsync(CancellationToken.None))!;
         var unsub = new { name = AssistantContextMcpHandler.EventName,

@@ -128,13 +128,13 @@ public enum AssistantContextReceipt { Accepted, Duplicate, Unmatched, Stale, Inv
 // samples are injected for deterministic tests. No persistence or network I/O.
 public sealed class AssistantContextCache
 {
-    public const int MaxRequestMs=120000, MaxClockDriftMs=5000;
+    public const int ReplyWindowMs=300000, MaxRequestMs=ReplyWindowMs, MaxClockDriftMs=5000;
     private Guid _session, _lastRequest, _lastAccepted;
     private long? _lastMs;
     private DateTimeOffset _lastUtc;
     private long _lastGeneration;
     private byte[]? _acceptedDigest;
-    private sealed record Pending(Guid Id,long RequestedAtMs,long DeadlineMs);
+    private sealed record Pending(Guid Id,long DeadlineMs);
     private Pending? _pending;
     private AssistantContextLease? _current;
     public bool StartSession(Guid session)
@@ -159,11 +159,11 @@ public sealed class AssistantContextCache
         if(_current is { } current&&(nowMs>=current.ExpiresAtMs||nowUtc>=current.Snapshot.ObservedAtUtc.AddSeconds(current.Snapshot.ValidForSeconds)))_current=null;
         return true;
     }
-    public bool TryBegin(Guid session,Guid request,long nowMs,DateTimeOffset nowUtc,int timeoutMs=30000)
+    public bool TryBegin(Guid session,Guid request,long nowMs,DateTimeOffset nowUtc,int timeoutMs=ReplyWindowMs)
     {
         if(session==Guid.Empty||session!=_session||request==Guid.Empty||request==_lastRequest||request==_lastAccepted||
             timeoutMs is <1 or >MaxRequestMs||!Sample(nowMs,nowUtc)||_pending is not null)return false;
-        _lastRequest=request;_pending=new(request,nowMs,nowMs+timeoutMs);return true;
+        _lastRequest=request;_pending=new(request,nowMs+timeoutMs);return true;
     }
     public AssistantContextReceipt Accept(Guid session,Guid request,ReadOnlyMemory<byte> json,long nowMs,DateTimeOffset nowUtc)
     {
@@ -185,10 +185,10 @@ public sealed class AssistantContextCache
         { _current=null;return AssistantContextReceipt.Stale; }
         var utcRemaining=(snapshot.ObservedAtUtc.AddSeconds(snapshot.ValidForSeconds)-nowUtc).TotalMilliseconds;
         if(utcRemaining<=0){_current=null;return AssistantContextReceipt.Stale;}
-        // Receiving a response cannot restart its lifetime, including when
-        // its claimed observation is newer than the request start.
-        var expires=Math.Min(pending.RequestedAtMs+1000L*snapshot.ValidForSeconds,
-            nowMs+(long)Math.Floor(utcRemaining));
+        // Observation age and the authenticated operation window are independent.
+        // Use only the remaining lifetime from the original observation; a
+        // delayed, genuinely newer observation is not aged by the request.
+        var expires=nowMs+(long)Math.Floor(utcRemaining);
         if(expires<=nowMs){_current=null;return AssistantContextReceipt.Stale;}
         _lastGeneration=snapshot.Generation;_lastAccepted=request;_acceptedDigest=SHA256.HashData(json.Span);
         _current=new(snapshot,expires);return AssistantContextReceipt.Accepted;

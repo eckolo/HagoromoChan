@@ -66,7 +66,7 @@ internal sealed class AssistantContextLocalService(AssistantContextExchange exch
             // The manual and automatic request paths both consume this exact
             // shared slot before any side-effecting dispatch.
             lastRequest = now;
-            var wake = await handler.RequestAsync(stopping, reservation?.Session);
+            var wake = await handler.RequestAsync(stopping, view.SessionId, reservation?.RequestedAtMs ?? now);
             if (wake is null)
             {
                 if (reservation is { } reserved)

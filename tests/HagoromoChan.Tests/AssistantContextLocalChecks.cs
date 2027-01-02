@@ -380,7 +380,7 @@ internal static class AssistantContextLocalChecks
                 session_id=wake.SessionId,operation_id=wake.OperationId,state="available",snapshot=snap.RootElement } });
             Check(answer.TryGetProperty("result",out _),"result on exact MCP route accepted");
             var view=await View();
-            Check(view.SessionId==wake.SessionId&&view.Lease?.OperationId==wake.OperationId && view.Lease.ExpiresAtMs==180000 &&
+            Check(view.SessionId==wake.SessionId&&view.Lease?.OperationId==wake.OperationId && view.Lease.ExpiresAtMs==181000 &&
                   view.Lease.SnapshotJson.SequenceEqual(Encoding.UTF8.GetBytes(snap.RootElement.GetRawText())),"exact accepted payload and deadline on local HTTP");
             var desktopObservation=new AssistantContextLocalObservation();
             Check(desktopObservation.Observe(view,999,epoch.AddMilliseconds(999),1001,epoch.AddMilliseconds(1001)), "actual local HTTP view is valid Desktop evidence");

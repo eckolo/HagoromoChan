@@ -123,6 +123,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.AssistantContextLocalChecks.CoarsePresentationRefresh", "Coarse local presentation gate uses validated scope not held art", AssistantContextLocalChecks.CoarsePresentationRefresh),
     ("Core.AssistantContextLocalChecks.AutomaticReservationSharedGate", "Candidate automatic and manual requests share exact relay gate", AssistantContextLocalChecks.AutomaticReservationSharedGate),
     ("Core.AssistantContextLocalChecks.HttpRoundTrip", "Local authenticated assistant context HTTP and MCP fixture round trip", AssistantContextLocalChecks.HttpRoundTrip),
+    ("Core.AssistantContextExchangeChecks.ReservationDeadline", "Single anchored operation window and authorization expiry", AssistantContextExchangeChecks.ReservationDeadline),
     ("Core.AssistantContextExchangeChecks.Protocol", "Independent signed context wake and exact result, local grant and ordinary route regression", AssistantContextExchangeChecks.Protocol),
     ("Core.AssistantContextChecks.Contract", "Assistant context closed schema and observed versus expressive fields", AssistantContextChecks.Contract),
     ("Core.AssistantContextChecks.FreshnessAndCorrelation", "Assistant context lease rejects replay, expired and mismatched evidence", AssistantContextChecks.FreshnessAndCorrelation),

@@ -104,7 +104,19 @@ internal static class AssistantContextChecks
         var older=Change(Sample,"2027-01-02T00:00:00Z","2027-01-01T23:59:58Z");var (_,aged,_,_)=Fresh(older);
         Check(aged.ExpiresAtMs==178000,"older observation shortens lease by actual age");
         var cap=Change(Sample,"2027-01-02T00:00:00Z","2027-01-02T00:00:01Z");var (_,capped,_,_)=Fresh(cap,2000);
-        Check(capped.ExpiresAtMs==180000,"observation during query does not extend request-clock TTL");
+        Check(capped.ExpiresAtMs==181000,"observation age starts at actual newer observation, not request start");
+
+        var lateFresh=Change(Sample,"2027-01-02T00:00:00Z","2027-01-02T00:04:50Z");
+        var (delayed,validLate,ds,dr)=Fresh(lateFresh,299000);
+        Check(validLate.ExpiresAtMs==470000,"freshly observed late response retains observation lifetime");
+        Check(delayed.Accept(ds,dr,Bytes(lateFresh),300000,At(300000))==AssistantContextReceipt.Duplicate&&
+              delayed.Current(300000,At(300000))!.ExpiresAtMs==470000,"duplicate does not renew newer observation");
+        var expired=new AssistantContextCache();var es=Guid.NewGuid();var er=Guid.NewGuid();expired.StartSession(es);
+        Check(expired.TryBegin(es,er,0,Epoch)&&expired.Accept(es,er,Bytes(Sample),299000,At(299000))==AssistantContextReceipt.Stale,
+              "expired observation rejected even inside operation window");
+        var end=new AssistantContextCache();var en=Guid.NewGuid();var eq=Guid.NewGuid();end.StartSession(en);
+        Check(end.TryBegin(en,eq,0,Epoch)&&end.Accept(en,eq,Bytes(lateFresh),300000,At(300000))==AssistantContextReceipt.Stale,
+              "fresh data cannot extend expired operation");
     }
 
     public static void IntervalPolicy()

@@ -84,7 +84,7 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     // Dispatch at most once. An ambiguous transport failure is not a license
     // to replay a wake; an exact late response may still arrive before expiry.
     public async Task<AssistantContextWake?> RequestAsync(
-        Func<Subscription, AssistantContextWake, CancellationToken, Task> send, CancellationToken token, Guid? expectedSession = null)
+        Func<Subscription, AssistantContextWake, CancellationToken, Task> send, CancellationToken token, Guid? expectedSession = null, long? reservedAtMs = null)
     {
         AssistantContextWake wake;
         Task dispatch;
@@ -93,9 +93,16 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
             if (token.IsCancellationRequested || !Check() || pending is not null ||
                 expectedSession is Guid expected && expected != session) return null;
             var (ms, utc) = clock();
+            // The service reservation is the operation origin. Never grant a
+            // second full window at dispatch; authorization can shorten it.
+            long started = reservedAtMs ?? ms;
+            if (started < 0 || started > ms || ms - started >= AssistantContextCache.ReplyWindowMs) return null;
+            long remaining = AssistantContextCache.ReplyWindowMs - (ms - started);
+            remaining = Math.Min(remaining, (long)Math.Floor((registration!.RefreshBefore - utc).TotalMilliseconds));
+            if (remaining <= 0) return null;
             wake = new(session, Guid.NewGuid());
-            if (!cache.TryBegin(session, wake.OperationId, ms, utc)) return null;
-            pending = new(session, wake.OperationId, utc.AddSeconds(30)); deadlineMs = ms + 30000;
+            if (!cache.TryBegin(session, wake.OperationId, ms, utc, (int)remaining)) return null;
+            pending = new(session, wake.OperationId, utc.AddMilliseconds(remaining)); deadlineMs = ms + remaining;
             lastCompleted = Guid.Empty; lastState = null;
             try { dispatch = send(registration!, wake, token); }
             catch (WebhookDeliveryException failure) { DispatchFailure(wake, failure); return wake; }
