@@ -21,7 +21,9 @@ public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile,
         var root = overrideSettings.DataDirectory ?? baseSettings.DataDirectory;
         var attachments = overrideSettings.AttachmentsEnabled ?? baseSettings.AttachmentsEnabled ?? false;
         var cloudConversations = overrideSettings.CloudConversationsEnabled ?? baseSettings.CloudConversationsEnabled ?? true;
-        var assistantContext = overrideSettings.AssistantContextEnabled ?? baseSettings.AssistantContextEnabled ?? false;
+        // Live-verification branch only. A user-supplied false still takes precedence.
+        // The product work branch keeps its original false fallback; do not merge this trial override.
+        var assistantContext = overrideSettings.AssistantContextEnabled ?? baseSettings.AssistantContextEnabled ?? true;
         if (!hasBase && overlay is null && !string.IsNullOrWhiteSpace(legacyRoot))
             root = Path.GetFullPath(legacyRoot);
         if (root is not null && Path.IsPathRooted(root) && !Path.IsPathFullyQualified(root))

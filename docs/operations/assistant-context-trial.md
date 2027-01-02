@@ -1,15 +1,15 @@
 # 背景状態照会：一回の実通信確認
 
-対象は既存の HagoromoChan Plugin と同じローカルプロファイルで行う、初回の明示照会だけ。通常の発言・返信、Reader・Workの購読、DB、トンネルと資格情報を変更しない。設定省略時はOFF、正式な定期自動照会はこの試験に含めない。局所合成fixtureから実Desktop選定までの固定実装は `430f51f21a0b43c407c1e41be90213ec712be444`（Core151/151、Windows対象3 build 0/0）。実際のWindowsとクラウド購読の動作は未確認。
+対象は既存の HagoromoChan Plugin と同じローカルプロファイルで行う、初回の明示照会だけ。通常の発言・返信、Reader・Workの購読、DB、トンネルと資格情報を変更しない。製品作業枝の設定省略時はOFF。本人の2027-01-02の指示に基づく専用検証枝では、設定省略時だけONにする。明示falseは優先し、正式な定期自動照会はこの試験に含めない。局所合成fixtureから実Desktop選定までの固定実装は `430f51f21a0b43c407c1e41be90213ec712be444`（Core151/151、Windows対象3 build 0/0）。実際のWindowsとクラウド購読の動作は未確認。
 
 ## 1. 本人：既存のローカル環境で試験版を起動
 
-1. いつものローカルGitリポジトリで、指定された確認ブランチ・コミットを取得する。現ブランチ `origin/milestone/M33-contextual-action-selection`。
-2. 今使用しているプロファイルの設定ファイルで、JSONの既存項目を維持して `"AssistantContextEnabled": true` だけ追加または変更する。例：既存の `%LOCALAPPDATA%\HagoromoChan\settings\appsettings.thread-preview.json`。標準起動の場合は共通 `appsettings.json`。別プロファイル／新しいDBを作らない。
+1. いつものローカルGitリポジトリで、専用検証枝 `origin/verification/M33-assistant-context-live-trial` の指定コミットを取得する。製品作業枝 `origin/milestone/M33-contextual-action-selection` の省略時OFFは変更しない。
+2. 専用検証枝のコンパイル済み省略値のみON。手元の設定ファイルを上書きせず、個別の明示設定（差分、共通の順）が優先する。別プロファイル／新しいDBを作らない。既に明示falseを設定している場合は安全にOFFのままなので、無断で上書きしない。
 3. Relay、Launcher、Desktopの共通変更のため通常のフル更新。例：
 
 ```powershell
-git fetch ;git switch -d origin/milestone/M33-contextual-action-selection
+git fetch ;git switch -d origin/verification/M33-assistant-context-live-trial
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Update.ps1 -Target All -Profile thread-preview
 ```
 
@@ -77,4 +77,4 @@ PASS／STOPと結果JSONだけを羽衣へ知らせる。キーは出力しな�
 
 ## 5. 中断・切戻し
 
-専用照会だけを止める場合は試験用の独立購読を停止し、設定の `AssistantContextEnabled` をfalseに戻して通常再起動する。既存通常メッセージ購読は解除しない。旧版へ切り戻す場合は通常の停止・固定旧版チェックアウト・フル更新。旧版の既存PluginをRefreshして既存通常接続と購読を確認する。新旧プラグインの削除・再作成はしない。
+専用照会だけを止める場合は試験用の独立購読を停止し、製品作業枝または旧版の省略時OFFへ戻して通常更新・起動する。専用検証枝のまま止める場合、または本人が既にローカルの明示trueを保存している場合は、ローカルの `AssistantContextEnabled` を明示falseにする（個別設定は自動変更しない）。既存通常メッセージ購読は解除しない。旧版へ切り戻す場合は通常の停止・固定旧版チェックアウト・フル更新。旧版の既存PluginをRefreshして既存通常接続と購読を確認する。新旧プラグインの削除・再作成はしない。

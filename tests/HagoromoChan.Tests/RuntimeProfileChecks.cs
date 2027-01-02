@@ -11,7 +11,15 @@ internal static class RuntimeProfileChecks
         var legacy = Path.Combine(root, "legacy");
         try
         {
-            Check(RuntimeProfile.Resolve(root, null, null).Root == root, "default remains unchanged");
+            var empty = RuntimeProfile.Resolve(root, null, null);
+            Check(empty.Root == root, "default remains unchanged");
+            Check(empty.AssistantContextEnabled && empty.CloudConversationsEnabled && !empty.AttachmentsEnabled &&
+                  empty.BaseFile is null && empty.ProfileFile is null,
+                "verification checkout enables only the assistant context fallback without creating local files");
+            Check(RuntimeControl.TryParseManagedRelayArguments(RuntimeControl.ManagedRelayArguments(empty), out var fallbackAttachments,
+                out var fallbackCloud, out var fallbackContext) && !fallbackAttachments && fallbackCloud == true && fallbackContext,
+                "verification fallback reaches the same managed Relay arguments as the ordinary launcher");
+            Check(!File.Exists(baseFile) && !File.Exists(profileFile), "resolving verification defaults creates no configuration files");
             Check(RuntimeProfile.Resolve(root, null, legacy).Root == legacy, "existing legacy startup");
             Reject(() => RuntimeProfile.Resolve(root, "develop", null), "missing overlay");
             Reject(() => RuntimeProfile.Resolve(root, "../develop", null), "profile path traversal");
@@ -28,7 +36,16 @@ internal static class RuntimeProfileChecks
                   "overlaid DataDirectory is relative to settings, not the working directory");
             Check(!Directory.Exists(shared), "resolving settings has no writes to the data directory");
             Check(!inherited.AttachmentsEnabled, "attachment transport is disabled by default");
-            Check(!inherited.AssistantContextEnabled, "assistant context is disabled by default");
+            Check(inherited.AssistantContextEnabled, "verification checkout inherits the assistant context fallback in a named profile");
+            File.WriteAllText(baseFile, """{"DataDirectory":"../shared data","AssistantContextEnabled":false}""");
+            File.WriteAllText(profileFile, "{}");
+            Check(!RuntimeProfile.Resolve(root, "develop", legacy).AssistantContextEnabled &&
+                  !RuntimeProfile.Resolve(root, null, legacy).AssistantContextEnabled,
+                  "user's explicit common false disables the trial fallback");
+            File.WriteAllText(profileFile, """{"AssistantContextEnabled":true}""");
+            Check(RuntimeProfile.Resolve(root, "develop", legacy).AssistantContextEnabled,
+                  "explicit true overlay overrides common false");
+            File.WriteAllText(baseFile, """{"DataDirectory":"../shared data"}""");
             Check(inherited.CloudConversationsEnabled, "ordinary existing profiles enable cloud capability by default");
             File.WriteAllText(baseFile, """{"DataDirectory":"../shared data","AttachmentsEnabled":true}""");
             File.WriteAllText(profileFile, "{}");
