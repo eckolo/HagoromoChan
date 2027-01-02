@@ -85,7 +85,7 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertIs(p["auto_delete_versions"],False)
         self.assertIs(p["auto_rollback"],False)
         self.assertEqual({"v2"},set(p["old_default_versions"].values()))
-        self.assertEqual(5,len(set(p["candidate_phases"])))
+        self.assertEqual(1,len(set(p["candidate_phases"])))
         self.assertTrue(set(p["candidate_phases"]).isdisjoint(r.phases(S,A)))
         self.assertIn("immutable_operator_and_deployment_ceilings",p["remaining_gates"])
     def test_unknown_extra_and_required_fields(self):
@@ -135,6 +135,27 @@ class ReleasePlanTests(unittest.TestCase):
             o["policies"][k]["versions"]=[{"id":f"v{i}","default":i==2} for i in range(1,6)]
             with self.subTest(k=k),self.assertRaisesRegex(ValueError,"policy_version_slots_exhausted"):
                 self.plan(o)
+    def test_two_deployment_slots_required_for_transition_and_settle(self):
+        o=observations()
+        o["policies"]["deployment-release-binding"]["versions"]=[{"id":f"v{i}","default":i==2} for i in range(1,5)]
+        with self.assertRaisesRegex(ValueError,"policy_version_slots_exhausted"): self.plan(o)
+        o=observations()
+        o["policies"]["operator-release-binding"]["versions"]=[{"id":f"v{i}","default":i==2} for i in range(1,5)]
+        self.assertEqual("offline_review_only",self.plan(o)["state"])
+    def test_transition_retains_only_exact_previous_provider_inputs(self):
+        plan=self.plan()
+        self.assertTrue(plan["settle_requires_verified_closed_success"])
+        op=plan["candidate_policies"]["operator-release-binding"]
+        cf=plan["candidate_policies"]["deployment-release-binding"]
+        settled=plan["settled_new_only_policies"]["deployment-release-binding"]
+        self.assertEqual(r.render_release(S,B)["operator-release-binding"],op)
+        self.assertEqual(4,len(cf["Statement"]))
+        self.assertEqual(2,len(settled["Statement"]))
+        self.assertEqual("s3:GetObjectVersion",row(cf,"RollbackOnlyReadExactZip")["Action"])
+        self.assertEqual("fixture-1",row(cf,"RollbackOnlyReadExactZip")["Condition"]["StringEquals"]["s3:VersionId"])
+        self.assertEqual("fixture-2",row(cf,"RollbackOnlyReadExactTemplate")["Condition"]["StringEquals"]["s3:VersionId"])
+        self.assertTrue(all(v["Action"]=="s3:GetObjectVersion" for v in cf["Statement"]))
+        self.assertNotIn("fixture-2",str(op))
     def test_default_mismatch_or_policy_drift(self):
         for k in r.POLICY_KEYS:
             for mut in ("arn","default","versions","default_document"):
@@ -151,7 +172,7 @@ class ReleasePlanTests(unittest.TestCase):
         op=doc["operator-release-binding"];cf=doc["deployment-release-binding"]
         c=row(op,"CreateExactReleaseChangeSet")
         self.assertEqual("arn:aws:cloudformation:ap-northeast-1:123456789012:stack/assistant-bridge-p1-abcdefghij/*",c["Resource"])
-        self.assertEqual("arn:aws:iam::123456789012:role/assistant-bridge/assistant-bridge-p1-abcdefghij-deployment",c["Condition"]["StringEquals"]["cloudformation:RoleArn"])
+        self.assertEqual("arn:aws:iam::123456789012:role/assistant-bridge/assistant-bridge-p1-abcdefghij-deployment-rotation",c["Condition"]["StringEquals"]["cloudformation:RoleArn"])
         self.assertEqual("https://s3.ap-northeast-1.amazonaws.com/assistant-bridge-abcdefghij-artifacts/assistant-bridge/"+"4"*64+".json?versionId=fixture-4%2B%2F%3D",c["Condition"]["StringEquals"]["cloudformation:TemplateUrl"])
         self.assertEqual("fixture-4+/=",row(cf,"ReadExactTemplate")["Condition"]["StringEquals"]["s3:VersionId"])
         self.assertEqual("fixture-3",row(cf,"ReadExactZip")["Condition"]["StringEquals"]["s3:VersionId"])

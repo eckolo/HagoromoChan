@@ -58,3 +58,7 @@
 既存の7日固定pilotをまず実施するなら、現行Git上のコード/固定bundleで要件を満たせる。長期の繰返し更新もrootの通常再操作無しで開始したい場合は、上記リリース権限側の設計を初回構築前に確定する。現在、AWS上にリソースは作成されておらず、後者の権限構成・実適用はどちらも未確認。
 
 公式一次資料：[AWS IaC方式比較](https://docs.aws.amazon.com/prescriptive-guidance/latest/choose-iac-tool/choose-tool.html)、[CloudFormation変更セット](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-changesets.html)、[drift detection](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-stack-drift.html)、[AWS CLI短期ブラウザ認証](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)。現在のadminのMFA条件・既存CloudShell手順を優先し、ローカルAWS CLI認証やGitHub Actions OIDCを新規に導入する場合は権限・適用先・費用を別レビューする。
+
+## 初回・版更新の操作単位（2027-01-02）
+
+Git上の固定版/定義/手順/適用記録を正本とし、すべてを一個の操作にまとめる必要はない。初回は閉鎖基盤、成果物登録、IAM委譲、アプリ構築、段階的なmetadata/ingress/dispatch試験を独立の境界として扱う。版更新は専用の通常code更新roleと旧版のrollback読取り/settle、構造を変えるIaC更新は事前diffと限定権限の別工程、閉鎖/片付けも別工程。[版更新と移管の候補](RELEASE-AUTHORITY.md) に依存条件と合成検証を記録。なお既存の一版bootstrap_owner.pyは確認済みの一括実行で、部分失敗時に再実行しないjournal fenceを持つ。分割版の実行手順・既存観測の再利用はまだ実装・検証していないため、現時点の実行許可とはしない。

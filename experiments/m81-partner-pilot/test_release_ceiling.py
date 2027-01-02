@@ -117,12 +117,12 @@ class CeilingTests(unittest.TestCase):
         self.assertFalse(fixture(d,"s3:GetObjectVersion",n["ziparn"],{**x,"s3:ResourceAccount":"999999999999"},external_allow=True))
         self.assertFalse(fixture(d,"lambda:UpdateFunctionCode",n["functions"][0],{**x,"aws:RequestedRegion":"us-east-1"},external_allow=True))
     def test_operator_role_template_phase_and_resource_scope(self):
-        n=self.n;d=self.op;res=n["stack"][:-1]+"id"
-        x={**ctx(),"cloudformation:RoleArn":n["cfrole"],"cloudformation:TemplateUrl":n["tplurl"],
+        n=self.n;d=self.op;res=n["stack"][:-1]+"id";rotation_role=r.rotation_role_arn(S)
+        x={**ctx(),"cloudformation:RoleArn":rotation_role,"cloudformation:TemplateUrl":n["tplurl"],
            "cloudformation:ChangeSetName":r.phases(S,B)[0],"iam:PassedToService":"cloudformation.amazonaws.com"}
         self.assertTrue(fixture(d,"cloudformation:CreateChangeSet",res,x))
         self.assertTrue(fixture(d,"cloudformation:ExecuteChangeSet",res,x))
-        self.assertTrue(fixture(d,"iam:PassRole",n["cfrole"],x))
+        self.assertTrue(fixture(d,"iam:PassRole",rotation_role,x))
         for key,val in (("cloudformation:RoleArn","different"),("cloudformation:RoleArn",None),
                         ("cloudformation:TemplateUrl","https://s3.ap-northeast-1.amazonaws.com/other/a.json?versionId=x"),
                         ("cloudformation:TemplateUrl",None),("cloudformation:ChangeSetName","other"),
@@ -132,14 +132,16 @@ class CeilingTests(unittest.TestCase):
                 self.assertFalse(fixture(d,"cloudformation:CreateChangeSet",res,{**x,key:val},external_allow=True))
         self.assertFalse(fixture(d,"cloudformation:CreateChangeSet",res.replace(S["stack"],"another"),x,external_allow=True))
         self.assertFalse(fixture(d,"iam:PassRole",n["roles"]["dot"],x,external_allow=True))
-        self.assertFalse(fixture(d,"iam:PassRole",n["cfrole"],{**x,"iam:PassedToService":"lambda.amazonaws.com"},external_allow=True))
+        self.assertFalse(fixture(d,"iam:PassRole",n["cfrole"],x,external_allow=True))
+        self.assertFalse(fixture(d,"cloudformation:CreateChangeSet",res,{**x,"cloudformation:RoleArn":n["cfrole"]},external_allow=True))
+        self.assertFalse(fixture(d,"iam:PassRole",rotation_role,{**x,"iam:PassedToService":"lambda.amazonaws.com"},external_allow=True))
         for action,resource in [("iam:CreatePolicyVersion",n["cfrole"]),("iam:AttachRolePolicy",n["cfrole"]),
                                 ("apigateway:PATCH",n["api"]),("cloudformation:DeleteStack",res),
                                 ("lambda:UpdateFunctionCode",n["functions"][0])]:
             self.assertFalse(fixture(d,action,resource,x,external_allow=True))
     def test_future_release_identity_binding_still_required(self):
-        n=self.n;d=self.op;res=n["stack"][:-1]+"id"
-        x={**ctx(),"cloudformation:RoleArn":n["cfrole"],"cloudformation:TemplateUrl":n["tplurl"],
+        n=self.n;d=self.op;res=n["stack"][:-1]+"id";rotation_role=r.rotation_role_arn(S)
+        x={**ctx(),"cloudformation:RoleArn":rotation_role,"cloudformation:TemplateUrl":n["tplurl"],
            "cloudformation:ChangeSetName":r.phases(S,B)[0]}
         old=p.names(r.binding(S,A))
         # Deliberately demonstrate the ceiling is a namespace upper bound,

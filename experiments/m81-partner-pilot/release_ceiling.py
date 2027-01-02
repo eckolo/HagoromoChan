@@ -110,7 +110,8 @@ def compact_candidate(allowed,denies):
 
 def narrow_rotation_ceilings(scope,release):
     n=p.names(r.binding(scope,release))
-    phases=scope["stack"]+"-*"
+    rotation_role=r.rotation_role_arn(scope)
+    phases=scope["stack"]+"-*-code"
     template_pattern=f"https://s3.{p.REGION}.amazonaws.com/{scope['bucket']}/assistant-bridge/*.json?versionId=*"
     # Pattern only limits the dedicated namespace; mutable identity policy
     # retains exact version URL, phase and S3 VersionId. Never trust a wildcard
@@ -133,22 +134,22 @@ def narrow_rotation_ceilings(scope,release):
     ]
     op_allow=[
         p.stmt("CreateDedicatedChangeSet","cloudformation:CreateChangeSet",n["stack"],
-            op({"StringEquals":{"cloudformation:RoleArn":n["cfrole"]},
+            op({"StringEquals":{"cloudformation:RoleArn":rotation_role},
                 "StringLike":{"cloudformation:TemplateUrl":template_pattern,
                               "cloudformation:ChangeSetName":phases}},True)),
         p.stmt("ExecuteOrDeleteReviewedPhase",["cloudformation:ExecuteChangeSet","cloudformation:DeleteChangeSet"],n["stack"],
             op({"StringLike":{"cloudformation:ChangeSetName":phases}},True)),
         p.stmt("ReadDedicatedStack",["cloudformation:DescribeStacks","cloudformation:DescribeStackEvents",
                         "cloudformation:ListStackResources","cloudformation:DescribeChangeSet","cloudformation:ListChangeSets"],n["stack"],op(region=True)),
-        p.stmt("ReadDedicatedDeploymentRole","iam:GetRole",n["cfrole"],op()),
-        p.stmt("PassDedicatedDeploymentRole","iam:PassRole",n["cfrole"],
+        p.stmt("ReadDedicatedDeploymentRole","iam:GetRole",rotation_role,op()),
+        p.stmt("PassDedicatedDeploymentRole","iam:PassRole",rotation_role,
             op({"StringEquals":{"iam:PassedToService":"cloudformation.amazonaws.com"}})),
         p.stmt("ReadDedicatedTemplateVersion","s3:GetObjectVersion",artifacts[1],
             op({"StringEquals":{"s3:ResourceAccount":scope["account"]}},True))
     ]
     op_deny=guards(scope,op_allow,True)+[
         r.deny("ExactCfnRole","cloudformation:CreateChangeSet","*",
-            cond={"StringNotEqualsIfExists":{"cloudformation:RoleArn":n["cfrole"]}}),
+            cond={"StringNotEqualsIfExists":{"cloudformation:RoleArn":rotation_role}}),
         r.deny("DedicatedTemplateNamespace","cloudformation:CreateChangeSet","*",
             cond={"StringNotLikeIfExists":{"cloudformation:TemplateUrl":template_pattern}}),
         r.deny("DedicatedPhaseNamespace",["cloudformation:CreateChangeSet","cloudformation:ExecuteChangeSet","cloudformation:DeleteChangeSet"],"*",

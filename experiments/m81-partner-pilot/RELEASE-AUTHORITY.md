@@ -75,3 +75,35 @@ Gitの固定source templateの形状をrenderした旧/新両版と照合し、�
 ## 操作単位とGit管理（2027-01-02 11:28 JST 本人方針）
 
 初期構築を無理に一操作へ詰め込む必要はないとの本人確認を受領。従来の「root一回」記載は通常運用でrootを多用しないための設計目標であり、必須の操作回数ではない。初期基盤、immutable境界・role/委譲設定、閉鎖状態での構築、版登録、変更セット確認・適用、インフラ変更、閉鎖・片付けはそれぞれ独立したGit管理の手順と実結果の判定を持たせてよい。各段階の正規読戻しと責務・権限分離を優先し、rootに戻る回数を減らすための権限拡大や同時実行は不要。必要なときだけ明示承認の上で限定的なowner操作を行える。AWS実資源はまだ作成せず、固定一版pilotの旧実行案も保留する。
+
+## 分割した構築・版更新の入口とservice roleの移管（検証第三単位）
+
+本人の一操作に集約しない方針に従い、既存一版pilotを維持しながら通常版更新は異なるrole/作業境界にする。AWSのサービスroleはstackから除去できないが、変更セット/stack更新時に新roleを指定すると以降のstack操作で使われる。`iam:PassRole`だけを制限しても、旧roleがstackに関連付いている間の他のstack権限を持つ主体は旧roleを利用し得る。初回の構築権限をそのまま通常更新へ流用しない。各段階は独立のGit管理された資料・スクリプト・明示承認・読戻しで閉じ、前回未確定時は観測だけとする。
+
+| 工程 | 対象と完了境界 |
+| --- | --- |
+| 前提確認 | Git固定版/実byte/hash・東京枠・MFA/費用/期限・既存衝突確認 |
+| 閉鎖基盤 | 専用API物理ID、閉鎖Cognito選択、専用bucketの所有/region/公開block/versioningを読戻し。初回で複数の限定owner操作になってもよい |
+| 成果物登録 | exact ZIP/テンプレートのVersionId/hashと物理IDを私的bindingに記録 |
+| 権限委譲 | 固定role/境界と有限MFA主体、定義・trust・添付を別途読戻し。既存root一版手順は保持 |
+| 初回閉鎖アプリ | 固定一版の専用stack/RoleARN/runtime境界を構築し、まだmetadata/ingress/dispatchは開かない。既存の段階試験は個別に明示判断 |
+| 通常版更新準備 | 閉鎖・sentinel保持・未確定操作無し・旧広い初回権限の停止、同一stackの限定rotation roleを個別に確定 |
+| 通常コード版更新 | exact変更セットIDと新role/template、既存2 Lambda Codeのみの差分、置換無しを確認。元role/権限失効・実適用版を読戻す |
+| IaC構造変更 | このcode-only権限で扱わない。実diff・影響・必要権限を別のGit版と変更セットに記録し個別に検証・承認する |
+| 閉鎖・片付け | 停止/資格・専用資源・exact artifact・権限を分け、削除は別の限定role/明示承認を検証。閉鎖後の自動再開なし |
+
+### 通常版更新専用roleと旧版読取り
+
+`release_authority.py` と `release_ceiling.py` の通常更新候補は初回の `...-deployment` ではなく別の `...-deployment-rotation` ARNを生成する。可変policyは通常の`...-code`変更セット名一つだけに結びつけ、初回のinitial/metadata/ingress/dispatch/close権限を一緒に持たせない。新role境界の合成サイズはoperator 5,777文字、CFN 2,491、長い識別子の対照5,901/2,599。実AWSでのPassRoleやservice role移管は未検証。
+
+更新中にCloudFormation自身が失敗時のrollbackを行う可能性がある。これまでの「新版だけのartifact読取り」では旧ZIP等を必要としたとき復旧不能になり得る。候補版移行中はCFN側だけ、正規に事前確認された旧ZIP/テンプレートのexact VersionId読取りを別Sidで保持する（同一物は重複しない）。operator側の旧版変更セット作成/実行は許さず、手動再適用やdispatch再発火も禁止。閉鎖のまま適用完了・新RoleARN・新版artifact・旧権限失効を確認後、別の版policyへsettleして旧読取りを失効させる。CFN policyに必要となる版作成枠はtransition+settleの2つ、operatorは1つ。既定/必要旧版の削除やロールバックを自動化しない。実環境でCloudFormationが実際に要求する権限と既存readback経路は別検証する。
+
+### 純粋な移管前後の照合
+
+`release_handoff.py` は正規観測予定の閉じたschemaについて、旧role・同一stack ARN/ID、新roleのtrust/boundary、旧operator grantsの取消と旧role書込権限の凍結、閉鎖/未確定操作無し/台帳sentinel保持、旧新版相関、exact作成時role/templateと変更セット名/ID、2件のLambda Code Modifyのみ（Replacement=False、詳細完全）、新roleへの実適用読戻しと閉鎖継続を検証する。`DescribeChangeSet`が作成時のRoleARNを返すと仮定せず、作成時の確定済み要求記録と適用後のstack RoleARNの別の読戻しを要する。実APIの結果をこの正規化schemaへ写すadapterは未実装で、boolを自作して完了扱いにしてはならない。未確定・rollback状態・別role／別差分はsettle不可。この関数はどのstageでも `aws_action_authorized:false` を返す。cleanupやインフラ変更を自動化しない。
+
+検証：Python3.12.16、既存一版bootstrap20＋版登録19＋不変境界10＋移管6＝55/55。別rotation roleの除去、旧provider読取りを失う変更、CFN2版枠の緩和、旧role凍結未確認の受入、Lambda置換許容の5負対照は各失敗、実byte復元後55/55。既存固定一版pilotのtemplate/コード/配布物・main無変更。実AWS、実ARN/権限付与、実作成、課金、本人PC操作は無し。
+
+次は分割された初回構築・権限委譲の実際のスクリプト境界/既存の耐久journal・観測と失敗の復旧を、固定一版と矛盾しない形で具体化する。通常版の実動採用より先に既存の閉鎖一版試験の実行手順を明確にし、別工程のために無意味に初回試験を遅らせない。ただし現時点で旧bootstrapの実行保留は変更しない。実際に作る段階は本人の承認と具体的な固定資料を別に案内する。
+
+公式参照：[CloudFormation service role](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-iam-servicerole.html)、[CreateChangeSet](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_CreateChangeSet.html)、[ContinueUpdateRollback](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_ContinueUpdateRollback.html)。

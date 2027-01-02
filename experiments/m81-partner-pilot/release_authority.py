@@ -47,11 +47,16 @@ def policy_arns(scope):
     path=f"arn:aws:iam::{scope['account']}:policy/assistant-bridge/{scope['stack']}-"
     return {k:path+k for k in POLICY_KEYS}
 
+def rotation_role_arn(scope):
+    # Never reuse the initial fixed one-version role; its provisioning and
+    # cleanup permissions are broader than a normal code release requires.
+    return f"arn:aws:iam::{scope['account']}:role/assistant-bridge/{scope['stack']}-deployment-rotation"
+
 def phases(scope, release):
     # Full SHA and template digest within a deterministic bounded name. A new
     # approval must separately check no existing change set with any name.
     marker=canonical_hash(release)[:24]
-    return [scope["stack"]+"-"+marker+"-"+p for p in pilot.PHASES]
+    return [scope["stack"]+"-"+marker+"-code"]
 
 def deadline(scope):
     return pilot.iso(scope["end"])
@@ -82,7 +87,7 @@ def render_release(scope, release):
     return {
         POLICY_KEYS[0]:checked_policy([
             pilot.stmt("CreateExactReleaseChangeSet","cloudformation:CreateChangeSet",n["stack"],
-                op({"StringEquals":{"cloudformation:RoleArn":n["cfrole"],
+                op({"StringEquals":{"cloudformation:RoleArn":rotation_role_arn(scope),
                      "cloudformation:TemplateUrl":n["tplurl"],
                      "cloudformation:ChangeSetName":names}})),
             # Execution is name-correlated, not byte-correlated by IAM. A
@@ -99,6 +104,30 @@ def render_release(scope, release):
                 cf({"StringEquals":{"s3:VersionId":release["template_version"]}})),
         ])
     }
+
+def render_transition(scope, previous, candidate):
+    """Version transition, including exact read-only provider rollback inputs.
+
+    The *operator* may create/execute only the new approved change-set names.
+    CFN may require previous ZIP/template bytes during its own rollback.
+    No old change-set or auto rollback instruction is emitted. After actual
+    closed verified success, a separate reviewed policy revision may settle
+    to the new-only document. Never delete old objects automatically.
+    """
+    new=render_release(scope,candidate)
+    old=render_release(scope,previous)
+    rnames=POLICY_KEYS[1]
+    prior=old[rnames]["Statement"]
+    current=new[rnames]["Statement"]
+    for item in prior:
+        if any(x["Action"]==item["Action"] and x["Resource"]==item["Resource"] and
+               x["Condition"]==item["Condition"] for x in current):
+            continue
+        retained=copy.deepcopy(item)
+        retained["Sid"]="RollbackOnly"+item["Sid"]
+        current.append(retained)
+    new[rnames]=checked_policy(current)
+    return new
 
 def deny(sid, action=None, resource=None, *, not_action=None, not_resource=None, cond=None):
     s={"Sid":sid,"Effect":"Deny"}
@@ -167,7 +196,7 @@ def observe_policy_versions(observed, expected):
             defaults.append(row["id"])
     need(len(set(ids))==len(ids) and defaults==[observed["default"]],"policy_default_unknown")
     need(observed["default_document"]==expected["document"],"policy_document_drift")
-    need(len(versions)<5,"policy_version_slots_exhausted")
+    need(len(versions)+expected.get("required_slots",1)<=5,"policy_version_slots_exhausted")
     return observed["default"]
 
 def plan_rotation(scope, previous, candidate, observed, *, now):
@@ -199,15 +228,17 @@ def plan_rotation(scope, previous, candidate, observed, *, now):
                  "no_uncertain_operations"):
         need(observed[flag] is True,flag)
     old=render_release(scope,previous)
-    new=render_release(scope,candidate)
+    new=render_transition(scope,previous,candidate)
+    settled=render_release(scope,candidate)
     arns=policy_arns(scope)
     exact(observed["policies"],POLICY_KEYS,"policy_inventory")
     defaults={k:observe_policy_versions(observed["policies"][k],
-                 {"arn":arns[k],"document":old[k]}) for k in POLICY_KEYS}
+                 {"arn":arns[k],"document":old[k],"required_slots":2 if new[k]!=settled[k] else 1}) for k in POLICY_KEYS}
     return {"state":"offline_review_only","aws_action_authorized":False,
             "scope_hash":canonical_hash(scope),"previous_release_hash":canonical_hash(previous),
             "candidate_release_hash":canonical_hash(candidate),"old_default_versions":defaults,
-            "candidate_policies":new,
+            "candidate_policies":new,"settled_new_only_policies":settled,
+            "settle_requires_verified_closed_success":True,
             "candidate_policy_hashes":{k:canonical_hash(v) for k,v in new.items()},
             "approver_ceiling_candidate":approver_candidate(scope,candidate),
             "retain_old_defaults":True,"auto_delete_versions":False,"auto_rollback":False,
