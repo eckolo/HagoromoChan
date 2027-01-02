@@ -1,25 +1,25 @@
 # 背景状態照会：一回の実通信確認
 
-対象は既存の HagoromoChan Plugin と同じローカルプロファイルで行う、初回の明示照会だけ。通常の発言・返信、Reader・Workの購読、DB、トンネルと資格情報を変更しない。設定省略時はOFF、正式な定期自動照会はこの試験に含めない。局所合成fixtureから実Desktop選定までの固定実装は `430f51f21a0b43c407c1e41be90213ec712be444`（Core151/151、Windows対象3 build 0/0）。実際のWindowsとクラウド購読の動作は未確認。
+対象は既存の HagoromoChan Plugin と同じローカルプロファイルで行う、初回の明示照会だけ。通常の発言・返信、Reader・Workの購読、DB、トンネルと資格情報を変更しない。製品作業枝の設定省略時はOFF。本人の2027-01-02の指示に基づく専用検証枝では、設定省略時だけONにする。明示falseは優先し、正式な定期自動照会はこの試験に含めない。局所合成fixtureから実Desktop選定までの固定実装は `430f51f21a0b43c407c1e41be90213ec712be444`（Core151/151、Windows対象3 build 0/0）。2027-01-02の実通信と局所リプレイは第6節に記録。これは試験であり正式な自動更新の導入ではない。
 
 ## 1. 本人：既存のローカル環境で試験版を起動
 
-1. いつものローカルGitリポジトリで、指定された確認ブランチ・コミットを取得する。現ブランチ `origin/milestone/M33-contextual-action-selection`。
-2. 今使用しているプロファイルの設定ファイルで、JSONの既存項目を維持して `"AssistantContextEnabled": true` だけ追加または変更する。例：既存の `%LOCALAPPDATA%\HagoromoChan\settings\appsettings.thread-preview.json`。標準起動の場合は共通 `appsettings.json`。別プロファイル／新しいDBを作らない。
+1. いつものローカルGitリポジトリで、専用検証枝 `origin/verification/M33-assistant-context-live-trial` の指定コミットを取得する。製品作業枝 `origin/milestone/M33-contextual-action-selection` の省略時OFFは変更しない。
+2. 専用検証枝のコンパイル済み省略値のみON。手元の設定ファイルを上書きせず、個別の明示設定（差分、共通の順）が優先する。別プロファイル／新しいDBを作らない。既に明示falseを設定している場合は安全にOFFのままなので、無断で上書きしない。
 3. Relay、Launcher、Desktopの共通変更のため通常のフル更新。例：
 
 ```powershell
-git fetch ;git switch -d origin/milestone/M33-contextual-action-selection
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Update.ps1 -Target All -Profile thread-preview
+git fetch ;git switch -d origin/verification/M33-assistant-context-live-trial
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Update.ps1 -Target All
 ```
 
-実際の起動プロファイルが `thread-preview` でない場合だけ、同じ実プロファイルへ置換（標準なら `-Profile thread-preview` を省略）。通常の更新では旧版を退避し、DBと鍵は変更しない。更新中は既存SSPが一時停止し、起動後に再開する。通常のメッセージを一往復できること、または通常接続が有効であることを確認する。
+通常起動が標準プロファイルなら `-Profile` を付けない。実際に名前付きプロファイルで運用している場合に限り、その名前を指定する。試験のためだけにプロファイルを分けない。通常の更新では旧版を退避し、DBと鍵は変更しない。更新中は既存SSPが一時停止し、起動後に再開する。通常のメッセージを一往復できること、または通常接続が有効であることを確認する。
 
 4. [OpenAI公式のRefresh手順](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata) に従い、[ChatGPT Plugins](https://chatgpt.com/plugins) の**既存** HagoromoChan の接続を開きRefreshする。追加プラグイン／トンネルは作らない。既存の購読・接続設定の変更を要求された場合は先に停止して羽衣へ連絡する。Refresh後は羽衣へ知らせる。SSPに送れない場合に限りChatGPT側へ連絡。
 
 ## 2. 羽衣：Refreshの実確認と専用イベント登録
 
-現在の公式接続が公開する次の厳密な定義を確認する。既存メッセージ/Reader/Workの定義・購読を変更しない。現時点（実起動前）では既存プラグインにこの2ツールとイベントはない。Refreshが成功して初めて、その最新の実定義に従う。
+現在の公式接続が公開する次の厳密な定義を確認する。既存メッセージ/Reader/Workの定義・購読を変更しない。Refresh後の実定義で2ツールと専用イベントを発見できることを確認する。古い実行版や未Refreshの定義と区別する。
 
 - `get_pending_assistant_context` (Read)、`complete_assistant_context` (Write)
 - イベント `assistant.context.requested`、`channel_id=hagoromo-assistant-context`
@@ -28,41 +28,44 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Update.ps1 -Target
 
 ## 3. 本人：一回だけローカル照会
 
-羽衣から専用購読の確認が届くまで実行しない。PowerShellをいつものリポジトリで開き、実際のプロファイル名だけを合わせて実行する。通常接続キーを読み込むが、表示・送信・変更しない（認証ヘッダーは同じPCのloopback宛のみ）。
+羽衣から専用購読の確認が届くまで実行しない。PowerShellをいつものリポジトリで開く。スクリプト読込み禁止の通常環境では既存運用と同様に `powershell -NoProfile -ExecutionPolicy Bypass` を一時的に起動し、その子PowerShellの中で下記の `& {` から `}` をまとめて貼り付ける。`Runtime.ps1` を別プロセスで `-File` 実行すると関数が元のシェルに残らない。設定を恒久変更せず、途中エラー時はブロック全体を停止する。標準プロファイルは `Get-HagoromoRoot` のまま、実際に名前付きプロファイルを使っている場合だけ引数を追加する。通常接続キーを読み込むが、表示・送信・変更しない（認証ヘッダーは同じPCのloopback宛のみ）。
 
 ```powershell
-. .\scripts\Runtime.ps1
-$root = Get-HagoromoRoot 'thread-preview'
-$headers = @{ Authorization = ('Bearer ' + [IO.File]::ReadAllText((Join-Path $root 'relay.token')).Trim()) }
-$base = 'http://127.0.0.1:48732/api/assistant-context'
-
-$before = Invoke-RestMethod -Uri "$base/view" -Headers $headers -TimeoutSec 2
-if (-not $before.enabled -or -not $before.sessionId) { throw 'STOP: 専用購読が未確認です。' }
-if ($before.pendingOperationId -or $before.lease) { throw 'STOP: 既に保留・受領済みの照会があります。再送しません。' }
-
-$timer = [Diagnostics.Stopwatch]::StartNew()
-try {
-    $accepted = Invoke-RestMethod -Method Post -Uri "$base/request" -Headers $headers -TimeoutSec 20
-} catch {
-    throw 'STOP: 照会の結果を確定できません。再実行せず羽衣へ連絡してください。'
-}
-if ($accepted.sessionId -ne $before.sessionId -or -not $accepted.operationId) {
-    throw 'STOP: 受付のIDが一致しません。再送しません。'
-}
-
-while ($timer.Elapsed.TotalSeconds -lt 30) {
-    $v = Invoke-RestMethod -Uri "$base/view" -Headers $headers -TimeoutSec 2
-    if (-not $v.enabled -or $v.sessionId -ne $accepted.sessionId) { throw 'STOP: 認可状態が変わりました。' }
-    if ($v.lease -and $v.lease.operationId -eq $accepted.operationId) {
-        $snapshot = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($v.lease.snapshotJson)) | ConvertFrom-Json
-        [PSCustomObject]@{ Result='PASS'; Session=$accepted.sessionId; Operation=$accepted.operationId
-            Generation=$snapshot.generation; ObservedUtc=$snapshot.observed_at_utc; Coverage=$snapshot.coverage
-            Work=$snapshot.work; Expression=$snapshot.expression } | ConvertTo-Json -Depth 6
-        return
+& {
+    $ErrorActionPreference = 'Stop'
+    . .\scripts\Runtime.ps1
+    $root = Get-HagoromoRoot
+    $headers = @{ Authorization = ('Bearer ' + [IO.File]::ReadAllText((Join-Path $root 'relay.token')).Trim()) }
+    $base = 'http://127.0.0.1:48732/api/assistant-context'
+    
+    $before = Invoke-RestMethod -Uri "$base/view" -Headers $headers -TimeoutSec 2
+    if (-not $before.enabled -or -not $before.sessionId) { throw 'STOP: 専用購読が未確認です。' }
+    if ($before.pendingOperationId -or $before.lease) { throw 'STOP: 既に保留・受領済みの照会があります。再送しません。' }
+    
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $accepted = Invoke-RestMethod -Method Post -Uri "$base/request" -Headers $headers -TimeoutSec 20
+    } catch {
+        throw 'STOP: 照会の結果を確定できません。再実行せず羽衣へ連絡してください。'
     }
-    Start-Sleep -Milliseconds 1000
+    if ($accepted.sessionId -ne $before.sessionId -or -not $accepted.operationId) {
+        throw 'STOP: 受付のIDが一致しません。再送しません。'
+    }
+    
+    while ($timer.Elapsed.TotalSeconds -lt 30) {
+        $v = Invoke-RestMethod -Uri "$base/view" -Headers $headers -TimeoutSec 2
+        if (-not $v.enabled -or $v.sessionId -ne $accepted.sessionId) { throw 'STOP: 認可状態が変わりました。' }
+        if ($v.lease -and $v.lease.operationId -eq $accepted.operationId) {
+            $snapshot = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($v.lease.snapshotJson)) | ConvertFrom-Json
+            [PSCustomObject]@{ Result='PASS'; Session=$accepted.sessionId; Operation=$accepted.operationId
+                Generation=$snapshot.generation; ObservedUtc=$snapshot.observed_at_utc; Coverage=$snapshot.coverage
+                Work=$snapshot.work; Expression=$snapshot.expression } | ConvertTo-Json -Depth 6
+            return
+        }
+        Start-Sleep -Milliseconds 1000
+    }
+    throw 'STOP: 期限内に同一IDの背景状態を確認できません。自動再送しません。'
 }
-throw 'STOP: 期限内に同一IDの背景状態を確認できません。自動再送しません。'
 ```
 
 PASS／STOPと結果JSONだけを羽衣へ知らせる。キーは出力しない。仮にPOSTの結果不明なら再実行せず、GET viewの状態だけ確認する。新しい照会を自動で発火しない。表現効果は合成検査済みだが、通常の待機間隔や乱数により直後に必ず特定のポーズが出るわけではないため、特定の演技を見たことを通信成功条件にしない。
@@ -77,4 +80,11 @@ PASS／STOPと結果JSONだけを羽衣へ知らせる。キーは出力しな�
 
 ## 5. 中断・切戻し
 
-専用照会だけを止める場合は試験用の独立購読を停止し、設定の `AssistantContextEnabled` をfalseに戻して通常再起動する。既存通常メッセージ購読は解除しない。旧版へ切り戻す場合は通常の停止・固定旧版チェックアウト・フル更新。旧版の既存PluginをRefreshして既存通常接続と購読を確認する。新旧プラグインの削除・再作成はしない。
+専用照会だけを止める場合は試験用の独立購読を停止し、製品作業枝または旧版の省略時OFFへ戻して通常更新・起動する。専用検証枝のまま止める場合、または本人が既にローカルの明示trueを保存している場合は、ローカルの `AssistantContextEnabled` を明示falseにする（個別設定は自動変更しない）。既存通常メッセージ購読は解除しない。旧版へ切り戻す場合は通常の停止・固定旧版チェックアウト・フル更新。旧版の既存PluginをRefreshして既存通常接続と購読を確認する。新旧プラグインの削除・再作成はしない。
+
+## 6. 初回の正式接続とリプレイ実績（2027-01-02 JST）
+
+- 固定検証版 `ffa7dae7c215797820f4bb6be35f96491f769f7f` の通常プロファイルで更新と既存PluginのRefreshが完了。新2ツールと専用イベント発見、独立購読有効の読戻し、同じPCの認証済GETでsessionと未保留を確認。試験のための別プロファイルは不要だった。PowerShellの別プロセス・スクリプトポリシーで初期準備が停止したため、上記の一時シェル内の一体ブロックへ手順を修正した。401かつ認証準備失敗時はGETで観測してから一回の正規照会を行った。
+- 正規実イベントを一度受信、同一operationのget_pending・完了応答 accepted=true/first_completion=true、本人の実PCが返したPASS JSONの同一セッション、operation、generation、観測UTC、coverage/work/expression全項目照合一致。通常購読を変えず試験専用購読だけ停止・pausedを読戻し確認。実状態の取得範囲はpartial、表現値はpersona_estimateで客観的感情とは区別。個別IDと実状態原文はGitに登録しない。
+- 固定版のactual codec/cache・選定器に当該実受領データを局所リプレイ。SDK10.0.405、実選定器の28,672等間隔ではなく全整数乱数枠を比較、同一候補7件、静止4,096/28,672不変、517枠(約1.8%)だけ動作が異なる。同じ履歴・開始条件で首傾げの左右枠は各3,072→3,133。実際の出現頻度ではなく、選定の再現可能な相対配分。確認できていない仕事状態のみによる対照は基準と一致。二回以上の適格選定で同一60秒intervalを再利用、その後同じsnapshotから次区間を生成、失効時と未受領時は基準へ戻る。補正を無効にした負対照はリプレイで失敗（exit134）、元byteを復元し再度PASS。Core既存151/151。製品実装を変更せず一時ハーネスで実原本は外部転送もGit登録もしない。
+- 現段階は実通信と選定境界を別証明したもの。通常起動での無人自動更新・実際の演技出現率や最適化の受入は未実施。次にqueryの既存5分制限、180秒の試験lease、最大300秒、局所30〜120秒区間との整合、状態変化時の更新、必要な呼出し回数、失効時の基準復帰を設計する。個々の動作では遠隔照会を発火しない。
