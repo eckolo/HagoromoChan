@@ -71,3 +71,7 @@ Gitの固定source templateの形状をrenderした旧/新両版と照合し、�
 これは一版pilotも、構造変更を伴うIaC管理も取り消さない。次の検討は初回のroot固定構築・resource policy/IAMを作る閉鎖役割、通常版更新専用role、停止/cleanup roleの分離。固定初回stackのCFN service roleの移行、ロールの実付与・失効条件、CloudFormationが変更しない資源にも要求する読取り、実AWSのexact condition key提供、source ARN・resource policy・runtime動作と許可の境界、既存phase/停止/7日+24h条件を実証する。作成・更新・削除の関係が確定していないため、現在のcode-only候補をそのまま配置しない。
 
 検査: Python3.12.16、追加10/10、第一単位17/17＋既存bootstrap20/20計47/47。scope外actionの明示Deny、固定CFN roleの明示Deny、template完全形状照合を各除去して負対照で失敗、元byte復元後47/47。AWS実IAM評価・実リソース・実権限・公開・課金・PC操作は未実施、main/製品作業枝は維持。実行可否は`aws_action_authorized:false`。公式参照：[IAMサイズ上限](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)、[Lambda action/condition keys](https://docs.aws.amazon.com/service-authorization/latest/reference/list_lambda.html)、[IAM action/conditions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html)。
+
+## 操作単位とGit管理（2027-01-02 11:28 JST 本人方針）
+
+初期構築を無理に一操作へ詰め込む必要はないとの本人確認を受領。従来の「root一回」記載は通常運用でrootを多用しないための設計目標であり、必須の操作回数ではない。初期基盤、immutable境界・role/委譲設定、閉鎖状態での構築、版登録、変更セット確認・適用、インフラ変更、閉鎖・片付けはそれぞれ独立したGit管理の手順と実結果の判定を持たせてよい。各段階の正規読戻しと責務・権限分離を優先し、rootに戻る回数を減らすための権限拡大や同時実行は不要。必要なときだけ明示承認の上で限定的なowner操作を行える。AWS実資源はまだ作成せず、固定一版pilotの旧実行案も保留する。
