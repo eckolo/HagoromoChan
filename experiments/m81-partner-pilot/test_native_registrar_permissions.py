@@ -32,7 +32,9 @@ def applies(statement, action, resource, ctx):
     for op,pairs in statement.get("Condition",{}).items():
         for key,values in pairs.items():
             actual=ctx.get(key);vals=ls(values)
-            if op=="Null":ok=(actual is None)==(values=="true")
+            if op=="Null":ok=(actual is None or actual==[])==(values=="true")
+            elif op=="ForAllValues:StringEquals":ok=all(v in vals for v in ([] if actual is None else ls(actual)))
+            elif op=="ForAnyValue:StringNotEquals":ok=any(v not in vals for v in ([] if actual is None else ls(actual)))
             elif op.endswith("IfExists") and actual is None:ok=True
             elif op=="BoolIfExists":ok=actual==values
             elif actual is None:ok=False

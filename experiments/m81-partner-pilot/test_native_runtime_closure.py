@@ -88,9 +88,13 @@ class ClosureTests(unittest.TestCase):
         for row in self.cfn.stack["Parameters"]:
             if row["ParameterKey"]=="PilotApproved":row["ParameterValue"]="YES"
         self.rt=Runtime(self.scope,self.previous)
+        class MappingClient:
+            def list_event_source_mappings(_,**kwargs):
+                return self.rt.list_event_source_mappings(**kwargs)
+        self.mapping=MappingClient()
     def inspect(self):
         return c.inspect(self.cfn,self.rt,self.rt,self.rt,self.scope,self.previous,self.cfn.sid,self.template,
-                         first_handoff=True,now=cf.NOW)
+                         mapping_client=self.mapping,first_handoff=True,now=cf.NOW)
     def test_closed_structure_not_inflight_or_authority(self):
         out=self.inspect()
         self.assertTrue(out["endpoint_closed"] and out["dispatch_disabled"])

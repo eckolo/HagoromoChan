@@ -77,11 +77,18 @@ def function_config(lam, scope, rel, arn, role, names):
     return {"revision":revision,"code_sha256":sha,"timeout_seconds":15}
 
 
-def lambda_read(lam,scope,rel,names):
+def lambda_read(lam,mapping_client,scope,rel,names):
+    require(mapping_client is not lam,"mapping_inventory_requires_separate_client")
     found={}
     for role,arn in zip(("dot","bot"),names["functions"],strict=True):
         prior=function_config(lam,scope,rel,arn,role,names)
-        for method,key in (("list_aliases","Aliases"),("list_event_source_mappings","EventSourceMappings"),
+        # AWS does not provide resource-level scope for this List action.
+        # Its client is separate from the exact resource observer. The
+        # trusted runner must verify the role identities independently.
+        require(all_rows(mapping_client.list_event_source_mappings,"EventSourceMappings",
+                         marker="NextMarker",token_arg="Marker",FunctionName=arn)==[],
+                "lambda_extra_invocation_surface")
+        for method,key in (("list_aliases","Aliases"),
                            ("list_function_url_configs","FunctionUrlConfigs"),
                            ("list_function_event_invoke_configs","FunctionEventInvokeConfigs")):
             require(all_rows(getattr(lam,method),key,marker="NextMarker",token_arg="Marker",
@@ -169,7 +176,7 @@ def ledger_read(ddb,scope,names):
     return {"table_id":table_id,"state":state,"private_row_sha256":r.canonical_hash([request,result,outbox])}
 
 
-def inspect(cfn,api,lam,ddb,scope,release,stack_id,template,*,first_handoff,now):
+def inspect(cfn,api,lam,ddb,scope,release,stack_id,template,*,mapping_client,first_handoff,now):
     names=pilot.names(r.binding(scope,release))
     require(type(now) is int and scope["start"]<=now<scope["end"],"outside_pilot")
     require(type(first_handoff) is bool and handoff.exact_stack_id(scope,stack_id),"stack_identity")
@@ -180,7 +187,7 @@ def inspect(cfn,api,lam,ddb,scope,release,stack_id,template,*,first_handoff,now)
         stack=changeset.stack_read(cfn,scope,stack_id,template,role)
         require(stack["parameters"].get("PilotApproved")=="YES" and stack["parameters"].get("FeedId")==scope["stack"],
                 "closed_application_not_present")
-        a=api_read(api,scope);functions=lambda_read(lam,scope,release,names)
+        a=api_read(api,scope);functions=lambda_read(lam,mapping_client,scope,release,names)
         data=ledger_read(ddb,scope,names)
         return stack,a,functions,data
     first=take()
