@@ -107,3 +107,19 @@ Python 3.12.16、元の68件＋CI単体20件で88/88。正規Gitから取得し�
 5. 出力は登録済みのみ、`aws_action_authorized:false`。実CFN作成/実行、IAM・承認・rollbackは実施しない。実登録前に別template roleのimmutable ceiling・exact binding・期限・bucket policy・write retry無効・耐久一回台帳を確定し、正規変更セットadapterの全詳細と独立本人承認を分離して検証する。既存初回read-only preflightとbootstrap固定配布物は保持する。
 
 検証：固定Gitの実template.jsonと合成旧新ZIP/S3で旧129＋新17=146/146。構造差分/独立source digest/新ZIP実byte hash/既存template key履歴の4負対照は期待どおり失敗、元byte復元146/146。旧ZIP、旧template、候補ZIPの版照合とJSONの一度の条件付き登録、成否不明/no retry、既存release binding形状を検証。実AWS API、リソース、料金はなし。次はCFNの実 `DescribeChangeSet` と既存 `release_handoff.exact_code_changes` を結ぶ正規readback adapterおよび別の承認境界、template専用限定roleとtrusted runner配置。実アプリが存在する、役割が移管済みであるとみなさない。
+
+## 10. CloudFormationの正規変更セット読戻し候補
+
+`native_release_changeset.py` は既存の `release_handoff.exact_code_changes` へ実AWS API形式の証拠を写す独立したread-onlyアダプタ。変更セットを作成するAPIも実行するAPIも呼ばない。実際のAWSで返るoptional値・mask・対象パス・型が未確認なため、安全に判断できない場合は停止し、実観測でアダプタを調整する。合成検査の合格を実サービスでの実行許可と扱わない。
+
+1. 固定scope、旧版・新登録済み版の正規bindingと各ZIP/templateのS3 VersionId/bytes/digestを読み戻す。前段と同じテンプレート全構造比較（ArtifactKey/VersionのAllowedValuesだけ更新）および実binding値の照合。 `DescribeStacks` は同一stack ID/name、状態安定、既存role（初回移管と通常更新で区別）、Metadata/Ingress/Dispatchの3gateがNO、既存parameters/tagsを確認する。NoEchoの2subjectはmask値のみ、未知・無maskは停止。raw値をユーザー発話やログへ出さない。
+2. 作成要求の純粋生成：ChangeSetType UPDATE、既定phase名・exact stack ARN、RoleARNはrotationのみ、TemplateURLは固定JSON VersionId付き、ArtifactKey/Versionだけ明示値、残りはUsePreviousValue:true、既存tags保持、通知先追加無し、nested/import無し、既定named IAM capabilityの明示（IAMの変更を許可する意味ではない）、一意ClientToken。実作成者の独立耐久journalに完全な要求と正規AWS応答のId/StackIdを固定し、承認境界を越えない。DescribeChangeSetがRoleARNや作成時のUsePreviousValueを全て返すと仮定しない。作成要求値/呼出し結果は独立実証が必要。このモジュールに渡すjournalを偽造して検証を通すことは禁止。
+3. `ListChangeSets`, `DescribeChangeSet(IncludePropertyValues=True)` の全ページを限界付きで読取り、exact stack/name/IDに対する唯一の CREATE_COMPLETE/AVAILABLE、余分な別セット/未解決・nested/drift/rollback構造・通知先変更・capability/parameters/tagsの相違がないことを照合。実応答に応じた空値表現は不明を許容せず、オフライン候補では厳密に拒否する。 `GetTemplate` (Original/Processed) は旧stackと新change setで、該当JSONを既存版実byteから得た厳密構造と比較。非JSON/transform等の不明表現を勝手に評価しない。
+4. 実resource変更は既存2関数のModify、Replacement=False、Scope Properties、正規PhysicalResourceIdのみ。 `Details` はStatic、RequiresRecreation=Never、Modify、Code全体又はCode/S3KeyとS3ObjectVersionの2つの明示詳細で、before/after値・causeと固定旧新版を照合。ResourceChangeのBeforeContext/AfterContext全文が正規JSONであり、CodeのS3値以外の構造が完全に等しいことを検査する。非Code変更、詳細欠落、値の曖昧化・truncation、置換/削除、Dynamic・driftは停止。正規化は既存handoffの2件Code schemaと照合する。
+5. 観測途中にstack/changeset/テンプレートが変わっていないことを再読取り。分類だけでなくprivate raw change-detail/contextのhashを独立レビューhashへ含め、同じ分類でも異なる実値なら承認を流用しない。exact change set IDと独立承認済みreview hashの再読戻し照合を用意。ただしhash一致は所有者認証・実承認・実行許可そのものではない。返却は常に `aws_action_authorized:false`。実endpoint/dispatch閉鎖、sentinel保持、in-flight/unknownなし、初回権限停止・rotation role/immutable権限/rollback読取りの実観測、本人の独立承認と耐久的な一回実行記録は別の必須条件。次工程の実行アダプタがこれらを検証するまで勝手なExecuteChangeSetは行わない。初期閉鎖bootstrapは別件で本人のpreflight結果待ち。
+
+検証：合成API（複数ページ、旧新実Git templateを使ったS3 fixture、変更2関数・before/after context）の旧146＋新23 =169/169。置換許容、非Code context差異見落とし、固定template readback省略、承認済みhashを照合しない4負対照で期待どおり失敗、元byte復元169/169。実AWS API/資源/料金は0。実行可能にするには別template role, trusted runner・実プロバイダ観測・権限とapproval経路・閉鎖/ロール移管の証拠をそろえる。先行の初回構築を通常CD実験に依存させない。
+
+公式API:
+- [DescribeChangeSet](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_DescribeChangeSet.html)、[GetTemplate](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_GetTemplate.html)
+- [ResourceChange](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_ResourceChange.html)、[ResourceTargetDefinition](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_ResourceTargetDefinition.html)、[property-level changesの例](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-changesets-samples.html)
