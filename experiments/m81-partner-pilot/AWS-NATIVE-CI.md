@@ -1,0 +1,64 @@
+# AssistantBridge: AWSネイティブCI/CDへの移行（検証候補）
+
+2027-01-02 本人方針：通常の更新はGitの固定ソースからAWS側でビルド・試験・版登録・配置を行い、手動ZIP受渡しを繰り返さない。GitHub ActionsによるAWSへのOIDCは今回の主経路に採らず、CodeConnections / CodeBuild / CodePipelineを使う。初期固定一版と新聞・SSPの既存運用は変更しない。
+
+## 1. 責務と段階
+
+| 段階 | 主体・結果 | 配置権限 |
+| --- | --- | --- |
+| 初回固定試験 | 既存の[分割初回構築](BOOTSTRAP-STAGED.md) と固定手渡し版。まずread-only preflight、その後は個別の本人承認と読戻し | 既存の固定版限定。変更なし |
+| AWSネイティブCI基盤 | 東京の専用接続、専用CI artifact bucket/log、CI専用role/境界、build-only pipelineを独立用意 | なし |
+| ソースとビルド | CodeConnectionsで正規リポジトリの固定commitを取得、CodePipeline→CodeBuild。テスト・配布候補を生成 | CI bucket内の候補出力のみ |
+| 版登録 | 信頼された独立registrarが実pipeline/build成功、source revision、出力のS3正規VersionId・実byte、Git側照合結果と承認を比較。専用release stagingへcreate-onlyで登録 | 限定版登録のみ。CI roleを流用しない |
+| 差分と配置 | 既存の[版更新権限](RELEASE-AUTHORITY.md) の閉鎖・移管・旧新版相関、exact changeset、別roleでレビュー・適用・読戻し | 通常コード更新限定。IAM/構造変更/片付けは別工程 |
+| 終了 | 自動起動停止、未確定実行は観測、専用CI権限/接続/ログ/版の保全と削除を個別に判断 | 任意の権限増加・削除は禁止 |
+
+本候補は上の**ビルド専用CI基盤・候補生成と独立照合部品**のみ。版登録・配置を自動化する後続アダプタ、実IAM許可評価、適用前後のAWS readbackは未成立。Git pushだけで実アプリを変更する構成は採らない。PRフックやmain更新は将来のビルド専用経路に限り、初回の実動は手動の固定commit一回に限定する。
+
+## 2. 初回の操作順（未実行・候補）
+
+1. 既に渡した固定ZIPのread-only preflightは変えない。初回試験で必要な閉鎖基盤作成、成果登録、IAM委譲、アプリstack・認証ゲートは従前どおり独立する。このCI候補を初回通信の必須条件にはしない。
+2. CI基盤は別の承認単位。東京、対象account、予算、運用期限、重複なしを確認。AWS CodeConnectionsでGitHub App接続を作成し、本人が正規画面で対象リポジトリ **eckolo/HagoromoChanだけ** のアクセスを許可する。既存接続を使うなら正規の対象範囲を確認。AVAILABLE、接続ARN、account/region、アプリinstallationを本人側記録に残す。長期PATやAWSキーを必要としない。接続を実際に有効化する操作はこの文書だけでは行わない。
+3. 独立のCI名 `assistant-bridge-ci-<10桁hex>` とaccountを確定。bucketは `<CI名>-<account>-ap-northeast-1`。owner一致、東京、public access block・owner enforced・暗号化・versioning・短期保持/削除方針を個別確認。初期versioning後は15分待ちを維持。専用CloudWatch log group `/aws/codebuild/<CI名>-build` を作り、保有期間を確認。既存アプリ側bucket/log group/DB/secretと共用しない。
+4. `native_ci_permissions.py` で固定名・account・接続IDからbuildとpipelineの候補trust/policy/immutable境界を生成する。**実付与しない段階での合成生成器**。CodeBuildはCI artifact bucketの読取り/出力と専用logのみ。CodePipelineはそのbucket、exact connection/対象repo、exact CodeBuild project/buildの開始/観測のみ。同一accountのSourceArn/SourceAccount条件、S3所有者、repo condition、role nameを固定。実サービスの提供するcondition key、IAM Access Analyzer/拒否の実結果を別途確認する。現時点のCodePipeline trust条件・アクションの必要十分性は未検証。拒否なら権限緩和を自動実行せず停止して必要最小差分をレビュー。CI roleからIAM/STS AssumeRole/CloudFormation/Lambda/API/SSM/Secrets等のアプリ操作は明示Deny。事前作成ownerの処理、CFNに必要なPassRole・PassConnectionはこれらCI roleに付与せず別の限定構築工程にする。
+5. `native-ci-template.json` は **AWS::CodeBuild::Project、AWS::CodePipeline::Pipeline の2資源だけ**。上記の正規既存role/bucket/connectionを同一account/regionの固定名から参照する。変数ExpectedCommitは既定UNSET、DetectChanges=false、Triggers無し、更新時再起動false、10分timeout・単一build。CodePipeline作成そのものがsource取得や初回実行を起こし得るため、IAM/アーティファクト境界・費用・閉鎖確認前には作成しない。CHANGE SET確認→実行→正規readbackは別ゲート。初回の実動は次のような明示固定commitのsource overrideと変数の両方を用いる（CodeConnectionsの実アカウント挙動は未検証）。
+
+```bash
+# 実行承認、exact CI名、正規commit、接続確認後のみ。今は実行しない。
+aws codepipeline start-pipeline-execution --region ap-northeast-1 \
+    --name "$CI_NAME" \
+    --source-revisions "actionName=Source,revisionType=COMMIT_ID,revisionValue=$REVIEWED_SHA" \
+    --variables "name=ExpectedCommit,value=$REVIEWED_SHA"
+```
+
+CodePipeline source actionのCommitId、CodeBuildのCODEBUILD_RESOLVED_SOURCE_VERSION、指定SHAを比較し、不一致/未指定ならpackage生成前に停止。Source ZIPはCodePipeline内部の輸送形式でありユーザーの手作業ではない。環境変数は作業相関用であって権限ではない。同一commit/manifestの検証はAWSの正規実行情報と独立したGit読取りで行い、ソース側スクリプトの自己申告だけを承認材料にしない。PRなどソースから任意コードが実行され得るのでCI専用AWS一時roleはアプリの資格と完全分離し、直接StartBuildや環境変数overrideの権限を一般作業者へ付与しない。実際のCI triggerはまだ設定しない。
+
+## 3. 通常の更新：手作業ZIPをなくす境界
+
+CodeBuildは固定Python 3.12・Git管理の依存exact pins・公式PyPIのwheelから既存 `package_candidate.py` を使い生成。 `native_ci.py` は入力の同一性・列挙したソースのhash、2回の生成byte、派生候補を照合する。**出力候補は配置許可を表さない**。CodePipeline内部のCandidateArtifactが `candidate.zip` と `candidate.json` を保持する。
+
+別の信頼済みregistrarはsource branch由来コードを実行せず、独立してレビュー済み固定実装からAWSの実行ID・source revision・Build SUCCEEDED・source/output S3 object version・manifest・全対象Git file SHA-256を読み取る。既存 `verify_candidate` は信頼済み正規観測の相関・実byte/hashを純粋照合する段階で、AWSからのadapterは後続。独立のレビュー済みhashとの一致・既存code-only template形状を確認後、実CI artifactの中のcandidate.zipを同じAWS account内で取り出し、既存版登録契約に従い専用release bucketへdigest名・If-None-Match・checksum・所有者付きcreate-only PUT、正規VersionId/hashを読戻す。将来的にここもAWSサービス上の専用roleから実施するため、利用者のZIP download/uploadは不要。CI roleに版登録操作を追加しない。CIのS3 bucket内であっても書込み可能なcandidateは不変の承認済み成果物とみなさない。
+
+限定release approverの版バインディング・権限上限の検証、アプリ閉鎖/旧操作停止、厳密な変更セット、必要な本人承認、適用後の実版・遷移role・旧権限の失効・結果を確認する。通常コード更新は既存2 LambdaのCodeだけ、置換なし。適用失敗は旧版の正規readback/rollbackを守り、不明な結果の再実行はしない。AWS CodePipelineのApproval actionを後続配置経路へ導入するなら、固定版と変更セットIDを画面・変数に結びつけ、承認をビルド一時roleや自動処理から切り離す。承認後の別artifact差替えも拒否する。テンプレートや権限境界等の構造変更は別の承認済みIaC手順。Gitにはsecretを載せず、Git SHA/build artifact digest/適用フェーズ/outcomeだけを非秘密記録、実ID/VersionIdはprivate ledgerへ。
+
+## 4. ビルド再現性の発見と修正
+
+現在の固定一版用ZIPは18,554,365 bytes、SHA256 fa39cf5540a5a08cd17d58a38137c29e81910e2e7b0c00607eb41f960ce6d3a9。変更しない。今回、同じGit固定ソースと同じ依存exact pinをPyPIから新規取得し、既存builderで2回生成すると、サイズ・2,923メンバーは一致したがSHA256は 206207bef6a37ab6bfb97dece3605da042c89cdf8dca79a21fac6ae34dfa4fb7 となった。差分はただ1件、jmespath-1.1.0.dist-info/RECORD内の除外済みbin/jp.pyのshebang由来hash/size。実行環境のPythonパスが配布ZIPのdigestに漏れていた。
+
+新しいCI専用canonical builderは既存builderの全wheel/RECORD照合を通した後、**実際に含まれないbin/cacheのRECORD行だけ**除去し、それ以外のRECORD hash/sizeを再検証。ZIP_STORED、順序・日時・属性を固定し、zlib依存も除く。旧固定配布物と新規PyPI依存の両方を同じ正規化に通すと25,714,144 bytes、SHA256 620ab82ac14c5c157eb89dcdf88498cc5616397dfb0a071ab0d7eb680750c2a0 で完全一致。アプリruntimeファイルは変更しない。新規候補用であり旧初回固定ZIPの差替えではない。ビルド先を変えた正規AWSでの再現は後続の実証対象。
+
+## 5. 費用・停止
+
+V2の公式無料枠は月100 action実行分、CodeBuildは対象小型EC2 on-demand月100 build分。無料枠超過・S3/Logs等は別。1回10分・同時1、起動回数は初回一件を明示承認する。候補作成は実費$0（AWSリソース未作成、AWS API未呼出し）。実アカウント枠・既存利用量・東京の単価・S3/Logs/Connection・保持期間の見積もりは実行前に評価。既存7日$2の運用閾値へ追加費用を合算し、別の無制限ルーティンを開始しない。予算超過/期限・不明時は新規起動を止める。GitHub Actionsとの二重ビルドを安易に増やさない。
+
+## 6. オフライン検査（実AWSとは別）
+
+Python 3.12.16、元の68件＋CI単体20件で88/88。正規Gitから取得した既存19ファイルのblob一致。東京向けcfn-lint 1.64.0 exit 0。source mismatchガード、runtime RECORD hashチェック、自動trigger無効条件の独立3負対照は期待どおり失敗し、元byte復元後すべてPASS。正規PyPIからexact wheel closure取得・二重候補生成・独立正規化された前回固定バイトとの一致・候補readback実証。固定旧手渡し物・既存実アプリのIaC・mainは変更しない。
+
+未確認：実接続AVAILABLE・GitHub App installation、AWSのCI IAM/PassRole/PassConnection/actual condition keys、CodePipelineの変数/override・実CodeBuild、実S3 candidate VersionId・registrarアダプタ、配置・rollback・費用実測。DynamoDB Localを伴う既存本体の実動検査はこのCI候補では再実行していない。正式配置前に必要な本体試験と承認を省略しない。
+
+公式一次資料：
+- [CodeConnections GitHub](https://docs.aws.amazon.com/codepipeline/latest/userguide/connections-github.html)、[source action / ZIP / DetectChanges](https://docs.aws.amazon.com/codepipeline/latest/userguide/action-reference-CodestarConnectionSource.html)
+- [source override](https://docs.aws.amazon.com/codepipeline/latest/userguide/pipelines-trigger-source-overrides.html)、[variables](https://docs.aws.amazon.com/codepipeline/latest/userguide/reference-variables.html)、[CodeBuild environment](https://docs.aws.amazon.com/codebuild/latest/userguide/build-env-ref-env-vars.html)、[runtime](https://docs.aws.amazon.com/codebuild/latest/userguide/available-runtimes.html)
+- [CodeConnections IAM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_codeconnections.html)、[CodeBuild confused deputy](https://docs.aws.amazon.com/codebuild/latest/userguide/cross-service-confused-deputy-prevention.html)、[approval action](https://docs.aws.amazon.com/codepipeline/latest/userguide/approvals.html)
+- [CodePipeline費用](https://aws.amazon.com/codepipeline/pricing/)、[CodeBuild費用](https://aws.amazon.com/codebuild/pricing/)

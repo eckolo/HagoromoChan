@@ -1,0 +1,205 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "AssistantBridge build-only CI candidate. NOT application deployment. Owner-created exact roles, bucket and private GitHub connection required.",
+  "Parameters": {
+    "CiName": {
+      "Type": "String",
+      "AllowedPattern": "assistant-bridge-ci-[a-f0-9]{10}",
+      "ConstraintDescription": "assistant-bridge-ci- then 10 lowercase hex digits"
+    },
+    "SourceBranch": {
+      "Type": "String",
+      "Default": "verification/M81-aws-native-ci",
+      "AllowedPattern": "[A-Za-z0-9_./-]{1,150}",
+      "Description": "Explicit source branch; never enables automatic start"
+    },
+    "ConnectionId": {
+      "Type": "String",
+      "AllowedPattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+      "Description": "Exact AVAILABLE owner-created connection ID"
+    },
+    "ConnectionServicePrefix": {
+      "Type": "String",
+      "Default": "codeconnections",
+      "AllowedValues": [
+        "codeconnections",
+        "codestar-connections"
+      ],
+      "Description": "Exact prefix from existing connection ARN"
+    }
+  },
+  "Rules": {
+    "TokyoOnly": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "AWS::Region"
+              },
+              "ap-northeast-1"
+            ]
+          },
+          "AssertDescription": "Only Tokyo"
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "Build": {
+      "Type": "AWS::CodeBuild::Project",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${CiName}-build"
+        },
+        "ServiceRole": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${CiName}-build"
+        },
+        "Source": {
+          "Type": "CODEPIPELINE",
+          "BuildSpec": "{\"version\":0.2,\"env\":{\"variables\":{\"AWS_EC2_METADATA_DISABLED\":\"true\",\"PIP_CONFIG_FILE\":\"/dev/null\",\"PIP_DISABLE_PIP_VERSION_CHECK\":\"1\"}},\"phases\":{\"install\":{\"runtime-versions\":{\"python\":\"3.12\"},\"commands\":[\"cd experiments/m81-partner-pilot\",\"python native_ci.py check-source\",\"python -m pip install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --target /tmp/m81-native-deps -r requirements.txt\"]},\"build\":{\"commands\":[\"cd \\\"$CODEBUILD_SRC_DIR/experiments/m81-partner-pilot\\\"\",\"python -m unittest -v test_bootstrap test_release_authority test_release_ceiling test_release_handoff test_bootstrap_staged test_native_ci\",\"python native_ci.py build --dependencies /tmp/m81-native-deps --output \\\"$CODEBUILD_SRC_DIR/native-build-output\\\"\"]}},\"artifacts\":{\"base-directory\":\"native-build-output\",\"files\":[\"candidate.json\",\"candidate.zip\"],\"discard-paths\":true}}"
+        },
+        "Artifacts": {
+          "Type": "CODEPIPELINE"
+        },
+        "Environment": {
+          "Type": "LINUX_CONTAINER",
+          "ComputeType": "BUILD_GENERAL1_SMALL",
+          "Image": "aws/codebuild/standard:7.0",
+          "ImagePullCredentialsType": "CODEBUILD",
+          "PrivilegedMode": false
+        },
+        "TimeoutInMinutes": 10,
+        "QueuedTimeoutInMinutes": 5,
+        "ConcurrentBuildLimit": 1,
+        "Cache": {
+          "Type": "NO_CACHE"
+        },
+        "LogsConfig": {
+          "CloudWatchLogs": {
+            "Status": "ENABLED",
+            "GroupName": {
+              "Fn::Sub": "/aws/codebuild/${CiName}-build"
+            }
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "AssistantBridge-build-only"
+          }
+        ]
+      }
+    },
+    "Pipeline": {
+      "Type": "AWS::CodePipeline::Pipeline",
+      "Properties": {
+        "Name": {
+          "Ref": "CiName"
+        },
+        "RoleArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${CiName}-pipeline"
+        },
+        "PipelineType": "V2",
+        "ExecutionMode": "QUEUED",
+        "RestartExecutionOnUpdate": false,
+        "ArtifactStore": {
+          "Type": "S3",
+          "Location": {
+            "Fn::Sub": "${CiName}-${AWS::AccountId}-${AWS::Region}"
+          }
+        },
+        "Variables": [
+          {
+            "Name": "ExpectedCommit",
+            "DefaultValue": "UNSET",
+            "Description": "Exact approved-for-build Git SHA; unset fails build"
+          }
+        ],
+        "Stages": [
+          {
+            "Name": "Source",
+            "Actions": [
+              {
+                "Name": "Source",
+                "Namespace": "GitSource",
+                "ActionTypeId": {
+                  "Category": "Source",
+                  "Owner": "AWS",
+                  "Provider": "CodeStarSourceConnection",
+                  "Version": "1"
+                },
+                "RunOrder": 1,
+                "Configuration": {
+                  "ConnectionArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:${ConnectionServicePrefix}:${AWS::Region}:${AWS::AccountId}:connection/${ConnectionId}"
+                  },
+                  "FullRepositoryId": "eckolo/HagoromoChan",
+                  "BranchName": {
+                    "Ref": "SourceBranch"
+                  },
+                  "DetectChanges": "false",
+                  "OutputArtifactFormat": "CODE_ZIP"
+                },
+                "OutputArtifacts": [
+                  {
+                    "Name": "SourceArtifact"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Name": "BuildOnly",
+            "Actions": [
+              {
+                "Name": "BuildCandidate",
+                "ActionTypeId": {
+                  "Category": "Build",
+                  "Owner": "AWS",
+                  "Provider": "CodeBuild",
+                  "Version": "1"
+                },
+                "RunOrder": 1,
+                "Configuration": {
+                  "ProjectName": {
+                    "Ref": "Build"
+                  },
+                  "EnvironmentVariables": "[{\"name\":\"M81_EXPECTED_COMMIT\",\"value\":\"#{variables.ExpectedCommit}\",\"type\":\"PLAINTEXT\"},{\"name\":\"M81_SOURCE_COMMIT\",\"value\":\"#{GitSource.CommitId}\",\"type\":\"PLAINTEXT\"},{\"name\":\"M81_SOURCE_REPOSITORY\",\"value\":\"#{GitSource.FullRepositoryName}\",\"type\":\"PLAINTEXT\"},{\"name\":\"M81_PIPELINE_EXECUTION_ID\",\"value\":\"#{codepipeline.PipelineExecutionId}\",\"type\":\"PLAINTEXT\"}]"
+                },
+                "InputArtifacts": [
+                  {
+                    "Name": "SourceArtifact"
+                  }
+                ],
+                "OutputArtifacts": [
+                  {
+                    "Name": "CandidateArtifact"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Purpose",
+            "Value": "AssistantBridge-build-only"
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "PipelineName": {
+      "Value": {
+        "Ref": "Pipeline"
+      }
+    },
+    "BuildProjectName": {
+      "Value": {
+        "Ref": "Build"
+      }
+    }
+  }
+}
