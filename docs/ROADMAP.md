@@ -140,6 +140,7 @@
 | M132 | 混乱モーションの作画・再生受入 | 保留（既存の本人保留を継承） | M21・M53・M128の再生・定義、M33の適格候補／安全境界。M33の選定検証は待たせない | `milestone/M132-confusion-motion-artwork` | [M132](milestones/M132.md) |
 | MGMT-133 | M33の選定ロジックと素材工程の分離 | 管理 | M33・M108・M10・M128・M132の範囲照合 | `milestone/MGMT-133-separate-motion-selection-and-artwork` | [MGMT-133](milestones/MGMT-133.md) |
 | MGMT-134 | PowerShell管理上の改行コード正規化 | 管理 | .gitattributes、M33確認枝の改行差分復旧、MGMT-131 | `milestone/MGMT-134-powershell-line-ending-normalization` | [MGMT-134](milestones/MGMT-134.md) |
+| MGMT-135 | テスト例外の重大度別サマリ・詳細ログ | 管理 | MGMT-91、MGMT-69、MGMT-131 | `milestone/MGMT-135-test-exception-detail` | [MGMT-135](milestones/MGMT-135.md) |
 | MGMT-68 | 自動検査ログの出力レベル選択 | 管理 | M45の共通実行入口 | `milestone/MGMT-68-test-log-level` | [MGMT-68](milestones/MGMT-68.md) |
 | MGMT-69 | 自動検査ログの標準レベル化 | 管理 | MGMT-68の出力設定 | `milestone/MGMT-69-standard-test-log-level` | [MGMT-69](milestones/MGMT-69.md) |
 | MGMT-70 | 自動検査のREADME実行例を統一 | 管理 | MGMT-69のログ選択 | `milestone/MGMT-70-readme-test-output` | [MGMT-70](milestones/MGMT-70.md) |
