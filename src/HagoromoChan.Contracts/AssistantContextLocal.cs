@@ -10,6 +10,15 @@ public static class AssistantContextHttp
     public const string Prefix = "/api/assistant-context";
 }
 
+// A selection-only reference to the last accepted observation. The retained
+// timestamp is historical evidence, not a renewed lease or work-status claim.
+// No operation ID, expiry extension, or authorization can be derived from it.
+public sealed class AssistantContextHeldBackground
+{
+    internal AssistantContextHeldBackground(AssistantContextSnapshot snapshot) => Snapshot = snapshot;
+    public AssistantContextSnapshot Snapshot { get; }
+}
+
 // Desktop-side validation of a locally authenticated view. It never initiates
 // a query and does not let an identical poll renew a lease or revive a cleared
 // generation. Call serially on the owning dispatcher.
@@ -23,7 +32,15 @@ public sealed class AssistantContextLocalObservation
     private byte[]? exact;
     private AssistantContextLease? current;
 
+    private AssistantContextHeldBackground? held;
+    public AssistantContextHeldBackground? HeldBackground => held;
+
+    // Transport failures revoke the fresh lease, not artistic continuity.
     public void Clear() => current = null;
+
+    // Actual opt-out/revocation or verified changed scope invalidates the
+    // retained background; it cannot later be revived by an old generation.
+    public void ClearBackground() { Clear(); held = null; }
 
     private bool Clock(long nowMs, DateTimeOffset utc)
     {
@@ -47,11 +64,13 @@ public sealed class AssistantContextLocalObservation
         { Clear(); return false; }
         long previousView = lastViewMs;
         lastViewMs = view.ObservedAtMs;
-        if (!view.Enabled || view.SessionId is not Guid nextSession || nextSession == Guid.Empty)
+        if (!view.Enabled) { ClearBackground(); return false; }
+        if (view.SessionId is not Guid nextSession || nextSession == Guid.Empty)
         { Clear(); return false; }
         if (nextSession != session)
         {
             if (session != Guid.Empty && view.ObservedAtMs <= previousView) { Clear(); return false; }
+            ClearBackground();
             session = nextSession; operation = Guid.Empty; generation = 0; exact = null; current = null;
         }
         if (view.Lease is not { } lease || lease.OperationId == Guid.Empty || lease.SnapshotJson is null ||
@@ -77,6 +96,7 @@ public sealed class AssistantContextLocalObservation
         }
         generation = snapshot.Generation; operation = lease.OperationId; sourceExpiry = lease.ExpiresAtMs;
         exact = (byte[])lease.SnapshotJson.Clone(); current = new(snapshot, expiry);
+        held = new(snapshot);
         return true;
     }
 

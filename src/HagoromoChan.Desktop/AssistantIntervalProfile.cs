@@ -10,12 +10,12 @@ internal sealed class AssistantIntervalProfile
 {
     internal const int MinDurationMs=30000, MaxDurationMs=120000, Neutral=100, Minimum=75, Maximum=125;
     private readonly int _blink,_glance,_breeze,_tilt;
-    private readonly AssistantContextLease _lease;
+    private readonly object _identity;
     internal long ExpiresAtMs { get; }
     internal AssistantIntervalSource Source { get; }
-    private AssistantIntervalProfile(AssistantContextLease lease,long expires,AssistantIntervalSource source,
+    private AssistantIntervalProfile(object identity,long expires,AssistantIntervalSource source,
         int blink,int glance,int breeze,int tilt)
-    { _lease=lease;ExpiresAtMs=expires;Source=source;_blink=Bound(blink);_glance=Bound(glance);_breeze=Bound(breeze);_tilt=Bound(tilt); }
+    { _identity=identity;ExpiresAtMs=expires;Source=source;_blink=Bound(blink);_glance=Bound(glance);_breeze=Bound(breeze);_tilt=Bound(tilt); }
     private static int Bound(int value)=>Math.Clamp(value,Minimum,Maximum);
     private static int Center(int? value)=>value.GetValueOrDefault(50)-50;
     private int Multiplier(ContextualMotionFamily family)=>family switch
@@ -25,7 +25,19 @@ internal sealed class AssistantIntervalProfile
     {
         if(lease is null||nowMs<0||nowMs>=lease.ExpiresAtMs||nowMs>long.MaxValue-MaxDurationMs||
             durationMs is <MinDurationMs or >MaxDurationMs||!Enum.IsDefined(source))return null;
-        var expiry=Math.Min(lease.ExpiresAtMs,nowMs+durationMs);var s=lease.Snapshot;
+        return Build(lease,lease.Snapshot,Math.Min(lease.ExpiresAtMs,nowMs+durationMs),source);
+    }
+
+    internal static AssistantIntervalProfile? CreateHeld(AssistantContextHeldBackground? held,AssistantIntervalSource source,long nowMs,int durationMs=60000)
+    {
+        if(held is null||nowMs<0||nowMs>long.MaxValue-MaxDurationMs||
+           durationMs is <MinDurationMs or >MaxDurationMs||!Enum.IsDefined(source))return null;
+        // A local art interval is not an extension of the observed lease.
+        return Build(held,held.Snapshot,nowMs+durationMs,source);
+    }
+
+    private static AssistantIntervalProfile Build(object identity,AssistantContextSnapshot s,long expiry,AssistantIntervalSource source)
+    {
         if(source==AssistantIntervalSource.ObservedWork)
         {
             var work=s.Work;
@@ -33,14 +45,14 @@ internal sealed class AssistantIntervalProfile
             // not a claim about emotion or about tasks outside this snapshot.
             bool focused=s.Coverage!=AssistantContextCoverage.Unknown&&work.ActiveKnown is >0&&
                 work.PhaseEvidence!=AssistantPhaseEvidence.Unknown&&work.Phase is AssistantWorkPhase.Design or AssistantWorkPhase.Research or AssistantWorkPhase.Implementation or AssistantWorkPhase.Verification;
-            return focused?new(lease,expiry,source,115,95,100,85):new(lease,expiry,source,100,100,100,100);
+            return focused?new(identity,expiry,source,115,95,100,85):new(identity,expiry,source,100,100,100,100);
         }
         var p=s.Expression;
-        if(p.Origin!=AssistantExpressionOrigin.PersonaEstimate)return new(lease,expiry,source,100,100,100,100);
+        if(p.Origin!=AssistantExpressionOrigin.PersonaEstimate)return new(identity,expiry,source,100,100,100,100);
         // Unknown axes contribute zero. These formulas are testable expressive
         // hypotheses. Breeze is incidental, not evidence about real weather.
         var focus=Center(p.Focus);var energy=Center(p.Energy);var tension=Center(p.Tension);var curiosity=Center(p.Curiosity);var engagement=Center(p.Engagement);
-        return new(lease,expiry,source,100+(focus+tension-energy)/6,100+(engagement+curiosity-focus)/6,
+        return new(identity,expiry,source,100+(focus+tension-energy)/6,100+(engagement+curiosity-focus)/6,
             100,100+(curiosity+energy+engagement-focus-tension)/10);
     }
 
@@ -48,8 +60,14 @@ internal sealed class AssistantIntervalProfile
     // supplied distribution. Redistribute only its motion mass; never add an
     // asset, override no-motion probability, or use a stale interval lease.
     internal ContextualWeightPlan Apply(AssistantContextLease? current,long nowMs,IReadOnlyList<IdleReactionSelection.Candidate> eligible,ContextualWeightPlan baseline)
+        => ApplyReference(current,nowMs,eligible,baseline);
+
+    internal ContextualWeightPlan ApplyHeld(AssistantContextHeldBackground? current,long nowMs,IReadOnlyList<IdleReactionSelection.Candidate> eligible,ContextualWeightPlan baseline)
+        => ApplyReference(current,nowMs,eligible,baseline);
+
+    private ContextualWeightPlan ApplyReference(object? current,long nowMs,IReadOnlyList<IdleReactionSelection.Candidate> eligible,ContextualWeightPlan baseline)
     {
-        if(!ReferenceEquals(current,_lease)||nowMs<0||nowMs>=ExpiresAtMs||eligible.Count<2||
+        if(!ReferenceEquals(current,_identity)||nowMs<0||nowMs>=ExpiresAtMs||eligible.Count<2||
             eligible.Count>MotionIdleCatalog.Expanded.Count||baseline.MotionSlots.Count!=eligible.Count||
             eligible.Distinct().Count()!=eligible.Count||eligible.Any(c=>!MotionIdleCatalog.Expanded.Contains(c))||
             baseline.StillSlots is <1 or >ContextualRelativeWeights.Scale||baseline.MotionSlots.Any(w=>w is <1 or >32768))return baseline;

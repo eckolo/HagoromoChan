@@ -288,6 +288,9 @@ internal sealed class CharacterReactionState(bool customArtwork = false,
     public void ObserveAssistantContext(AssistantContextLease? lease, long now) =>
         _idleSelection.ObserveAssistantContext(_enabled && !_stopped && !IsClosing ? lease : null, now);
 
+    public void ObserveHeldAssistantBackground(AssistantContextHeldBackground? held, long now) =>
+        _idleSelection.ObserveHeldAssistantBackground(_enabled && !_stopped && !IsClosing ? held : null, now);
+
     public void ObserveHistoryMovement(long inputAt, long committedAt, double signedUnits)
     {
         if (_enabled && !_stopped && !IsClosing && _suspension == Suspension.None)
@@ -892,6 +895,7 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
         : contextualInference is null ? null : new(contextualInference, contextualInferenceBudgetMs, inferencePurpose);
     private sealed record Pending(long Version, long ValidUntil, bool Unread, Candidate? Fallback, Candidate[] Options, ContextualEvidence Evidence, IReadOnlyList<ContextualRecentAction> RecentActions);
     private AssistantContextLease? _assistantLease;
+    private AssistantContextHeldBackground? _assistantHeld;
     private AssistantIntervalProfile? _assistantProfile;
     internal AssistantIntervalProfile? BackgroundProfile => _assistantProfile;
     internal void ObserveAssistantContext(AssistantContextLease? lease, long now)
@@ -899,8 +903,16 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
         if (_inference is not null || _localSelectionMode != ContextualLocalSelectionMode.HistoryRelativeExpanded ||
             lease is null || now < 0 || now >= lease.ExpiresAtMs)
             lease = null;
-        if (!ReferenceEquals(_assistantLease, lease))
-        { _assistantLease = lease; _assistantProfile = null; }
+        if (_assistantHeld is not null || !ReferenceEquals(_assistantLease, lease))
+        { _assistantHeld = null; _assistantLease = lease; _assistantProfile = null; }
+    }
+
+    internal void ObserveHeldAssistantBackground(AssistantContextHeldBackground? held, long now)
+    {
+        if (_inference is not null || _localSelectionMode != ContextualLocalSelectionMode.HistoryRelativeExpanded || now < 0)
+            held = null;
+        if (_assistantLease is not null || !ReferenceEquals(_assistantHeld, held))
+        { _assistantLease = null; _assistantHeld = held; _assistantProfile = null; }
     }
 
     private Pending? _pending;
@@ -1006,7 +1018,18 @@ internal sealed class IdleReactionSelection(Func<int, int, int> next, IContextua
     private Candidate? DrawNormal(Candidate[] eligible, IReadOnlyList<ContextualRecentAction>? history, long now, bool useBackground)
     {
         var plan = ContextualRelativeWeights.Build(eligible, _localSelectionMode, history ?? []);
-        if (useBackground && _assistantLease is { } lease && now < lease.ExpiresAtMs)
+        if (useBackground && _assistantHeld is { } held)
+        {
+            if (_assistantProfile is null || now >= _assistantProfile.ExpiresAtMs)
+            {
+                var source = held.Snapshot.Expression.Origin == AssistantExpressionOrigin.PersonaEstimate
+                    ? AssistantIntervalSource.PersonaExpression : AssistantIntervalSource.ObservedWork;
+                _assistantProfile = AssistantIntervalProfile.CreateHeld(held, source, now);
+            }
+            if (_assistantProfile is { } heldProfile)
+                plan = heldProfile.ApplyHeld(held, now, eligible, plan);
+        }
+        else if (useBackground && _assistantLease is { } lease && now < lease.ExpiresAtMs)
         {
             if (_assistantProfile is null || now >= _assistantProfile.ExpiresAtMs)
             {

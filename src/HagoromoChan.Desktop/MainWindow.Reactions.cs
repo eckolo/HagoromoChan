@@ -161,8 +161,8 @@ public partial class MainWindow
             var historyHeld = leftPressed && System.Windows.Input.Mouse.Captured is DependencyObject capture &&
                 (Window.GetWindow(capture) == _panels.Conversation || Window.GetWindow(capture) == _panels.Status);
             _reactions.ObservePanelInputHeld(_imeComposing || _compositionJustEnded || historyHeld);
-            _reactions.ObserveAssistantContext(_assistantContextPolling && AnimationsEnabled && !_localExitQueued
-                ? _assistantContext.Current(now, DateTimeOffset.UtcNow) : null, now);
+            _reactions.ObserveHeldAssistantBackground(_assistantContextPolling && AnimationsEnabled && !_localExitQueued
+                ? _assistantContext.HeldBackground : null, now);
             var frame = _reactions.Sample(now);
             if (_localExitQueued && _reactions.ShutdownReady)
             {

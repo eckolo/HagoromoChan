@@ -79,6 +79,56 @@ internal static class AssistantContextLocalChecks
             disabled.Current(1001,start.AddMilliseconds(1001)) is null,"disabled view never yields lease");
     }
 
+    public static void HeldBackgroundContinuity()
+    {
+        DateTimeOffset start = new(2027,1,1,0,0,0,TimeSpan.Zero);
+        var session = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var reader = new AssistantContextLocalObservation();
+        AssistantContextLocalView View(long at, byte[]? bytes, long expires=180000, Guid? scope=null, Guid? op=null) =>
+            new(true,scope??session,null,at,start.AddMilliseconds(at),
+                bytes is null ? null : new(op??operation,expires,bytes));
+        bool Observe(AssistantContextLocalView? v, long at) =>
+            reader.Observe(v,at-1,start.AddMilliseconds(at-1),at+1,start.AddMilliseconds(at+1));
+        var old = Snapshot(start,1);
+        Check(reader.HeldBackground is null,"no artistic background until actual validated receipt");
+        Check(Observe(View(1000,old),1000),"valid first generation");
+        var held = reader.HeldBackground!;
+        Check(held.Snapshot.ObservedAtUtc==start,"original timestamp is preserved");
+        Check(Observe(View(2000,old),2000)&&ReferenceEquals(held,reader.HeldBackground),"unchanged valid GET no artistic replacement");
+        Check(reader.Current(180000,start.AddMilliseconds(180000)) is null,"transport expires independently");
+        Check(!Observe(View(190000,null),190000)&&ReferenceEquals(held,reader.HeldBackground),"missing lease retains last background");
+        Check(!Observe(null,200000)&&ReferenceEquals(held,reader.HeldBackground),"transport failure retains last background");
+        Check(!Observe(View(210000,null) with {SessionId=null},210000)&&ReferenceEquals(held,reader.HeldBackground),"temporary absent subscription retains background");
+        Check(!Observe(View(220000,old),220000)&&ReferenceEquals(held,reader.HeldBackground),"stale old generation cannot restore transport or replace background");
+        Check(!Observe(View(230000,new byte[]{1,2},410000),230000)&&ReferenceEquals(held,reader.HeldBackground),"invalid payload cannot overwrite");
+        Check(reader.Current(230002,start.AddMilliseconds(230002)) is null,"held evidence never restores authorization");
+        var candidates=MotionIdleCatalog.Expanded.ToArray();
+        var baseline=ContextualRelativeWeights.Build(candidates,ContextualLocalSelectionMode.HistoryRelativeExpanded,[]);
+        var one=AssistantIntervalProfile.CreateHeld(held,AssistantIntervalSource.PersonaExpression,300000)!;
+        var two=AssistantIntervalProfile.CreateHeld(held,AssistantIntervalSource.PersonaExpression,360000)!;
+        var weights=one.ApplyHeld(held,300000,candidates,baseline);
+        Check(weights.MotionSlots.SequenceEqual(two.ApplyHeld(held,360000,candidates,baseline).MotionSlots)&&
+              !weights.MotionSlots.SequenceEqual(baseline.MotionSlots),"same old input continues on subsequent local intervals");
+        Check(one.ApplyHeld(held,360000,candidates,baseline)==baseline,"local interval still expires");
+        Check((long)weights.StillSlots*baseline.TotalSlots==(long)baseline.StillSlots*weights.TotalSlots,
+            "still probability remains exact");
+        var state=CharacterReactionState.CreateDesktopRuntime(false,_=>true,(min,max)=>min==0?Math.Min(6500,max-1):min);
+        state.ObserveHeldAssistantBackground(held,360000);
+        state.ObserveStartup(true,true,360000);state.Sample(360000);state.Sample(361020);
+        Check(state.Sample(366020).Pose==ReactionPose.EyeBlink,"actual selector uses old held background even far beyond lease");
+        var op2=Guid.NewGuid();
+        Check(Observe(View(370000,Snapshot(start.AddMilliseconds(370000),2),550000,op:op2),370000),"valid newer snapshot");
+        var replacement=reader.HeldBackground!;
+        Check(!ReferenceEquals(held,replacement)&&replacement.Snapshot.Generation==2&&replacement.Snapshot.ObservedAtUtc==start.AddMilliseconds(370000),"new accepted snapshot replaces hold without synthesizing time");
+        Check(one.ApplyHeld(replacement,300001,candidates,baseline)==baseline,"previous identity cannot select after replacement");
+        Check(!Observe(View(380000,null,scope:Guid.NewGuid()),380000)&&reader.HeldBackground is null,"verified session change clears old scope");
+        var scope2=Guid.NewGuid();
+        Check(Observe(View(390000,Snapshot(start.AddMilliseconds(390000),1),570000,scope2,Guid.NewGuid()),390000),"new scope receives independently");
+        Check(!Observe(View(400000,null,scope:scope2) with {Enabled=false},400000)&&reader.HeldBackground is null,"explicit opt-out clears background");
+        Check(reader.Current(400002,start.AddMilliseconds(400002)) is null,"explicit opt-out clears fresh lease too");
+    }
+
     private static byte[] Snapshot(DateTimeOffset utc, int generation) =>
         JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -179,7 +229,7 @@ internal static class AssistantContextLocalChecks
             var desktopObservation=new AssistantContextLocalObservation();
             Check(desktopObservation.Observe(view,999,epoch.AddMilliseconds(999),1001,epoch.AddMilliseconds(1001)), "actual local HTTP view is valid Desktop evidence");
             var selected=CharacterReactionState.CreateDesktopRuntime(false,_=>true,(min,max)=>min==0?Math.Min(6500,max-1):min);
-            selected.ObserveAssistantContext(desktopObservation.Current(1001,epoch.AddMilliseconds(1001)),1001);
+            selected.ObserveHeldAssistantBackground(desktopObservation.HeldBackground,1001);
             selected.ObserveStartup(true,true,1001); selected.Sample(1001); selected.Sample(2021);
             Check(selected.Sample(7021).Pose==ReactionPose.EyeBlink, "actual HTTP snapshot changes same actual Desktop normal draw");
             clock=2000;

@@ -119,6 +119,7 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.AssistantContextRefreshChecks.Scheduling", "Coarse assistant context refresh gate, exact outcome and cooldown", AssistantContextRefreshChecks.Scheduling),
     ("Core.AssistantContextRefreshChecks.LongRun", "Bounded background refresh without motion-dependent wake", AssistantContextRefreshChecks.LongRun),
     ("Core.AssistantContextLocalChecks.ActivationAndObservation", "Local assistant context startup opt-in and fixed cross-process lease", AssistantContextLocalChecks.ActivationAndObservation),
+    ("Core.AssistantContextLocalChecks.HeldBackgroundContinuity", "Retain last accepted art background without extending actual lease", AssistantContextLocalChecks.HeldBackgroundContinuity),
     ("Core.AssistantContextLocalChecks.HttpRoundTrip", "Local authenticated assistant context HTTP and MCP fixture round trip", AssistantContextLocalChecks.HttpRoundTrip),
     ("Core.AssistantContextExchangeChecks.Protocol", "Independent signed context wake and exact result, local grant and ordinary route regression", AssistantContextExchangeChecks.Protocol),
     ("Core.AssistantContextChecks.Contract", "Assistant context closed schema and observed versus expressive fields", AssistantContextChecks.Contract),

@@ -40,7 +40,9 @@ public partial class MainWindow
                     deadline.CancelAfter(TimeSpan.FromMilliseconds(AssistantContextLocalObservation.MaxRoundTripMs));
                     var begin=Environment.TickCount64; var beginUtc=DateTimeOffset.UtcNow;
                     var view=await _relay.GetAssistantContextViewAsync(deadline.Token);
-                    if (view is null || !view.Enabled) { _assistantContext.Clear(); return; }
+                    // Missing view is a transport failure, not opt-out. A valid
+                    // disabled view clears the retained background in Observe.
+                    // Continue polling without issuing a remote request.
                     _assistantContext.Observe(view,begin,beginUtc,Environment.TickCount64,DateTimeOffset.UtcNow);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
@@ -49,6 +51,6 @@ public partial class MainWindow
                 await Task.Delay(1000,token);
             }
         }
-        finally { _assistantContextPolling = false; _assistantContext.Clear(); }
+        finally { _assistantContextPolling = false; _assistantContext.ClearBackground(); }
     }
 }
