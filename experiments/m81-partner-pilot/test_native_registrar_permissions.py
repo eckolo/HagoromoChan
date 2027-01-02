@@ -36,6 +36,7 @@ def applies(statement, action, resource, ctx):
             elif op.endswith("IfExists") and actual is None:ok=True
             elif op=="BoolIfExists":ok=actual==values
             elif actual is None:ok=False
+            elif op=="StringEquals":ok=actual in vals
             elif op=="StringNotEqualsIfExists":ok=actual not in vals
             elif op=="StringNotLikeIfExists":ok=not any(matches(v,actual) for v in vals)
             elif op=="DateLessThan":ok=actual<values

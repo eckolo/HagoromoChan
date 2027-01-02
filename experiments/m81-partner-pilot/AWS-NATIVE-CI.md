@@ -123,3 +123,17 @@ Python 3.12.16、元の68件＋CI単体20件で88/88。正規Gitから取得し�
 公式API:
 - [DescribeChangeSet](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_DescribeChangeSet.html)、[GetTemplate](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_GetTemplate.html)
 - [ResourceChange](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_ResourceChange.html)、[ResourceTargetDefinition](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_ResourceTargetDefinition.html)、[property-level changesの例](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-changesets-samples.html)
+
+## 11. template専用の準備・登録権限候補
+
+利用者の普通のGit更新に手動ZIPを残さない一方、CI・ZIP登録・JSON登録・CFN操作を同一roleに集約しない。 `native_template_permissions.py` は先行template adapterの実必要操作だけを対象とする純粋なscope生成器。既存初回pilotのroleやZIP registrarには権限追加しない。
+
+- 準備readerは、既存releaseから旧テンプレートとrollback ZIP、新登録ZIPの3キー・3 VersionIdだけをversioned GETする。S3のversioning状態と各exact prefixの版一覧の読取りは許可するが、未知の新テンプレートの読み書き、通常GetObject、別bucket、削除、CI起動、IAM、CFN、Lambda操作は拒否する。
+- 独立Git source bytes/レビューsha、旧templateの再生成digest、新候補の全構造比較と同じ計画の再生成をscope生成時にも検査する。正規S3で先行 `template.prepare` を実施・旧版/新ZIPを読戻した計画の全フィールドとcanonical hash、別の承認hashが一致する場合のみwriterの候補を生成する。hashは利用者の認証や承認そのものではない。readerとwriterはそれぞれ別の固定role/runner/trust、自己昇格・相互AssumeRoleなし。新テンプレートに実作成前VersionIdは無いので、そのexact digest.jsonキーのversioned GET/readbackだけ許す。旧3キーの版指定は不変。
+- writerだけ、新しいexact JSON keyにIf-None-Match:*付きPUTを許す。CopyObject由来指定、ZIP書込み、旧JSON書込み、別key、通常GetObject、null版を明示拒否。既存adapterは履歴不存在、byte checksum、ExpectedBucketOwner、正規VersionIdとreadbackを要求する。外側の固定境界は専用bucketの64文字digest様.zip/.json読み取りとwriterの.json書込みだけ、IAM globが16進文字を検証しない部分はexact境界で絞る。両境界に東京・TLS・同一owner・期限・制限外action/resourceの明示denyを持たせ、固定pilot最大7日・個別窓最大900秒に限定する。
+- compact IAM managed policy文字数合成例 reader exact 3,699 / outer 2,540、writer exact 5,010 / outer 3,484、trust各533。6,144超はfail closed。実AWSのpolicy contextやresource policyによる別経路・古いsessionが新bindingを使えないこと・5 policy version上限、削除marker/競合・未解決operationの扱いを実構築前に確認する。固定runnerはcandidate source/ZIPから実行コードを選ばず、信頼済み別配布、独立承認者による短期bindingとsingle-attempt ledgerが必要。IAMでPUT内容の正しいhashそのものを保証できないことは先行registrarと同じ。readbackで不一致なら配置禁止。
+- 次に実行権限を持たないread-only closed state observerと、初回旧role停止/rotation/無変更復旧用の証拠を具体化する。正規provider応答、閉鎖sentinel/無処理、過去版rollback・独立承認IDと実行one-shot境界を分離して扱う。本候補はAWS資源作成・設定・課金・認可や実運用開始ではない。
+
+検証：Python3.12.16、旧169＋新11=180/180。合成S3を実adapterの呼出し全件で両policiesの局所評価器に通し、reader/別writerの1回登録と読戻しに過不足が無いことを確認。余分なgrantが存在する合成負対照でも別key/owner/time/region/null版/他操作拒否、計画hashとexactキー/旧版/別trustを検査。版指定、外側ZIP書込み拒否、条件付きPUT、承認hash照合の4負対照は失敗し、元byte復元後180/180。局所評価器はAWS IAM Simulatorそのものではなく、実IAM評価と実resource policy検査・実runner/ledgerは未実施。初回read-only preflightは別工程として維持。
+
+公式仕様：[S3 authorization](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html)、[S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html)、[ListObjectVersions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectVersions.html)、[GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)。
