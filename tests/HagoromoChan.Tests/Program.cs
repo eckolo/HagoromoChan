@@ -116,6 +116,8 @@ var tests = new (string Id, string Name, Action Run)[]
     ("Core.CharacterReactionTests.StandardIdleSelection", "Quiet intervals, weights, cooldowns and no-op slots", CharacterReactionTests.StandardIdleSelection),
     ("Core.CharacterReactionTests.ContextualInferenceContract", "Bounded optional selection rejects stale, unoffered and invalid results", CharacterReactionTests.ContextualInferenceContract),
     ("Core.CharacterReactionTests.ContextualRankOnlyInference", "Rank-only inference cannot change local action admission or consult an adapter for singleton states", CharacterReactionTests.ContextualRankOnlyInference),
+    ("Core.AssistantContextRefreshChecks.Scheduling", "Coarse assistant context refresh gate, exact outcome and cooldown", AssistantContextRefreshChecks.Scheduling),
+    ("Core.AssistantContextRefreshChecks.LongRun", "Bounded background refresh without motion-dependent wake", AssistantContextRefreshChecks.LongRun),
     ("Core.AssistantContextLocalChecks.ActivationAndObservation", "Local assistant context startup opt-in and fixed cross-process lease", AssistantContextLocalChecks.ActivationAndObservation),
     ("Core.AssistantContextLocalChecks.HttpRoundTrip", "Local authenticated assistant context HTTP and MCP fixture round trip", AssistantContextLocalChecks.HttpRoundTrip),
     ("Core.AssistantContextExchangeChecks.Protocol", "Independent signed context wake and exact result, local grant and ordinary route regression", AssistantContextExchangeChecks.Protocol),
