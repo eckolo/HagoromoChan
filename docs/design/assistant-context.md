@@ -166,3 +166,12 @@ GETの利用者情報は、有効状態・検証済みsession・照会ID・元�
 自動予約は観測した検証済みsessionのIDを実Exchangeのlock内まで引き渡し、予約とdispatchの間に接続が切替わった場合は別のsessionへ発行しない。HTTP受理・wake戻りだけは成功と扱わず、後続の実viewに同一sessionかつ同一operationの有効leaseがある場合だけ成功。pendingの消失や別operation、30秒期限、認可喪失は独立規則に従い、曖昧な元予約を再送しない。この境界から保持済み演出背景やその時刻を通信制御には流用しない。
 
 今回の候補は内部入口と合成fixtureの結線だけ。新しい設定キー・HTTP POST route・Desktop timer・実購読・本番遠隔起床の接続は行わない。次に製品の既存局所起動設定と粗い画面表示／アニメーション活性の事実だけを用いたopt-in経路を検討し、既定OFF・手動互換・状態失効を回帰検証する。
+
+
+## 明示opt-in・粗い表示事実・認証済み局所自動更新の結線（2027-01-02 JST）
+
+設定 `AssistantContextAutomaticEnabled` は別途明示のJSON真偽値、省略時false、`AssistantContextEnabled` がtrueの場合だけ有効。従来の通常起動4引数と手動背景参照6引数は不変。両方ON時のみ新しいmanaged引数/環境値を発行し、Relay側も起動要求と現プロファイル・同じ実データルート・通常キーの認可から独立auto epochを確認する。観測したauto OFFはautoだけをラッチ停止し、既存手動背景参照を不必要に停止しない。通常のprocess restart以外で同epochのautoを再有効化しない。PowerShellの設定型検査も新キーの真偽値を認識する。
+
+同一PCの既存通常Bearer認証を使う `POST /api/assistant-context/request/automatic/{session}` を局所専用として追加。入力は正規UUIDのみ、本文・任意クエリ・Origin・Reader credentialを拒否。Desktopが観測したsessionをRelayの直前状態と照合し、予約から実dispatchまでの既存Exchange内同一sessionガードを維持。新しいMCPイベント/Writeやネットワーク経路は追加しない。一般GET viewは遠隔起床を起こさない。
+
+Desktopの独立局所観測ループは、設定ON、初期表示済み・実表示中・非最小化/透明化・アニメーション有効・終了/再起動中でないときだけ、検証済みviewのsession/pending/実通信lease期限の小さなhintから60秒の粗い局所POST機会（開始60秒待ち、残り30秒以下またはleaseなし）を予約する。観測した閾値・実grantをRelayで再確認し、実遠隔照会の310秒自動最短、300秒共通下限、30秒pending、失敗620秒を守る。局所POSTの成否不明でも同じ機会を即再送しない。旧背景保持は通信の新鮮さや認可として流用せず、取得失敗の演出継続は維持。既定OFFの通常起動では追加GET/POSTなし、manual-onlyでGETのみ。実際に起動するのは局所設定と既存専用購読の両方が成立した後であり、この候補検証で実際の自動起床・本人端末設定・購読再開・main統合を行わない。

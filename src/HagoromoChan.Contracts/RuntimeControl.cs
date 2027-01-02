@@ -22,6 +22,8 @@ public static class RuntimeControl
     public const string ManagedAttachmentSetting = "--managed-attachments";
     public const string ManagedCloudConversationsSetting = "--managed-cloud-conversations";
     public const string ManagedAssistantContextSetting = "--managed-assistant-context";
+    public const string ManagedAssistantAutomaticSetting = "--managed-assistant-context-automatic";
+    public const string AssistantContextAutomaticVariable = "HAGOROMO_MANAGED_ASSISTANT_CONTEXT_AUTOMATIC";
     public const string ProfileNameVariable = "HAGOROMO_MANAGED_PROFILE";
     public const string AssistantContextVariable = "HAGOROMO_MANAGED_ASSISTANT_CONTEXT";
 
@@ -30,23 +32,32 @@ public static class RuntimeControl
         string[] original = [ManagedAttachmentSetting, profile.AttachmentsEnabled ? "on" : "off",
             ManagedCloudConversationsSetting, profile.CloudConversationsEnabled ? "on" : "off"];
         // Keep the default command byte-for-byte compatible with older relays.
-        return profile.AssistantContextEnabled ? [..original, ManagedAssistantContextSetting, "on"] : original;
+        if (!profile.AssistantContextEnabled) return original;
+        string[] context = [..original, ManagedAssistantContextSetting, "on"];
+        return profile.AssistantContextAutomaticEnabled ? [..context, ManagedAssistantAutomaticSetting, "on"] : context;
     }
 
     // Legacy launchers never opt into the new facility.
     public static bool TryParseManagedRelayArguments(string[] args, out bool attachments,
         out bool? cloudConversations, out bool assistantContext)
+        => TryParseManagedRelayArguments(args, out attachments, out cloudConversations, out assistantContext, out _);
+
+    public static bool TryParseManagedRelayArguments(string[] args, out bool attachments,
+        out bool? cloudConversations, out bool assistantContext, out bool assistantAutomatic)
     {
-        attachments = assistantContext = false; cloudConversations = null;
+        attachments = assistantContext = assistantAutomatic = false; cloudConversations = null;
         if (args is [ManagedAttachmentSetting, "on" or "off"])
         { attachments = args[1] == "on"; return true; }
         if (args is [ManagedAttachmentSetting, "on" or "off", ManagedCloudConversationsSetting, "on" or "off" or "inherit"] ||
             args is [ManagedAttachmentSetting, "on" or "off", ManagedCloudConversationsSetting, "on" or "off" or "inherit",
-                ManagedAssistantContextSetting, "on" or "off"])
+                ManagedAssistantContextSetting, "on" or "off"] ||
+            args is [ManagedAttachmentSetting, "on" or "off", ManagedCloudConversationsSetting, "on" or "off" or "inherit",
+                ManagedAssistantContextSetting, "on", ManagedAssistantAutomaticSetting, "on" or "off"])
         {
             attachments = args[1] == "on";
             cloudConversations = args[3] switch { "on" => true, "off" => false, _ => null };
-            assistantContext = args.Length == 6 && args[5] == "on"; return true;
+            assistantContext = args.Length >= 6 && args[5] == "on";
+            assistantAutomatic = args.Length == 8 && args[7] == "on"; return true;
         }
         return false;
     }

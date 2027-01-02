@@ -50,6 +50,37 @@ internal static class AssistantContextLocalChecks
             Check(malformed.Current() is null,"malformed profile fails closed");
             File.WriteAllText(file,"""{"AssistantContextEnabled":true,"DataDirectory":"../other"}""");
             Check(new AssistantContextActivation(true,Configured).Current() is null,"changed data root invalidates");
+            File.WriteAllText(file,"""{"AssistantContextEnabled":true}""");
+            var manualProfile=RuntimeProfile.Resolve(directory,null,null);
+            Check(manualProfile.AssistantContextEnabled&&!manualProfile.AssistantContextAutomaticEnabled &&
+                RuntimeControl.ManagedRelayArguments(manualProfile).Length==6,"old enabled profile remains manual only");
+            var automaticOff=new AssistantContextActivation(false,()=>AssistantContextActivation.MatchesProfile(directory,null,null,directory,requireAutomatic:true));
+            File.WriteAllText(file,"""{"AssistantContextEnabled":true,"AssistantContextAutomaticEnabled":true}""");
+            var autoProfile=RuntimeProfile.Resolve(directory,null,null);
+            var launch=RuntimeControl.ManagedRelayArguments(autoProfile);
+            Check(autoProfile.AssistantContextAutomaticEnabled&&launch.Length==8&&
+                RuntimeControl.TryParseManagedRelayArguments(launch,out _,out _,out bool ctx,out bool auto)&&ctx&&auto,
+                "explicit auto profile and typed managed launcher args");
+            Check(automaticOff.Current() is null,"previous startup OFF cannot remotely or dynamically enable");
+            Check(RuntimeControl.TryParseManagedRelayArguments(RuntimeControl.ManagedRelayArguments(manualProfile),out _,out _,out ctx,out auto)&&ctx&&!auto,
+                "legacy context-on args never imply automatic");
+            var wrong=launch.ToArray();wrong[5]="off";
+            Check(!RuntimeControl.TryParseManagedRelayArguments(wrong,out _,out _,out _,out _),"automatic-on without context-on rejected");
+            var automaticOn=new AssistantContextActivation(true,()=>AssistantContextActivation.MatchesProfile(directory,null,null,directory,requireAutomatic:true));
+            Check(automaticOn.Current() is not null,"explicit startup auto granted");
+            var overlay=Path.Combine(directory,"settings","appsettings.sample.json");
+            File.WriteAllText(overlay,"""{"AssistantContextAutomaticEnabled":false}""");
+            Check(!RuntimeProfile.Resolve(directory,"sample",null).AssistantContextAutomaticEnabled&&RuntimeProfile.Resolve(directory,"sample",null).AssistantContextEnabled,
+                "profile override auto OFF preserves manual context");
+            File.WriteAllText(file,"""{"AssistantContextEnabled":true,"AssistantContextAutomaticEnabled":false}""");
+            Check(automaticOn.Current() is null,"observed auto opt-out revokes only auto");
+            File.WriteAllText(file,"""{"AssistantContextEnabled":true,"AssistantContextAutomaticEnabled":true}""");
+            Check(automaticOn.Current() is null,"auto cannot reactivate after observed opt-out");
+            File.WriteAllText(file,"""{"AssistantContextEnabled":false,"AssistantContextAutomaticEnabled":true}""");
+            Check(!RuntimeProfile.Resolve(directory,null,null).AssistantContextAutomaticEnabled,"auto requires context");
+            File.WriteAllText(file,"""{"AssistantContextEnabled":true,"AssistantContextAutomaticEnabled":"true"}""");
+            Check(new AssistantContextActivation(true,()=>AssistantContextActivation.MatchesProfile(directory,null,null,directory,requireAutomatic:true)).Current() is null,
+                "invalid auto setting fails closed");
         }
         finally { Directory.Delete(directory,true); }
 
@@ -139,6 +170,40 @@ internal static class AssistantContextLocalChecks
             expression=new { origin="persona_estimate",valence=60,energy=20,focus=90,tension=70,engagement=30,curiosity=20,satisfaction=(int?)null }
         });
 
+    public static void CoarsePresentationRefresh()
+    {
+        DateTimeOffset start=new(2027,1,1,0,0,0,TimeSpan.Zero);
+        var session=Guid.NewGuid();
+        var reader=new AssistantContextLocalObservation();
+        var pacing=new AssistantContextPresentationRefresh(0);
+        AssistantContextLocalView View(long at,Guid? pending=null,AssistantContextLocalLease? lease=null) =>
+            new(true,session,pending,at,start.AddMilliseconds(at),lease);
+        bool Observe(AssistantContextLocalView? view,long at)=>reader.Observe(view,at-1,start.AddMilliseconds(at-1),at+1,start.AddMilliseconds(at+1));
+        Check(!Observe(View(1000),1000)&&reader.RefreshHint?.SessionId==session&&reader.HeldBackground is null,
+            "verified local session without lease allows only local hint");
+        Check(pacing.TryReserve(reader.RefreshHint,true,true,1001) is null,"first local quiet interval");
+        Check(!Observe(View(60000,Guid.NewGuid()),60000)&&pacing.TryReserve(reader.RefreshHint,true,true,60001) is null,
+            "pending operation not due even at coarse boundary");
+        Check(!Observe(View(60002),60002)&&pacing.TryReserve(reader.RefreshHint,false,true,60003) is null&&
+            pacing.TryReserve(reader.RefreshHint,true,false,60003) is null,"opt-in and actual presentation both required");
+        Check(pacing.TryReserve(reader.RefreshHint,true,true,60003)==session,"one local POST slot");
+        Check(pacing.TryReserve(reader.RefreshHint,true,true,60004) is null,"no same-motion or same-tick repeat");
+        Check(!Observe(null,70000)&&reader.RefreshHint is null,"unavailable envelope cannot authorize a new hint");
+        var good=Snapshot(start.AddMilliseconds(100000),1);var op=Guid.NewGuid();
+        Check(Observe(View(100000,lease:new(op,280000,good)),100000)&& reader.RefreshHint?.LeaseExpiresAtMs==280000,
+            "actual fresh lease reflected, not held art");
+        Check(pacing.TryReserve(reader.RefreshHint,true,true,120003) is null,"fresh actual lease suppresses local automatic call");
+        Check(!Observe(View(130000,lease:new(Guid.NewGuid(),310000,new byte[]{1,2})),130000)&&reader.RefreshHint is null,
+            "invalid replacement does not produce refresh hint");
+        Check(!Observe(View(300000),300000)&&reader.HeldBackground is not null&&reader.RefreshHint?.LeaseExpiresAtMs is null,
+            "expired/absent lease does not use historical held background for transport");
+        Check(pacing.TryReserve(reader.RefreshHint,true,true,300001)==session,"next coarse opportunity with no true lease");
+        Check(!Observe(View(300002) with { Enabled=false },300002)&&reader.RefreshHint is null&&reader.HeldBackground is null,
+            "validated OFF removes local hint AND held background");
+        Check(pacing.TryReserve(new(session,false,null),true,true,300000) is null&&
+            pacing.TryReserve(new(session,false,null),true,true,500000) is null,"backwards monotonic clock stops local pacing");
+    }
+
     public static void AutomaticReservationSharedGate() => AutomaticReservationSharedGateAsync().GetAwaiter().GetResult();
     private static async Task AutomaticReservationSharedGateAsync()
     {
@@ -220,7 +285,8 @@ internal static class AssistantContextLocalChecks
         var exchange=new AssistantContextExchange(activation.Current,()=> (clock,Utc()));
         var fixture=new Fixture();
         using var context=new AssistantContextMcpHandler(exchange,fixture);
-        var local=new AssistantContextLocalService(exchange,context,()=>clock);
+        bool automaticEnabled=false;
+        var local=new AssistantContextLocalService(exchange,context,()=>clock,()=>automaticEnabled);
         using var store=new ChatStore(":memory:");
         using var normal=new Fixture();
         var handler=new McpHandler(store,normal,null,null,assistantContext:context);
@@ -306,6 +372,26 @@ internal static class AssistantContextLocalChecks
             var same=await View();
             Check(same.Lease?.ExpiresAtMs==view.Lease!.ExpiresAtMs && same.Lease.SnapshotJson.SequenceEqual(view.Lease.SnapshotJson)
                 && fixture.Sends==1 && store.GetStatus()==ordinaryStatus,"poll no renewal, no extra wake, no conversation effects");
+            clock=310000;
+            string autoPath=prefix+"/request/automatic/"+wake.SessionId.ToString("D");
+            using(var offAuto=await Call(HttpMethod.Post,autoPath))
+                Check(offAuto.StatusCode==HttpStatusCode.Forbidden && fixture.Sends==1,"local automatic route default OFF after quiet interval");
+            automaticEnabled=true;
+            using(var noAuth=await Call(HttpMethod.Post,autoPath,null))
+                Check(noAuth.StatusCode==HttpStatusCode.Unauthorized&&fixture.Sends==1,"automatic route needs normal local bearer");
+            using(var readerAuth=await Call(HttpMethod.Post,autoPath,"reader"))
+                Check(readerAuth.StatusCode==HttpStatusCode.Unauthorized&&fixture.Sends==1,"Reader credential cannot trigger automatic query");
+            using(var wrongScope=await Call(HttpMethod.Post,prefix+"/request/automatic/"+Guid.NewGuid().ToString("D")))
+                Check(wrongScope.StatusCode==HttpStatusCode.Forbidden&&fixture.Sends==1,"exact observed session required");
+            using(var arbitrary=await Call(HttpMethod.Post,autoPath+"?callback=https://example.invalid"))
+                Check(arbitrary.StatusCode==HttpStatusCode.BadRequest&&fixture.Sends==1,"automatic route rejects callback/query");
+            using(var arbitraryBody=await Call(HttpMethod.Post,autoPath,body:JsonContent.Create(new { arbitrary=true })))
+                Check(arbitraryBody.StatusCode==HttpStatusCode.BadRequest&&fixture.Sends==1,"automatic route rejects body");
+            using(var allowed=await Call(HttpMethod.Post,autoPath))
+                Check(allowed.StatusCode==HttpStatusCode.Accepted&&fixture.Sends==2,"actual local automatic endpoint exact once");
+            using(var manualAgain=await Call(HttpMethod.Post,prefix+"/request"))
+                Check(manualAgain.StatusCode==HttpStatusCode.TooManyRequests&&fixture.Sends==2,"manual and automatic routes share rate");
+            Check((await View()).PendingOperationId==fixture.Wake!.OperationId&&fixture.Sends==2,"GET does not wake or complete");
             enabled=false;
             Check((await View()) is {Enabled:false,SessionId:null,Lease:null},"active profile revocation invalidates view");
             enabled=true;

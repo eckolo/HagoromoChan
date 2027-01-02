@@ -25,11 +25,12 @@ var managedSession = Environment.GetEnvironmentVariable(RuntimeControl.SessionVa
 bool prepareAttachments;
 bool? enableCloudConversations = null;
 bool enableAssistantContext = false;
+bool enableAssistantAutomatic = false;
 var localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HagoromoChan");
 var profileName = string.IsNullOrEmpty(managedSession) ? null : Environment.GetEnvironmentVariable(RuntimeControl.ProfileNameVariable);
 var legacyRoot = Environment.GetEnvironmentVariable("HAGOROMO_DATA_DIR");
 if (!string.IsNullOrEmpty(managedSession) &&
-    RuntimeControl.TryParseManagedRelayArguments(args, out prepareAttachments, out enableCloudConversations, out enableAssistantContext))
+    RuntimeControl.TryParseManagedRelayArguments(args, out prepareAttachments, out enableCloudConversations, out enableAssistantContext, out enableAssistantAutomatic))
 {
     // Settings are resolved by the launcher, and a second independent local
     // profile check is required before enabling assistant state access.
@@ -42,6 +43,7 @@ else if (args.Length == 0 && string.IsNullOrEmpty(managedSession))
         prepareAttachments = profile.AttachmentsEnabled;
         enableCloudConversations = profile.CloudConversationsEnabled;
         enableAssistantContext = profile.AssistantContextEnabled;
+        enableAssistantAutomatic = profile.AssistantContextAutomaticEnabled;
     }
     catch (Exception error) when (error is ArgumentException or InvalidDataException)
     {
@@ -85,6 +87,9 @@ catch (Exception error) when (error is IOException or UnauthorizedAccessExceptio
 var contextActivation = new AssistantContextActivation(enableAssistantContext,
     () => AssistantContextActivation.MatchesProfile(localRoot, profileName, legacyRoot, settings.DataDirectory) &&
         CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(settings.ReadToken()), tokenBytes));
+var contextAutomaticActivation = new AssistantContextActivation(enableAssistantContext && enableAssistantAutomatic,
+    () => contextActivation.Current().HasValue &&
+        AssistantContextActivation.MatchesProfile(localRoot, profileName, legacyRoot, settings.DataDirectory, requireAutomatic:true));
 var contextEnabled = contextActivation.Current().HasValue;
 var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.WebHost.ConfigureKestrel(server =>
@@ -115,7 +120,7 @@ if (contextEnabled)
         service.GetRequiredService<AssistantContextExchange>(), new WebhookClient()));
     builder.Services.AddSingleton(service => new AssistantContextLocalService(
         service.GetRequiredService<AssistantContextExchange>(), service.GetRequiredService<AssistantContextMcpHandler>(),
-        () => Environment.TickCount64));
+        () => Environment.TickCount64, () => contextAutomaticActivation.Current().HasValue));
 }
 if (prepareAttachments)
     builder.Services.AddSingleton<AttachmentPreparation>();

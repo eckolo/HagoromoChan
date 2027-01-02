@@ -5,6 +5,28 @@ namespace HagoromoChan.Contracts;
 public sealed record AssistantContextLocalLease(Guid OperationId, long ExpiresAtMs, byte[] SnapshotJson);
 public sealed record AssistantContextLocalView(bool Enabled, Guid? SessionId, Guid? PendingOperationId,
     long ObservedAtMs, DateTimeOffset ObservedAtUtc, AssistantContextLocalLease? Lease);
+// Local-only presentation hint; not a lease, authorization, or motion request.
+public readonly record struct AssistantContextRefreshHint(Guid SessionId, bool Pending, long? LeaseExpiresAtMs);
+
+// Coarse desktop pacing; the actual Relay independently rechecks its grant,
+// exact session, shared rate slot and pending state.
+public sealed class AssistantContextPresentationRefresh(long startedAtMs)
+{
+    public const long IntervalMs=60000, LeadMs=30000;
+    private long last = startedAtMs;
+    private long? next = startedAtMs >= 0 && startedAtMs <= long.MaxValue-IntervalMs ? startedAtMs+IntervalMs : null;
+    public Guid? TryReserve(AssistantContextRefreshHint? hint, bool optedIn, bool active, long nowMs)
+    {
+        if(next is not long due || nowMs<last || nowMs>long.MaxValue-IntervalMs)
+        { next=null; return null; }
+        last=nowMs;
+        if(!optedIn||!active||nowMs<due||hint is not { } h||h.SessionId==Guid.Empty||h.Pending||
+            h.LeaseExpiresAtMs is long expiry && (expiry<0||expiry>nowMs+LeadMs))return null;
+        next=nowMs+IntervalMs; // consume before local POST; do not retry an uncertain request
+        return h.SessionId;
+    }
+}
+
 public static class AssistantContextHttp
 {
     public const string Prefix = "/api/assistant-context";
@@ -34,9 +56,10 @@ public sealed class AssistantContextLocalObservation
 
     private AssistantContextHeldBackground? held;
     public AssistantContextHeldBackground? HeldBackground => held;
+    public AssistantContextRefreshHint? RefreshHint { get; private set; }
 
     // Transport failures revoke the fresh lease, not artistic continuity.
-    public void Clear() => current = null;
+    public void Clear() { current = null; RefreshHint = null; }
 
     // Actual opt-out/revocation or verified changed scope invalidates the
     // retained background; it cannot later be revived by an old generation.
@@ -56,6 +79,7 @@ public sealed class AssistantContextLocalObservation
     public bool Observe(AssistantContextLocalView? view, long sentMs, DateTimeOffset sentUtc,
         long receivedMs, DateTimeOffset receivedUtc)
     {
+        RefreshHint=null;
         if (!Clock(receivedMs, receivedUtc) || view is null || sentMs < 0 || receivedMs < sentMs ||
             receivedMs - sentMs > MaxRoundTripMs || sentUtc.Offset != TimeSpan.Zero || receivedUtc < sentUtc ||
             Math.Abs((receivedUtc - sentUtc).TotalMilliseconds - (receivedMs - sentMs)) > AssistantContextCache.MaxClockDriftMs ||
@@ -72,6 +96,11 @@ public sealed class AssistantContextLocalObservation
             if (session != Guid.Empty && view.ObservedAtMs <= previousView) { Clear(); return false; }
             ClearBackground();
             session = nextSession; operation = Guid.Empty; generation = 0; exact = null; current = null;
+        }
+        if (view.Lease is null)
+        {
+            Clear(); RefreshHint=new(nextSession,view.PendingOperationId.HasValue,null);
+            return false;
         }
         if (view.Lease is not { } lease || lease.OperationId == Guid.Empty || lease.SnapshotJson is null ||
             !AssistantContextCodec.TryParse(lease.SnapshotJson, out var snapshot) || snapshot is null ||
@@ -92,11 +121,13 @@ public sealed class AssistantContextLocalObservation
             // observation may shorten the local lease, never extend it.
             if (current is null || receivedMs >= current.ExpiresAtMs) { Clear(); return false; }
             if (expiry < current.ExpiresAtMs) current = new(snapshot, expiry);
+            RefreshHint=new(nextSession,view.PendingOperationId.HasValue,current.ExpiresAtMs);
             return true;
         }
         generation = snapshot.Generation; operation = lease.OperationId; sourceExpiry = lease.ExpiresAtMs;
         exact = (byte[])lease.SnapshotJson.Clone(); current = new(snapshot, expiry);
         held = new(snapshot);
+        RefreshHint=new(nextSession,view.PendingOperationId.HasValue,expiry);
         return true;
     }
 

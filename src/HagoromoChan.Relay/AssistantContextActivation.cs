@@ -23,8 +23,9 @@ internal sealed class AssistantContextActivation(bool requested, Func<bool> stil
     }
     public void Revoke() { lock (gate) epoch = null; }
 
-    public static bool MatchesProfile(string localRoot, string? name, string? legacyRoot, string expectedRoot) =>
+    public static bool MatchesProfile(string localRoot, string? name, string? legacyRoot, string expectedRoot, bool requireAutomatic=false) =>
         RuntimeProfile.Resolve(localRoot, name, legacyRoot) is { AssistantContextEnabled: true } profile &&
+        (!requireAutomatic || profile.AssistantContextAutomaticEnabled) &&
         string.Equals(Path.TrimEndingDirectorySeparator(profile.Root), Path.TrimEndingDirectorySeparator(expectedRoot),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 }

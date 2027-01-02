@@ -3,7 +3,7 @@ using HagoromoChan.Contracts;
 namespace HagoromoChan.Relay;
 
 // Manual and candidate automatic reservations share one rate/busy boundary.
-// The automatic caller is not exposed by HTTP or wired to a timer yet.
+// The automatic local route has no Desktop timer caller yet.
 // Read remains a side-effect-free observation of the mailbox.
 internal sealed class AssistantContextLocalService(AssistantContextExchange exchange,
     AssistantContextMcpHandler handler, Func<long> monotonic, Func<bool>? automaticEnabled = null)
@@ -16,12 +16,12 @@ internal sealed class AssistantContextLocalService(AssistantContextExchange exch
     public AssistantContextLocalView View() => exchange.LocalView();
 
     public Task<(string Result, Guid? Session, Guid? Operation)> RequestAsync(CancellationToken stopping)
-        => RequestCoreAsync(false, false, stopping);
+        => RequestCoreAsync(false, false, stopping, null);
 
     // Explicit opt-in is an injected local authority, never inferred from the
-    // request input. This internal path has no live UI/HTTP caller in this unit.
-    internal Task<(string Result, Guid? Session, Guid? Operation)> RequestAutomaticAsync(bool presentationActive, CancellationToken stopping)
-        => RequestCoreAsync(true, presentationActive, stopping);
+    // request input. The local route provides no further authorization.
+    internal Task<(string Result, Guid? Session, Guid? Operation)> RequestAutomaticAsync(bool presentationActive, CancellationToken stopping, Guid? expectedLocalSession = null)
+        => RequestCoreAsync(true, presentationActive, stopping, expectedLocalSession);
 
     private void ObserveAutomatic(AssistantContextLocalView view, long now)
     {
@@ -40,7 +40,7 @@ internal sealed class AssistantContextLocalService(AssistantContextExchange exch
         }
     }
 
-    private async Task<(string Result, Guid? Session, Guid? Operation)> RequestCoreAsync(bool automatic, bool presentationActive, CancellationToken stopping)
+    private async Task<(string Result, Guid? Session, Guid? Operation)> RequestCoreAsync(bool automatic, bool presentationActive, CancellationToken stopping, Guid? expectedLocalSession)
     {
         if (Interlocked.CompareExchange(ref requesting, 1, 0) != 0) return ("busy", null, null);
         AssistantRefreshReservation? reservation = null;
@@ -49,7 +49,8 @@ internal sealed class AssistantContextLocalService(AssistantContextExchange exch
             var view = View();
             var now = monotonic();
             ObserveAutomatic(view, now);
-            if (stopping.IsCancellationRequested || !view.Enabled || view.SessionId is null)
+            if (stopping.IsCancellationRequested || !view.Enabled || view.SessionId is null ||
+                expectedLocalSession is Guid expected && (expected == Guid.Empty || view.SessionId != expected))
                 return ("unavailable", null, null);
             // Shared floor, checked before taking the optional reservation.
             if (now < 0 || lastRequest is long prior && (now < prior || now - prior < MinimumRequestIntervalMs))
@@ -98,6 +99,18 @@ internal sealed class AssistantContextLocalService(AssistantContextExchange exch
 
 internal static class AssistantContextLocalRoutes
 {
+    private static bool InvalidRequest(HttpRequest request) =>
+        request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true ||
+        request.ContentLength is > 0 || request.Headers.ContainsKey("Transfer-Encoding") || request.QueryString.HasValue;
+
+    private static IResult Result((string Result, Guid? Session, Guid? Operation) result) => result.Result switch
+    {
+        "accepted" => Results.Json(new { sessionId = result.Session, operationId = result.Operation }, statusCode: StatusCodes.Status202Accepted),
+        "throttled" => Results.StatusCode(StatusCodes.Status429TooManyRequests),
+        "busy" => Results.StatusCode(StatusCodes.Status409Conflict),
+        _ => Results.StatusCode(StatusCodes.Status403Forbidden)
+    };
+
     public static void MapAssistantContextRoutes(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup(AssistantContextHttp.Prefix);
@@ -106,17 +119,18 @@ internal static class AssistantContextLocalRoutes
         {
             // No arbitrary parameters, body, callback, or remote authorization
             // can be supplied through this locally authenticated endpoint.
-            if (request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true ||
-                request.ContentLength is > 0 || request.Headers.ContainsKey("Transfer-Encoding") || request.QueryString.HasValue)
-                return Results.BadRequest();
-            var (result, session, operation) = await service.RequestAsync(lifetime.ApplicationStopping);
-            return result switch
-            {
-                "accepted" => Results.Json(new { sessionId = session, operationId = operation }, statusCode: StatusCodes.Status202Accepted),
-                "throttled" => Results.StatusCode(StatusCodes.Status429TooManyRequests),
-                "busy" => Results.StatusCode(StatusCodes.Status409Conflict),
-                _ => Results.StatusCode(StatusCodes.Status403Forbidden)
-            };
+            if (InvalidRequest(request)) return Results.BadRequest();
+            return Result(await service.RequestAsync(lifetime.ApplicationStopping));
+        });
+        group.MapPost("/request/automatic/{session:guid}", async (Guid session, HttpRequest request,
+            AssistantContextLocalService service, IHostApplicationLifetime lifetime) =>
+        {
+            if (InvalidRequest(request) || session == Guid.Empty) return Results.BadRequest();
+            // A normal local bearer caller may present only the exact observed
+            // session and a coarse active-presentation hint. The relay itself
+            // independently requires the startup + current profile opt-in,
+            // verified scope, shared rate and pending boundaries.
+            return Result(await service.RequestAutomaticAsync(true, lifetime.ApplicationStopping, session));
         });
     }
 }

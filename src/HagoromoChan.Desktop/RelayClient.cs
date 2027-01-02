@@ -85,6 +85,17 @@ internal sealed class RelayClient : IDisposable
         return result.StatusCode;
     }
 
+    public async Task<HttpStatusCode> RequestAutomaticAssistantContextAsync(Guid session, CancellationToken cancellationToken)
+    {
+        if(session==Guid.Empty)throw new ArgumentException("Expected local assistant session",nameof(session));
+        using var request = new HttpRequestMessage(HttpMethod.Post, AssistantContextHttp.Prefix + "/request/automatic/" + session.ToString("D"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+            await ReadTokenAsync(cancellationToken).ConfigureAwait(false));
+        using var result = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        // HTTP accepted is not a snapshot. The independent GET observes results.
+        return result.StatusCode;
+    }
+
     public Task<CloudReaderActivitySnapshot> GetCloudReaderActivityAsync(CancellationToken cancellationToken) =>
         SendAsync<CloudReaderActivitySnapshot>(HttpMethod.Get, CloudReadHttp.Prefix + "/activity", null, cancellationToken);
 
