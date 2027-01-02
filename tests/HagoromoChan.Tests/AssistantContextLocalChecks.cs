@@ -148,10 +148,30 @@ internal static class AssistantContextLocalChecks
         state.ObserveHeldAssistantBackground(held,360000);
         state.ObserveStartup(true,true,360000);state.Sample(360000);state.Sample(361020);
         Check(state.Sample(366020).Pose==ReactionPose.EyeBlink,"actual selector uses old held background even far beyond lease");
+        var heldWork=AssistantIntervalProfile.CreateHeld(held,AssistantIntervalSource.ObservedWork,360000)!;
+        Check(held.Snapshot.Work.ActiveKnown==1&&held.Snapshot.ObservedAtUtc==start&&
+            !heldWork.ApplyHeld(held,360000,candidates,baseline).MotionSlots.SequenceEqual(baseline.MotionSlots),
+            "ordinary failed refresh preserves old observed fact and timestamp, not a new fact");
         var op2=Guid.NewGuid();
-        Check(Observe(View(370000,Snapshot(start.AddMilliseconds(370000),2),550000,op:op2),370000),"valid newer snapshot");
+        byte[] unknown=JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema_version=1, generation=2, observed_at_utc=start.AddMilliseconds(370000).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'"),
+            valid_for_seconds=180, coverage="partial",
+            work=new { active_known=(int?)null, waiting_owner_known=(int?)null, waiting_external_known=(int?)null,
+                queued_known=(int?)null, scheduled_known=(int?)null, phase="unknown",phase_evidence="unknown",recent_outcome="unknown" },
+            expression=new { origin="unknown",valence=(int?)null,energy=(int?)null,focus=(int?)null,tension=(int?)null,
+                engagement=(int?)null,curiosity=(int?)null,satisfaction=(int?)null }
+        });
+        Check(Observe(View(370000,unknown,550000,op:op2),370000),"valid newer partial snapshot with unknown fields");
         var replacement=reader.HeldBackground!;
         Check(!ReferenceEquals(held,replacement)&&replacement.Snapshot.Generation==2&&replacement.Snapshot.ObservedAtUtc==start.AddMilliseconds(370000),"new accepted snapshot replaces hold without synthesizing time");
+        Check(replacement.Snapshot.Work.ActiveKnown is null&&replacement.Snapshot.Work.WaitingExternalKnown is null&&
+            replacement.Snapshot.Work.Phase==AssistantWorkPhase.Unknown&&replacement.Snapshot.Expression.Origin==AssistantExpressionOrigin.Unknown,
+            "valid new unknowns replace old facts and expressive estimates whole, never merge fields");
+        var replacedWork=AssistantIntervalProfile.CreateHeld(replacement,AssistantIntervalSource.ObservedWork,370001)!;
+        var replacedExpression=AssistantIntervalProfile.CreateHeld(replacement,AssistantIntervalSource.PersonaExpression,370001)!;
+        Check(replacedWork.ApplyHeld(replacement,370001,candidates,baseline)==baseline&&
+            replacedExpression.ApplyHeld(replacement,370001,candidates,baseline)==baseline,"successful unknown snapshot restores neutral weights");
         Check(one.ApplyHeld(replacement,300001,candidates,baseline)==baseline,"previous identity cannot select after replacement");
         Check(!Observe(View(380000,null,scope:Guid.NewGuid()),380000)&&reader.HeldBackground is null,"verified session change clears old scope");
         var scope2=Guid.NewGuid();
