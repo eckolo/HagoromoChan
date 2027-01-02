@@ -286,7 +286,9 @@ def validate_source_coverage(entry, end, created):
     if not (type(entry["query"]) is str and entry["query"] == ""
             and entry["status"] == "unavailable" and entry["method"] == "none"
             and entry["n_checked"] == 0):
-        safe_text(entry["query"], 500)
+        # The negotiated capacity policy uses the existing aggregate header
+        # byte and complexity ceilings, not a 500-codepoint field quota.
+        safe_text(entry["query"], MAX_HEADER_BYTES if source_policy_for(created) == "v2.2" else 500)
     if entry["status"] == "unavailable":
         req(entry["method"] == "none" and entry["n_checked"] == 0, "coverage_conflict")
     elif entry["status"] == "complete":
@@ -358,19 +360,37 @@ def validate_item(item, start, end, coverage):
 # cannot choose its own rule. A cutoff preserves the old rule for older issues,
 # including archived originals subsequently read under the new CLI.
 _V21_EFFECTIVE_AT = ContextVar("v21_effective_at", default=None)
+_V22_EFFECTIVE_AT = ContextVar("v22_effective_at", default=None)
 
 @contextmanager
-def source_policy(effective_at=None):
+def source_policy(effective_at=None, *, capacity_effective_at=None):
     cutoff = None if effective_at is None else utc(effective_at)
+    capacity = None if capacity_effective_at is None else utc(capacity_effective_at)
+    req(capacity is None or (cutoff is not None and capacity > cutoff), "invalid_source_policy")
     token = _V21_EFFECTIVE_AT.set(cutoff)
+    token2 = _V22_EFFECTIVE_AT.set(capacity)
     try:
         yield
     finally:
+        _V22_EFFECTIVE_AT.reset(token2)
         _V21_EFFECTIVE_AT.reset(token)
 
 def source_policy_for(created):
     cutoff = _V21_EFFECTIVE_AT.get()
+    capacity = _V22_EFFECTIVE_AT.get()
+    if capacity is not None and created >= capacity:
+        return "v2.2"
     return "v2.1" if cutoff is not None and created >= cutoff else "v2"
+
+def capacity_policy(header):
+    return source_policy_for(utc(header["created_at"])) == "v2.2"
+
+def selection_limit(header):
+    # With a validated V2.2 post, actual available items (already bounded by
+    # raw bytes, header bytes, and structural nodes) replace the old cap.
+    if header["kind"] == "letter":
+        return MAX_ITEMS  # existing non-news handling retains empty-only rule
+    return len(header["news"]["items"]) if capacity_policy(header) else MAX_ITEMS
 
 def source_count_diagnostics(v):
     # Validated structure only. Counts cannot establish individual source reads.
@@ -409,7 +429,7 @@ def validate_news(news, start, end, created):
             integer(ac["omitted_count"], 0, 100000)
         req(ac["outcome"] in ("items", "no_news", "unavailable"), "coverage_conflict")
     items = news["items"]
-    req(type(items) is list and len(items) <= MAX_ITEMS, "item_limit")
+    req(type(items) is list and (source_policy_for(created) == "v2.2" or len(items) <= MAX_ITEMS), "item_limit")
     all_ids = set()
     counts = {axis: 0 for axis in AXES}
     seen = {axis: {"official_web": set(), "x": set()} for axis in AXES}
@@ -558,7 +578,7 @@ def verify_decision(v, d):
     req(d["independent_verification"] in ("not_done", "confirmed", "inconclusive"), "invalid_decision")
     kind = v["header"]["kind"]
     selected = d["selected_item_ids"]
-    req(type(selected) is list and len(selected) <= MAX_ITEMS, "invalid_decision")
+    req(type(selected) is list and len(selected) <= selection_limit(v["header"]), "invalid_decision")
     for item_id in selected:
         valid_uuid(item_id)
     req(len(set(selected)) == len(selected), "invalid_decision")

@@ -56,7 +56,7 @@ def run(q):
         p.req(p.utc(q["completed_at"])<=now,"future_completion")
         common={"day":q["edition_date"],"completed_at":q["completed_at"],"validator_ref":q["validator_ref"],"selected_item_ids":q["selected_item_ids"],"receipt_health":q["receipt_health"],"previous":previous}
         if op=="daily_ready":return daily.ready_record(v,**common,cutoff_jst=q.get("cutoff_jst","08:30"))
-        return daily.evening_ready_record(v,**common,earlier_published_items=q["earlier_published_items"])
+        return daily.evening_ready_record(v,**common,earlier_published_items=q["earlier_published_items"],shared_source_reviewed_item_ids=q.get("shared_source_reviewed_item_ids"))
     h=v["header"]
     def path(s):return p.receipt_path(role,h["kind"],h["post_id"],h["revision"],s)
     d=receipt(q.get("decision"),role,path("decision"))
@@ -83,9 +83,11 @@ def main():
         q=json.loads(raw.decode("utf8"),object_pairs_hook=c._pairs)
         # Configuration is an explicit command-line option, never JSON input.
         args=sys.argv[1:]
-        c.require(not args or (len(args)==2 and args[0]=="--v21-effective-at"),"invalid_source_policy")
+        c.require(not args or (len(args) in (2,4) and args[0]=="--v21-effective-at"
+                   and (len(args)==2 or args[2]=="--v22-effective-at")),"invalid_source_policy")
         cutoff=args[1] if args else None
-        with p.source_policy(cutoff):
+        capacity=args[3] if len(args)==4 else None
+        with p.source_policy(cutoff,capacity_effective_at=capacity):
             ans=run(q)
         print(json.dumps({"ok":True,"result":ans},ensure_ascii=False,allow_nan=False));return 0
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError,UnicodeError,RecursionError) as ex:
