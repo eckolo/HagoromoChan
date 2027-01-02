@@ -46,3 +46,16 @@ CFN service roleはstackに付くと通常は解除できず、そのstackを操
 - 認証・費用・期限・外部サービス・SSP/新聞との分界は固定一版pilotと同じ厳格な条件。追加role等に実請求・権限の影響があれば別に確認。現時点でIAM JSON変更、AWS資源作成、release実行、ユーザー端末変更は行っていない。
 
 公式一次資料: [IAM管理ポリシーの版管理](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-versioning.html)、[Permissions boundaries](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html)、[IAM policy評価](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html)、[CFN service role](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-iam-servicerole.html)、[CFN変更セット](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-changesets.html)。
+
+## オフライン検証候補：版バインディングと承認者上限
+
+独立検証枝 `verification/M81-release-authority` の `release_authority.py` は既存一版pilotのbootstrapを変更せず、専用scope・旧版・候補版・読戻し観測の厳密schemaからレビュー用の二つの版バインディングpolicyと承認者の不変上限候補を生成する。実AWS API、CLI、資格やネットワークを使用しない。実行入力は秘密ではないが個別の物理ID/VersionIdを含むためGitへの登録対象外。テストは全て合成値。
+
+- Git commit、ZIP/テンプレートのdigest/VersionId、scopeとreleaseの相関digest、固定期限、唯一の専用bucket/stack/CFN role、版固有の有限変更セット名を生成。旧版と候補版の混同、同一digestの不整合、期限外、不明な読戻し、未閉鎖、処理中、sentinelの不明、既定版の差異、IAM既存5版時は計画生成を拒否する。自動削除・rollback・適用なし。
+- 承認者は二つの専用policy ARNへの版作成/切替と読取り、同一所有者の専用S3領域への条件付き新規登録・版読取りだけの候補。MFAなし/時刻不明/期限外、他policy・他bucket/所有者、任意IAM・stack実行・resource-policy更新・旧版削除を明示Denyする。対象bucket/roleや固定policyへの実付与はしない。S3 prefixはdigestの暗号学的検証ではなく外側制約、実byte/VersionId確認は別責務。
+- 版登録前後の観測値は今後の正規AWS取得のschemaであり、合成boolや関数の出力だけで承認・読戻し・安全性を保証しない。`CreatePolicyVersion` が作る文書はIAM自体では検査できず、`ExecuteChangeSet` の版固有名も厳密な実ID確認を代替しない。実機能を有効化できる状態ではない。
+- 次の独立工程：operatorとCFNのimmutable ceiling、resource-policy経由の明示Deny、実bucketのversioning/owner/public access/条件付書込み、role trust/MFA/期限の検査を具体化し、閉鎖時に全てのbindingをreadback、変更セットのnameとexact IDを確認する。既存policyとの重複除去と、別途限定したcleanup/失効/旧版保持も必要。予約済み1件sentinel・既定の7日/cleanup24h・費用条件は不変。実AWSで検証する前に旧bootstrapを実行しない。
+
+検査：Python 3.12.16、合成17/17、既存bootstrap模擬20/20 合計37/37、他policyの明示Deny除去・exact ZIP VersionId条件除去・5版停止除去を各負対照として実際にテスト失敗、元ファイルの実byte復旧後17/17。ローカルmatcherはこの生成式の限定的なfixture検査でAWS IAMの評価器ではない。既存の製品59/59全体や実CFN lintは今回再実行せず（旧版のtemplate/code/配布物不変）。AWS実資源、権限付与、実アカウント、費用、公開、Webhook、本人PC、mainは未変更。
+
+公式参照：[S3条件付き書込み](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html)、[CloudFormation Action/Resource/Condition](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cloudformation.html)、[S3 Action/Resource/Condition](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html)。
