@@ -59,3 +59,15 @@ CFN service roleはstackに付くと通常は解除できず、そのstackを操
 検査：Python 3.12.16、合成17/17、既存bootstrap模擬20/20 合計37/37、他policyの明示Deny除去・exact ZIP VersionId条件除去・5版停止除去を各負対照として実際にテスト失敗、元ファイルの実byte復旧後17/17。ローカルmatcherはこの生成式の限定的なfixture検査でAWS IAMの評価器ではない。既存の製品59/59全体や実CFN lintは今回再実行せず（旧版のtemplate/code/配布物不変）。AWS実資源、権限付与、実アカウント、費用、公開、Webhook、本人PC、mainは未変更。
 
 公式参照：[S3条件付き書込み](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html)、[CloudFormation Action/Resource/Condition](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cloudformation.html)、[S3 Action/Resource/Condition](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html)。
+
+## 不変上限の容量・通常版更新の分割候補
+
+既存一版pilotのCFN用3policyを単一文書にまとめると、合成scopeで11,336文字・51 action。action/resourceの明示Denyだけを圧縮した上限試案も6,749文字でIAMの6,144文字上限を超える（これはその組合せの実測であり、あらゆる最適化が不可能との意味ではない）。またLambdaのAddPermissionにはService Authorization Reference上の`lambda:Principal`はあるが、渡すAPIのSourceArnを拘束する専用condition keyは見当たらない。単に`apigateway.amazonaws.com`を固定しても対象APIの物理IDまで制限できない。既存初回構成・phase・cleanupに必要な権限を、版更新権限と同じ可変policyの下に置かない方向を検討する。
+
+独立の`release_ceiling.py`はコード差替え限定の候補を生成する。operatorは専用stack/role限定の変更セット、専用template名前空間・MFA・期限・東京・S3所有者を上限で制約する。CFNは既存2つのLambdaの読取り・UpdateFunctionCodeと専用S3の版読取りだけに限定し、IAM role/PassRole/権限変更、Lambda resource policy追加・削除、API変更、その他資源変更・削除を明示Denyする。operator 5,717文字、CFN 2,491文字、既存scopeの長い識別子の対照も5,841/2,599で上限内。実サービスの許可判定ではない。
+
+Gitの固定source templateの形状をrenderした旧/新両版と照合し、両方の実byte SHA256、ZIP key/VersionId、固定scopeを検証。template上の通常の差異は既存のArtifactKey/ArtifactVersionの拘束値だけ。IAMRole・Lambda Permission・ApiStage・function設定・条件・gate等を変更した候補はこの経路では拒否。外側の専用URL/phase名前空間を許しただけでは、旧版や別の許可文書を拒否できないことを独立対照で実証したので、第一単位のexact version identity policyと実変更セットIDの照合は必須。承認者が悪意あるコードを登録してもコード内容自体をIAMが保証することはない。実行を許可する前のレビュー、固定成果物実byteの照合、専用runtime境界とリソースポリシー拘束が不可欠。
+
+これは一版pilotも、構造変更を伴うIaC管理も取り消さない。次の検討は初回のroot固定構築・resource policy/IAMを作る閉鎖役割、通常版更新専用role、停止/cleanup roleの分離。固定初回stackのCFN service roleの移行、ロールの実付与・失効条件、CloudFormationが変更しない資源にも要求する読取り、実AWSのexact condition key提供、source ARN・resource policy・runtime動作と許可の境界、既存phase/停止/7日+24h条件を実証する。作成・更新・削除の関係が確定していないため、現在のcode-only候補をそのまま配置しない。
+
+検査: Python3.12.16、追加10/10、第一単位17/17＋既存bootstrap20/20計47/47。scope外actionの明示Deny、固定CFN roleの明示Deny、template完全形状照合を各除去して負対照で失敗、元byte復元後47/47。AWS実IAM評価・実リソース・実権限・公開・課金・PC操作は未実施、main/製品作業枝は維持。実行可否は`aws_action_authorized:false`。公式参照：[IAMサイズ上限](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)、[Lambda action/condition keys](https://docs.aws.amazon.com/service-authorization/latest/reference/list_lambda.html)、[IAM action/conditions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html)。
