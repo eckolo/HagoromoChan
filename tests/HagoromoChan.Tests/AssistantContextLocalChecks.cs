@@ -139,6 +139,76 @@ internal static class AssistantContextLocalChecks
             expression=new { origin="persona_estimate",valence=60,energy=20,focus=90,tension=70,engagement=30,curiosity=20,satisfaction=(int?)null }
         });
 
+    public static void AutomaticReservationSharedGate() => AutomaticReservationSharedGateAsync().GetAwaiter().GetResult();
+    private static async Task AutomaticReservationSharedGateAsync()
+    {
+        var epoch = DateTimeOffset.UtcNow;
+        long clock=0;
+        DateTimeOffset Utc()=>epoch.AddMilliseconds(clock);
+        var grant=Guid.NewGuid();
+        var exchange=new AssistantContextExchange(()=>grant,()=> (clock,Utc()));
+        var fixture=new Fixture();
+        using var context=new AssistantContextMcpHandler(exchange,fixture);
+        bool opted=false;
+        Action? beforeReserve=null;
+        bool AutomaticEnabled(){beforeReserve?.Invoke();return opted;}
+        var service=new AssistantContextLocalService(exchange,context,()=>clock,AutomaticEnabled);
+        var registration=new Subscription("assistant_context_test","https://example.com/fixture",
+            "whsec_"+Convert.ToBase64String(new byte[32]),epoch.AddDays(1));
+        Check(exchange.RegisterVerified(grant,registration),"independent fixture subscription");
+        var session=service.View().SessionId!.Value;
+        Task<(string Result,Guid? Session,Guid? Operation)> Auto(bool active=true)=>service.RequestAutomaticAsync(active,CancellationToken.None);
+        Task<(string Result,Guid? Session,Guid? Operation)> Manual()=>service.RequestAsync(CancellationToken.None);
+        clock=1000;
+        Check((await Auto()).Result=="not_due" && fixture.Sends==0,"default-off path cannot dispatch");
+        opted=true;
+        Check((await Auto()).Result=="not_due","startup quiet");
+        clock=309999;
+        Check((await Auto()).Result=="not_due","quiet boundary");
+        var manual=await Manual();
+        Check(manual.Result=="accepted"&&manual.Session==session&&fixture.Sends==1,"existing manual request still works");
+        clock=310000;
+        Check(exchange.Complete(session,manual.Operation!.Value,"unavailable",null)==AssistantContextReceipt.Accepted,"manual result complete");
+        Check((await Auto()).Result=="throttled"&&fixture.Sends==1,"manual request consumed same rate slot");
+        clock=609999;
+        Check((await Auto(false)).Result=="not_due"&&fixture.Sends==1,"hidden presentation never dispatches");
+        var automatic=await Auto();
+        Check(automatic.Result=="accepted"&&automatic.Operation is not null&&fixture.Sends==2,"one real automatic request in fixture");
+        Check((await Manual()).Result=="throttled"&&fixture.Sends==2,"automatic consumes same manual rate floor");
+        for(int i=0;i<20;i++) Check(service.View().PendingOperationId==automatic.Operation,"GET cannot create wakes");
+        clock=610999;
+        Check(exchange.Complete(session,automatic.Operation!.Value,"available",Snapshot(Utc(),1))==AssistantContextReceipt.Accepted,
+            "exact automatic available completion");
+        Check((await Auto()).Result=="throttled"&&fixture.Sends==2,"actual completion settles only correct operation");
+        clock=919998;
+        Check((await Auto()).Result=="not_due"&&fixture.Sends==2,"310s auto interval stays above manual floor");
+        clock=919999;
+        var failed=await Auto();
+        Check(failed.Result=="accepted"&&fixture.Sends==3,"next independent reservation");
+        clock=920000;
+        Check(exchange.Complete(session,failed.Operation!.Value,"unavailable",null)==AssistantContextReceipt.Accepted,"explicit unavailable result");
+        Check((await Auto()).Result=="throttled","settles explicit failure without new request");
+        clock=1229999;
+        Check((await Auto()).Result=="not_due"&&fixture.Sends==3,"failure backoff not ordinary interval");
+        clock=1539999;
+        beforeReserve=()=>{beforeReserve=null;Check(exchange.RegisterVerified(grant,registration),"new verified session during reservation");};
+        Check((await Auto()).Result=="busy"&&fixture.Sends==3&&service.View().SessionId!=session,
+            "verified session change between observation and dispatch cannot send to replacement");
+        clock=1849999;
+        Check((await Auto()).Result=="not_due"&&fixture.Sends==3,"abandoned reservation remains paced");
+        clock=2159999;
+        var later=await Auto();
+        Check(later.Result=="accepted"&&fixture.Sends==4,"fresh independently verified session may reserve after backoff");
+        clock=2160000;
+        grant=Guid.NewGuid();
+        Check((await Auto()).Result=="unavailable"&&fixture.Sends==4,"revoked grant cannot dispatch");
+        var disabledService=new AssistantContextLocalService(exchange,context,()=>clock);
+        Check(exchange.RegisterVerified(grant,registration),"separate fixture grant");
+        clock+=AssistantContextRefreshPolicy.StartupQuietMs;
+        Check((await disabledService.RequestAutomaticAsync(true,CancellationToken.None)).Result=="not_due"&&fixture.Sends==4,
+            "production constructor has no auto authority even if presentation is claimed");
+    }
+
     public static void HttpRoundTrip()=>HttpRoundTripAsync().GetAwaiter().GetResult();
     private static async Task HttpRoundTripAsync()
     {

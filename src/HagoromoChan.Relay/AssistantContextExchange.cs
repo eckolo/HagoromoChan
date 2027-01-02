@@ -84,13 +84,14 @@ internal sealed class AssistantContextExchange(Func<Guid?> localGrant,
     // Dispatch at most once. An ambiguous transport failure is not a license
     // to replay a wake; an exact late response may still arrive before expiry.
     public async Task<AssistantContextWake?> RequestAsync(
-        Func<Subscription, AssistantContextWake, CancellationToken, Task> send, CancellationToken token)
+        Func<Subscription, AssistantContextWake, CancellationToken, Task> send, CancellationToken token, Guid? expectedSession = null)
     {
         AssistantContextWake wake;
         Task dispatch;
         lock (gate)
         {
-            if (token.IsCancellationRequested || !Check() || pending is not null) return null;
+            if (token.IsCancellationRequested || !Check() || pending is not null ||
+                expectedSession is Guid expected && expected != session) return null;
             var (ms, utc) = clock();
             wake = new(session, Guid.NewGuid());
             if (!cache.TryBegin(session, wake.OperationId, ms, utc)) return null;
