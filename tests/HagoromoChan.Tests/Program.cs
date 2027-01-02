@@ -14,7 +14,7 @@ try
 TestDiagnostic.ConfigureRedirectedConsole();
 var tests = new (string Id, string Name, Action Run)[]
 {
-    ("Core.TestDiagnostics", "Caught test exceptions use safe shared diagnostic output", CheckTestDiagnostics),
+    ("Core.TestDiagnostics", "Caught test exceptions separate severity summaries from Debug stack traces", CheckTestDiagnostics),
     ("Core.CloudConversationChecks.CatalogIdentityAndRestart", "Cloud conversation registry is scoped, title-independent and restart-safe", CloudConversationChecks.CatalogIdentityAndRestart),
     ("Core.CloudTitleEvidenceChecks.ProvisionalTitleAndProject", "Provisional title is visible and separately versioned, reconciles safely", CloudTitleEvidenceChecks.ProvisionalTitleAndProject),
     ("Core.CloudTitleEvidenceChecks.LegacyPromotedRevision", "A legacy promoted revision retains the unresolved title marker", CloudTitleEvidenceChecks.LegacyPromotedRevision),
@@ -231,21 +231,44 @@ catch (Exception exception)
 
 static void CheckTestDiagnostics()
 {
-    const string secret = "synthetic-secret-and-conversation-body";
+    const string outer = "synthetic outer message\r\nTEST-FAIL Core.Forged: not a result";
+    const string inner = "synthetic inner message";
+    const string data = "synthetic unlogged Data field";
     using var writer = new StringWriter();
     Exception exception;
-    try { throw new InvalidOperationException(secret, new Exception(secret)); }
+    try
+    {
+        try { throw new ArgumentException(inner); }
+        catch (Exception caught) { throw new InvalidOperationException(outer, caught); }
+    }
     catch (Exception caught) { exception = caught; }
-    exception.Data["secret"] = secret;
+    exception.Data["private"] = data;
     foreach (var level in new[] { TestDiagnosticLevel.Warning, TestDiagnosticLevel.Error, TestDiagnosticLevel.Critical })
         TestDiagnostic.Exception(level, "test fixture", exception, writer);
     var lines = writer.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
-    Equal(3, lines.Length);
-    Equal(true, lines[0].StartsWith("WARNING test fixture: System.InvalidOperationException", StringComparison.Ordinal));
-    Equal(true, lines[1].StartsWith("ERROR test fixture: System.InvalidOperationException", StringComparison.Ordinal));
-    Equal(true, lines[2].StartsWith("CRITICAL test fixture: System.InvalidOperationException", StringComparison.Ordinal));
-    Equal(false, writer.ToString().Contains(secret, StringComparison.Ordinal));
-    Equal(true, lines.All(line => line.Contains("HRESULT=0x", StringComparison.Ordinal)));
+    var summaries = lines.Where(line => !line.StartsWith("DEBUG ", StringComparison.Ordinal)).ToArray();
+    Equal(6, summaries.Length);
+    var levels = new[] { "WARNING", "ERROR", "CRITICAL" };
+    for (var i = 0; i < levels.Length; i++)
+    {
+        Equal(true, summaries[2*i].StartsWith(levels[i] + " test fixture exception: System.InvalidOperationException", StringComparison.Ordinal));
+        Equal(true, summaries[2*i+1].StartsWith(levels[i] + " test fixture exception.inner: System.ArgumentException", StringComparison.Ordinal));
+        Equal(true, summaries[2*i].Contains("synthetic outer message", StringComparison.Ordinal));
+        Equal(true, summaries[2*i+1].Contains(inner, StringComparison.Ordinal));
+    }
+    Equal(true, summaries.All(line => line.Contains("HRESULT=0x", StringComparison.Ordinal)));
+    Equal(true, lines.Any(line => line.StartsWith("DEBUG test fixture exception stack: ", StringComparison.Ordinal) && line.Contains("CheckTestDiagnostics", StringComparison.Ordinal)));
+    Equal(true, lines.Any(line => line.StartsWith("DEBUG test fixture exception.inner stack: ", StringComparison.Ordinal) && line.Contains("CheckTestDiagnostics", StringComparison.Ordinal)));
+    Equal(false, lines.Any(line => line.StartsWith("TEST-FAIL ", StringComparison.Ordinal)));
+    Equal(false, writer.ToString().Contains(data, StringComparison.Ordinal));
+
+    using var aggregateWriter = new StringWriter();
+    TestDiagnostic.Exception(TestDiagnosticLevel.Error, "aggregate fixture",
+        new AggregateException("outer", new Exception("first"), new Exception("second")), aggregateWriter);
+    var aggregateLines = aggregateWriter.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+    Equal(true, aggregateLines.Any(line => line.StartsWith("ERROR aggregate fixture exception.inner[0]: ", StringComparison.Ordinal) && line.Contains("first", StringComparison.Ordinal)));
+    Equal(true, aggregateLines.Any(line => line.StartsWith("ERROR aggregate fixture exception.inner[1]: ", StringComparison.Ordinal) && line.Contains("second", StringComparison.Ordinal)));
+    Equal(true, aggregateLines.Any(line => line.StartsWith("DEBUG aggregate fixture exception.inner[1] stack: <unavailable>", StringComparison.Ordinal)));
     Console.WriteLine("INFORMATION test diagnostic encoding: 日本語の診断ログ");
 }
 

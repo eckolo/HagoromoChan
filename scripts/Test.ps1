@@ -12,12 +12,49 @@ $minimumLogSeverity = $logSeverity[$LogLevel]
 
 function Write-TestDiagnostic([string]$Level, [string]$Detail) {
     if ($logSeverity[$Level] -ge $minimumLogSeverity) {
-        Write-Host ($Level.ToUpperInvariant() + ' ' + $Detail)
+        # Always prefix each physical line; diagnostics cannot inject result
+        # records even if an exception or native stderr has multiline text.
+        foreach ($line in ($Detail -split '\r\n|\r|\n')) {
+            Write-Host ($Level.ToUpperInvariant() + ' ' + $line)
+        }
     }
 }
 function Write-TestException([string]$Level, [string]$Stage, $Record) {
-    $exception = $Record.Exception
-    Write-TestDiagnostic $Level ("{0}: {1} (HRESULT=0x{2:X8})" -f $Stage, $exception.GetType().FullName, $exception.HResult)
+    $queue = New-Object 'System.Collections.Generic.Queue[System.Exception]'
+    $queue.Enqueue($Record.Exception)
+    while ($queue.Count -gt 0) {
+        $exception = $queue.Dequeue()
+        $message = $exception.Message -replace '\r\n|\r|\n',' '
+        Write-TestDiagnostic $Level ("{0}: {1} (HRESULT=0x{2:X8}): {3}" -f $Stage, $exception.GetType().FullName, $exception.HResult, $message)
+        if ($exception.StackTrace) {
+            foreach ($line in ($exception.StackTrace -split '\r\n|\r|\n')) {
+                Write-TestDiagnostic 'Debug' ("{0}: stack: {1}" -f $Stage, $line)
+            }
+        }
+        if ($exception -is [AggregateException]) {
+            foreach ($inner in $exception.InnerExceptions) { $queue.Enqueue($inner) }
+        } elseif ($exception.InnerException) { $queue.Enqueue($exception.InnerException) }
+    }
+    if ($Record.ScriptStackTrace) {
+        foreach ($line in ($Record.ScriptStackTrace -split '\r\n|\r|\n')) {
+            Write-TestDiagnostic 'Debug' ("{0}: script stack: {1}" -f $Stage, $line)
+        }
+    }
+}
+function Write-TestNativeStderr([string]$Level, [string]$Stage, [string]$Stderr) {
+    if (-not $Stderr) { return }
+    $lines = @($Stderr -split '\r\n|\r|\n' | Where-Object { $_.Trim().Length -gt 0 })
+    # Show the exception/fatal header(s), not guessed causes. Ordinary
+    # compiler output or nonstandard stderr also has a short excerpt.
+    $headers = @($lines | Where-Object { $_ -notmatch '^\s*(?:at\s|---\s|\[?0x[0-9A-Fa-f]+\]?)' } | Select-Object -First 4)
+    if ($headers.Count -eq 0) { $headers = @($lines | Select-Object -First 1) }
+    foreach ($line in $headers) {
+        $short = if ($line.Length -gt 1024) { $line.Substring(0,1024) + ' [continued at Debug]' } else { $line }
+        Write-TestDiagnostic $Level ("{0}: stderr: {1}" -f $Stage,$short)
+    }
+    foreach ($line in $lines) {
+        Write-TestDiagnostic 'Debug' ("{0}: stderr detail: {1}" -f $Stage,$line)
+    }
 }
 # ProcessStartInfo.ArgumentList is unavailable in Windows PowerShell 5.1.
 # This quoting also works with the .NET command-line parser on Unix.
@@ -46,21 +83,24 @@ function Invoke-TestNative([string]$Executable, [string[]]$Arguments) {
     $process.StartInfo = $startInfo
     try {
         if (-not $process.Start()) { throw 'Native test process did not start.' }
-        # Drain stderr concurrently to prevent pipe deadlock. Its arbitrary
-        # payload can contain credentials or conversation text; retain only
-        # its presence/size, not its contents, in the diagnostic.
+        # Closed test execution: drain stderr concurrently to prevent pipe
+        # deadlock, then report its summary/detail at the chosen log level.
+        # Never feed native stderr into the test-result parser.
         $stderr = $process.StandardError.ReadToEndAsync()
         while ($null -ne ($line = $process.StandardOutput.ReadLine())) { Write-Output $line }
         $process.WaitForExit()
-        [pscustomobject]@{ ExitCode = $process.ExitCode; StderrCharacters = $stderr.GetAwaiter().GetResult().Length }
+        $stderrText = $stderr.GetAwaiter().GetResult()
+        [pscustomobject]@{ ExitCode = $process.ExitCode; StderrCharacters = $stderrText.Length; StderrText = $stderrText }
     } finally { $process.Dispose() }
 }
 function Write-TestNativeStatus([string]$Stage, $Status, [bool]$ReportedFailure = $false, [bool]$Build = $false) {
     if ($Status.ExitCode -ne 0 -and (-not $ReportedFailure -or $Status.StderrCharacters -gt 0)) {
         $level = if ($Build -or $ReportedFailure) { 'Error' } else { 'Critical' }
         Write-TestDiagnostic $level ("{0}: native exit={1}; stderr characters={2}; cause not inferred" -f $Stage, $Status.ExitCode, $Status.StderrCharacters)
+        Write-TestNativeStderr $level $Stage $Status.StderrText
     } elseif ($Status.ExitCode -eq 0 -and $Status.StderrCharacters -gt 0) {
         Write-TestDiagnostic 'Warning' ("{0}: stderr characters={1}; exit=0 (continued)" -f $Stage, $Status.StderrCharacters)
+        Write-TestNativeStderr 'Warning' $Stage $Status.StderrText
     }
 }
 
@@ -121,6 +161,7 @@ try {
                 Write-TestNativeStatus 'Revision lookup' $revisionStatus
             } else {
                 Write-TestDiagnostic 'Warning' ("Revision lookup unavailable: exit={0}; stderr characters={1}" -f $revisionStatus.ExitCode, $revisionStatus.StderrCharacters)
+                Write-TestNativeStderr 'Warning' 'Revision lookup' $revisionStatus.StderrText
             }
         } catch {
             # Revision display is optional and must not block any check.
