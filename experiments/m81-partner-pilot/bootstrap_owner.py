@@ -85,15 +85,16 @@ def preflight(owner):
     need(type(lim) is int and lim>=102,"unreserved Lambda concurrency <102")
     return account,who["Arn"]
 
-def put_artifact(o,bucket,key,source,stage):
+def put_artifact(o,bucket,key,source,stage,account):
     raw=Path(source).read_bytes();checksum=base64.b64encode(hashlib.sha256(raw).digest()).decode("ascii")
     out=o.call(stage,"s3api","put-object","--bucket",bucket,"--key",key,
-               "--body",str(source),"--server-side-encryption","AES256","--checksum-sha256",checksum,write=True)
+               "--body",str(source),"--server-side-encryption","AES256","--checksum-sha256",checksum,
+               "--if-none-match","*","--expected-bucket-owner",account,write=True)
     v=out.get("VersionId")
     need(p.match(v,r"(?!null$)[A-Za-z0-9_+./=-]{1,256}"),"artifact unversioned or version unsupported; stop")
     o.record(stage,key=key,version=v,sha256=hashlib.sha256(raw).hexdigest())
     head=o.call(stage+"_head","s3api","head-object","--bucket",bucket,"--key",key,"--version-id",v,
-                "--checksum-mode","ENABLED")
+                "--checksum-mode","ENABLED","--expected-bucket-owner",account)
     need(head.get("VersionId")==v and head.get("ChecksumSHA256")==checksum and head.get("ContentLength")==len(raw),"artifact SHA/version readback mismatch")
     return v
 
@@ -105,6 +106,13 @@ def verify_api(o,stack,api_id):
     for what in ("stages","routes","integrations","authorizers"):
         need(not o.call("empty_"+what,"apigatewayv2","get-"+what,"--api-id",api_id).get("Items"),"API contains unexpected children")
 
+def verify_identity(owner,stack,pool_id):
+    read=owner.call("closed_identity_readback","cognito-idp","describe-user-pool","--user-pool-id",pool_id)["UserPool"]
+    need(read.get("Id")==pool_id and read.get("Name")==stack+"-identity" and read.get("UserPoolTier")=="ESSENTIALS"
+         and read.get("AdminCreateUserConfig",{}).get("AllowAdminCreateUserOnly") is True and
+         not read.get("Domain") and not read.get("CustomDomain") and
+         read.get("DcrConfiguration",{}).get("EnableStatus","Disabled")=="Disabled","identity not closed")
+
 def local_artifacts(directory,expected):
     paths={n:directory/n for n in ("template.json","iam-boundaries.json","partner-pilot.zip")}
     for n,path in paths.items():
@@ -112,7 +120,18 @@ def local_artifacts(directory,expected):
         need(p.digest(path)==expected[n],"artifact sha mismatch "+n)
     return paths
 
-def run(args,owner):
+def check_iam_collisions(owner,stack,identity_mode):
+    role_names=[stack+"-"+x for x in ("dot","bot","deployment")]
+    for name in role_names:
+        need(owner.call("role_collision","iam","get-role","--role-name",name,not_found="NoSuchEntity") is None,"role name already present")
+    suffixes=["dot-boundary","bot-boundary","deployment-core","deployment-iam-api","deployment-artifacts",
+              "operator-deploy","operator-custody","operator-cleanup"]
+    if identity_mode=="cognito": suffixes.append("operator-identity")
+    actual=owner.call("policy_inventory","iam","list-policies","--scope","Local").get("Policies",[])
+    need(not ({stack+"-"+x for x in suffixes}&{x.get("PolicyName") for x in actual}),"policy name already present")
+    return suffixes
+
+def inspect_initial(args,owner):
     bundle=args.bundle.resolve()
     files=local_artifacts(bundle,{"template.json":args.template_sha256,"iam-boundaries.json":args.boundary_sha256,
                                   "partner-pilot.zip":args.zip_sha256})
@@ -128,19 +147,12 @@ def run(args,owner):
     if args.identity_mode=="cognito":
         need(not any(x.get("Name")==stack+"-identity" for x in owner.call("pool_inventory","cognito-idp","list-user-pools","--max-results","60").get("UserPools",[])),
              "pool name already present; never adopt")
-    role_names=[stack+"-"+x for x in ("dot","bot","deployment")]
-    for name in role_names:
-        need(owner.call("role_collision","iam","get-role","--role-name",name,not_found="NoSuchEntity") is None,"role name already present")
-    suffixes=["dot-boundary","bot-boundary","deployment-core","deployment-iam-api","deployment-artifacts",
-              "operator-deploy","operator-custody","operator-cleanup"]
-    if args.identity_mode=="cognito": suffixes.append("operator-identity")
-    actual=owner.call("policy_inventory","iam","list-policies","--scope","Local").get("Policies",[])
-    need(not ({stack+"-"+x for x in suffixes}&{x.get("PolicyName") for x in actual}),"policy name already present")
-    print("Root/MFA/admin/quota/unique-name checks passed. Future resource creation is a separate explicit gate.")
-    print("Creates ONLY: one CLOSED HTTP API, private versioned staging bucket, scoped IAM bootstrap,"+
-          (" and closed Essentials Cognito pool" if args.identity_mode=="cognito" else " no IdP")+". No stage, no route, no secret, no dispatch.")
-    print("Maximum approved pilot 7 days. Estimated 7-day scenario US$0.074 (+optional alarm US$0.10; IdP/tax extra), not a hard cap.")
-    need(input("Confirm prior approval + root MFA sign-in: type CREATE "+stack+": ")=="CREATE "+stack,"not approved")
+    suffixes=check_iam_collisions(owner,stack,args.identity_mode)
+    return {"files":files,"account":account,"admin_arn":admin_arn,"stack":stack,"bucket":bucket,"suffixes":suffixes}
+
+def create_closed_stage(args,owner,plan):
+    # This function is called only after the caller's explicit stage gate.
+    files,account,admin_arn,stack,bucket=(plan[k] for k in ("files","account","admin_arn","stack","bucket"))
     now=int(time.time());end=now+args.days*p.DAY
     tags=json.dumps({"Purpose":"AssistantBridge","Feed":stack})
     api=owner.call("create_closed_api","apigatewayv2","create-api","--name",stack+"-api","--protocol-type","HTTP",
@@ -155,11 +167,7 @@ def run(args,owner):
              "--deletion-protection","INACTIVE","--user-pool-tags",tags,write=True)["UserPool"]
         pool_id=pool.get("Id");need(p.match(pool_id,r"ap-northeast-1_[A-Za-z0-9]+"),"pool ID not confirmed")
         b["pool_id"]=pool_id;owner.record("identity",pool_id=pool_id)
-        read=owner.call("closed_identity_readback","cognito-idp","describe-user-pool","--user-pool-id",pool_id)["UserPool"]
-        need(read.get("Id")==pool_id and read.get("Name")==stack+"-identity" and read.get("UserPoolTier")=="ESSENTIALS"
-             and read.get("AdminCreateUserConfig",{}).get("AllowAdminCreateUserOnly") is True and
-             not read.get("Domain") and not read.get("CustomDomain") and
-             read.get("DcrConfiguration",{}).get("EnableStatus","Disabled")=="Disabled","identity not closed")
+        verify_identity(owner,stack,pool_id)
     owner.call("create_dedicated_bucket","s3api","create-bucket","--bucket",bucket,
                "--create-bucket-configuration","LocationConstraint="+p.REGION,write=True)
     owner.record("bucket",bucket=bucket)
@@ -172,15 +180,27 @@ def run(args,owner):
     need(owner.call("bucket_region","s3api","get-bucket-location","--bucket",bucket).get("LocationConstraint")==p.REGION and
          block=={"BlockPublicAcls":True,"IgnorePublicAcls":True,"BlockPublicPolicy":True,"RestrictPublicBuckets":True} and
          owner.call("bucket_versioning_read","s3api","get-bucket-versioning","--bucket",bucket).get("Status")=="Enabled","bucket guard mismatch")
+    return b
+
+
+def stage_artifacts(args,owner,plan,b):
+    files,account,bucket=plan["files"],plan["account"],plan["bucket"]
+    b=dict(b)
     zipkey=p.names(b)["zipkey"]
-    b["zip_version"]=put_artifact(owner,bucket,zipkey,files["partner-pilot.zip"],"stage_zip")
+    b["zip_version"]=put_artifact(owner,bucket,zipkey,files["partner-pilot.zip"],"stage_zip",account)
     template=p.render_template(json.loads(files["template.json"].read_text()),b)
     target=args.output/"deployment-template.json";p.write(target,template)
     b["template_sha256"]=p.digest(target)
     tplkey=p.names(b)["tplkey"]
-    b["template_version"]=put_artifact(owner,bucket,tplkey,target,"stage_template")
+    b["template_version"]=put_artifact(owner,bucket,tplkey,target,"stage_template",account)
     # The generator does not use credentials or networking. Persist exact binding first.
     p.write(args.output/"binding.json",b)
+    return b
+
+def delegate_stage(args,owner,plan,b):
+    # The legacy caller has just verified closed resources; the staged runner
+    # independently re-reads them before calling this function.
+    files,account,stack,api_id,suffixes=plan["files"],plan["account"],plan["stack"],b["api_id"],plan["suffixes"]
     pol=p.make_policies(b,json.loads(files["iam-boundaries.json"].read_text()))
     for name,value in pol.items():
         p.write(args.output/(name+".json"),value)
@@ -225,6 +245,19 @@ def run(args,owner):
     print("PASS: closed API/bootstrap verified; NO stage/routes, NO webhook/secret, NO CFN stack. Sign out root.")
     print("Transfer only private binding.json to your own admin CloudShell. Keep journal private; report PASS only.")
 
+
+def run(args,owner):
+    plan=inspect_initial(args,owner)
+    stack=plan["stack"]
+    print("Root/MFA/admin/quota/unique-name checks passed. Future resource creation is a separate explicit gate.")
+    print("Creates ONLY: one CLOSED HTTP API, private versioned staging bucket, scoped IAM bootstrap,"+
+          (" and closed Essentials Cognito pool" if args.identity_mode=="cognito" else " no IdP")+". No stage, no route, no secret, no dispatch.")
+    print("Maximum approved pilot 7 days. Estimated 7-day scenario US$0.074 (+optional alarm US$0.10; IdP/tax extra), not a hard cap.")
+    need(input("Confirm prior approval + root MFA sign-in: type CREATE "+stack+": ")=="CREATE "+stack,"not approved")
+    b=create_closed_stage(args,owner,plan)
+    b=stage_artifacts(args,owner,plan,b)
+    delegate_stage(args,owner,plan,b)
+
 def main():
     a=argparse.ArgumentParser(description=__doc__)
     a.add_argument("--bundle",type=Path,required=True);a.add_argument("--output",type=Path,required=True)
@@ -244,4 +277,5 @@ def main():
         print("Do not re-run create. Review local private journal; retain closed state and identify exact residual objects.")
         raise SystemExit(1)
 
-if __name__=="__main__":main()
+if __name__=="__main__":
+    raise SystemExit("STOP: the staged candidate uses bootstrap_staged.py; direct one-shot execution remains in the earlier fixed edition.")

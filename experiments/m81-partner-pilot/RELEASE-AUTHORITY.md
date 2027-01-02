@@ -107,3 +107,7 @@ Gitの固定source templateの形状をrenderした旧/新両版と照合し、�
 次は分割された初回構築・権限委譲の実際のスクリプト境界/既存の耐久journal・観測と失敗の復旧を、固定一版と矛盾しない形で具体化する。通常版の実動採用より先に既存の閉鎖一版試験の実行手順を明確にし、別工程のために無意味に初回試験を遅らせない。ただし現時点で旧bootstrapの実行保留は変更しない。実際に作る段階は本人の承認と具体的な固定資料を別に案内する。
 
 公式参照：[CloudFormation service role](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-iam-servicerole.html)、[CreateChangeSet](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_CreateChangeSet.html)、[ContinueUpdateRollback](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_ContinueUpdateRollback.html)。
+
+## 初回の直接連携を先に進める独立手順候補
+
+本人の分割方針に対応し、[BOOTSTRAP-STAGED.md](BOOTSTRAP-STAGED.md) に固定一版pilotの初期基盤・artifact登録・IAM付与を独立CLIに整理した。S3 versioning初回設定後は公式推奨の15分待ちを別stageへ切り離し、物理基盤の作成成功と版登録を混同しない。[S3 Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/versioning-workflows.html)。異なるstageのwriteを自動連続実行せず、私的journalとcreate-only attempted/verified・実閉鎖/ownership/VersionIdのreadback、不明時の停止を共通化。初回の既存CFN/template/ZIP/限定権限は維持。版移管の候補は独立検証のまま、初回通信を待たせるために必要な工程とはしない。実機能・AWS実作成の承認はこれとは独立。
