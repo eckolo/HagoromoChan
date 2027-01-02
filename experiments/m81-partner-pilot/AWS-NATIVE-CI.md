@@ -79,3 +79,19 @@ Python 3.12.16、元の68件＋CI単体20件で88/88。正規Gitから取得し�
 - [GetPipelineExecution](https://docs.aws.amazon.com/codepipeline/latest/APIReference/API_GetPipelineExecution.html)、[ListActionExecutions](https://docs.aws.amazon.com/codepipeline/latest/APIReference/API_ListActionExecutions.html)
 - [BatchGetBuilds](https://docs.aws.amazon.com/codebuild/latest/APIReference/API_BatchGetBuilds.html)、[CodePipeline変数](https://docs.aws.amazon.com/codepipeline/latest/userguide/reference-variables.html)
 - [S3 conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)、[ListObjectVersions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectVersions.html)、[GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)、[PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)
+
+## 8. registrarの独立権限境界候補
+
+`native_registrar_permissions.py` は既存アプリ権限・CI build role・initial bootstrapから独立した観測/登録権限を純粋に生成する。実IAM作成・role attachment/assume・配置はしない。通常のGit更新のたびにrootでZIP手渡しや広い管理権限を要求する構成を避ける。
+
+- 事前のtrusted observerは独立の固定CI pipeline/projectの実行情報と、そのCI artifact bucketの専用prefixの版一覧/バージョニング状態だけを読み取る。artifact payloadの取得・書込み・他bucket・CI起動・アプリ操作は不可。観測結果は後段の独立レビューに渡す。AWSのCodePipeline APIはpipeline resource、CodeBuild BatchGetBuildsはproject resourceを対象にする（Build ARNは受領相関用）。
+- registrarには (1) 一度のpilot設定で固定したtrust/outer boundary、(2) 独立の適用承認/観測に基づく、各registrationのexact identity bindingの両方を使用する。outer boundaryはaccount/東京/専用pipeline/project/CI bucketのprefix/専用release bucketの64文字digest様ZIP key、最大7日・期限後拒否に固定。IAM globの `?` は文字種を検証しないため、exact側は独立SHA-256検査と完全なdigest名で絞る。JSON templateはこのroleで書き込めない。CI roleは依然としてrelease bucketに書き込めない。信頼先は専用の別runner role ARNだけ。実runnerの固定配布物、権限・起動者・AssumeRole許可は後続の実行設計で確定させる。
+- exact policyは実観測のsource/candidate各key、独立レビュー済み各VersionId、releaseのexact digest key、専用CI名・同一アカウント・東京、最大900秒かつpilot期限内に限定。releaseの作成前VersionIdは未知なのでそのexact digest keyのVersionId指定読取だけ許す。生成時刻と期限はtimezoneをUTCにして比較、aws:CurrentTime欠落・窓前/後を明示deny。STS900秒を要求するが、token期限だけに依存せずAWS評価で窓を閉じる（IAM role MaxSessionDurationの最小設定1hとは別）。両policiesとも制限外actions/resource、誤ったregion/bucket owner、非TLS、誤ったlist prefix、通常GetObject/削除/IAM/PassRole/起動/CFN/Lambda操作を明示拒否。
+- S3 writeはIf-None-Match:* 必須、CopyObject由来指定を拒否。条件付き作成は現在版の不存在条件であって、削除markerがある、別権限で履歴を消せる場合までの保証ではない。registrarは履歴の厳密precheck/readback、単発試行、実SDK retry無効、別read-only reconciliationを守る。新規versioning/ライフサイクル/削除/別roleからの登録競合を制限するbucket policyと所有者readbackは実際の設置前に確認する。S3のIAM条件はPUT内容のSHAを承認済み値に固定する仕組みではない。exact byte/digest/VersionIdは信頼済みコードと後段deployレビューでも再照合し、登録済みだけで配置承認としない。
+- ひとつのexact identity policyを別の承認者が版の置換/履歴管理で更新する設計候補。固定boundary/trustの変更、任意roleへのattach、任意資源操作は禁止。権限を切り替える承認者の狭いIAM権限と5 policy version上限、失効中の既存runner session、旧binding残存、実際のresource-policy経路を独立検証しなければならない。runner自身は変更や自己昇格できない。approval hashや合成scopeを本人認証と扱わない。ロール再作成・root反復・恒久権限が必要と断定せず、実際の制約が成立する方式を選ぶ。
+
+検証：Python3.12.16、旧116＋新13＝129/129。合成scopeについて exact identity 5,132文字、fixed outer boundary 4,287文字、trust 516文字（compact、6144文字managed policy枠内）。同一pilotでGit/成果物digest変更時もouter/trust不変、exactのみ変化。過大な長いkeyで6,144超はfail closedし、無条件に緩めない。合成の小さなdeny評価器は外部AWS IAM Simulatorではない。版拘束/conditional put/他actions拒否/期限拒否の4負対照は失敗し、正確復元で129/129。実API/課金は無し。次はtrusted runnerの実行配置候補、exact bindingの別承認者、template版生成/読戻し、CFNの正規変更セット詳細adapter。現行の本人read-only preflight待ち、その他の実構築gateは維持。
+
+公式参考：
+- [CodePipeline action/resource](https://docs.aws.amazon.com/service-authorization/latest/reference/list_codepipeline.html)、[CodeBuild action/resource](https://docs.aws.amazon.com/service-authorization/latest/reference/list_codebuild.html)
+- [S3 action/condition keys](https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3.html)、[conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html)
