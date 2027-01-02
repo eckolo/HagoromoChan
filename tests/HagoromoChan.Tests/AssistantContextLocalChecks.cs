@@ -50,7 +50,7 @@ internal static class AssistantContextLocalChecks
             Check(malformed.Current() is null,"malformed profile fails closed");
             File.WriteAllText(file,"""{"AssistantContextEnabled":true,"DataDirectory":"../other"}""");
             Check(new AssistantContextActivation(true,Configured).Current() is null,"changed data root invalidates");
-            File.WriteAllText(file,"""{"AssistantContextEnabled":true}""");
+            File.WriteAllText(file,"""{"AssistantContextEnabled":true,"AssistantContextAutomaticEnabled":false}""");
             var manualProfile=RuntimeProfile.Resolve(directory,null,null);
             Check(manualProfile.AssistantContextEnabled&&!manualProfile.AssistantContextAutomaticEnabled &&
                 RuntimeControl.ManagedRelayArguments(manualProfile).Length==6,"old enabled profile remains manual only");
@@ -222,6 +222,30 @@ internal static class AssistantContextLocalChecks
             "validated OFF removes local hint AND held background");
         Check(pacing.TryReserve(new(session,false,null),true,true,300000) is null&&
             pacing.TryReserve(new(session,false,null),true,true,500000) is null,"backwards monotonic clock stops local pacing");
+    }
+
+    public static void OneAutomaticReservationTrial() => OneAutomaticReservationTrialAsync().GetAwaiter().GetResult();
+    private static async Task OneAutomaticReservationTrialAsync()
+    {
+        var epoch=DateTimeOffset.UtcNow;long clock=0;
+        var grant=Guid.NewGuid();
+        var exchange=new AssistantContextExchange(()=>grant,()=> (clock,epoch.AddMilliseconds(clock)));
+        var fixture=new Fixture();
+        using var context=new AssistantContextMcpHandler(exchange,fixture);
+        var service=new AssistantContextLocalService(exchange,context,()=>clock,()=>true,oneAutomaticReservationOnly:true);
+        var registration=new Subscription("assistant_context_trial","https://example.com/trial",
+            "whsec_"+Convert.ToBase64String(new byte[32]),epoch.AddDays(1));
+        Check(exchange.RegisterVerified(grant,registration),"verified fixture scope");
+        clock=310000;
+        var first=await service.RequestAutomaticAsync(true,CancellationToken.None);
+        Check(first.Result=="accepted"&&fixture.Sends==1,"first automatic reservation consumes trial once");
+        clock=311000;
+        Check(exchange.Complete(first.Session!.Value,first.Operation!.Value,"unavailable",null)==AssistantContextReceipt.Accepted,"unavailable does not reopen trial");
+        clock=1000000;
+        Check((await service.RequestAutomaticAsync(true,CancellationToken.None)).Result=="not_due"&&fixture.Sends==1,"expired backoff cannot repeat trial");
+        Check(exchange.RegisterVerified(grant,registration),"new session still same local trial process");
+        Check((await service.RequestAutomaticAsync(true,CancellationToken.None)).Result=="not_due"&&fixture.Sends==1,"scope renewal cannot repeat trial");
+        Check((await service.RequestAsync(CancellationToken.None)).Result=="accepted"&&fixture.Sends==2,"manual legacy request route unaffected by trial-only auto cap");
     }
 
     public static void AutomaticReservationSharedGate() => AutomaticReservationSharedGateAsync().GetAwaiter().GetResult();

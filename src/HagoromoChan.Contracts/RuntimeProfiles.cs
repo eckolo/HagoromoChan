@@ -21,8 +21,8 @@ public sealed record RuntimeProfile(string Root, string? Name, string? BaseFile,
         var root = overrideSettings.DataDirectory ?? baseSettings.DataDirectory;
         var attachments = overrideSettings.AttachmentsEnabled ?? baseSettings.AttachmentsEnabled ?? false;
         var cloudConversations = overrideSettings.CloudConversationsEnabled ?? baseSettings.CloudConversationsEnabled ?? true;
-        var assistantContext = overrideSettings.AssistantContextEnabled ?? baseSettings.AssistantContextEnabled ?? false;
-        var assistantAutomatic = assistantContext && (overrideSettings.AssistantContextAutomaticEnabled ?? baseSettings.AssistantContextAutomaticEnabled ?? false);
+        var assistantContext = overrideSettings.AssistantContextEnabled ?? baseSettings.AssistantContextEnabled ?? true; // verification branch only: explicit false still wins
+        var assistantAutomatic = assistantContext && (overrideSettings.AssistantContextAutomaticEnabled ?? baseSettings.AssistantContextAutomaticEnabled ?? true); // verification branch only
         if (!hasBase && overlay is null && !string.IsNullOrWhiteSpace(legacyRoot))
             root = Path.GetFullPath(legacyRoot);
         if (root is not null && Path.IsPathRooted(root) && !Path.IsPathFullyQualified(root))

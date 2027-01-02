@@ -120,7 +120,7 @@ if (contextEnabled)
         service.GetRequiredService<AssistantContextExchange>(), new WebhookClient()));
     builder.Services.AddSingleton(service => new AssistantContextLocalService(
         service.GetRequiredService<AssistantContextExchange>(), service.GetRequiredService<AssistantContextMcpHandler>(),
-        () => Environment.TickCount64, () => contextAutomaticActivation.Current().HasValue));
+        () => Environment.TickCount64, () => contextAutomaticActivation.Current().HasValue, oneAutomaticReservationOnly:true));
 }
 if (prepareAttachments)
     builder.Services.AddSingleton<AttachmentPreparation>();

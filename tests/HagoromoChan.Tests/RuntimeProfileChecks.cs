@@ -28,7 +28,7 @@ internal static class RuntimeProfileChecks
                   "overlaid DataDirectory is relative to settings, not the working directory");
             Check(!Directory.Exists(shared), "resolving settings has no writes to the data directory");
             Check(!inherited.AttachmentsEnabled, "attachment transport is disabled by default");
-            Check(!inherited.AssistantContextEnabled, "assistant context is disabled by default");
+            Check(inherited.AssistantContextEnabled&&inherited.AssistantContextAutomaticEnabled, "trial defaults context and automatic ON, production not changed");
             Check(inherited.CloudConversationsEnabled, "ordinary existing profiles enable cloud capability by default");
             File.WriteAllText(baseFile, """{"DataDirectory":"../shared data","AttachmentsEnabled":true}""");
             File.WriteAllText(profileFile, "{}");

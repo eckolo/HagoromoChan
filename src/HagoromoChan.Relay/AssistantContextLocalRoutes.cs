@@ -6,10 +6,11 @@ namespace HagoromoChan.Relay;
 // The automatic local route has no Desktop timer caller yet.
 // Read remains a side-effect-free observation of the mailbox.
 internal sealed class AssistantContextLocalService(AssistantContextExchange exchange,
-    AssistantContextMcpHandler handler, Func<long> monotonic, Func<bool>? automaticEnabled = null)
+    AssistantContextMcpHandler handler, Func<long> monotonic, Func<bool>? automaticEnabled = null, bool oneAutomaticReservationOnly = false)
 {
     private long? lastRequest;
     private int requesting;
+    private bool automaticTrialConsumed;
     private readonly AssistantContextRefreshPolicy refresh = new(monotonic());
     private (AssistantRefreshReservation Reservation, Guid Operation)? inFlightAutomatic;
     public const long MinimumRequestIntervalMs = 300000;
@@ -58,10 +59,14 @@ internal sealed class AssistantContextLocalService(AssistantContextExchange exch
             if (view.PendingOperationId is not null) return ("busy", null, null);
             if (automatic)
             {
-                // Default OFF even if the caller supplies presentation state.
+                // Verification branch: consume the only automatic reservation
+                // before any potentially side-effecting dispatch. A failed
+                // wake or a new session cannot reopen the trial in this process.
+                if(oneAutomaticReservationOnly && automaticTrialConsumed)return ("not_due",null,null);
                 reservation = refresh.TryReserve(new(view.Enabled, automaticEnabled?.Invoke() == true,
                     presentationActive, view.SessionId, view.PendingOperationId is not null, view.Lease?.ExpiresAtMs), now);
                 if (reservation is null) return ("not_due",null,null);
+                if(oneAutomaticReservationOnly)automaticTrialConsumed=true;
             }
             // The manual and automatic request paths both consume this exact
             // shared slot before any side-effecting dispatch.
